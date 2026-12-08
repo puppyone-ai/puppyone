@@ -52,12 +52,12 @@ pub struct UnifiedSessionState {
     pub exceptional_state: Option<String>,
     pub exceptional_code: Option<String>,
     pub error: Option<SessionPortError>,
-    /// The whole session state, when the machine's Agent engine reports it
-    /// (see [`SessionStatus::engine`]); its draft is this client's and its
-    /// display the one the client follows.
+    /// The machine's Agent state, when it reports one (see
+    /// [`SessionStatus::agent`]); its draft is this client's and its display
+    /// the one the client follows.
     ///
-    /// [`SessionStatus::engine`]: crate::agent::contract::session_port::SessionStatus::engine
-    pub engine: Option<Box<AgentControllerState>>,
+    /// [`SessionStatus::agent`]: crate::agent::contract::session_port::SessionStatus::agent
+    pub agent: Option<Box<AgentControllerState>>,
     /// The draft's references: the machine's own when it stages them,
     /// otherwise the ones this client keeps for the turn.
     pub references: Vec<DraftReference>,

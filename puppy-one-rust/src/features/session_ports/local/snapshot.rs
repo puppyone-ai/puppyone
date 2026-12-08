@@ -57,7 +57,7 @@ pub(super) fn session_status(
         waiting_approval: interaction.is_some_and(|i| !i.approvals.is_empty()),
         waiting_question: interaction.is_some_and(|i| !i.questions.is_empty()),
         reference_previews,
-        engine: Some(Box::new(state)),
+        agent: Some(Box::new(state)),
         ..SessionStatus::default()
     }
 }

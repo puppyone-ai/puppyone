@@ -1,16 +1,24 @@
-//! Unified capability-driven chat conversation view (`UnifiedChatConversation`)
-//! rendering Local (`This Computer` / `po-agent`), Remote Host (`Other Computer`
-//! over `russh`), Cloud Hosted (`cloud-pi`), and Cloud Personal BYO identically
-//! through [`ChatSessionShell`] — with zero legacy in-panel launcher.
+//! The chat conversation (`UnifiedChatConversation`), one for every machine
+//! (this computer, another computer, Cloud, a personal Cloud Agent): it
+//! reads the session through its client, renders it through
+//! [`ChatSessionShell`] and acts through the client. There is one flow:
+//! read the session ([`ChatRead`]), drive what it asks of the chat
+//! (`setup`), sync the composer and views, render. What differs between
+//! machines is said by their capabilities and status, never by their kind.
 #![allow(dead_code)]
+mod banners;
 mod composer_slots;
-mod engine;
+mod events;
 mod ingestion;
 mod readonly_dock;
+mod routing;
+mod seeded;
+mod setup;
 mod shell;
 mod status;
 mod status_card;
 mod task_bar;
+mod views;
 
 pub use composer_slots::{
     ChatSyncState, ChatSyncToggle, PrimaryActionState, VisibilityToggle, composer_primary_button,
@@ -22,28 +30,26 @@ pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_not
 pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 
 use super::SubmitPrompt;
-use super::session::{UnifiedSessionController, UnifiedSessionState};
-use engine::EngineChat;
 use super::presentation::{
-    AgentChatTabPresentation, apply_capabilities_to_view_model, build_presentation, build_task_bar,
-    controller_state_from_snapshot,
+    AgentChatTabPresentation, agent_state, build_task_bar, chat_view, tab_presentation,
 };
+use super::session::{UnifiedSessionController, UnifiedSessionState};
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::agent::contract::session_port::{AgentSessionPort, SessionClosePolicy};
+use crate::agent::contract::session_port::{
+    AgentControllerState, AgentSessionPort, SessionClosePolicy,
+};
 use crate::features::agent_bench::CloseDecision;
 use crate::features::chat_session::{
-    AgentChatViewModel, AgentSessionControlId, ChatMessageOrigin, ComposerInput, ComposerView,
-    CustomSessionPicker, DocksInput, DocksView, EmptyStateView, PickerEvent, ProviderNoticesView,
-    SessionPickers, TranscriptEvent, TranscriptInput, TranscriptView, WorkspaceMediaSource,
-    can_submit, default_chat_view_model,
+    AgentChatViewModel, ChatMessageOrigin, ComposerView, CustomSessionPicker, DocksView,
+    EmptyStateView, PickerEvent, ProviderNoticesView, SessionPickers, TranscriptEvent,
+    TranscriptView, WorkspaceMediaSource,
 };
-use crate::agent::contract::session_port::AgentControllerState;
 use crate::ui::resource_drag::ResourceDrag;
 use gpui::{prelude::*, *};
+use setup::ChatSetup;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Outcome of an optional pre-submit hook (e.g., switching an unstarted Cloud
 /// draft into a Personal BYO port or refusing submission when CLI auth is missing).
@@ -91,6 +97,14 @@ pub enum UnifiedChatEvent {
 }
 impl EventEmitter<UnifiedChatEvent> for UnifiedChatConversation {}
 
+/// The chat's session at one moment: the client's snapshot, the Agent state
+/// rendered from it and its view model.
+pub(in crate::features::chat_session) struct ChatRead {
+    pub session: UnifiedSessionState,
+    pub agent: AgentControllerState,
+    pub view: AgentChatViewModel,
+}
+
 /// Single GPUI chat conversation view for every PuppyOne machine and runtime:
 /// it reaches the machine only through its session client.
 pub struct UnifiedChatConversation {
@@ -112,8 +126,8 @@ pub struct UnifiedChatConversation {
     loading_reveal_ready: bool,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
-    /// What the chat keeps beside a session that reports its whole state.
-    pub(in crate::features::chat_session) engine: EngineChat,
+    /// What the chat keeps beside its session and the work it drives for it.
+    pub(in crate::features::chat_session) setup: ChatSetup,
     /// Asks for the composer and views to be synced again on the next turn
     /// of the loop.
     pub(in crate::features::chat_session) refresh: tokio::sync::mpsc::UnboundedSender<()>,
@@ -148,8 +162,8 @@ impl UnifiedChatConversation {
         })
         .detach();
         let mut view = Self::with_session(controller, media_source, window, cx);
-        if view.has_engine() {
-            view.start_engine_watchers(cx);
+        if view.reports_agent_state() {
+            view.start_setup_watchers(cx);
         }
         view.on_state_change(window, cx);
         view
@@ -172,7 +186,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let refresh = Self::engine_refresh_loop(window, cx);
+        let refresh = Self::refresh_loop(window, cx);
         let transcript = cx.new(TranscriptView::new);
         cx.subscribe(&transcript, |_, _, event, cx| match event {
             TranscriptEvent::OpenFile(path) => cx.emit(UnifiedChatEvent::OpenFile(path.clone())),
@@ -181,25 +195,7 @@ impl UnifiedChatConversation {
         .detach();
         let pickers = cx.new(|cx| SessionPickers::new(window, cx));
         cx.subscribe(&pickers, |s: &mut Self, _, event, cx| match event {
-            PickerEvent::Select { id, value } => {
-                if s.has_engine() {
-                    s.select_engine_session_control(*id, value.clone(), cx);
-                } else {
-                    let ctrl = &s.session;
-                    match id {
-                        AgentSessionControlId::Model => {
-                            ctrl.set_controls(Some(value.clone()), None, None)
-                        }
-                        AgentSessionControlId::Effort => {
-                            ctrl.set_controls(None, Some(value.clone()), None)
-                        }
-                        AgentSessionControlId::Mode => {
-                            ctrl.set_controls(None, None, Some(value.clone()))
-                        }
-                    }
-                    cx.notify();
-                }
-            }
+            PickerEvent::Select { id, value } => s.select_session_control(*id, value.clone(), cx),
         })
         .detach();
         cx.observe(&pickers, |_, _, cx| cx.notify()).detach();
@@ -230,9 +226,9 @@ impl UnifiedChatConversation {
             loading_reveal_ready: false,
             before_submit: None,
             draft_runtime_override: None,
-            engine: EngineChat {
+            setup: ChatSetup {
                 command_target: true,
-                ..EngineChat::default()
+                ..ChatSetup::default()
             },
             refresh,
             #[cfg(any(test, feature = "dev-capture"))]
@@ -347,17 +343,9 @@ impl UnifiedChatConversation {
             return;
         }
         self.media_source = source;
-        self.engine.media_source_root = None;
-        if let Some((state, view)) = self.read_engine_state() {
-            self.sync_engine_views(&state, &view, cx);
-            cx.notify();
-            return;
-        }
-        let (_, state, view) = self.read_state_with_cx(cx);
-        let mut transcript = TranscriptInput::of(&state, &view);
-        transcript.media_source = self.media_source.clone();
-        self.transcript
-            .update(cx, |t, cx| t.set_input(transcript, cx));
+        self.setup.media_source_root = None;
+        let chat = self.read_chat(Some(cx));
+        self.sync_transcript(&chat, cx);
         cx.notify();
     }
 
@@ -368,275 +356,106 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_engine() {
-            if self.presented == presented && self.engine.command_target == command_target {
-                return;
-            }
-            self.presented = presented;
-            self.engine.command_target = command_target;
-            self.on_state_change(window, cx);
+        if self.presented == presented && self.setup.command_target == command_target {
             return;
         }
-        if self.presented != presented {
-            self.presented = presented;
-            self.on_state_change(window, cx);
-        }
+        self.presented = presented;
+        self.setup.command_target = command_target;
+        self.on_state_change(window, cx);
     }
 
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |c, cx| c.focus(window, cx));
     }
 
-    pub(in crate::features::chat_session) fn read_state(&self) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
-        self.read_state_inner(None)
-    }
-
-    fn read_state_with_cx(
-        &self,
-        cx: &App,
-    ) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
-        self.read_state_inner(Some(cx))
-    }
-
-    fn read_state_inner(
-        &self,
-        cx: Option<&App>,
-    ) -> (UnifiedSessionState, AgentControllerState, AgentChatViewModel) {
-        let ctrl = self.controller();
-        let mut snapshot = ctrl.snapshot();
+    /// The session now: the client's snapshot (with an unstarted draft's
+    /// runtime preview when `cx` is given), the Agent state rendered from it
+    /// and its view model.
+    pub(in crate::features::chat_session) fn read_chat(&self, cx: Option<&App>) -> ChatRead {
+        let mut session = self.session.snapshot();
         if let (Some(cx), Some(override_fn)) = (cx, self.draft_runtime_override.as_ref())
-            && let Some((label, icon, _)) = override_fn(&snapshot, cx)
+            && let Some((label, icon, _)) = override_fn(&session, cx)
         {
-            snapshot.runtime_label_override = Some(label);
-            snapshot.runtime_icon_override = Some(icon);
+            session.runtime_label_override = Some(label);
+            session.runtime_icon_override = Some(icon);
         }
-        let state = controller_state_from_snapshot(&snapshot, ctrl.projection());
-        let mut view = default_chat_view_model(&state, self.presented);
-        apply_capabilities_to_view_model(&mut view, &snapshot, self.loading_reveal_ready);
-        (snapshot, state, view)
+        let agent = agent_state(&session, || self.session.projection());
+        let view = chat_view(
+            &session,
+            &agent,
+            &self.chat_policy(session.binding_locked()),
+            self.loading_reveal_ready,
+        );
+        ChatRead {
+            session,
+            agent,
+            view,
+        }
     }
 
-    fn sync_loading_reveal(
+    /// The session changed: drive what it asks of the chat, then show it.
+    pub(in crate::features::chat_session) fn on_state_change(
         &mut self,
-        loading_empty: bool,
-        delay_ms: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if delay_ms == 0 || !loading_empty {
-            self.loading_reveal_task = None;
-            self.loading_reveal_ready = false;
-            return;
-        }
-        if self.loading_reveal_ready || self.loading_reveal_task.is_some() {
-            return;
-        }
-        let task = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(delay_ms))
-                .await;
-            let _ = this.update_in(cx, |s, window, cx| {
-                s.loading_reveal_task = None;
-                let snap = s.session.snapshot();
-                if snap.loading && snap.is_empty_conversation() {
-                    s.loading_reveal_ready = true;
-                    s.on_state_change(window, cx);
-                }
-            });
-        });
-        self.loading_reveal_task = Some(task);
-    }
-
-    pub(in crate::features::chat_session) fn on_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_engine() {
-            self.on_engine_state_change(window, cx);
-            return;
-        }
         let initial = self.session.snapshot();
-        let loading_empty = initial.loading && initial.is_empty_conversation();
         self.sync_loading_reveal(
-            loading_empty,
+            initial.loading && initial.is_empty_conversation(),
             initial.capabilities.delayed_loading_reveal_ms,
             window,
             cx,
         );
-        let (snapshot, state, view) = self.read_state_with_cx(cx);
-        let caps = &snapshot.capabilities;
-        let mut composer = ComposerInput::of(&state, &view, |id| self.session.reference_preview(id));
-        let can_choose_visibility = snapshot.session_id.is_none()
-            && snapshot.is_empty_conversation()
-            && !snapshot.submitting;
-        composer.team_visibility = (can_choose_visibility
-            && snapshot.is_team_context()
-            && !snapshot.is_teammate_readonly())
-        .then_some(snapshot.shared);
-        let (chat_sync, chat_run_origins) = if let (Some(provider), Some(sid)) =
-            (&self.chat_sync_provider, snapshot.session_id.as_deref())
-        {
-            provider(sid, cx)
-        } else {
-            (None, HashMap::new())
-        };
-        composer.chat_sync = chat_sync;
-        composer.show_runtime_badge = !caps.supports_provider_picker();
-        composer.accepts_files =
-            (caps.attachments.images || caps.attachments.files) && !snapshot.is_teammate_readonly();
-        composer.accepts_resource_drop = !snapshot.is_teammate_readonly();
-        composer.inline_only_references = false;
-        if self.session.inline_image_count() > 0
-            && !view.composer_disabled
-            && !view.running
-            && !view.read_only
-            && view.routing_ready
-        {
-            composer.submittable = true;
-        }
-        self.composer
-            .update(cx, |c, cx| c.set_input(composer, window, cx));
-
-        let presentation = build_presentation(&snapshot);
+        self.drive_setup(window, cx);
+        let chat = self.read_chat(Some(cx));
+        let presentation = tab_presentation(&chat.session, &chat.agent, &chat.view);
         if self.last_presentation.as_ref() != Some(&presentation) {
             self.last_presentation = Some(presentation);
             cx.emit(UnifiedChatEvent::Presentation);
         }
-        let mut transcript = TranscriptInput::of(&state, &view);
-        transcript.media_source = self.media_source.clone();
-        transcript.chat_run_origins = chat_run_origins;
-        self.transcript
-            .update(cx, |t, cx| t.set_input(transcript, cx));
-        let docks = DocksInput::of(&state, &view);
-        self.docks.update(cx, |d, cx| d.set_input(docks, cx));
-        self.empty_state.update(cx, |e, cx| {
-            e.set_runtime(
-                view.runtime.runtime_icon_key.clone(),
-                view.runtime.runtime_label.clone(),
-                cx,
-            )
-        });
-        self.notices
-            .update(cx, |n, cx| n.set_projection(&state.projection, cx));
+        self.sync_views(&chat, window, cx);
+        #[cfg(feature = "dev-capture")]
+        self.apply_lab_state(cx);
         cx.notify();
-    }
-
-    /// Sends the draft, when the session can take it.
-    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .composer
-            .update(cx, |input, cx| input.composing(window, cx))
-        {
-            return;
-        }
-        let (snapshot, state, view) = match self.read_engine_state() {
-            Some((state, view)) => (self.session.snapshot(), state, view),
-            None => self.read_state_with_cx(cx),
-        };
-        // A route through PuppyOne compute asks for access first.
-        if !view.routing_ready && view.can_request_compute_access {
-            self.engine.compute_access_prompt = true;
-            cx.notify();
-            return;
-        }
-        let has_images = self.session.inline_image_count() > 0;
-        let allowed = can_submit(&state, &view)
-            || (has_images && !view.composer_disabled && !view.running && !view.read_only);
-        if !allowed || !view.routing_ready {
-            return;
-        }
-        if let Some(hook) = self.before_submit.clone() {
-            match hook(&snapshot, window, cx) {
-                BeforeSubmitOutcome::Proceed => {}
-                BeforeSubmitOutcome::SwitchPort(next_port) => {
-                    self.session.switch_port(next_port);
-                }
-                BeforeSubmitOutcome::Block(notice) => {
-                    self.drop_notice = notice.map(SharedString::from);
-                    cx.notify();
-                    return;
-                }
-            }
-        }
-        self.engine.compute_access_prompt = false;
-        self.drop_notice = None;
-        self.typing_wake_task = None;
-        if self.session.capabilities().supports_compute_wake && !self.session.has_live_compute() {
-            cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
-        }
-        self.transcript.update(cx, |t, _| t.follow_latest());
-        if let Err(err) = self.session.submit_draft() {
-            self.drop_notice = Some(err.message.into());
-        }
-        self.on_state_change(window, cx);
     }
 }
 
 impl Render for UnifiedChatConversation {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (header, status_items, show_empty, dock_banners, footer, show_dock, announcer) =
-            if let Some((state, view)) = self.read_engine_state() {
-                let status_items = if view.show_status {
-                    self.build_engine_status_items(&state, &view, cx)
-                } else {
-                    Vec::new()
-                };
-                let dock_banners = if !view.startup_loading {
-                    self.build_engine_dock_banners(&state, &view, cx)
-                } else {
-                    Vec::new()
-                };
-                let announcer = self
-                    .engine
-                    .announcement
-                    .clone()
-                    .map(|text| {
-                        let selector = format!("agent-announcer:{text}");
-                        div()
-                            .id("agent-announcer")
-                            .role(Role::Status)
-                            .aria_label(text)
-                            .test_support()
-                            .debug_selector(move || selector)
-                            .absolute()
-                            .size_0()
-                            .overflow_hidden()
-                            .into_any_element()
-                    });
-                (
-                    None,
-                    status_items,
-                    view.show_ready_empty_state,
-                    dock_banners,
-                    self.composer.clone().into_any_element(),
-                    !view.startup_loading,
-                    announcer,
-                )
-            } else {
-                let (snapshot, _, view) = self.read_state_with_cx(cx);
-                let header = build_task_bar(&snapshot);
-                let status_items = if view.show_status {
-                    self.build_status_items(&snapshot, cx)
-                } else {
-                    Vec::new()
-                };
-                let (dock_banners, footer) = if view.read_only {
-                    (Vec::new(), self.build_readonly_dock(&snapshot, cx))
-                } else {
-                    (
-                        self.build_dock_banners(&snapshot, &view, cx),
-                        self.composer.clone().into_any_element(),
-                    )
-                };
-                (
-                    header,
-                    status_items,
-                    view.show_ready_empty_state,
-                    dock_banners,
-                    footer,
-                    true,
-                    None,
-                )
-            };
-
-        let empty = show_empty.then(|| {
+        let chat = self.read_chat(Some(cx));
+        let header = build_task_bar(&chat.session);
+        let status_items = if chat.view.show_status {
+            self.build_status_items(&chat, cx)
+        } else {
+            Vec::new()
+        };
+        // A session still starting with nothing to type into shows no dock.
+        let show_dock = !(chat.view.startup_loading && chat.view.composer_disabled);
+        let teammate = chat.session.is_teammate_readonly();
+        let dock_banners = if show_dock && !teammate {
+            self.build_dock_banners(&chat, cx)
+        } else {
+            Vec::new()
+        };
+        let footer = if teammate {
+            self.build_readonly_dock(&chat.session, cx)
+        } else {
+            self.composer.clone().into_any_element()
+        };
+        let announcer = self.setup.announcement.clone().map(|text| {
+            let selector = format!("agent-announcer:{text}");
+            div()
+                .id("agent-announcer")
+                .role(Role::Status)
+                .aria_label(text)
+                .test_support()
+                .debug_selector(move || selector)
+                .absolute()
+                .size_0()
+                .overflow_hidden()
+                .into_any_element()
+        });
+        let empty = chat.view.show_ready_empty_state.then(|| {
             div()
                 .debug_selector(|| "agent-empty-state".into())
                 .absolute()

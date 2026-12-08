@@ -143,11 +143,11 @@ fn merge(
     merged.commands = status.commands;
     merged.is_waiting_approval = status.waiting_approval || !display.approvals.is_empty();
     merged.is_waiting_question = status.waiting_question || !display.questions.is_empty();
-    merged.engine = status.engine.map(|mut engine| {
-        engine.draft = merged.draft.clone();
-        engine.draft_mentions = merged.draft_mentions.clone();
-        engine.projection = display.clone();
-        engine
+    merged.agent = status.agent.map(|mut agent| {
+        agent.draft = merged.draft.clone();
+        agent.draft_mentions = merged.draft_mentions.clone();
+        agent.projection = display.clone();
+        agent
     });
     merged.reference_previews = status.reference_previews;
     merged
@@ -250,9 +250,9 @@ impl UnifiedSessionController {
         base.capabilities = port.capabilities();
         let pushes = self.core.pushes.load(Ordering::SeqCst);
         let mut state = merge(base, status, &display, pushes);
-        match state.engine.as_ref() {
+        match state.agent.as_ref() {
             // A machine that stages references reports them with its state.
-            Some(engine) => state.references = engine.references.clone(),
+            Some(agent) => state.references = agent.references.clone(),
             None => {
                 let inline = self.core.references.lock().unwrap();
                 state.references = inline.list.clone();

@@ -720,7 +720,7 @@ impl UnifiedChatConversation {
         let trimmed = crate::text::trim(prompt);
         if !trimmed.is_empty() {
             panel.session.set_draft(trimmed.to_owned());
-            panel.engine.seed_armed = true;
+            panel.setup.seed_armed = true;
         }
         (panel, asked)
     }
@@ -775,7 +775,7 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
-        panel.engine.lab = Some(LabState {
+        panel.setup.lab = Some(LabState {
             picker: scenario == "chat-picker",
             expand_command: scenario == "chat-tool-expanded",
             references: scenario == "chat-references",
@@ -786,7 +786,7 @@ impl UnifiedChatConversation {
     /// Applies the lab's UI state once its conversation is attached.
     pub(super) fn apply_lab_state(&mut self, cx: &mut Context<Self>) {
         let Some((lab, controller)) = self
-            .engine
+            .setup
             .lab
             .clone()
             .zip(self.fixture_engine())
@@ -820,7 +820,7 @@ impl UnifiedChatConversation {
                 reference_epoch: epoch,
             }));
         }
-        self.engine.lab = None;
+        self.setup.lab = None;
         cx.notify();
     }
 

@@ -481,7 +481,7 @@ impl AgentSessionPort for CloudHostedSessionPort {
             commands: Vec::new(),
             waiting_approval: false,
             waiting_question: false,
-            engine: None,
+            agent: None,
             reference_previews: Vec::new(),
         }
     }

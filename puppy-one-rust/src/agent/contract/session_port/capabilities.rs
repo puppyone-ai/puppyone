@@ -139,9 +139,10 @@ pub struct MachineCapabilities {
     pub delayed_loading_reveal_ms: u64,
     #[serde(default)]
     pub close_policy: SessionClosePolicy,
-    /// The machine reports the whole session state
-    /// ([`super::SessionStatus::engine`]) and takes
-    /// [`super::SessionCommand`]s.
+    /// The machine reports its Agent state ([`super::SessionStatus::agent`])
+    /// and takes [`super::SessionCommand`]s: the chat drives its runtime
+    /// discovery, session preparation and routing, and the Agent state
+    /// decides readiness, loading and the composer.
     #[serde(default)]
     pub reports_session_state: bool,
 }

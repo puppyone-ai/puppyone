@@ -1,18 +1,24 @@
-//! Pure view-model and presentation mapping from [`UnifiedSessionState`]
-//! into [`AgentControllerState`], [`AgentChatViewModel`], [`TaskBar`], and
-//! [`AgentChatTabPresentation`].
+//! What the chat shows for a session, the same for every machine: the
+//! Agent state it renders ([`agent_state`]), its view model ([`chat_view`]),
+//! the team task bar and the tab's presentation.
 //!
-//! Strictly capability-driven via [`MachineCapabilities`] — zero machine
-//! conditionals.
+//! A machine that reports its Agent state
+//! ([`MachineCapabilities::reports_session_state`]) decides readiness,
+//! loading, the composer and the tab's status through it; for any other the
+//! session's status decides them. That is the one place the two differ, and
+//! it is a capability, never a machine kind.
+//!
+//! [`MachineCapabilities::reports_session_state`]: crate::agent::contract::session_port::MachineCapabilities::reports_session_state
 use super::session::UnifiedSessionState;
 use super::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 use crate::agent::contract::dto::{
     AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
     RuntimeReadiness, SessionMetadata,
 };
-use crate::agent::contract::session_port::ComputeWakeState;
-use crate::features::chat_session::AgentChatViewModel;
-use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, ReplicaStatus};
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentControllerState, ReplicaStatus,
+};
+use crate::features::chat_session::{AgentChatViewModel, ChatPolicy, chat_view_model};
 use crate::localization::t;
 use gpui::{AnyElement, IntoElement as _};
 
@@ -29,7 +35,22 @@ pub struct AgentChatTabPresentation {
     pub waiting: bool,
 }
 
-pub(crate) fn controller_state_from_snapshot(
+/// The Agent state the chat renders `snapshot` from: the machine's own when
+/// it reports one, otherwise one derived from the session's status over the
+/// display `display` gives.
+pub(crate) fn agent_state(
+    snapshot: &UnifiedSessionState,
+    display: impl FnOnce() -> AgentProjection,
+) -> AgentControllerState {
+    match snapshot.agent.as_deref() {
+        Some(agent) => agent.clone(),
+        None => agent_state_from_status(snapshot, display()),
+    }
+}
+
+/// The Agent state of a machine that does not report one: its providers,
+/// ready; the session; the draft and what is going out.
+fn agent_state_from_status(
     snapshot: &UnifiedSessionState,
     projection: AgentProjection,
 ) -> AgentControllerState {
@@ -130,7 +151,42 @@ pub(crate) fn controller_state_from_snapshot(
     }
 }
 
-pub(crate) fn apply_capabilities_to_view_model(
+/// The chat's view model of `snapshot`: the Agent state's, with what only
+/// the session's status knows laid over it. `reveal_loading`: a machine that
+/// shows loading late (`delayed_loading_reveal_ms`) has waited long enough.
+pub(crate) fn chat_view(
+    snapshot: &UnifiedSessionState,
+    agent: &AgentControllerState,
+    policy: &ChatPolicy<'_>,
+    reveal_loading: bool,
+) -> AgentChatViewModel {
+    let mut view = chat_view_model(agent, policy);
+    if snapshot.reconnecting
+        || snapshot.error.is_some()
+        || snapshot.diagnostic.is_some()
+        || snapshot.exceptional_state.is_some()
+    {
+        view.show_status = true;
+    }
+    // A teammate's session is read here, not written.
+    if snapshot.is_teammate_readonly() {
+        view.read_only = true;
+    }
+    if let Some(label) = snapshot.runtime_label_override.as_deref() {
+        view.runtime.runtime_label = label.to_owned();
+    }
+    if let Some(icon) = snapshot.runtime_icon_override.as_deref() {
+        view.runtime.runtime_icon_key = Some(icon.to_owned());
+    }
+    if !snapshot.capabilities.reports_session_state {
+        status_decides(&mut view, snapshot, reveal_loading);
+    }
+    view
+}
+
+/// Loading, the running turn and the composer of a machine that does not
+/// report its Agent state, as its status tells them.
+fn status_decides(
     view: &mut AgentChatViewModel,
     snapshot: &UnifiedSessionState,
     reveal_loading: bool,
@@ -143,19 +199,12 @@ pub(crate) fn apply_capabilities_to_view_model(
     } else {
         snapshot.loading && empty_runs
     };
-    let exceptional = snapshot.exceptional_state.is_some();
-
-    view.show_runtime_launcher = false;
-    view.show_status = snapshot.reconnecting
-        || snapshot.error.is_some()
-        || snapshot.diagnostic.is_some()
-        || exceptional;
     view.startup_loading = show_loading;
     view.working = running;
     view.running = running;
     view.submission_pending = snapshot.submitting;
-    // Delayed-reveal backends (Cloud Control Plane) keep the composer
-    // immediately interactive for draft typing while initial runs hydrate.
+    // Delayed-reveal machines (Cloud Control Plane) keep the composer
+    // interactive for drafting while the session's runs load.
     view.composer_disabled = if has_delayed_reveal {
         snapshot.submitting
     } else {
@@ -175,17 +224,6 @@ pub(crate) fn apply_capabilities_to_view_model(
     view.pending_submission_id = snapshot.pending_request_id.clone();
     view.approval_resolving = snapshot.resolving;
     view.steer_available = snapshot.capabilities.supports_steer;
-    view.model_connections = snapshot
-        .capabilities
-        .active_provider_supports_model_connections(snapshot.selected_provider_id.as_deref());
-    view.read_only = snapshot.is_teammate_readonly();
-    view.panel_error = None;
-    if let Some(label) = snapshot.runtime_label_override.as_deref() {
-        view.runtime.runtime_label = label.to_owned();
-    }
-    if let Some(icon) = snapshot.runtime_icon_override.as_deref() {
-        view.runtime.runtime_icon_key = Some(icon.to_owned());
-    }
 }
 
 pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElement> {
@@ -232,7 +270,30 @@ pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElemen
     )
 }
 
-pub(super) fn build_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentation {
+/// What the Workbench shows for the chat's tab.
+pub(super) fn tab_presentation(
+    snapshot: &UnifiedSessionState,
+    agent: &AgentControllerState,
+    view: &AgentChatViewModel,
+) -> AgentChatTabPresentation {
+    if snapshot.capabilities.reports_session_state {
+        let p = &view.presentation;
+        return AgentChatTabPresentation {
+            title: p.title.clone(),
+            runtime_label: p.runtime_label.clone(),
+            runtime_icon_key: p.runtime_icon_key.clone(),
+            session_id: p.session_id.clone(),
+            status_code: p.status_code.clone(),
+            running: p.running,
+            waiting: agent.control.as_ref().is_some_and(|c| {
+                !c.interaction.approvals.is_empty() || !c.interaction.questions.is_empty()
+            }),
+        };
+    }
+    status_presentation(snapshot)
+}
+
+fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentation {
     let provider = snapshot.active_provider();
     let runtime_label = snapshot
         .runtime_label_override
@@ -259,7 +320,6 @@ pub(super) fn build_presentation(snapshot: &UnifiedSessionState) -> AgentChatTab
     } else {
         "idle"
     };
-    let _ = ComputeWakeState::Live;
     AgentChatTabPresentation {
         session_id: snapshot.session_id.clone(),
         title,

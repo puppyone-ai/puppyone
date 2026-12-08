@@ -1,207 +1,154 @@
-//! Status cards, expandable diagnostics, reconnecting notice, and dock banners
-//! rendered inside [`super::UnifiedChatConversation`].
-use super::super::session::UnifiedSessionState;
+//! The status cards above the conversation, for every machine: the
+//! runtime's readiness or failure, an error, reconnecting, the machine's
+//! diagnostic, an exceptional end, and a display or stop that needs the
+//! person. Each card shows when its state does.
 use super::{
-    DiagnosticsBlock, ReadOnlyTaskDock, StatusCard, StatusTone, UnifiedChatConversation,
-    UnifiedChatEvent, reconnecting_notice,
+    ChatRead, DiagnosticsBlock, StatusCard, StatusTone, UnifiedChatConversation,
+    reconnecting_notice,
 };
-use crate::agent::contract::dto::PromptMention;
-use crate::agent::contract::session_port::ComputeWakeState;
-use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, ComposerEvent, DockEvent, agent_button};
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentDisplayRecoveryPolicy, AgentDisplayRecoveryStage, SessionCommand,
+};
+use crate::features::chat_session::{
+    AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness,
+};
 use crate::localization::{Arg, bidi_isolate, t, tf};
-use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use std::rc::Rc;
-use std::time::Duration;
-
-/// Debounce before non-empty composer typing triggers silent Compute-Plane pre-warm.
-const TYPING_WAKE_DEBOUNCE: Duration = Duration::from_millis(400);
 
 impl UnifiedChatConversation {
-    pub(super) fn schedule_typing_wake(
+    pub(in crate::features::chat_session) fn build_status_items(
         &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ctrl = self.session.clone();
-        let snap = ctrl.snapshot();
-        if !snap.capabilities.supports_compute_wake {
-            self.typing_wake_task = None;
-            return;
-        }
-        if let Some(override_fn) = self.draft_runtime_override.as_ref()
-            && override_fn(&snap, cx).is_some_and(|(_, _, suppress)| suppress)
-        {
-            self.typing_wake_task = None;
-            return;
-        }
-        if ctrl.has_live_compute() {
-            self.typing_wake_task = None;
-            self.typing_wake_emitted = false;
-            return;
-        }
-        if text.trim().is_empty() {
-            self.typing_wake_task = None;
-            return;
-        }
-        if self.typing_wake_emitted || self.typing_wake_task.is_some() {
-            return;
-        }
-        let task = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(TYPING_WAKE_DEBOUNCE).await;
-            let _ = this.update(cx, |s, cx| {
-                s.typing_wake_task = None;
-                let ctrl = &s.session;
-                let draft = ctrl.snapshot().draft;
-                if !draft.trim().is_empty()
-                    && ctrl.capabilities().supports_compute_wake
-                    && !ctrl.has_live_compute()
-                {
-                    s.typing_wake_emitted = true;
-                    cx.emit(UnifiedChatEvent::ComputeIntent { submit: false });
-                }
-            });
-        });
-        self.typing_wake_task = Some(task);
-    }
-
-    pub(super) fn composer_event(
-        &mut self,
-        event: &ComposerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            ComposerEvent::DraftChanged {
-                text,
-                mentions,
-                removed,
-            } => {
-                for id in removed {
-                    self.session.remove_reference(id);
-                }
-                self.drop_notice = None;
-                self.set_draft(text.clone(), mentions.clone());
-                self.schedule_typing_wake(text, window, cx);
-            }
-            ComposerEvent::RemoveReference(id) => {
-                self.session.remove_reference(id);
-                self.drop_notice = None;
-                self.on_state_change(window, cx);
-            }
-            ComposerEvent::RetryReference(id) => self.session.retry_reference(id),
-            ComposerEvent::Submit => self.submit(window, cx),
-            ComposerEvent::Stop => self.session.stop(),
-            ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_files(window, cx),
-            ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
-            ComposerEvent::SetChatSync(synced) => {
-                if let (Some(toggle), Some(sid)) = (
-                    self.chat_sync_toggle.clone(),
-                    self.session.snapshot().session_id,
-                ) {
-                    toggle(&sid, *synced, window, cx);
-                }
-            }
-            ComposerEvent::Command(name) => self.set_draft(format!("/{name} "), Vec::new()),
-        }
-        cx.notify();
-    }
-
-    /// The person wrote the draft; a launcher prompt waiting to go out is
-    /// theirs now and no longer sent on its own.
-    pub(in crate::features::chat_session) fn set_draft(
-        &mut self,
-        text: String,
-        mentions: Vec<PromptMention>,
-    ) {
-        if self.engine.seed_armed {
-            let snapshot = self.session.snapshot();
-            if snapshot.draft != text || snapshot.draft_mentions != mentions {
-                self.engine.seed_armed = false;
-            }
-        }
-        self.session.set_draft_document(text, mentions);
-    }
-
-    pub(super) fn dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
-        match event {
-            DockEvent::Approve {
-                request_id,
-                decision,
-            } => self.session.resolve_approval(
-                request_id.clone(),
-                uuid::Uuid::new_v4().to_string(),
-                matches!(decision.as_ref(), "accept" | "acceptForSession"),
-                Some(decision.to_string()),
-            ),
-            DockEvent::Answer(resolution) => {
-                let request_id = self
-                    .session
-                    .projection()
-                    .questions
-                    .first()
-                    .map(|q| q.request_id.clone())
-                    .unwrap_or_default();
-                self.session.resolve_question_with(request_id, resolution);
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn build_readonly_dock(
-        &self,
-        snapshot: &UnifiedSessionState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let owner_name = snapshot.effective_owner_name();
-        let avatar_label = owner_name
-            .as_deref()
-            .unwrap_or_else(|| t("cloud.agent.sender.teammate"));
-        let tone_key = snapshot
-            .effective_owner_id()
-            .unwrap_or_else(|| avatar_label.to_owned());
-        let task_title = self
-            .last_presentation
-            .as_ref()
-            .map(|p| p.title.clone())
-            .filter(|t| !t.trim().is_empty())
-            .or_else(|| snapshot.title_hint.clone().filter(|t| !t.trim().is_empty()))
-            .unwrap_or_else(|| t("agent.header.newChat").to_owned());
-        let fork_owner = owner_name.clone();
-        let weak_fork = cx.weak_entity();
-        let ctrl = self.controller().clone();
-        ReadOnlyTaskDock::new(
-            owner_name,
-            tone_key,
-            snapshot.taking_over,
-            move |_, cx| {
-                let _ = weak_fork.update(cx, |_, cx| {
-                    cx.emit(UnifiedChatEvent::ForkTask {
-                        title: task_title.clone(),
-                        owner_name: fork_owner.clone(),
-                    });
-                });
-            },
-            move |_, _| ctrl.takeover(),
-        )
-        .into_any_element()
-    }
-    pub(super) fn build_status_items(
-        &mut self,
-        snapshot: &UnifiedSessionState,
+        chat: &ChatRead,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let ChatRead {
+            session: snapshot,
+            agent: state,
+            view,
+        } = chat;
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
+        let runtime_label = view.runtime.runtime_label.clone();
+        let error = present_agent_error(view.panel_error.as_ref());
+        let readiness = present_runtime_readiness(view.readiness.as_ref(), &runtime_label);
+        let failed = view.failed;
+        let runtime_exited = state.phase == AgentControllerPhase::RuntimeExited;
+        let detail = if failed {
+            error.as_ref().and_then(|e| e.detail.clone())
+        } else {
+            Some(readiness.detail.clone())
+        };
+        let recovery = state.display_recovery;
+        let reconnecting = recovery.is_some_and(|r| {
+            r.policy == AgentDisplayRecoveryPolicy::Automatic
+                && r.stage == AgentDisplayRecoveryStage::Reconnecting
+        });
+        let display_failure = (recovery.is_none()
+            && view
+                .panel_error
+                .as_ref()
+                .is_some_and(|e| e.code == "event-gap"))
+            || recovery.is_some_and(|r| {
+                matches!(
+                    r.policy,
+                    AgentDisplayRecoveryPolicy::Paused | AgentDisplayRecoveryPolicy::Exhausted
+                ) || matches!(
+                    r.stage,
+                    AgentDisplayRecoveryStage::Degraded | AgentDisplayRecoveryStage::ActionRequired
+                )
+            });
+
         let mut items: Vec<AnyElement> = Vec::new();
 
-        if snapshot.reconnecting {
+        // The runtime is not ready, or the session failed.
+        if view.unavailable || (failed && !display_failure) {
+            let heading = if failed {
+                tf(
+                    if runtime_exited {
+                        "agent.readiness.sessionAttention"
+                    } else {
+                        "agent.readiness.sessionFailed"
+                    },
+                    &[("agent", Arg::Text(bidi_isolate(&runtime_label)))],
+                )
+            } else {
+                readiness.heading.clone()
+            };
+            let description = if failed {
+                error
+                    .as_ref()
+                    .map(|e| e.summary.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| t("agent.readiness.sessionRecovery").into())
+            } else {
+                detail.clone().unwrap_or_default()
+            };
+            let mut diagnostics: Vec<String> = Vec::new();
+            if !failed {
+                diagnostics.push(tf(
+                    "agent.readiness.statusCode",
+                    &[("code", Arg::Text(readiness.code.clone()))],
+                ));
+                if let Some(diagnostic) = readiness.diagnostic.as_ref() {
+                    diagnostics.push(tf(
+                        "agent.readiness.diagnostic",
+                        &[("detail", Arg::Text(bidi_isolate(diagnostic)))],
+                    ));
+                }
+            } else if let Some(detail) = detail.clone() {
+                diagnostics.push(detail);
+            }
+            let diag_block = (!failed || detail.is_some())
+                .then(|| self.diagnostics_block("agent-diagnostics", diagnostics, cx));
+            let retry_label = t(if runtime_exited {
+                "agent.readiness.reconnect"
+            } else {
+                "common.action.retry"
+            });
+            let retry_selector = format!("agent-readiness-retry:{retry_label}");
+            let retry = agent_button(
+                "agent-readiness-retry",
+                retry_label.into(),
+                ButtonTone::Secondary,
+                false,
+                &a,
+            )
+            .debug_selector(move || retry_selector)
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.send_command(SessionCommand::Discover { refresh: true });
+                cx.notify();
+            }));
+            items.push(
+                StatusCard::new(heading)
+                    .tone(StatusTone::Neutral)
+                    .description(description)
+                    .diagnostics(diag_block)
+                    .actions(vec![retry.into_any_element()])
+                    .into_any_element(),
+            );
+        }
+
+        // The Agent's own error.
+        if let Some(error) = error.as_ref()
+            && !view.unavailable
+            && !failed
+            && !display_failure
+            && recovery.is_none()
+        {
+            let mut card = StatusCard::new(error.summary.clone()).tone(StatusTone::Danger);
+            if let Some(detail) = error.detail.clone() {
+                card = card.description(detail);
+            }
+            items.push(card.into_any_element());
+        }
+
+        if (reconnecting && state.stop_request.is_none()) || snapshot.reconnecting {
             items.push(reconnecting_notice(cx));
         }
 
+        // What the machine says went wrong, or what reaching it did.
         if let Some(diag) = snapshot.diagnostic.clone() {
             let heading = diag
                 .label_key
@@ -213,34 +160,19 @@ impl UnifiedChatConversation {
             } else {
                 StatusTone::Danger
             };
-            let weak = cx.weak_entity();
-            let diag_block = (!diag.lines.is_empty()).then(|| DiagnosticsBlock {
-                id: "hosted-diagnostics".into(),
-                selector: Some("hosted-diagnostics".into()),
-                open: self.diagnostics_open,
-                lines: diag.lines,
-                on_toggle: Rc::new(move |_, cx| {
-                    let _ = weak.update(cx, |s, cx| {
-                        s.diagnostics_open = !s.diagnostics_open;
-                        cx.notify();
-                    });
-                }),
-            });
-            let mut actions: Vec<AnyElement> = Vec::new();
-            if diag.retryable {
-                let retry = agent_button(
+            let diag_block = (!diag.lines.is_empty())
+                .then(|| self.diagnostics_block("hosted-diagnostics", diag.lines, cx));
+            let action = if diag.retryable {
+                agent_button(
                     "hosted-retry",
                     t("common.action.retry").into(),
                     ButtonTone::Secondary,
                     false,
                     &a,
                 )
-                .on_click(cx.listener(|s, _, _, _| {
-                    s.session.retry();
-                }));
-                actions.push(retry.into_any_element());
+                .on_click(cx.listener(|s, _, _, _| s.session.retry()))
             } else {
-                let dismiss = agent_button(
+                agent_button(
                     "byo-error-dismiss",
                     t("cloud.personalAgent.cancelAuth").into(),
                     ButtonTone::Secondary,
@@ -250,14 +182,13 @@ impl UnifiedChatConversation {
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.session.dismiss_error();
                     cx.notify();
-                }));
-                actions.push(dismiss.into_any_element());
-            }
+                }))
+            };
             items.push(
                 StatusCard::new(heading)
                     .tone(tone)
                     .diagnostics(diag_block)
-                    .actions(actions)
+                    .actions(vec![action.into_any_element()])
                     .into_any_element(),
             );
         } else if let Some(err) = &snapshot.error {
@@ -270,102 +201,127 @@ impl UnifiedChatConversation {
                     false,
                     &a,
                 )
-                .on_click(cx.listener(|s, _, _, _| {
-                    s.session.retry();
-                }));
+                .on_click(cx.listener(|s, _, _, _| s.session.retry()));
                 card = card.actions(vec![retry.into_any_element()]);
             }
             items.push(card.into_any_element());
         }
 
-        if let Some(state) = snapshot.exceptional_state.as_deref() {
+        // The last turn ended in a state the person should know about.
+        if let Some(exceptional) = snapshot.exceptional_state.as_deref() {
             let mut card =
-                StatusCard::new(t(&format!("cloud.agent.{state}"))).tone(StatusTone::Neutral);
+                StatusCard::new(t(&format!("cloud.agent.{exceptional}"))).tone(StatusTone::Neutral);
             if let Some(code) = snapshot.exceptional_code.as_deref() {
                 card = card.description(format!("{}: {code}", t("agent.header.diagnostics")));
             }
             items.push(card.into_any_element());
         }
 
+        // The display fell behind, or a stop is not confirmed yet.
+        if display_failure || state.stop_request.is_some() {
+            let description_key = match recovery.map(|r| r.policy) {
+                Some(AgentDisplayRecoveryPolicy::Paused) => "agent.lifecycle.paused",
+                Some(AgentDisplayRecoveryPolicy::Exhausted) => "agent.lifecycle.exhausted",
+                _ if display_failure => "agent.lifecycle.retryProgress",
+                _ => "agent.lifecycle.stopUnconfirmed",
+            };
+            let description = tf(
+                description_key,
+                &[
+                    (
+                        "attempt",
+                        Arg::Number(recovery.map_or(0, |r| r.attempt as i64)),
+                    ),
+                    (
+                        "maximum",
+                        Arg::Number(recovery.map_or(5, |r| r.max_attempts as i64)),
+                    ),
+                ],
+            );
+            let mut actions: Vec<AnyElement> = Vec::new();
+            if display_failure {
+                actions.push(
+                    agent_button(
+                        "agent-retry-display",
+                        t("agent.lifecycle.retryDisplay").into(),
+                        ButtonTone::Primary,
+                        false,
+                        &a,
+                    )
+                    .debug_selector(|| "agent-retry-display".into())
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.send_command(SessionCommand::RetryDisplay);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+                if recovery.is_none_or(|r| r.policy == AgentDisplayRecoveryPolicy::Automatic) {
+                    actions.push(
+                        agent_button(
+                            "agent-pause-display",
+                            t("agent.lifecycle.pauseDisplay").into(),
+                            ButtonTone::Quiet,
+                            false,
+                            &a,
+                        )
+                        .debug_selector(|| "agent-pause-display".into())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.send_command(SessionCommand::PauseDisplay);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    );
+                }
+            }
+            actions.push(
+                agent_button(
+                    "agent-manage-executions",
+                    t("agent.lifecycle.manageExecutions").into(),
+                    ButtonTone::Secondary,
+                    false,
+                    &a,
+                )
+                .debug_selector(|| "agent-manage-executions".into())
+                .on_click(cx.listener(|s, _, _, _| {
+                    s.send_command(SessionCommand::ManageExecutions);
+                }))
+                .into_any_element(),
+            );
+            items.push(
+                StatusCard::new(t(if display_failure {
+                    "agent.lifecycle.displayStale"
+                } else {
+                    "agent.lifecycle.stopPending"
+                }))
+                .tone(StatusTone::Neutral)
+                .description(description)
+                .actions(actions)
+                .into_any_element(),
+            );
+        }
+
         items
     }
 
-    pub(super) fn build_dock_banners(
+    /// The expandable diagnostics under a status card.
+    fn diagnostics_block(
         &self,
-        snapshot: &UnifiedSessionState,
-        view: &AgentChatViewModel,
+        selector: &'static str,
+        lines: Vec<String>,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let palette = cx.palette();
-        let a = AgentTheme::new(&palette);
-        let m = theme::ty();
-        let mut banners: Vec<AnyElement> = Vec::new();
-
-        if let Some(name) = snapshot.team.taken_over_notice.as_deref() {
-            let label = tf(
-                "cloud.agent.task.tookOverNotice",
-                &[("name", Arg::Text(bidi_isolate(name)))],
-            );
-            banners.push(subtle_dock_banner(
-                "hosted-task-handoff-notice",
-                label,
-                m.left.meta,
-                m.right.meta_line_height,
-                a.text_subtle,
-            ));
+    ) -> DiagnosticsBlock {
+        let weak = cx.weak_entity();
+        DiagnosticsBlock {
+            id: selector.into(),
+            selector: Some(selector.into()),
+            open: self.diagnostics_open,
+            lines,
+            on_toggle: Rc::new(move |_, cx| {
+                let _ = weak.update(cx, |s, cx| {
+                    s.diagnostics_open = !s.diagnostics_open;
+                    cx.notify();
+                });
+            }),
         }
-
-        if let Some(notice) = self.drop_notice.clone() {
-            banners.push(subtle_dock_banner(
-                "hosted-drop-notice",
-                notice.to_string(),
-                m.left.meta,
-                m.right.meta_line_height,
-                a.text_subtle,
-            ));
-        }
-
-        if snapshot.wake_state == ComputeWakeState::Waking {
-            banners.push(subtle_dock_banner(
-                "hosted-waking-compute-notice",
-                t("cloud.loading.startingWorkspace").to_owned(),
-                m.left.meta,
-                m.right.meta_line_height,
-                a.text_subtle,
-            ));
-        }
-
-        if view.approval.is_some() || view.question.is_some() {
-            banners.push(self.docks.clone().into_any_element());
-        }
-
-        if !self.notices.read(cx).is_empty() {
-            banners.push(self.notices.clone().into_any_element());
-        }
-
-        banners
     }
-}
-
-fn subtle_dock_banner(
-    selector: &'static str,
-    text: String,
-    font_size: f32,
-    line_height: f32,
-    color: impl Into<Hsla>,
-) -> AnyElement {
-    div()
-        .debug_selector(move || selector.into())
-        .w_full()
-        .pb(px(2.))
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .text_size(px(font_size))
-                .line_height(px(line_height))
-                .text_color(color)
-                .child(text),
-        )
-        .into_any_element()
 }

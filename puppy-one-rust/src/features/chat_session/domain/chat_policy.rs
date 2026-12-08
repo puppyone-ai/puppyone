@@ -229,27 +229,6 @@ pub fn chat_view_model(
     )
 }
 
-/// The view model under the default policy: no hidden runtime, compute
-/// snapshot, Payments or routing preference.
-pub fn default_chat_view_model(
-    state: &AgentControllerState,
-    presented: bool,
-) -> AgentChatViewModel {
-    chat_view_model(
-        state,
-        &ChatPolicy {
-            hidden_runtime_ids: &[],
-            presented,
-            pending_connection_model: None,
-            compute: None,
-            payments: false,
-            compute_access_prompt: false,
-            routing: &AgentRouting::default(),
-            runtime_locked: false,
-        },
-    )
-}
-
 #[cfg(test)]
 mod unit_tests {
     use super::*;

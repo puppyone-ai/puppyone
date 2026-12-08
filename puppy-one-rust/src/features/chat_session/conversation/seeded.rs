@@ -1,8 +1,8 @@
 //! A launcher handoff with attachments: its references are staged on the
 //! machine, the prompt is rebuilt around them with their mention chips, and
 //! the turn goes out once the session is ready.
-use super::super::UnifiedChatConversation;
-use super::super::ingestion::{file_at, file_bytes};
+use super::UnifiedChatConversation;
+use super::ingestion::{file_at, file_bytes};
 use crate::agent::contract::dto::{DraftReference, PromptMention};
 use crate::agent::contract::session_port::AgentControllerPhase;
 use crate::features::chat_session::session::WorkspaceEntry;
@@ -20,7 +20,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.engine.staging_seeded_submission = true;
+        self.setup.staging_seeded_submission = true;
         let mut entries = Vec::new();
         let mut files = Vec::new();
         for attachment in &submission.attachments {
@@ -53,26 +53,24 @@ impl UnifiedChatConversation {
             let _ = workspace.recv().await;
             let _ = external.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.engine.staging_seeded_submission = false;
-                let Some(state) = this.engine_state() else {
-                    return;
-                };
+                this.setup.staging_seeded_submission = false;
+                let references = this.read_chat(None).agent.references;
                 let (draft_text, draft_mentions) =
-                    reconstruct_seeded_draft(&submission, &state.references);
+                    reconstruct_seeded_draft(&submission, &references);
                 this.session.set_draft_document(draft_text, draft_mentions);
-                if let Some((state, view)) = this.read_engine_state() {
-                    this.sync_engine_composer(&state, &view, window, cx);
-                    if can_submit(&state, &view)
-                        && view.routing_ready
-                        && state.phase == AgentControllerPhase::Ready
-                        && !view.unavailable
-                    {
-                        this.engine.compute_access_prompt = false;
-                        this.transcript.update(cx, |t, _| t.follow_latest());
-                        let _ = this.session.submit_draft();
-                    } else {
-                        this.composer.update(cx, |c, cx| c.focus(window, cx));
-                    }
+                let chat = this.read_chat(Some(cx));
+                this.sync_views(&chat, window, cx);
+                let (state, view) = (&chat.agent, &chat.view);
+                if can_submit(state, view)
+                    && view.routing_ready
+                    && state.phase == AgentControllerPhase::Ready
+                    && !view.unavailable
+                {
+                    this.setup.compute_access_prompt = false;
+                    this.transcript.update(cx, |t, _| t.follow_latest());
+                    let _ = this.session.submit_draft();
+                } else {
+                    this.composer.update(cx, |c, cx| c.focus(window, cx));
                 }
                 cx.notify();
             });

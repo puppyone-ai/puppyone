@@ -1,14 +1,17 @@
-//! The person's routing for an engine session: their preferred Agent and
-//! route (model, effort, mode) applied to a new session, and what they pick
-//! in the session's pickers remembered as the next preference.
-use super::super::{UnifiedChatConversation, UnifiedChatEvent};
+//! The person's routing: their preferred Agent and route (model, effort,
+//! mode) applied to a new session of a machine that reports its Agent state,
+//! and what they pick in the session's pickers remembered as the next
+//! preference. On any other machine a pick only sets the session's
+//! controls.
+use super::{UnifiedChatConversation, UnifiedChatEvent};
 use crate::agent::contract::dto::Model;
 use crate::features::chat_session::{AgentSessionControlId, pending_preferences};
 use crate::features::settings::{AgentRoutePatch, AgentRoutePreference};
 use gpui::Context;
 
 impl UnifiedChatConversation {
-    pub(in crate::features::chat_session) fn select_engine_session_control(
+    /// The person picked `value` for the session control `id`.
+    pub(in crate::features::chat_session) fn select_session_control(
         &mut self,
         id: AgentSessionControlId,
         value: String,
@@ -16,29 +19,41 @@ impl UnifiedChatConversation {
     ) {
         let requires_new = id == AgentSessionControlId::Model
             && self
-                .engine_state()
+                .agent_state()
                 .is_some_and(|s| s.requires_new_model_connection_session(Some(&value)));
         if requires_new {
-            self.engine.pending_connection_model = Some(value);
-            self.refresh_engine_views();
+            self.setup.pending_connection_model = Some(value);
+            self.refresh_views();
             cx.notify();
             return;
         }
-        self.select_engine_routed_control(id, value, cx);
+        if !self.reports_agent_state() {
+            let ctrl = &self.session;
+            match id {
+                AgentSessionControlId::Model => ctrl.set_controls(Some(value), None, None),
+                AgentSessionControlId::Effort => ctrl.set_controls(None, Some(value), None),
+                AgentSessionControlId::Mode => ctrl.set_controls(None, None, Some(value)),
+            }
+            cx.notify();
+            return;
+        }
+        self.select_routed_control(id, value, cx);
     }
 
-    pub(in crate::features::chat_session) fn apply_engine_routing_preferences(
+    /// Applies the person's preferred route to a session not started yet,
+    /// and remembers the route the session settled on.
+    pub(in crate::features::chat_session) fn apply_routing_preferences(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        if !self.engine.command_target {
+        if !self.setup.command_target {
             return;
         }
-        let Some(state) = self.engine_state() else {
+        let Some(state) = self.agent_state() else {
             return;
         };
-        let routing = self.engine.routing.clone();
-        let runtime = self.engine_runtime_view(&state);
+        let routing = self.setup.routing.clone();
+        let runtime = self.runtime_view(&state);
         let pending = pending_preferences(&state, &runtime.runtime_models, &routing);
         let preferred_runtime = routing.preferred_runtime_id.clone();
         if state.initialized {
@@ -62,7 +77,7 @@ impl UnifiedChatConversation {
             }
         }
         // A route that landed may be asked for again later.
-        let sent = &mut self.engine.sent_route;
+        let sent = &mut self.setup.sent_route;
         if sent.0.is_some() && sent.0 == state.selected_model {
             sent.0 = None;
         }
@@ -78,21 +93,21 @@ impl UnifiedChatConversation {
             && sent.0.as_ref() != Some(&model)
         {
             self.session.set_controls(Some(model.clone()), None, None);
-            self.engine.sent_route.0 = Some(model);
+            self.setup.sent_route.0 = Some(model);
         }
         if pending.mode
             && let Some(mode) = routing.preferred_route.mode.clone()
             && sent.2.as_ref() != Some(&mode)
         {
             self.session.set_controls(None, None, Some(mode.clone()));
-            self.engine.sent_route.2 = Some(mode);
+            self.setup.sent_route.2 = Some(mode);
         }
         if pending.effort
             && let Some(effort) = pending.preferred_effort.clone()
             && sent.1.as_ref() != Some(&effort)
         {
             self.session.set_controls(None, Some(effort.clone()), None);
-            self.engine.sent_route.1 = Some(effort);
+            self.setup.sent_route.1 = Some(effort);
         }
         if state.initialized
             && state.selected_runtime_id.is_some()
@@ -119,21 +134,21 @@ impl UnifiedChatConversation {
         }
     }
 
-    fn select_engine_routed_control(
+    fn select_routed_control(
         &mut self,
         id: AgentSessionControlId,
         value: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.engine_state() else {
+        let Some(state) = self.agent_state() else {
             return;
         };
-        let preferred = self.engine.routing.preferred_route.clone();
+        let preferred = self.setup.routing.preferred_route.clone();
         let route = match id {
             AgentSessionControlId::Model => {
                 self.session.set_controls(Some(value.clone()), None, None);
-                self.engine.sent_route.0 = Some(value.clone());
-                let runtime = self.engine_runtime_view(&state);
+                self.setup.sent_route.0 = Some(value.clone());
+                let runtime = self.runtime_view(&state);
                 let selected = runtime.runtime_models.iter().find(|m| m.model == value);
                 let variants = |model: Option<&Model>| -> Vec<String> {
                     model.and_then(|m| m.variants.clone()).unwrap_or_default()
@@ -161,7 +176,7 @@ impl UnifiedChatConversation {
             }
             AgentSessionControlId::Effort => {
                 self.session.set_controls(None, Some(value.clone()), None);
-                self.engine.sent_route.1 = Some(value.clone());
+                self.setup.sent_route.1 = Some(value.clone());
                 AgentRoutePreference {
                     provider_id: state.selected_provider_id.clone(),
                     model_id: state.selected_model.clone(),
@@ -172,7 +187,7 @@ impl UnifiedChatConversation {
             }
             AgentSessionControlId::Mode => {
                 self.session.set_controls(None, None, Some(value.clone()));
-                self.engine.sent_route.2 = Some(value.clone());
+                self.setup.sent_route.2 = Some(value.clone());
                 AgentRoutePreference {
                     provider_id: state.selected_provider_id.clone(),
                     model_id: state.selected_model.clone(),

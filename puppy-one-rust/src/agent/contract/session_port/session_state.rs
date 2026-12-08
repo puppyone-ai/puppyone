@@ -3,9 +3,9 @@
 //! session, its controls, the draft and its references, and the typed display
 //! ([`AgentProjection`]).
 //!
-//! A machine whose Agent engine reports this state hands it over in
-//! [`super::SessionStatus::engine`]; the chat renders every session
-//! from it.
+//! A machine that reports its Agent state hands it over in
+//! [`super::SessionStatus::agent`]; for any other machine the chat derives
+//! it from the session's status. The chat renders every session from it.
 use crate::agent::contract::dto::{
     AgentProjection, Capability, DraftReference, ErrorParams, OperationFailure, PromptMention,
     RuntimeInspection, SessionControl, SessionMetadata, SubmissionIntent,

@@ -43,7 +43,7 @@ fn local_port(host: &crate::agent::host::agent_host::AgentHostHandle) -> Arc<dyn
     // The chat discovers the runtime and prepares a session first.
     let ready = |port: &Arc<dyn AgentSessionPort>| {
         port.status(None)
-            .engine
+            .agent
             .is_some_and(|state| {
                 state.initialized
                     && state.phase == AgentControllerPhase::Ready
@@ -62,7 +62,7 @@ fn local_port(host: &crate::agent::host::agent_host::AgentHostHandle) -> Arc<dyn
         SessionCommandOutcome::Accepted(true)
     );
     for _ in 0..400 {
-        let live = port.status(None).engine;
+        let live = port.status(None).agent;
         if live.is_some_and(|s| s.replica_status == ReplicaStatus::Live) {
             break;
         }
@@ -93,7 +93,7 @@ fn drafts_reach_the_engine_and_its_own_drafts_come_back_once() {
     port.sync_draft("Hello there", &[]);
     let engine_draft = || {
         port.status(None)
-            .engine
+            .agent
             .map(|s| s.draft)
             .unwrap_or_default()
     };

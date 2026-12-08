@@ -213,7 +213,7 @@ impl AgentBenchItem for UnifiedChatItem {
     ) {
         self.conversation.update(cx, |c, cx| {
             c.set_presentation(presented, command_target, window, cx);
-            if presented && !c.has_engine() {
+            if presented && !c.reports_agent_state() {
                 c.focus_composer(window, cx);
             }
         });

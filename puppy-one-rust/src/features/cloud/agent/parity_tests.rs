@@ -17,10 +17,10 @@ use crate::cloud::auth::Cancellation;
 use crate::cloud::auth::model::ApiRequest;
 use crate::features::agent_bench::{AgentBenchItem, RetainedItem};
 use crate::features::chat_session::{
-    UnifiedChatConversation, UnifiedSessionController, UnifiedSessionState,
-    apply_capabilities_to_view_model, controller_state_from_snapshot,
+    AgentRouting, ChatPolicy, UnifiedChatConversation, UnifiedSessionController,
+    UnifiedSessionState, agent_state, chat_view,
 };
-use crate::features::chat_session::{ConversationHistorySource, default_chat_view_model};
+use crate::features::chat_session::ConversationHistorySource;
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{Client, Error, Event, Run, RunSnapshot, Session, Transport};
 use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
@@ -671,18 +671,27 @@ fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetchin
         runs_empty: true,
         ..UnifiedSessionState::default()
     };
-    let state = controller_state_from_snapshot(&snapshot, Default::default());
+    let state = agent_state(&snapshot, Default::default);
+    let routing = AgentRouting::default();
+    let policy = ChatPolicy {
+        hidden_runtime_ids: &[],
+        presented: true,
+        pending_connection_model: None,
+        compute: None,
+        payments: false,
+        compute_access_prompt: false,
+        routing: &routing,
+        runtime_locked: false,
+    };
 
     // Before 150ms reveal threshold: zero loading flash, zero false empty-state, composer enabled!
-    let mut early = default_chat_view_model(&state, true);
-    apply_capabilities_to_view_model(&mut early, &snapshot, false);
+    let early = chat_view(&snapshot, &state, &policy, false);
     assert!(!early.startup_loading);
     assert!(!early.show_ready_empty_state);
     assert!(!early.composer_disabled);
 
     // After 150ms reveal threshold: quiet loading shows, composer still allows drafting!
-    let mut revealed = default_chat_view_model(&state, true);
-    apply_capabilities_to_view_model(&mut revealed, &snapshot, true);
+    let revealed = chat_view(&snapshot, &state, &policy, true);
     assert!(revealed.startup_loading);
     assert!(!revealed.show_ready_empty_state);
     assert!(!revealed.composer_disabled);
@@ -690,8 +699,7 @@ fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetchin
     // Once actively submitting, composer disables until accepted.
     snapshot.loading = false;
     snapshot.submitting = true;
-    let mut submitting_view = default_chat_view_model(&state, true);
-    apply_capabilities_to_view_model(&mut submitting_view, &snapshot, false);
+    let submitting_view = chat_view(&snapshot, &state, &policy, false);
     assert!(submitting_view.composer_disabled);
 }
 

@@ -55,11 +55,14 @@ pub struct SessionStatus {
     pub commands: Vec<SlashCommandSpec>,
     pub waiting_approval: bool,
     pub waiting_question: bool,
-    /// The whole session state, when the machine's Agent engine reports it
-    /// (runtimes and their readiness, the session's controls, staged
-    /// references, display recovery). Its display is not read: the chat's
-    /// display is the feed's.
-    pub engine: Option<Box<AgentControllerState>>,
+    /// The Agent state of a machine that reports it
+    /// ([`MachineCapabilities::reports_session_state`]): its runtimes and
+    /// their readiness, the session's controls and preparation, staged
+    /// references, display recovery and stop requests. Its draft and
+    /// display are not read: the draft is the client's and the display the
+    /// feed's. A machine that does not report it is described by the fields
+    /// above alone.
+    pub agent: Option<Box<AgentControllerState>>,
     /// Preview URLs of the draft's staged references, by reference id.
     pub reference_previews: Vec<(String, String)>,
 }

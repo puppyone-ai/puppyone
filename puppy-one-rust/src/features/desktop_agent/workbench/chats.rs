@@ -524,7 +524,7 @@ impl AgentChats {
         } = self
             .reserve
             .take_if(|r| r.root == root && r.runtime_id == runtime_id)?;
-        let phase = panel.read(cx).engine_state().map(|state| state.phase);
+        let phase = panel.read(cx).agent_state().map(|state| state.phase);
         if matches!(
             phase,
             Some(AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited)
@@ -650,7 +650,7 @@ impl AgentChats {
     pub fn capture_settled(&self, root: &Path, cx: &App) -> bool {
         use crate::agent::contract::session_port::{AgentControllerPhase, AgentSessionPreparation};
         self.live_panels(Some(root)).iter().all(|panel| {
-            let Some(state) = panel.read(cx).engine_state() else {
+            let Some(state) = panel.read(cx).agent_state() else {
                 return true;
             };
             state.phase == AgentControllerPhase::Failed
@@ -668,7 +668,7 @@ impl AgentChats {
         let Some(panel) = self.capture_panel(root, cx) else {
             return false;
         };
-        let Some(state) = panel.read(cx).engine_state() else {
+        let Some(state) = panel.read(cx).agent_state() else {
             return false;
         };
         if state.session.is_none() || state.running_turn_id().is_some() {
@@ -682,7 +682,7 @@ impl AgentChats {
     #[cfg(feature = "dev-capture")]
     pub fn capture_idle(&self, root: &Path, cx: &App) -> bool {
         self.capture_panel(root, cx).is_some_and(|panel| {
-            let Some(state) = panel.read(cx).engine_state() else {
+            let Some(state) = panel.read(cx).agent_state() else {
                 return false;
             };
             state.running_turn_id().is_none()
@@ -700,7 +700,7 @@ impl AgentChats {
         self.live_panels(Some(root))
             .into_iter()
             .find(|panel| Some(panel.entity_id()) != reserved)
-            .filter(|panel| panel.read(cx).has_engine())
+            .filter(|panel| panel.read(cx).reports_agent_state())
     }
 }
 
@@ -771,7 +771,7 @@ mod integration_tests {
         let panel = reserved(cx).expect("a chat kept ready");
         settle(cx, |cx| {
             panel.read_with(cx, |p, _| {
-                p.engine_state().unwrap().session_preparation
+                p.agent_state().unwrap().session_preparation
             }) == AgentSessionPreparation::Ready
         });
 
@@ -787,7 +787,7 @@ mod integration_tests {
         assert!(reserved(cx).is_none(), "taken by the first prompt");
         settle(cx, |cx| {
             panel.read_with(cx, |p, _| {
-                p.engine_state()
+                p.agent_state()
                     .unwrap()
                     .projection
                     .messages
@@ -831,7 +831,7 @@ mod integration_tests {
             .downcast::<crate::features::chat_session::UnifiedChatConversation>()
             .expect("unified local chat view");
         settle(cx, |cx| {
-            panel.read_with(cx, |p, _| p.engine_state().unwrap().initialized)
+            panel.read_with(cx, |p, _| p.agent_state().unwrap().initialized)
         });
 
         let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

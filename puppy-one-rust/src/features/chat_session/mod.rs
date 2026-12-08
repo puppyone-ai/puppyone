@@ -77,13 +77,13 @@ pub use item::{
 #[allow(unused_imports)]
 pub use presentation::AgentChatTabPresentation;
 #[cfg(test)]
-pub(crate) use presentation::{apply_capabilities_to_view_model, controller_state_from_snapshot};
+pub(crate) use presentation::{agent_state, chat_view};
 
 // Pure presentation domain exports
 pub use domain::backend_routing::{list_agent_runtimes, list_enabled_agent_runtimes};
 #[allow(unused_imports)]
 pub use domain::chat_policy::{
-    AgentRouting, ChatPolicy, ComputeView, chat_view_model, default_chat_view_model,
+    AgentRouting, ChatPolicy, ComputeView, chat_view_model,
     derive_compute, pending_preferences,
 };
 pub use domain::error_presentation::present_agent_error;

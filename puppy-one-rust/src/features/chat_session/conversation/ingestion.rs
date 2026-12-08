@@ -45,27 +45,26 @@ pub(in crate::features::chat_session) fn file_bytes(
 
 impl UnifiedChatConversation {
     /// Adding references is closed: a teammate owns the session, or the
-    /// composer is waiting.
+    /// composer is waiting and the references would wait in this client (a
+    /// machine that stages them takes them at any time).
     fn refuses_references(&self) -> bool {
-        let snapshot = self.session.snapshot();
-        if snapshot.is_teammate_readonly() {
+        let chat = self.read_chat(None);
+        if chat.session.is_teammate_readonly() {
             return true;
         }
-        !self.has_engine() && self.read_state().2.composer_disabled
+        !chat.session.capabilities.attachments.staging && chat.view.composer_disabled
     }
 
-    /// Tells the person about the draft's references: read out where the
-    /// session's state cards speak, otherwise under the composer.
+    /// Tells the person about the draft's references: under the composer,
+    /// and read out.
     pub(in crate::features::chat_session) fn tell(
         &mut self,
         text: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        if self.has_engine() {
-            self.engine.announcement = Some(text.into());
-        } else {
-            self.drop_notice = Some(text.into());
-        }
+        let text = text.into();
+        self.setup.announcement = Some(text.clone());
+        self.drop_notice = Some(text);
         cx.notify();
     }
 
