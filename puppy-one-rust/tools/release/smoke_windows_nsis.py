@@ -341,7 +341,7 @@ def main() -> None:
                 "PUPPYONE_SMOKE_EXPECTED_VERSION": "0.4.91",
                 "PUPPYONE_SMOKE_EXPECTED_PUBLISHERS": "PuppyOne",
             }
-            run(
+            smoke = run(
                 [
                     "cargo",
                     "test",
@@ -351,13 +351,20 @@ def main() -> None:
                     "--features",
                     "native-probes",
                     "--lib",
-                    "e2e_native_tests::windows_local_feed_update_smoke_installs_signed_nsis_installer",
+                    "platform::updates::installer::windows::e2e_native_tests::"
+                    "windows_local_feed_update_smoke_installs_signed_nsis_installer",
                     "--",
                     "--exact",
                     "--nocapture",
                 ],
                 env=smoke_env,
+                capture=True,
             )
+            print(smoke.stdout, flush=True)
+            print(smoke.stderr, file=sys.stderr, flush=True)
+            # A renamed test module makes the filter match nothing, and cargo
+            # then "passes" with 0 tests while the app is never upgraded.
+            assert "test result: ok. 1 passed" in smoke.stdout, "update smoke test did not run"
         finally:
             server.shutdown()
             server.server_close()

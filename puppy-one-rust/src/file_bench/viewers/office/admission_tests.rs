@@ -304,9 +304,11 @@ fn a_window_running_two_conversions_refuses_a_third_preview() {
         input.conversions = conversions.clone();
         input.serve(&AtomicBool::new(false))
     };
+    // macOS always has textutil; elsewhere only a LibreOffice install converts.
+    let available = crate::platform::office::is_available();
     // What a conversion that was let run gives here.
     let converts = |served: &Served| {
-        if cfg!(target_os = "macos") {
+        if available {
             served.converted_url.is_some() && served.conversion_error.is_none()
         } else {
             served
@@ -317,10 +319,16 @@ fn a_window_running_two_conversions_refuses_a_third_preview() {
     };
     let mut held = vec![conversions.hold(7).unwrap(), conversions.hold(7).unwrap()];
     let refused = serve(7);
-    assert_eq!(
-        refused.conversion_error.as_deref(),
-        Some("Only 2 Office conversions may run in one window at a time.")
-    );
+    if available {
+        assert_eq!(
+            refused.conversion_error.as_deref(),
+            Some("Only 2 Office conversions may run in one window at a time.")
+        );
+    } else {
+        // No converter means nothing would run, so no place is asked for:
+        // the preview says why it cannot convert instead.
+        assert!(converts(&refused));
+    }
     assert!(refused.converted_url.is_none() && refused.root.is_none());
     assert_eq!(conversions.running(7), 2);
     assert!(converts(&serve(8)), "another window has places of its own");

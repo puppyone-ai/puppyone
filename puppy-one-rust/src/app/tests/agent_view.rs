@@ -4845,10 +4845,18 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
     let dot_bounds = cx
         .debug_bounds(leak(format!("agent-sidebar-two-line-dot-{}", cards[3])))
         .expect("TwoLine renders the leading dot slot aligned under the computer logo");
+    // `cards[3]` is shown, so its saved Codex chat reopens and its mark
+    // depends on whether this host can resume Codex (Linux CI drew one).
+    // `cards[2]` was never opened, so it is idle on every host.
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-two-line-dot-{}", cards[2])))
+            .is_some(),
+        "the never-opened row is drawn with its dot slot"
+    );
     assert!(
         cx.debug_bounds(leak(format!(
             "agent-sidebar-two-line-active-dot-{}",
-            cards[3]
+            cards[2]
         )))
         .is_none(),
         "idle rows in TwoLine draw no bullet dot (only running/waiting/failed draw an active dot)"
