@@ -5642,3 +5642,140 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
     });
 }
+
+/// A Cloud Machine's look is saved in the cloud even when saving fails at
+/// first: a look kept only on this computer is sent once the list arrives, a
+/// refused save is logged and retried, and a newer pick goes out the same way.
+#[gpui::test]
+fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext) {
+    use crate::cloud::auth::model::ApiRequest;
+    use crate::features::cloud::{CatalogState, account};
+    use crate::ui::components::{COMPUTER_COLORS, ComputerIdentity};
+    use std::sync::{Arc, Mutex};
+
+    const ID: &str = "project-look-sync";
+    let saves: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let saves_r = saves.clone();
+    let base = cloud_project_responder();
+    let responder = Arc::new(move |request: &ApiRequest| {
+        let method = request.method.as_str();
+        let path = request.path.as_str();
+        if method == "GET" && (path == "/projects/" || path == "/projects") {
+            return Ok(serde_json::json!({"code": 0, "data": [{
+                "id": ID, "name": "Look", "org_id": "org-personal",
+                "updated_at": "2026-10-02T00:00:00Z",
+                "capabilities": ["project.settings.manage"]
+            }]}));
+        }
+        if method == "PUT" && path == format!("/projects/{ID}") {
+            let body = request.body.clone().unwrap_or_default();
+            let mut saves = saves_r.lock().unwrap();
+            saves.push(body["appearance"].clone());
+            // The first save fails the way a missing column grant did.
+            if saves.len() == 1 {
+                return Err(crate::cloud::auth::Error::Http(400));
+            }
+            return Ok(serde_json::json!({"code": 0, "data": {
+                "id": ID, "name": "Look", "appearance": body["appearance"]
+            }}));
+        }
+        base(request)
+    }) as crate::cloud::auth::Responder;
+    let colors_sent = |saves: &Arc<Mutex<Vec<serde_json::Value>>>| -> Vec<String> {
+        saves
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|a| a["color"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let rose = COMPUTER_COLORS[5];
+    let teal = COMPUTER_COLORS[7];
+
+    let (view, cx) = setup_agent_view(cx);
+    // A look chosen while the cloud could not keep it: only on this computer.
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.set_computer_identity_local(
+                ID.into(),
+                ComputerIdentity {
+                    color: rose,
+                    ..ComputerIdentity::cloud_deterministic(ID)
+                },
+                cx,
+            );
+        });
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.cloud_workspace = true, cx)
+        });
+    });
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "first save attempted", &|s, cx| {
+        matches!(
+            s.cloud.read(cx).catalog.read(cx).state,
+            CatalogState::Ready(_)
+        ) && !saves.lock().unwrap().is_empty()
+    });
+    assert_eq!(colors_sent(&saves), ["#9C616E"], "the local look is sent");
+    let unsynced = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.agent
+                .sessions
+                .read(cx)
+                .library()
+                .unsynced_appearances()
+                .any(|id| id == ID)
+        })
+    };
+    assert!(unsynced(&view, cx), "a refused save stays queued");
+    let failures: Vec<_> = crate::platform::diagnostics::recorded("[cloud-appearance] save failed")
+        .into_iter()
+        .filter(|l| l["fields"]["project_id"] == ID)
+        .collect();
+    assert_eq!(failures.len(), 1, "the failure reaches main.log");
+    assert_eq!(failures[0]["fields"]["status"], 400);
+    assert_eq!(failures[0]["fields"]["retrying"], true);
+    view.read_with(cx, |s, cx| {
+        let identities = s
+            .agent
+            .sessions
+            .read(cx)
+            .library()
+            .resolve_computer_identities(&[ID]);
+        assert_eq!(identities[ID].color, rose, "the pick still shows meanwhile");
+    });
+
+    // The retry comes due and the cloud takes it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    settle_cloud(&view, cx, "retried save accepted", &|_, _| {
+        saves.lock().unwrap().len() == 2
+    });
+    cx.run_until_parked();
+    assert_eq!(colors_sent(&saves), ["#9C616E", "#9C616E"]);
+    assert!(!unsynced(&view, cx), "an accepted look leaves the queue");
+    view.read_with(cx, |s, cx| {
+        let catalog = s.cloud.read(cx).catalog.read(cx);
+        let entry = catalog.projects().iter().find(|e| e.id == ID).unwrap();
+        assert_eq!(
+            entry.appearance.as_ref().and_then(|a| a.color.as_deref()),
+            Some("#9C616E")
+        );
+    });
+
+    // A new pick goes straight out.
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let mut identity = sessions.library().resolve_computer_identities(&[ID])[ID].clone();
+            identity.color = teal;
+            sessions.set_computer_identity(ID.into(), identity, cx);
+        });
+    });
+    settle_cloud(&view, cx, "new pick saved", &|_, _| {
+        saves.lock().unwrap().len() == 3
+    });
+    cx.run_until_parked();
+    assert_eq!(colors_sent(&saves)[2], "#5C8A8A");
+    assert!(!unsynced(&view, cx));
+}

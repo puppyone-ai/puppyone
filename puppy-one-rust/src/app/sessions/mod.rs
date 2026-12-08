@@ -12,6 +12,7 @@
 //! card shown (or a card of its own). A new conversation is listed only once its
 //! first message goes out (or its Agent starts in a terminal): until then
 //! its card is the composer on the main canvas, and there is at most one.
+mod appearance_sync;
 mod arrangement;
 mod library;
 mod persistence;
@@ -146,6 +147,8 @@ pub(in crate::app) struct Sessions {
     remote_states: HashMap<(String, String), crate::workspace::hosts::status_client::RemoteSessionState>,
     /// Unread markers for remote sessions (`Finished` while not shown).
     remote_unread: HashSet<(String, String)>,
+    /// Cloud Machine looks being saved in the cloud, and their retry clock.
+    appearance_outbox: appearance_sync::AppearanceOutbox,
     /// Dev captures: sessions shown as running, waiting or unread.
     #[cfg(feature = "dev-capture")]
     lab: HashMap<String, Mark>,
@@ -234,6 +237,7 @@ impl Sessions {
             nav_generation: 0,
             remote_states: HashMap::new(),
             remote_unread: HashSet::new(),
+            appearance_outbox: Default::default(),
             #[cfg(feature = "dev-capture")]
             lab: HashMap::new(),
         }
@@ -1869,7 +1873,8 @@ impl Sessions {
     }
 
     /// Hydrates cloud-persisted Cloud Machine appearances from `CloudCatalog`
-    /// into the local identity cache so every device renders the same Logo & Banner.
+    /// into the local identity cache so every device renders the same Logo & Banner,
+    /// then sends the looks still waiting to be saved in the cloud.
     pub fn sync_cloud_appearances(
         &mut self,
         entries: &[crate::workspace::cloud::catalog::CloudEntry],
@@ -1880,6 +1885,7 @@ impl Sessions {
             self.launcher.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
+        self.flush_appearances(cx);
     }
 
     /// Saves a computer identity locally without pushing a cloud `PUT /projects/{id}`
@@ -1897,8 +1903,9 @@ impl Sessions {
     }
 
     /// Updates a computer's visual identity locally (0ms optimistic) and, for
-    /// Cloud Machines whose `shape`, `color`, or `banner` changed, pushes the
-    /// updated `ProjectAppearance` to `PUT /projects/{id}` in the background.
+    /// Cloud Machines whose `shape`, `color`, or `banner` changed, queues the
+    /// updated `ProjectAppearance` to be saved with `PUT /projects/{id}`
+    /// (retried until the cloud takes it; see [`appearance_sync`]).
     pub fn set_computer_identity(
         &mut self,
         key: String,
@@ -1932,30 +1939,10 @@ impl Sessions {
         {
             next_appearance.extra = existing_extra;
         }
+        self.queue_appearance(&key, cx);
         catalog.update(cx, |c, cx| {
-            c.apply_appearance(&key, next_appearance.clone(), cx);
+            c.apply_appearance(&key, next_appearance, cx);
         });
-        if let Some(client) = crate::features::cloud::services_client(cx) {
-            let project_id = key;
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(err) = client.update_project(
-                        &project_id,
-                        crate::workspace::cloud::services::ProjectUpdate {
-                            appearance: Some(next_appearance),
-                            ..Default::default()
-                        },
-                    ) && !matches!(
-                        err,
-                        crate::workspace::cloud::services::Error::Status(422)
-                    ) {
-                        po_platform::diagnosticln!(
-                            "[cloud] failed to persist project appearance for {project_id}: {err:?}"
-                        );
-                    }
-                })
-                .detach();
-        }
     }
 
     pub fn move_card(

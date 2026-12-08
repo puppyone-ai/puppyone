@@ -223,6 +223,34 @@ pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
         .unwrap_or_default()
 }
 
+/// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
+pub fn log_appearance_saved(project_id: &str, attempts: u32) {
+    crate::platform::diagnostics::info(
+        "[cloud-appearance] saved",
+        serde_json::json!({ "project_id": project_id, "attempts": attempts }),
+    );
+}
+
+/// `main.log`: saving a Cloud Machine's look failed; `retrying` says whether
+/// it stays queued.
+pub fn log_appearance_save_failed(
+    project_id: &str,
+    error: &crate::workspace::cloud::services::Error,
+    attempts: u32,
+    retrying: bool,
+) {
+    crate::platform::diagnostics::warn(
+        "[cloud-appearance] save failed",
+        serde_json::json!({
+            "project_id": project_id,
+            "status": error.status_code(),
+            "error": format!("{error:?}"),
+            "attempts": attempts,
+            "retrying": retrying,
+        }),
+    );
+}
+
 impl CloudCatalog {
     /// Loaded project entries (`State::Ready`), or an empty slice otherwise.
     pub fn projects(&self) -> &[CloudEntry] {

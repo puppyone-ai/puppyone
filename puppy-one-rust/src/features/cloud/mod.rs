@@ -44,7 +44,8 @@ pub use billing::{
     settle as settle_billing,
 };
 pub use catalog::{
-    CloudCatalog, CreatingCloudMachine, State as CatalogState, global as global_catalog, owner_of,
+    CloudCatalog, CreatingCloudMachine, State as CatalogState, global as global_catalog,
+    log_appearance_save_failed, log_appearance_saved, owner_of,
 };
 #[cfg(feature = "dev-capture")]
 pub use chat_apps::lab_client as lab_chats_client;
