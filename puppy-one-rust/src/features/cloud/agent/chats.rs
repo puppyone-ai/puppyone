@@ -9,7 +9,7 @@ use crate::features::session_ports::{
     HOSTED_INSTALLATION_ID as INSTALLATION_ID, HOSTED_RUNTIME_ID, Hub,
     hosted_storage_dir as storage_dir,
 };
-use super::HostedHistory;
+use crate::features::session_ports::HostedHistory;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart};

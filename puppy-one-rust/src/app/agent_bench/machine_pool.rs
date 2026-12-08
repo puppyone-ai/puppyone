@@ -16,7 +16,7 @@
 use crate::agent::contract::dto::SessionMetadata;
 use crate::agent::contract::session_port::AgentSessionPort;
 use crate::features::chat_session::{
-    HistoryBrowser, UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
+    HistoryBrowser, PortHistory, UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
 use crate::features::cloud::{HostedChats, Hub};
 use crate::wake::Wake;
@@ -399,8 +399,7 @@ impl MachinePool {
     }
 
     /// Opens a fresh or restored Remote Host (Other Computer) chat tab over
-    /// Channel 1 (`RemoteAgentSessionPort`) backed by [`UnifiedChatConversation`]
-    /// (`ConversationBackend::Port`).
+    /// Channel 1 (`RemoteAgentSessionPort`) backed by [`UnifiedChatConversation`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn remote_host_chat(
         &self,
@@ -429,6 +428,25 @@ impl MachinePool {
             UnifiedChatConversation::new(controller, changes, None, window, cx)
         });
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
+    }
+
+    /// The History of another computer's folder: the conversations its
+    /// PuppyOne lists over Channel 1, through the session port alone.
+    pub(crate) fn remote_host_history(
+        &self,
+        hosts: Arc<Hosts>,
+        folder_id: &str,
+        device_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<HistoryBrowser> {
+        let port: Arc<dyn AgentSessionPort> = Arc::new(LazyRemoteAgentSessionPort::new(
+            hosts,
+            folder_id.to_owned(),
+            device_name.to_owned(),
+        ));
+        let history = PortHistory::new(port, device_name);
+        cx.new(|cx| HistoryBrowser::new(std::rc::Rc::new(history), true, window, cx))
     }
 
     /// Removes a deleted Personal BYO session snapshot & catalog entry on disk.

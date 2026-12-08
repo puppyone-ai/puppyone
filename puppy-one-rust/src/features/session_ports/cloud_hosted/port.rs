@@ -668,7 +668,7 @@ impl AgentSessionPort for CloudAgentSessionPort {
     }
 }
 
-fn map_session(session: CloudSession) -> SessionSummary {
+pub(super) fn map_session(session: CloudSession) -> SessionSummary {
     SessionSummary {
         id: session.id,
         title: session.title,

@@ -58,7 +58,10 @@ pub use compute_dock::filter_launcher_inspection;
 
 // Unified Session Controller, Conversation Shell & Workbench Item
 #[allow(unused_imports)]
-pub use session::{UnifiedSessionController, UnifiedSessionState};
+pub use session::{
+    HISTORY_LIMIT, HistoryLoad, PortHistory, UnifiedSessionController, UnifiedSessionState,
+    history_row, history_state,
+};
 #[allow(unused_imports)]
 pub use conversation::{
     BeforeSubmitHook, BeforeSubmitOutcome, ChatSessionShell, DiagnosticsBlock,

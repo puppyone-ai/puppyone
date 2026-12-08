@@ -756,6 +756,51 @@ async fn the_remote_host_port_passes_the_conformance_suite() {
     .expect("the suite passes");
 }
 
+/// Another computer's History is what its port lists: a conversation sent
+/// there shows up, named by the Agent that ran it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_computers_history_lists_its_conversations_over_the_port() {
+    use crate::features::chat_session::{ConversationHistorySource, PortHistory};
+    let (port, _connection) = conformance_port().await;
+    tokio::task::spawn_blocking(move || {
+        let run = port
+            .submit(SubmitTurn {
+                request_id: "history-1".into(),
+                provider_id: Some("pi".into()),
+                parts: vec![InputPart::Text {
+                    text: "Summarise the README".into(),
+                }],
+                ..SubmitTurn::default()
+            })
+            .expect("submit");
+        let history = PortHistory::new(port, "Workstation");
+        history.activate();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let state = loop {
+            let state = history.snapshot();
+            if state.loaded && !state.loading {
+                break state;
+            }
+            assert!(std::time::Instant::now() < deadline, "History settles");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(state.error, None);
+        let row = state
+            .sessions
+            .iter()
+            .find(|s| s.id == run.session_id)
+            .expect("the conversation sent there is listed");
+        assert_eq!(row.runtime_id.as_deref(), Some("pi"));
+        assert_eq!(
+            row.runtime.as_ref().map(|r| r.display_name.as_str()),
+            Some("Pi")
+        );
+        assert_eq!(state.sources[0].0, "Workstation");
+    })
+    .await
+    .expect("History over the port");
+}
+
 #[test]
 fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
     use crate::workspace::hosts::device::{Opened, open as open_device_folder};

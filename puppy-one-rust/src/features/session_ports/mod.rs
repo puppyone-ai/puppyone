@@ -34,8 +34,8 @@ pub use cloud_byo::{
 pub(crate) use cloud_hosted::clear_transcript_memory;
 #[allow(unused_imports)]
 pub use cloud_hosted::{
-    CloudAgentSessionPort, CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, Hub,
-    INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
+    CloudAgentSessionPort, CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID,
+    HostedHistory, Hub, INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
     project_cloud_agent_runs, project_cloud_agent_runs_with_context,
     storage_dir as hosted_storage_dir,
 };

@@ -8,7 +8,8 @@ use super::picker::attach_cloud_picker;
 use crate::features::session_ports::{
     CloudHostedSessionPort, error_diagnostic_lines, error_label_key,
 };
-use super::{HostedChats, HostedHistory};
+use super::HostedChats;
+use crate::features::session_ports::HostedHistory;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart, MachineCapabilities};
 use crate::agent::host::remote_byo::RemoteByoUpdate;

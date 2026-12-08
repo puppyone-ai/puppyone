@@ -34,14 +34,20 @@ impl AgentBenchLauncher {
         }
         let discovery = self.history_discovery(cx);
         let cloud_project = self.slot_cloud_project(LauncherSlot::Tab(tab), Some(&root));
-        // `CloudAgentHistory` in Cloud, the project's Agent History here.
-        let browser = match cloud_project
-            .as_deref()
-            .and_then(|pid| self.pool.history_browser_for_project(pid, window, cx))
-        {
-            Some(browser) => Ok(browser),
-            None => self.chats.history_browser(&root, discovery, window, cx),
-        };
+        // Each machine's own History: another computer's as its port lists
+        // it, `CloudAgentHistory` in Cloud, the project's Agent History here.
+        let browser =
+            if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(&root) {
+                self.remote_host_history(device_id, folder_id, window, cx)
+            } else {
+                match cloud_project
+                    .as_deref()
+                    .and_then(|pid| self.pool.history_browser_for_project(pid, window, cx))
+                {
+                    Some(browser) => Ok(browser),
+                    None => self.chats.history_browser(&root, discovery, window, cx),
+                }
+            };
         match browser {
             Ok(browser) => self.install_history(tab, browser, window, cx),
             Err(error) => {
@@ -96,7 +102,20 @@ impl AgentBenchLauncher {
                 };
                 if let Some(group) = workbench.read(cx).group_of(tab) {
                     let root = workbench.read(cx).tab_root(tab).cloned();
-                    if self.is_slot_cloud(LauncherSlot::Tab(tab), root.as_deref()) {
+                    if let Some((device_id, folder_id)) = root
+                        .as_deref()
+                        .and_then(MachineId::remote_target_from_tab_root)
+                    {
+                        let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
+                        self.open_remote_history_target(
+                            tab,
+                            &device_id,
+                            &folder_id,
+                            target.clone(),
+                            window,
+                            cx,
+                        );
+                    } else if self.is_slot_cloud(LauncherSlot::Tab(tab), root.as_deref()) {
                         self.open_hosted_history_target(group, tab, target.clone(), window, cx);
                     } else {
                         self.restore_history_target(group, tab, target.clone(), window, cx);
@@ -354,6 +373,48 @@ impl AgentBenchLauncher {
                 if let Some(browser) = self.history.get(&tab) {
                     browser.update(cx, |browser, _| browser.opening = None);
                 }
+                self.set_launch_error(LauncherSlot::Tab(tab), error, cx);
+            }
+        }
+        cx.notify();
+    }
+    /// Another computer's conversation from its History: the launcher tab
+    /// becomes the chat, restored over the computer's session port.
+    fn open_remote_history_target(
+        &mut self,
+        tab: Id,
+        device_id: &str,
+        folder_id: &str,
+        target: HistoryTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let root = MachineId::remote_tab_root(device_id, folder_id);
+        let Some(permit) =
+            workbench.update(cx, |w, cx| w.reserve_creation(ItemKind::Chat, tab, cx))
+        else {
+            self.clear_history_opening(tab, cx);
+            return;
+        };
+        match self.remote_host_chat_for(
+            device_id,
+            folder_id,
+            &root,
+            Some(target.id.as_str()),
+            window,
+            cx,
+        ) {
+            Ok(item) => {
+                self.history.remove(&tab);
+                self.remove_page(LauncherSlot::Tab(tab));
+                workbench.update(cx, |w, cx| w.commit_creation(permit, item, cx));
+            }
+            Err(error) => {
+                workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
+                self.clear_history_opening(tab, cx);
                 self.set_launch_error(LauncherSlot::Tab(tab), error, cx);
             }
         }
