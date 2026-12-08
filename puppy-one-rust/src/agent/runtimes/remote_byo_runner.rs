@@ -1,12 +1,11 @@
 //! Unified non-GUI runner that executes Personal BYO Agent turns against a
 //! remote sandbox VM (`execd`) by reusing the exact same native Rust protocol
-//! adapters (`CodexAppServerAdapter`, `ClaudeAgentSdkAdapter`, `PiRpcAdapter`,
-//! `OpencodeAcpAdapter`) over [`remote_process_spawner`].
+//! adapters (`CodexAppServerAdapter`, `ClaudeAgentSdkAdapter`, and the generic
+//! ACP adapter for GitHub Copilot) over [`remote_process_spawner`].
 
 use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::protocols::acp::acp_runtime_adapter::AcpAdapterOptions;
-use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::PiAdapterOptions;
 use crate::agent::runtime::agent_runtime_port::{
     AdapterCapability, AgentRuntimeAdapter, is_agent_provider_session_unavailable_error,
 };
@@ -17,10 +16,9 @@ use crate::agent::runtimes::claude::claude_spawn::RemoteClaudeSpawn;
 use crate::agent::runtimes::codex::codex_app_server_adapter::{
     CodexAdapterOptions, CodexAppServerAdapter,
 };
-use crate::agent::runtimes::opencode_native::opencode_native_runtime_definition::OPENCODE_NATIVE_RUNTIME_DESCRIPTOR;
-use crate::agent::runtimes::opencode_protocol::opencode_acp_adapter::open_code_acp_adapter;
-use crate::agent::runtimes::pi::pi_identity::PI_RUNTIME_DESCRIPTOR;
-use crate::agent::runtimes::pi::pi_rpc_adapter::pi_rpc_adapter;
+use crate::agent::runtimes::copilot::copilot_acp_adapter::{
+    COPILOT_RUNTIME_DESCRIPTOR, copilot_acp_adapter,
+};
 use crate::agent::transports::jsonl_rpc_connection::Spawner;
 use crate::agent::transports::remote_process::{
     REMOTE_WORKSPACE_ROOT, RemoteExecConnector, RemoteProcessConfig, remote_process_spawner,
@@ -142,46 +140,29 @@ pub fn build_remote_byo_adapter(
             options.host_environment = Some(Rc::new(|_| None));
             Ok(Rc::new(ClaudeAgentSdkAdapter::new(options)))
         }
-        CliAgentId::Opencode => {
+        CliAgentId::Copilot => {
             let mut options = AcpAdapterOptions::new(
                 json!({
                     "status": "ready",
-                    "executablePath": "/opt/puppyone/agents/bin/opencode",
+                    "executablePath": "/opt/puppyone/agents/bin/copilot",
                     "environment": {},
                 }),
                 REMOTE_WORKSPACE_ROOT,
-                OPENCODE_NATIVE_RUNTIME_DESCRIPTOR.clone(),
+                COPILOT_RUNTIME_DESCRIPTOR.clone(),
             );
             options.app_version = env!("CARGO_PKG_VERSION").into();
             options.on_event = on_event;
             options.on_exit = on_exit;
             options.connection_factory = Some(jsonl_rpc_connection_factory_with_spawner(spawner));
             options.project_instruction_loader = Some(Rc::new(|_| Ok(None)));
-            Ok(Rc::new(open_code_acp_adapter(options)?))
-        }
-        CliAgentId::Pi => {
-            let mut options = PiAdapterOptions::new(
-                json!({
-                    "status": "ready",
-                    "executablePath": "/opt/puppyone/agents/bin/pi",
-                    "environment": {},
-                }),
-                REMOTE_WORKSPACE_ROOT,
-                PI_RUNTIME_DESCRIPTOR.clone(),
-                "remote-personal-agent:pi".into(),
-            );
-            options.on_event = on_event;
-            options.on_exit = on_exit;
-            options.spawner = Some(spawner);
-            options.project_instruction_loader = Some(Rc::new(|_| Ok(None)));
-            Ok(Rc::new(pi_rpc_adapter(options)?))
+            Ok(Rc::new(copilot_acp_adapter(options)?))
         }
     }
 }
 
 /// Normalizes the `models` array emitted by any native [`AgentRuntimeAdapter::inspect`]
-/// call (`CodexAppServerAdapter`, `ClaudeAgentSdkAdapter`, `OpencodeAcpAdapter`,
-/// `PiRpcAdapter`) into [`CloudCliModel`] entries for the Cloud Computer picker.
+/// call (`CodexAppServerAdapter`, `ClaudeAgentSdkAdapter`, Copilot's ACP adapter)
+/// into [`CloudCliModel`] entries for the Cloud Computer picker.
 pub fn parse_remote_byo_inspection_models(inspection: &Value) -> Vec<CloudCliModel> {
     let Some(entries) = inspection.get("models").and_then(Value::as_array) else {
         return Vec::new();
@@ -366,8 +347,8 @@ pub async fn inspect_remote_byo_local(
 /// Queries the real, live model catalog directly from the BYO CLI running
 /// inside the caller's Personal Agent VM via the exact same native Rust
 /// [`AgentRuntimeAdapter::inspect`] protocol used in local desktop mode
-/// (`codex app-server` `model/list`, `claude` `initialize`, `opencode acp`
-/// `session/new`, `pi --mode rpc` `get_available_models`).
+/// (`codex app-server` `model/list`, `claude` `initialize`, `copilot --acp`
+/// `session/new`).
 pub async fn inspect_remote_byo_models_local(
     cli: CliAgentId,
     connector: RemoteExecConnector,
@@ -1415,17 +1396,16 @@ mod tests {
             .await;
     }
 
-    /// Real 4-CLI end-to-end matrix test executed by `test_personal_agent_docker_e2e.py`
+    /// Real 3-CLI end-to-end matrix test executed by `test_personal_agent_docker_e2e.py`
     /// against a live local FastAPI server bridged to a REAL hardened Docker sandbox
     /// container's thin `execd` daemon.
     ///
-    /// Exercises ALL FOUR native production Rust protocol adapters over the real
+    /// Exercises all three native production Rust protocol adapters over the real
     /// `remote_process_spawner` + `ScreenSocketExecTransport` + `tokio-tungstenite`
     /// WebSocket (`puppyone.agent-exec.v1`):
     /// 1. `CodexAppServerAdapter` (JSON-RPC 2.0 `app-server`)
     /// 2. `ClaudeAgentSdkAdapter` (`stream-json` control protocol + `RemoteClaudeSpawn`)
-    /// 3. `OpencodeAcpAdapter` (ACP JSON-RPC 2.0 `session/prompt` & `session/cancel`)
-    /// 4. `PiRpcAdapter` (Pi JSONL RPC `prompt` & `abort`)
+    /// 3. Copilot's ACP adapter (ACP JSON-RPC 2.0 `session/prompt` & `session/cancel`)
     ///
     /// Each CLI verifies BOTH:
     /// - Full streaming Chinese UTF-8 deltas + live tool calls + UID 1000 sandbox identity
@@ -1520,20 +1500,12 @@ mod tests {
                 expected_tool_id: "tool-claude-1",
             },
             CliMatrixCase {
-                cli: CliAgentId::Opencode,
-                model: Some("openai/gpt-5.4"),
+                cli: CliAgentId::Copilot,
+                model: Some("gpt-5.4"),
                 effort: None,
-                expected_session: Some("opencode-docker-sess-1"),
-                expected_greeting: "你好 OpenCode Docker",
+                expected_session: Some("copilot-docker-sess-1"),
+                expected_greeting: "你好 Copilot Docker",
                 expected_tool_id: "acp-tool-1",
-            },
-            CliMatrixCase {
-                cli: CliAgentId::Pi,
-                model: Some("openai/gpt-5.4"),
-                effort: None,
-                expected_session: Some("pi-docker-sess-1"),
-                expected_greeting: "你好 Pi Docker",
-                expected_tool_id: "pi-tool-1",
             },
         ];
 

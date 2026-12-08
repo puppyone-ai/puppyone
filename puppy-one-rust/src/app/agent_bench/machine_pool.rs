@@ -106,8 +106,8 @@ impl MachinePool {
     }
 
     /// Registers a test `Hub` directly as `Live` in the pool and focuses it for
-    /// isolated IDE-mode callers.
-    #[cfg(test)]
+    /// isolated IDE-mode callers (also dev captures' fixture cloud computer).
+    #[cfg(any(test, feature = "dev-capture"))]
     pub(crate) fn register_test_hub(&mut self, hub: Arc<Hub>, wake: &Wake) {
         let project_id = hub.project().to_owned();
         self.hosted.open_hub(hub.clone());

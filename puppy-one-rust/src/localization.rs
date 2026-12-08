@@ -171,6 +171,35 @@ pub fn resolve_preference(preference: &str, languages: &[String]) -> &'static st
         .find(|id| *id == preference)
         .unwrap_or_else(|| resolve_system(languages))
 }
+/// `name` ready to sit inside a sentence of the current locale. Chinese and
+/// Japanese sentences put no space around a CJK name but one around a Latin
+/// one (`在Trash can上` reads as `在 Trash can 上`), so their templates write
+/// `{computer}` with no spaces and this adds them where the name's edge is not
+/// CJK. Other locales' templates carry their own spaces: `name` is unchanged.
+pub fn cjk_spaced(name: &str) -> String {
+    let code = current_code();
+    if !(code.starts_with("zh") || code.starts_with("ja")) {
+        return name.to_owned();
+    }
+    fn wide(c: char) -> bool {
+        matches!(c,
+            '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
+    }
+    let name = name.trim();
+    let (Some(first), Some(last)) = (name.chars().next(), name.chars().last()) else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(name.len() + 2);
+    if !wide(first) {
+        out.push(' ');
+    }
+    out.push_str(name);
+    if !wide(last) {
+        out.push(' ');
+    }
+    out
+}
 /// The calling thread's locale code (workers inherit it from their spawner).
 pub fn current_code() -> String {
     current_id().code().to_owned()
@@ -1520,25 +1549,32 @@ mod tests {
     }
 
     #[test]
+    fn computer_names_sit_in_chinese_sentences_without_stray_spaces() {
+        // Runs on its own thread so the per-thread locale does not leak.
+        std::thread::spawn(|| {
+            set_current("zh-Hans");
+            let say = |name: &str| {
+                tf(
+                    "cloud.agentCompute.status.preparing",
+                    &[
+                        ("computer", Arg::Text(cjk_spaced(name))),
+                        ("agent", Arg::Text("Codex".into())),
+                    ],
+                )
+            };
+            assert_eq!(say("这台云电脑"), "正在这台云电脑上准备 Codex");
+            assert_eq!(say("Trash can"), "正在 Trash can 上准备 Codex");
+            assert_eq!(say("项目 v2"), "正在项目 v2 上准备 Codex");
+            set_current("en");
+            assert_eq!(cjk_spaced("Trash can"), "Trash can");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn cloud_agent_compute_messages_complete_and_zh_free_of_engineering_jargon() {
         let keys = [
-            "cloud.personalAgent.authUnknownHint",
-            "cloud.personalAgent.authUnknownNotice",
-            "cloud.agentCompute.setup.step1",
-            "cloud.agentCompute.setup.step2",
-            "cloud.agentCompute.setup.installTitle",
-            "cloud.agentCompute.setup.loginTitle",
-            "cloud.agentCompute.setup.installedDone",
-            "cloud.agentCompute.setup.installing",
-            "cloud.agentCompute.setup.installFailed",
-            "cloud.agentCompute.setup.installButton",
-            "cloud.agentCompute.setup.waitingInstall",
-            "cloud.agentCompute.setup.loginBrowser",
-            "cloud.agentCompute.setup.loginDevice",
-            "cloud.agentCompute.setup.waitingBrowser",
-            "cloud.agentCompute.setup.checkingAuth",
-            "cloud.agentCompute.setup.preparing",
-            "cloud.agentCompute.setup.composerLocked",
             "cloud.agentCompute.error.signInCloudFirst",
             "cloud.agentCompute.error.startingOrReconnecting",
             "cloud.agentCompute.error.connectionInterrupted",
@@ -1568,9 +1604,36 @@ mod tests {
             "cloud.agentCompute.error.deviceAuthFailed",
             "cloud.agentCompute.error.authStillLoggedOut",
             "cloud.agentCompute.error.logoutStillSignedIn",
-            "cloud.agentCompute.error.noModelsLoaded",
+            "cloud.agentCompute.thisComputer",
+            "cloud.agentCompute.billing.hosted",
+            "cloud.agentCompute.billing.byo",
+            "cloud.agentCompute.signIn",
+            "cloud.agentCompute.signInAgain",
+            "cloud.agentCompute.signedIn",
+            "cloud.agentCompute.signedInAs",
+            "cloud.agentCompute.setup.firstUseTitle",
+            "cloud.agentCompute.setup.firstUseBody",
+            "cloud.agentCompute.setup.anotherComputerBody",
+            "cloud.agentCompute.setup.signedOutTitle",
+            "cloud.agentCompute.setup.signedOutBody",
+            "cloud.agentCompute.status.preparing",
+            "cloud.agentCompute.status.thenSignIn",
+            "cloud.agentCompute.status.thenSend",
+            "cloud.agentCompute.status.needsSignIn",
+            "cloud.agentCompute.status.signedOut",
+            "cloud.agentCompute.status.pasteCode",
+            "cloud.agentCompute.status.authorize",
+            "cloud.agentCompute.status.openingSignIn",
+            "cloud.agentCompute.status.reopen",
+            "cloud.agentCompute.status.checkingSignIn",
+            "cloud.agentCompute.status.signingOut",
+            "cloud.agentCompute.status.noModels",
+            "cloud.agentCompute.status.failed",
+            "cloud.agentCompute.status.notOffered",
         ];
-        let forbidden_zh = ["VM", "exec", "stream", "HTTP"];
+        // The person never needs our machinery's words: no VM, step numbers,
+        // or quota labels in Chinese copy.
+        let forbidden_zh = ["VM", "exec", "stream", "HTTP", "Step", "quota"];
         for (code, _) in Locale::choices() {
             let locale = Locale { code: code.into() };
             for key in keys {

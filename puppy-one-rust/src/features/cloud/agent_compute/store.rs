@@ -22,7 +22,7 @@ use crate::features::chat_session::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
 use crate::features::cloud::clients::personal_agent_client;
-use crate::localization::{Arg, t, tf};
+use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, Client, DiscoveredCloudCliAgent, PersonalAgentExecTicket, PersonalAgentRunRequest,
     PersonalAgentRunResult, PersonalAgentWorkbench, ReasoningEffort,
@@ -80,6 +80,9 @@ pub struct ProjectPersonalAgent {
     pub auto_installed: HashSet<CliAgentId>,
     pub auto_updated: HashSet<CliAgentId>,
     pub last_error: Option<String>,
+    /// The person asked to sign `cli` in here; [`PersonalAgentStore::advance_setup`]
+    /// takes the next step after every lifecycle change until it is signed in.
+    pub sign_in_requested: Option<CliAgentId>,
     /// `None` = Hosted `Puppyone Agent`; `Some(cli)` = Personal BYO CLI.
     pub selected_agent: Option<CliAgentId>,
     pub selected_models: HashMap<CliAgentId, String>,
@@ -931,6 +934,15 @@ impl PersonalAgentStore {
         self.browser_opener = opener;
     }
 
+    /// Opens `url` in the person's browser (a test double under `cfg(test)`).
+    pub(super) fn open_browser(&self, url: &str) -> std::result::Result<(), String> {
+        #[cfg(test)]
+        if let Some(opener) = &self.browser_opener {
+            return opener(url);
+        }
+        crate::platform::desktop::open_url(url)
+    }
+
     pub(super) fn client(&self, cx: &App) -> Option<Client> {
         #[cfg(test)]
         if let Some(factory) = &self.client_factory {
@@ -981,45 +993,22 @@ impl PersonalAgentStore {
 
     /// Actionable notice shown when the user tries to send with a BYO CLI that
     /// is not yet installed, currently installing, or not yet signed in.
-    pub fn readiness_notice(&self, project_id: &str, cli: CliAgentId) -> String {
-        let agent_name = cli_label(cli).to_owned();
-        match self.projects.get(project_id) {
-            Some(project) if project.installing == Some(cli) => tf(
-                "cloud.personalAgent.installing",
-                &[
-                    ("agent", Arg::Text(agent_name)),
-                    ("elapsed", Arg::Text(String::new())),
-                ],
-            ),
-            Some(project) if project.is_busy_loading() => tf(
-                "cloud.personalAgent.startingVmNotice",
-                &[("agent", Arg::Text(agent_name))],
-            ),
-            Some(project)
-                if project
-                    .discovered_cli(cli)
-                    .is_some_and(|agent| !agent.installed) =>
-            {
-                tf(
-                    "cloud.personalAgent.installRequiredNotice",
-                    &[("agent", Arg::Text(agent_name))],
-                )
-            }
-            Some(project)
-                if project
-                    .discovered_cli(cli)
-                    .is_some_and(DiscoveredCloudCliAgent::is_auth_unknown) =>
-            {
-                tf(
-                    "cloud.personalAgent.authUnknownNotice",
-                    &[("agent", Arg::Text(agent_name))],
-                )
-            }
-            _ => tf(
-                "cloud.personalAgent.signInRequiredNotice",
-                &[("agent", Arg::Text(agent_name))],
-            ),
-        }
+    /// One sentence for a send that has to wait on `cli` (the status row's
+    /// words, so both say the same thing).
+    pub fn readiness_notice(&self, project_id: &str, cli: CliAgentId, computer: &str) -> String {
+        super::status_row::cloud_status_row_for(self, project_id, cli, computer, true)
+            .map(|row| match row.hint {
+                Some(hint) => format!("{} · {hint}", row.text),
+                None => row.text,
+            })
+            .unwrap_or_default()
+    }
+
+    /// `cli` is signed in on a cloud computer other than `project_id`.
+    pub fn signed_in_elsewhere(&self, project_id: &str, cli: CliAgentId) -> bool {
+        self.projects
+            .iter()
+            .any(|(id, project)| id != project_id && project.is_cli_logged_in(cli))
     }
 
     pub fn is_vm_running(&self, project_id: &str) -> bool {
@@ -1170,6 +1159,7 @@ impl PersonalAgentStore {
                         entry.last_error = Some(msg);
                     }
                 }
+                s.advance_setup(&project, cx);
                 cx.notify();
             });
         })
@@ -1256,6 +1246,7 @@ impl PersonalAgentStore {
                         entry.last_error = Some(msg);
                     }
                 }
+                s.advance_setup(&project, cx);
                 cx.notify();
             });
         })
@@ -1274,6 +1265,19 @@ impl PersonalAgentStore {
         let entry = self.projects.entry(project_id.to_owned()).or_default();
         entry.selected_agent = agent;
         entry.last_error = None;
+        if entry.sign_in_requested.is_some() && entry.sign_in_requested != agent {
+            entry.sign_in_requested = None;
+        }
+        // A sign-in still waiting for another CLI stops polling once the
+        // person moves on.
+        if entry
+            .auth_in_flight
+            .as_ref()
+            .is_some_and(|active| Some(active.cli) != agent)
+        {
+            self.cancel_oauth_login(project_id, cx);
+        }
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
         let needs_wake = agent.is_some()
             && !matches!(
                 entry.vm_state,
@@ -1374,8 +1378,8 @@ impl PersonalAgentStore {
         cx.notify();
     }
 
-    /// Installs an allowlisted Tier-2 CLI (e.g. `pi`) into `/home/node/.local`
-    /// inside the caller's Personal Agent VM.
+    /// Installs the catalog-pinned `cli` into `/home/node/.local` inside the
+    /// caller's Personal Agent VM.
     pub fn install_cli(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
         let Some(client) = self.client(cx) else {
             return;
@@ -1436,6 +1440,7 @@ impl PersonalAgentStore {
                         entry.last_error = Some(format_wake_error(err));
                     }
                 }
+                s.advance_setup(&project, cx);
                 cx.notify();
             });
         })
@@ -1454,6 +1459,110 @@ impl PersonalAgentStore {
         let entry = self.projects.entry(project_id.to_owned()).or_default();
         entry.vm_state = PersonalVmState::Running(wb);
         entry.apply_discovered_agents(agents);
+        cx.notify();
+    }
+
+    /// Dev captures (`cloud-byo:<state>`): `project_id`'s computer is running,
+    /// its catalog offers the three CLIs, and the chosen one stands at
+    /// `state`: `menu` / `needs` (Codex never signed in here), `preparing`
+    /// (Codex installing, sign-in asked for), `code` (Codex device code),
+    /// `authorize` (Claude Code's browser sign-in), `failed`, or `ready`.
+    /// Sets fields only; nothing reaches the network.
+    #[cfg(feature = "dev-capture")]
+    pub fn lab_state(&mut self, project_id: &str, state: &str, cx: &mut Context<Self>) {
+        use crate::workspace::cloud::agent_compute_api::{CloudCliAuthMethod, CloudCliModel};
+        let cli = if state == "authorize" {
+            CliAgentId::Claude
+        } else {
+            CliAgentId::Codex
+        };
+        let model = |id: &str, label: &str, is_default: bool| CloudCliModel {
+            id: id.into(),
+            label: label.into(),
+            is_default,
+            ..Default::default()
+        };
+        let codex = match state {
+            "ready" => DiscoveredCloudCliAgent {
+                auth_state: "logged_in".into(),
+                models: vec![
+                    model("gpt-5.4", "GPT-5.4", true),
+                    model("gpt-5.4-mini", "GPT-5.4 mini", false),
+                ],
+                installed: true,
+                ..Default::default()
+            },
+            "preparing" => DiscoveredCloudCliAgent {
+                auth_state: "not_installed".into(),
+                ..Default::default()
+            },
+            _ => DiscoveredCloudCliAgent {
+                auth_state: "logged_out".into(),
+                installed: true,
+                ..Default::default()
+            },
+        };
+        let offered =
+            |id: &str, name: &str, base: DiscoveredCloudCliAgent| DiscoveredCloudCliAgent {
+                id: id.into(),
+                name: name.into(),
+                tier: 1,
+                installable: true,
+                ..base
+            };
+        let not_installed = || DiscoveredCloudCliAgent {
+            auth_state: "not_installed".into(),
+            ..Default::default()
+        };
+        let claude = if state == "authorize" {
+            DiscoveredCloudCliAgent {
+                auth_state: "logged_out".into(),
+                installed: true,
+                ..Default::default()
+            }
+        } else {
+            not_installed()
+        };
+        let entry = self.projects.entry(project_id.to_owned()).or_default();
+        entry.vm_state = PersonalVmState::Running(PersonalAgentWorkbench {
+            id: "wb-lab".into(),
+            state: "running".into(),
+            ..Default::default()
+        });
+        entry.apply_discovered_agents(vec![
+            offered("codex", "Codex", codex),
+            offered("claude", "Claude Code", claude),
+            offered("copilot", "GitHub Copilot", not_installed()),
+        ]);
+        entry.selected_agent = Some(cli);
+        match state {
+            "preparing" => {
+                entry.installing = Some(cli);
+                entry.install_started_at = Some(Instant::now());
+                entry.sign_in_requested = Some(cli);
+            }
+            "code" | "authorize" => {
+                entry.auth_in_flight = Some(ActiveOAuthFlow {
+                    cli,
+                    method: if state == "code" {
+                        CloudCliAuthMethod::DeviceCode
+                    } else {
+                        CloudCliAuthMethod::Loopback
+                    },
+                    cancel: Default::default(),
+                    auth_url: Some(if state == "code" {
+                        "https://auth.openai.com/codex/device".into()
+                    } else {
+                        "https://claude.ai/oauth/authorize".into()
+                    }),
+                    user_code: (state == "code").then(|| "K7QF-29XMP".into()),
+                });
+            }
+            "failed" => {
+                entry.last_error = Some(t("cloud.agentCompute.error.startFailed").to_owned());
+            }
+            _ => {}
+        }
         cx.notify();
     }
 }

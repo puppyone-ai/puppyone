@@ -514,6 +514,10 @@ impl Menu {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
+    /// What closes this menu, for content that is not a row (a card's button).
+    pub fn dismissal(&self) -> Option<Handler> {
+        self.on_dismiss.clone()
+    }
     fn dismiss_handler(&mut self, handler: Option<Handler>) {
         if self.on_dismiss.is_none() {
             self.on_dismiss = handler;

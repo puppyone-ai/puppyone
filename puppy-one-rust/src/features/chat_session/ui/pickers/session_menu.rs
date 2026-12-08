@@ -41,6 +41,8 @@ pub const COMPOSER_ACTION: f32 = 28.;
 pub type ChooseControl = Rc<dyn Fn(AgentSessionControlId, String, &mut Window, &mut App)>;
 /// The Agent the person switched to.
 pub type ChooseAgent = Rc<dyn Fn(String, &mut Window, &mut App)>;
+/// A button's action: the setup card's sign-in, the footer's sign-out.
+pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One Agent the menu can switch to.
 #[derive(Clone)]
@@ -52,39 +54,42 @@ pub struct AgentChoice {
     pub focus: Option<FocusHandle>,
 }
 
-/// Optional status/action panel rendered inside the model column when an Agent
-/// needs VM wake, OAuth sign-in, CLI installation, or carries a quota badge.
+/// What a Cloud Agent adds to the menu: who pays for it, the one-time
+/// sign-in card shown instead of models until it is signed in on this
+/// computer, and the signed-in account under the models.
 #[derive(Default)]
 pub struct SessionMenuNotice {
-    /// Quiet pill shown on the right of the Agent header (e.g. "Personal quota").
-    pub badge: Option<SharedString>,
-    /// Body text shown when no models are listed yet. If empty, falls through
-    /// to the default model row while still displaying [`Self::badge`].
+    /// Quiet line over the models naming whose plan pays (`用你的 ChatGPT 订阅`).
+    pub heading: Option<SharedString>,
+    /// Sign-in card shown in place of the models.
+    pub setup: Option<SessionMenuSetup>,
+    /// One line shown in place of the models when there is no card (e.g. the
+    /// CLI listed no models). Empty falls through to the default model row.
     pub message: SharedString,
-    /// Optional one-time RFC 8628 device code (e.g. `N0MH-PGNC8`) rendered in
-    /// a prominent copyable monospace card above the action buttons.
-    pub code_display: Option<SharedString>,
-    /// Optional primary action button label (e.g. "Sign in with Device Code").
-    pub action_label: Option<SharedString>,
-    /// Callback invoked when the primary action button is clicked.
-    pub on_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    /// Optional secondary action button label (e.g. "Sign in with Browser (PKCE)").
-    pub secondary_action_label: Option<SharedString>,
-    /// Callback invoked when the secondary action button is clicked.
-    pub on_secondary_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    /// Optional signed-in account summary rendered in a quiet footer strip
-    /// below the model/reasoning controls (e.g. `Cloud VM · alice@example.com`).
+    /// Signed-in account shown in a quiet footer under the models.
     pub footer_account: Option<SharedString>,
     /// Optional footer action button label (e.g. "Sign out").
     pub footer_action_label: Option<SharedString>,
     /// Callback invoked when the footer action button is clicked.
-    pub on_footer_action: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    /// Show an inline spinner beside the message while waking / authenticating.
+    pub on_footer_action: Option<MenuAction>,
+    /// Show an inline spinner beside [`Self::message`].
     pub loading: bool,
-    /// Tint the message in the danger colour when reporting a failure.
+    /// Tint [`Self::message`] in the danger colour.
     pub is_error: bool,
     /// Debug selector for automated UI tests.
     pub selector: &'static str,
+}
+
+/// The first-use card: what this is, what the person does, one button. The
+/// button runs `on_action`, then closes the menu.
+pub struct SessionMenuSetup {
+    /// `第一次在 Trash can 上用 Codex`.
+    pub title: SharedString,
+    /// `登录一次 ChatGPT 就能用。Codex 会顺带装到这台云电脑上。`
+    pub body: SharedString,
+    /// `登录 ChatGPT`.
+    pub action_label: SharedString,
+    pub on_action: MenuAction,
 }
 
 /// What the session menu shows. `prefix` names its rows for tests
@@ -393,16 +398,15 @@ impl SessionMenu {
                 )
                 .child(div().flex_1().min_w_0().child(input))
         });
-        let notice_badge = self.notice.as_ref().and_then(|n| n.badge.clone());
-        if agent_name.is_some() || notice_badge.is_some() || search.is_some() {
-            let header_row = (agent_name.is_some() || notice_badge.is_some()).then(|| {
-                caption_with_badge(
-                    agent_name.clone().unwrap_or_default(),
-                    notice_badge,
-                    inset,
-                    cx,
-                )
-            });
+        // A Cloud Agent's caption says whose plan pays (`用你的 ChatGPT 订阅`);
+        // any other Agent's names it.
+        let caption = self
+            .notice
+            .as_ref()
+            .and_then(|n| n.heading.clone())
+            .or_else(|| agent_name.clone());
+        if caption.is_some() || search.is_some() {
+            let header_row = caption.map(|caption| caption_with_badge(caption, None, inset, cx));
             menu = menu.header(
                 v_flex()
                     .pt(px(metric::MENU_PADDING))
@@ -414,7 +418,7 @@ impl SessionMenu {
         let blocking_notice = self
             .notice
             .as_ref()
-            .is_some_and(|n| !n.message.is_empty() || n.action_label.is_some());
+            .is_some_and(|n| !n.message.is_empty() || n.setup.is_some());
 
         // Flat list of models: no sub-group headers, no hover submenus, inline
         // provider tag only for multi-provider harnesses, check on the active
@@ -452,8 +456,18 @@ impl SessionMenu {
             }
             None if blocking_notice => {
                 if let Some(notice) = self.notice.as_ref() {
-                    menu =
-                        menu.child_element(render_notice_panel(prefix, notice, self.disabled, cx));
+                    let panel = match notice.setup.as_ref() {
+                        Some(setup) => render_setup_card(
+                            prefix,
+                            notice.selector,
+                            setup,
+                            menu.dismissal(),
+                            self.disabled,
+                            cx,
+                        ),
+                        None => render_notice_panel(prefix, notice, cx),
+                    };
+                    menu = menu.child_element(panel);
                 }
             }
             None if self.loading => {
@@ -748,48 +762,17 @@ fn caption_with_badge(
         })
 }
 
-/// Compact inline notice / OAuth sign-in / install panel inside the model column.
-fn render_notice_panel(
-    prefix: &'static str,
-    notice: &SessionMenuNotice,
-    disabled: bool,
-    cx: &App,
-) -> AnyElement {
+/// One status line inside the model column (e.g. the CLI listed no models).
+fn render_notice_panel(prefix: &'static str, notice: &SessionMenuNotice, cx: &App) -> AnyElement {
     let pal = cx.palette();
     let m = theme::ty();
     let selector = notice.selector;
-    let action_selector = format!("{prefix}-notice-action");
-    let secondary_selector = format!("{prefix}-notice-secondary-action");
-    let copy_selector = format!("{prefix}-notice-copy-code");
-    let button_bg = if notice.is_error {
-        theme::alpha(pal.danger, 0.12)
-    } else {
-        pal.hover
-    };
-    let button_hover = if notice.is_error {
-        theme::alpha(pal.danger, 0.2)
-    } else {
-        theme::mix(pal.text, pal.hover, 0.08)
-    };
-    let button_fg = if notice.is_error {
-        pal.danger
-    } else {
-        pal.text
-    };
-    let secondary_hover = pal.hover;
-    let message_color = if notice.is_error {
-        pal.danger
-    } else {
-        pal.muted
-    };
-
     v_flex()
         .id(SharedString::from(format!("{prefix}-{selector}")))
         .debug_selector(move || selector.into())
         .w_full()
         .px(px(12.))
         .py(px(10.))
-        .gap(px(10.))
         .child(
             h_flex()
                 .w_full()
@@ -808,74 +791,77 @@ fn render_notice_panel(
                         .flex_1()
                         .text_size(px(m.ui.caption))
                         .line_height(px(17.))
-                        .text_color(message_color)
+                        .text_color(if notice.is_error {
+                            pal.danger
+                        } else {
+                            pal.muted
+                        })
                         .child(notice.message.clone()),
                 ),
         )
-        .when_some(notice.code_display.clone(), |col, code| {
-            let copy_code = code.to_string();
-            let copy_sel = copy_selector.clone();
-            let copy_label: SharedString = t("cloud.personalAgent.copyCode").into();
-            col.child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(metric::CONTROL_RADIUS))
-                    .bg(pal.hover)
-                    .border_1()
-                    .border_color(pal.border)
-                    .child(
-                        div()
-                            .font_family(theme::mono())
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text)
-                            .child(code),
-                    )
-                    .child(
-                        gpui_kit::base::Button::new(SharedString::from(copy_sel.clone()))
-                            .debug_selector(move || copy_sel.clone())
-                            .accessibility_label(copy_label.clone())
-                            .h(px(24.))
-                            .px(px(8.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_size(px(m.ui.caption))
-                            .text_color(pal.text)
-                            .cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(secondary_hover))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    copy_code.clone(),
-                                ));
-                            })
-                            .child(copy_label),
-                    ),
-            )
-        })
-        .when_some(
-            notice.action_label.clone().zip(notice.on_action.clone()),
-            |col, (label, on_action)| {
-                let sel = action_selector.clone();
-                col.child(
-                    gpui_kit::base::Button::new(SharedString::from(sel.clone()))
-                        .debug_selector(move || sel.clone())
+        .into_any_element()
+}
+
+/// The first-use card in the model column: title, one sentence, one primary
+/// button that starts the sign-in and closes the menu.
+fn render_setup_card(
+    prefix: &'static str,
+    selector: &'static str,
+    setup: &SessionMenuSetup,
+    dismiss: Option<MenuAction>,
+    disabled: bool,
+    cx: &App,
+) -> AnyElement {
+    let pal = cx.palette();
+    let a = AgentTheme::new(&pal);
+    let m = theme::ty();
+    let action_selector = format!("{prefix}-setup-action");
+    let on_action = setup.on_action.clone();
+    let label = setup.action_label.clone();
+    let button_hover = theme::alpha(a.text, 0.88);
+    div()
+        .id(SharedString::from(format!("{prefix}-{selector}")))
+        .debug_selector(move || selector.into())
+        .w_full()
+        .p(px(4.))
+        .child(
+            v_flex()
+                .w_full()
+                .p(px(12.))
+                .gap(px(10.))
+                .rounded(px(metric::CARD_RADIUS))
+                .bg(pal.hover)
+                .child(
+                    v_flex()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(m.ui.body))
+                                .line_height(px(18.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
+                                .child(setup.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(m.ui.caption))
+                                .line_height(px(17.))
+                                .text_color(pal.muted)
+                                .child(setup.body.clone()),
+                        ),
+                )
+                .child(
+                    gpui_kit::base::Button::new(SharedString::from(action_selector.clone()))
+                        .debug_selector(move || action_selector.clone())
                         .accessibility_label(label.clone())
                         .h(px(28.))
                         .w_full()
                         .px(px(10.))
                         .rounded(px(metric::CONTROL_RADIUS))
-                        .bg(button_bg)
-                        .border_1()
-                        .border_color(pal.border)
+                        .bg(a.text)
                         .text_size(px(m.ui.caption))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(button_fg)
+                        .text_color(pal.text_inverse)
                         .disabled(disabled)
                         .when(!disabled, |b| {
                             b.cursor(theme::clickable_cursor())
@@ -883,41 +869,12 @@ fn render_notice_panel(
                         })
                         .on_click(move |_, window, cx| {
                             on_action(window, cx);
+                            if let Some(dismiss) = dismiss.as_ref() {
+                                dismiss(window, cx);
+                            }
                         })
                         .child(label),
-                )
-            },
-        )
-        .when_some(
-            notice
-                .secondary_action_label
-                .clone()
-                .zip(notice.on_secondary_action.clone()),
-            |col, (label, on_action)| {
-                let sel = secondary_selector.clone();
-                col.child(
-                    gpui_kit::base::Button::new(SharedString::from(sel.clone()))
-                        .debug_selector(move || sel.clone())
-                        .accessibility_label(label.clone())
-                        .h(px(26.))
-                        .w_full()
-                        .px(px(10.))
-                        .rounded(px(metric::CONTROL_RADIUS))
-                        .border_1()
-                        .border_color(pal.border)
-                        .text_size(px(m.ui.caption))
-                        .text_color(pal.muted)
-                        .disabled(disabled)
-                        .when(!disabled, |b| {
-                            b.cursor(theme::clickable_cursor())
-                                .hover(move |s| s.bg(secondary_hover).text_color(pal.text))
-                        })
-                        .on_click(move |_, window, cx| {
-                            on_action(window, cx);
-                        })
-                        .child(label),
-                )
-            },
+                ),
         )
         .into_any_element()
 }

@@ -14,7 +14,10 @@ pub enum AgentMark {
     OpenCode,
     Pi,
     WorkBuddy,
+    Copilot,
 }
+/// GitHub Copilot's single-colour mark, drawn in the surrounding colour.
+const COPILOT_MARK: &str = "agents/github-copilot.svg";
 impl AgentMark {
     /// The mark an `iconKey` names (`agentBrandCatalog`).
     pub fn from_icon_key(key: &str) -> Option<Self> {
@@ -27,6 +30,7 @@ impl AgentMark {
             "pi" => Self::Pi,
             "hermes" => Self::Hermes,
             "workbuddy" => Self::WorkBuddy,
+            "github-copilot" | "copilot" => Self::Copilot,
             _ => return None,
         })
     }
@@ -65,6 +69,13 @@ fn asset(runtime: AgentMark, dark: bool) -> &'static str {
         }
         AgentMark::Hermes => "hermes.png",
         AgentMark::WorkBuddy => "workbuddy.png",
+        AgentMark::Copilot => {
+            if dark {
+                "github-copilot-dark.svg"
+            } else {
+                "github-copilot.svg"
+            }
+        }
     }
 }
 /// The ChatGPT mark Codex uses (`agentBrandCatalog`), drawn as an alpha mask
@@ -83,6 +94,9 @@ pub fn brand_image(runtime: AgentMark, dark: bool, size: f32) -> Img {
 pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<&'static str> {
     if runtime == AgentMark::Codex {
         return Some(CHATGPT_MARK);
+    }
+    if runtime == AgentMark::Copilot {
+        return Some(COPILOT_MARK);
     }
     let path = asset(runtime, dark);
     path.ends_with(".svg").then_some(match path {
@@ -122,6 +136,7 @@ pub fn monochrome_mark(
         AgentMark::Claude => Some("agents/claude-code.svg"),
         AgentMark::Cursor => Some("agents/cursor-monochrome.svg"),
         AgentMark::Pi => Some("agents/pi-monochrome.svg"),
+        AgentMark::Copilot => Some(COPILOT_MARK),
         _ => None,
     };
     if let Some(path) = mark {
@@ -174,6 +189,14 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
             svg()
                 .path(CHATGPT_MARK)
                 .size(px(size))
+                .text_color(color)
+                .into_any_element()
+        }
+        LauncherIdentity::Brand(AgentMark::Copilot) => {
+            opacity = 0.9;
+            svg()
+                .path(COPILOT_MARK)
+                .size(px(size * 0.92))
                 .text_color(color)
                 .into_any_element()
         }
@@ -233,6 +256,12 @@ pub fn tile_glyph_at(
         LauncherIdentity::Brand(AgentMark::Codex) => svg()
             .path(CHATGPT_MARK)
             .size(px(glyph * 11. / 12.))
+            .flex_shrink_0()
+            .text_color(color)
+            .into_any_element(),
+        LauncherIdentity::Brand(AgentMark::Copilot) => svg()
+            .path(COPILOT_MARK)
+            .size(px(glyph))
             .flex_shrink_0()
             .text_color(color)
             .into_any_element(),
