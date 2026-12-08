@@ -14,10 +14,15 @@ from test_runner import CARGO, ROOT, execute, isolated_test_environment, source_
 # substrings of the test path.
 APP_TESTS = 'app::integration_tests::'
 OWN_SHARDS = ('a', 'c', 'h', 'p')
+# agent_view alone is two thirds of the `a` tests; together they ran out of
+# threads on CI's macOS runner, so it gets its own shard.
+AGENT_VIEW = APP_TESTS + 'agent_view'
 WORKSPACE_SHARDS = [
     ('rest', ['--skip', 'app::']),
     ('app', ['app::', '--skip', APP_TESTS]),
-    *((f'app-{letter}', [APP_TESTS + letter]) for letter in OWN_SHARDS),
+    ('app-agent-view', [AGENT_VIEW]),
+    ('app-a', [APP_TESTS + 'a', '--skip', AGENT_VIEW]),
+    *((f'app-{letter}', [APP_TESTS + letter]) for letter in OWN_SHARDS if letter != 'a'),
     ('app-other', [APP_TESTS, *(arg for letter in OWN_SHARDS for arg in ('--skip', APP_TESTS + letter))]),
 ]
 
