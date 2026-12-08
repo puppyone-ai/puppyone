@@ -64,7 +64,7 @@ impl AgentBenchLauncher {
             }
             "terminal-activity" => {
                 let view = cx.new(|cx| {
-                    let mut view = TerminalView::new(std::env::temp_dir(), "shell", window, cx);
+                    let mut view = TerminalView::new(std::env::temp_dir(), "shell", &[], window, cx);
                     view.lab_busy_agent();
                     view
                 });
@@ -108,7 +108,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Rc<dyn AgentBenchItem> {
-        let view = cx.new(|cx| TerminalView::new(std::env::temp_dir(), "shell", window, cx));
+        let view = cx.new(|cx| TerminalView::new(std::env::temp_dir(), "shell", &[], window, cx));
         Rc::new(TerminalItem::of(
             view,
             crate::localization::t("terminal.title").into(),
@@ -219,6 +219,57 @@ impl AgentBenchLauncher {
         self.chat_mode = true;
         self.launch(group, None, Some(installation), window, cx);
         true
+    }
+    /// Dev captures (`agent-menu:<runtime id>`): the launcher's session menu
+    /// opens on a detected Agent, as the person would open it; `false` until
+    /// discovery settled.
+    pub(crate) fn capture_agent_menu(&mut self, runtime_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return false;
+        };
+        if self.scanning || workbench.read(cx).loading() {
+            return false;
+        }
+        let Some(id) = self
+            .installations
+            .iter()
+            .find(|i| agent_chat_runtime_id(i) == runtime_id)
+            .map(|i| i.id)
+        else {
+            po_platform::diagnosticln!("No detected Agent for {runtime_id:?}");
+            return true;
+        };
+        let blank = workbench
+            .read(cx)
+            .active_blank_launcher()
+            .map(|(_, tab)| tab);
+        let Some(tab) = blank.or_else(|| {
+            let group = workbench.read(cx).active_group();
+            workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))
+        }) else {
+            return false;
+        };
+        let slot = LauncherSlot::Tab(tab);
+        self.select_agent_live(slot, id.to_owned(), cx);
+        self.set_picker_open(slot, true, cx);
+        cx.notify();
+        true
+    }
+    /// Dev captures (`agent-menu-close`): the blank launcher's session menu
+    /// closes.
+    pub(crate) fn capture_close_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        if let Some((_, tab)) = workbench.read(cx).active_blank_launcher() {
+            self.set_picker_open(LauncherSlot::Tab(tab), false, cx);
+            cx.notify();
+        }
+    }
+    /// Dev captures (`agent-models`): no model check of the active Agent is
+    /// running.
+    pub(crate) fn capture_models_checked(&self, cx: &App) -> bool {
+        !self.is_checking_active(cx)
     }
     fn shown_root(&self) -> Option<&PathBuf> {
         self.shown.root.as_ref()

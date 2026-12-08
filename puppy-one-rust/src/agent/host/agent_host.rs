@@ -474,20 +474,17 @@ fn production_services(
         ..Default::default()
     })?;
     {
-        // Pre-warm the shared login-shell environment and lightweight runtime
-        // discovery (e.g. Cursor's slow `agent status` probe) off the UI path
-        // right after host start. Single-flight deduplication in
-        // RuntimeDiscoverySupervisor prevents duplicate probes if the user
-        // opens the Agent panel before pre-warm finishes.
+        // Pre-warm the shared login-shell environment off the UI path right
+        // after host start. No Agent is asked anything here: an Agent's
+        // installation and sign-in are read when the person asks for it (its
+        // models, a chat) or for History, never because the host started.
         let warm_env = command_environment;
-        let warm_registry = registry.clone();
         tokio::task::spawn_local(async move {
             let env = std::env::vars().collect();
             let home = crate::platform::paths::home_dir();
             let platform = crate::agent::tooling::discovery::bounded_process_probe::node_platform()
                 .to_string();
             let _ = warm_env.read(env, home, platform, None).await;
-            let _ = warm_registry.discover(false, None).await;
         });
     }
     let attachment_store = AgentAttachmentStore::new(AttachmentStoreOptions {

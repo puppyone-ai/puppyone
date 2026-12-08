@@ -22,6 +22,10 @@ use tokio::task::spawn_local;
 
 const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 30_000;
 const AUTHENTICATE_REQUEST_TIMEOUT_MS: u64 = 180_000;
+/// How long a connection nobody is waiting on (a model check, History) lets
+/// `authenticate` run. Reusing a stored sign-in answers in a second or two;
+/// longer means the Agent has started an interactive sign-in nobody asked for.
+pub const BACKGROUND_AUTHENTICATE_TIMEOUT_MS: u64 = 15_000;
 
 /// An async callback answering one native request.
 pub type RequestHandler = Rc<dyn Fn(Value) -> LocalBoxFuture<'static, AgentResult<Value>>>;
@@ -232,12 +236,14 @@ impl AcpClient {
     /// `client.authenticate(params)`: interactive browser/OAuth sign-in may wait
     /// for human confirmation, so it allows a wider timeout than metadata RPCs.
     pub async fn authenticate(&self, params: Value) -> AgentResult<Value> {
-        self.request(
-            "authenticate",
-            params,
-            Some(AUTHENTICATE_REQUEST_TIMEOUT_MS),
-        )
-        .await
+        self.authenticate_within(params, AUTHENTICATE_REQUEST_TIMEOUT_MS)
+            .await
+    }
+
+    /// `authenticate` bounded by `timeout_ms` (see
+    /// [`BACKGROUND_AUTHENTICATE_TIMEOUT_MS`]).
+    pub async fn authenticate_within(&self, params: Value, timeout_ms: u64) -> AgentResult<Value> {
+        self.request("authenticate", params, Some(timeout_ms)).await
     }
 
     /// `client.requestExtension(method, params, { timeoutMs })`.

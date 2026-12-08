@@ -44,7 +44,9 @@ use crate::features::agent_bench::{
 use crate::features::cloud::{CloudCatalog, hosted_installation};
 use crate::features::chat_session::{AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent, SeededSubmission, SessionPickers, filter_launcher_inspection};
 use crate::features::desktop_agent::AgentChats;
-use crate::features::local_agents::agent_chat_runtime_id;
+use crate::features::local_agents::{
+    AgentAccess, ModelBook, agent_chat_runtime_id, agent_model_book,
+};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 use crate::features::terminal::TerminalItem;
 use crate::ui::components::Icon;
@@ -184,14 +186,13 @@ pub(crate) struct AgentBenchLauncher {
     routing: AgentRoutingPreferences,
     /// `usePaymentsExperience()`: gates managed compute models for Built-in Agent.
     payments: bool,
-    /// Cached lightweight runtime inspections (`models`, `variants`, `modes`,
-    /// `capabilities`) keyed by `(project_root, canonical_runtime_id)`.
-    inspections: HashMap<(PathBuf, String), RuntimeInspection>,
-    /// `(project_root, canonical_runtime_id)` keys with an inspection in flight.
-    inspecting: HashSet<(PathBuf, String)>,
-    /// Monotonic generation bumped on rescan / model connection reload to drop
-    /// stale inspection responses.
-    inspection_generation: u64,
+    /// What each local Agent last offered (models, efforts, modes) and
+    /// whether it needs a sign-in, shared by every window and kept on disk.
+    /// The launcher reads it at once and checks an Agent only when asked.
+    book: Entity<ModelBook>,
+    /// Agents whose own sign-in the launcher opened in a terminal tab while
+    /// they still need it: their card then only checks again.
+    sign_in_opened: HashSet<String>,
     /// Per-tab launcher page state (composer input, popover, focus, scroll,
     /// launch error): strictly isolated per tab and dropped when closed.
     pages: HashMap<LauncherSlot, LauncherPageState>,
@@ -201,6 +202,9 @@ pub(crate) struct AgentBenchLauncher {
     /// Test-only runtime inspections keyed by canonical runtime id.
     #[cfg(test)]
     inspection_override: HashMap<String, RuntimeInspection>,
+    /// Test-only: runtimes whose models the launcher asked the host for.
+    #[cfg(test)]
+    pub(super) model_checks: Vec<String>,
 }
 
 impl AgentBenchLauncher {
@@ -227,6 +231,13 @@ impl AgentBenchLauncher {
         let personal_agent = crate::features::cloud::global_personal_agent(cx);
         cx.observe_in(&personal_agent, window, |s, _, window, cx| {
             s.flush_pending_byo_send(window, cx);
+            cx.notify();
+        })
+        .detach();
+        let book = agent_model_book(cx);
+        cx.observe(&book, |s, book, cx| {
+            let book = book.read(cx);
+            s.sign_in_opened.retain(|id| book.needs_sign_in(id));
             cx.notify();
         })
         .detach();
@@ -277,13 +288,14 @@ impl AgentBenchLauncher {
             selection: AgentSelection::default(),
             routing: AgentRoutingPreferences::default(),
             payments: false,
-            inspections: HashMap::new(),
-            inspecting: HashSet::new(),
-            inspection_generation: 0,
+            book,
+            sign_in_opened: HashSet::new(),
             pages: HashMap::new(),
             recent_watches: HashMap::new(),
             #[cfg(test)]
             inspection_override: HashMap::new(),
+            #[cfg(test)]
+            model_checks: Vec::new(),
         }
     }
 
@@ -308,7 +320,6 @@ impl AgentBenchLauncher {
         self.installations = found.installations;
         self.observations = found.observations;
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
         cx.notify();
     }
 
@@ -444,7 +455,6 @@ impl AgentBenchLauncher {
                 )
             });
             self.routing = store.read(cx).state.agent_routing.clone();
-            self.ensure_active_inspection(cx);
             return;
         }
         let route_changed = self.routing != routing;
@@ -452,7 +462,6 @@ impl AgentBenchLauncher {
         let selection_changed = self.selection.sync_preferences(&routing);
         if selection_changed {
             self.sync_placeholders(cx);
-            self.ensure_active_inspection(cx);
         }
         if selection_changed || route_changed {
             cx.notify();
@@ -477,18 +486,17 @@ impl AgentBenchLauncher {
         let chats_changed = self.chats.set_preferences(hidden, routing, payments, cx);
         if hidden_changed || selection_changed {
             self.sync_placeholders(cx);
-            self.ensure_active_inspection(cx);
         }
         if hidden_changed || selection_changed || routing_changed || chats_changed {
             cx.notify();
         }
     }
 
-    /// Model connections changed: every chat rereads them and launcher
-    /// inspections refresh.
+    /// Model connections changed: every chat rereads them, and the next time
+    /// a session menu opens it reads its Agent's models again.
     pub fn reload_model_connections(&mut self, cx: &mut Context<Self>) {
         self.chats.reload_model_connections(cx);
-        self.invalidate_inspections(cx);
+        self.book.update(cx, |book, cx| book.mark_stale(cx));
     }
 
     /// Filters synthetic Cloud Machine tab roots out of the local Agent host's
@@ -648,7 +656,6 @@ impl AgentBenchLauncher {
             self.revert_cloud_draft_to_local(project_id, cx);
         }
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
         cx.notify();
     }
 
@@ -664,7 +671,6 @@ impl AgentBenchLauncher {
             self.revert_cloud_draft_to_local(&active, cx);
         }
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
         cx.notify();
     }
 
@@ -914,7 +920,6 @@ impl AgentBenchLauncher {
         }
         if was_cloud {
             self.sync_placeholders(cx);
-            self.ensure_active_inspection(cx);
             cx.notify();
         }
     }
@@ -954,7 +959,6 @@ impl AgentBenchLauncher {
             }
             if was_cloud || was_isolated {
                 self.sync_placeholders(cx);
-                self.ensure_active_inspection(cx);
             }
             self.ensure_recent_watch(cx);
             cx.notify();
@@ -972,7 +976,6 @@ impl AgentBenchLauncher {
             }
             if was_cloud {
                 self.sync_placeholders(cx);
-                self.ensure_active_inspection(cx);
                 cx.notify();
             }
             self.ensure_recent_watch(cx);
@@ -1171,7 +1174,6 @@ impl AgentBenchLauncher {
         }
         self.ensure_recent_watch(cx);
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
         cx.notify();
     }
 
@@ -1214,7 +1216,8 @@ impl AgentBenchLauncher {
             if let Some(pickers) = self.pages.get(&slot).and_then(|p| p.pickers.clone()) {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
-            self.ensure_active_inspection(cx);
+            // The person asked to see the models: the one moment they are read.
+            self.check_active_models(false, cx);
             let tab_root = match slot {
                 LauncherSlot::Tab(tab_id) => self
                     .workbench
@@ -1233,24 +1236,24 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Whether a background model/capability inspection for the active local
-    /// provider is currently in flight.
-    fn is_inspecting_active(&self) -> bool {
+    /// The canonical runtime id of the active local Agent.
+    pub(super) fn active_runtime_id(&self) -> Option<String> {
         if self.is_cloud_target() {
-            return false;
+            return None;
         }
-        let Some(root) = self.shown.root.as_ref() else {
-            return false;
-        };
-        let Some(installation) = self.active_installation() else {
-            return false;
-        };
-        let runtime_id = agent_chat_runtime_id(&installation);
-        #[cfg(test)]
-        if self.discovery_override || self.inspection_override.contains_key(&runtime_id) {
-            return false;
-        }
-        self.inspecting.contains(&(root.clone(), runtime_id))
+        self.active_installation()
+            .map(|installation| agent_chat_runtime_id(&installation))
+    }
+
+    /// Whether the active local Agent's models are being read right now.
+    pub(super) fn is_checking_active(&self, cx: &App) -> bool {
+        self.active_runtime_id()
+            .is_some_and(|id| self.book.read(cx).is_checking(&id))
+    }
+
+    /// Whether `runtime_id` last needed the person to sign in.
+    pub(super) fn needs_sign_in(&self, runtime_id: &str, cx: &App) -> bool {
+        self.book.read(cx).needs_sign_in(runtime_id)
     }
 
     /// Switches the active provider live while keeping the session menu open
@@ -1279,7 +1282,7 @@ impl AgentBenchLauncher {
             );
         }
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
+        self.check_active_models(false, cx);
         cx.notify();
     }
 
@@ -1576,27 +1579,42 @@ impl AgentBenchLauncher {
         }
         self.set_picker_open(slot, false, cx);
         self.sync_placeholders(cx);
-        self.ensure_active_inspection(cx);
+        self.check_active_models(false, cx);
         self.focus_page(slot, group, tab, window, cx);
         cx.notify();
     }
 
     // ------------------------------------------- provider parameter controls
 
-    fn invalidate_inspections(&mut self, cx: &mut Context<Self>) {
-        self.inspection_generation = self.inspection_generation.wrapping_add(1);
-        self.inspections.clear();
-        self.inspecting.clear();
-        self.ensure_active_inspection(cx);
-    }
-
-    /// Triggers a single deduplicated background runtime inspection for the
-    /// active local Agent so Act 1 can offer real `Model`, `Effort`, and `Mode`
-    /// parameter pickers without creating a session or starting a turn.
-    fn ensure_active_inspection(&mut self, cx: &mut Context<Self>) {
-        if self.is_cloud_target() {
+    /// Reads the active local Agent's models and sign-in, only because the
+    /// person just asked for them: opened the session menu, chose an Agent in
+    /// it, or scanned again (`force`, which also rereads a fresh list).
+    /// Opening the app or showing the launcher starts no Agent, and a check
+    /// never starts a sign-in (the host reports one as needed instead).
+    fn check_active_models(&mut self, force: bool, cx: &mut Context<Self>) {
+        let Some(runtime_id) = self.active_runtime_id() else {
+            return;
+        };
+        #[cfg(test)]
+        if self.inspection_override.contains_key(&runtime_id) {
             return;
         }
+        let (wanted, ready) = {
+            let book = self.book.read(cx);
+            if book.is_checking(&runtime_id) {
+                return;
+            }
+            (
+                book.wants_check(&runtime_id, crate::clock::now_ms()),
+                book.access(&runtime_id) == Some(AgentAccess::Ready),
+            )
+        };
+        if !wanted && !force {
+            return;
+        }
+        #[cfg(test)]
+        self.model_checks.push(runtime_id.clone());
+        // Tests that pin their discovery never start a real Agent.
         #[cfg(test)]
         if self.discovery_override {
             return;
@@ -1604,43 +1622,102 @@ impl AgentBenchLauncher {
         let Some(root) = self.shown.root.clone().filter(|r| r.is_dir()) else {
             return;
         };
-        let Some(installation) = self.active_installation() else {
+        // An Agent that was not ready is asked afresh, past the host's cached
+        // sign-in probe, so a sign-in finished in the meantime shows at once.
+        let Ok(call) = self
+            .chats
+            .inspect_runtime(&root, &runtime_id, force || !ready, cx)
+        else {
+            return;
+        };
+        self.book
+            .update(cx, |book, cx| book.check(runtime_id, call, cx));
+    }
+
+    /// Whether the active Agent's own sign-in already opened in a terminal tab.
+    pub(super) fn sign_in_opened(&self) -> bool {
+        self.active_runtime_id()
+            .is_some_and(|id| self.sign_in_opened.contains(&id))
+    }
+
+    /// The sign-in card's button. The active Agent's own sign-in opens in a
+    /// new terminal tab of `group` (`cursor-agent login`), where the person
+    /// signs in as they would anywhere; after that, or for an Agent without
+    /// such a command, the button checks the Agent again.
+    pub(super) fn sign_in_active(
+        &mut self,
+        group: Id,
+        tab: Option<Id>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(installation) = self
+            .active_installation()
+            .filter(|_| !self.is_cloud_target())
+        else {
             return;
         };
         let runtime_id = agent_chat_runtime_id(&installation);
-        #[cfg(test)]
-        if self.inspection_override.contains_key(&runtime_id) {
-            return;
-        }
-        let key = (root.clone(), runtime_id.clone());
-        if self.inspections.contains_key(&key) || self.inspecting.contains(&key) {
-            return;
-        }
-        let Ok(call) = self.chats.inspect_runtime(&root, &runtime_id, cx) else {
-            return;
-        };
-        self.inspecting.insert(key.clone());
-        let generation = self.inspection_generation;
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |s, cx| {
-                s.inspecting.remove(&key);
-                if s.inspection_generation != generation {
+        let command = crate::features::local_agents::sign_in_args(installation.id)
+            .filter(|_| !self.sign_in_opened.contains(&runtime_id));
+        if let (Some(args), Some(workbench)) = (command, self.workbench.upgrade()) {
+            let root = {
+                let w = workbench.read(cx);
+                tab.and_then(|t| w.tab_root(t).cloned())
+                    .or_else(|| w.root().cloned())
+                    .filter(|root| w.can_create_for(root, ItemKind::Terminal))
+            };
+            if let Some(root) = root.filter(|r| r.is_dir()) {
+                let item: Rc<dyn AgentBenchItem> = Rc::new(TerminalItem::launch_with(
+                    root,
+                    Some(installation),
+                    args,
+                    window,
+                    cx,
+                ));
+                if workbench
+                    .update(cx, |w, cx| w.place(group, None, item, cx))
+                    .is_some()
+                {
+                    self.sign_in_opened.insert(runtime_id);
+                    cx.notify();
                     return;
                 }
-                if let Ok(inspection) = result {
-                    s.inspections.insert(key, inspection);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+            }
+        }
+        self.check_active_models(true, cx);
+        cx.notify();
+    }
+
+    /// The person writes in the launcher of `tab`: the chat it would start is
+    /// prepared in that tab's folder (see [`Self::keep_chat_ready`]). Showing
+    /// the launcher starts nothing.
+    fn prepare_chat_while_writing(
+        &mut self,
+        tab: Option<Id>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return;
+        };
+        let (root, can_chat) = {
+            let w = workbench.read(cx);
+            let root = tab
+                .and_then(|t| w.tab_root(t).cloned())
+                .or_else(|| w.root().cloned());
+            let can_chat = root
+                .as_ref()
+                .is_some_and(|root| w.can_create_for(root, ItemKind::Chat));
+            (root, can_chat)
+        };
+        self.keep_chat_ready(root, can_chat, window, cx);
     }
 
     /// Keeps a chat prepared behind the first screen for the Agent it would
     /// start, in the folder it would start in: its Agent starts while the
     /// person writes, so sending only starts the turn.
-    pub(super) fn keep_chat_ready(
+    fn keep_chat_ready(
         &mut self,
         root: Option<PathBuf>,
         can_chat: bool,
@@ -1660,30 +1737,30 @@ impl AgentBenchLauncher {
             return;
         };
         let runtime_id = agent_chat_runtime_id(&installation);
+        // An Agent whose last check needed a sign-in (or failed) is not
+        // prepared: preparing it would only fail, or ask for that sign-in
+        // behind the person's back.
+        if matches!(
+            self.book.read(cx).access(&runtime_id),
+            Some(AgentAccess::NeedsSignIn | AgentAccess::Unavailable)
+        ) {
+            return;
+        }
         self.chats.reserve(&root, &runtime_id, window, cx);
     }
 
     /// Returns `(canonical_runtime_id, filtered_inspection)` for the active
-    /// local Agent if an inspection has landed.
+    /// local Agent from what its last check found.
     fn active_inspection(&self, cx: &App) -> Option<(String, RuntimeInspection)> {
-        if self.is_cloud_target() {
-            return None;
-        }
-        let installation = self.active_installation()?;
-        let runtime_id = agent_chat_runtime_id(&installation);
+        let runtime_id = self.active_runtime_id()?;
+        let book = self.book.read(cx);
         #[cfg(test)]
-        let raw = self.inspection_override.get(&runtime_id).or_else(|| {
-            self.shown
-                .root
-                .as_ref()
-                .and_then(|root| self.inspections.get(&(root.clone(), runtime_id.clone())))
-        })?;
-        #[cfg(not(test))]
         let raw = self
-            .shown
-            .root
-            .as_ref()
-            .and_then(|root| self.inspections.get(&(root.clone(), runtime_id.clone())))?;
+            .inspection_override
+            .get(&runtime_id)
+            .or_else(|| book.models(&runtime_id))?;
+        #[cfg(not(test))]
+        let raw = book.models(&runtime_id)?;
         let selected_model = self
             .routing
             .routes
@@ -1814,7 +1891,10 @@ impl AgentBenchLauncher {
             &input,
             window,
             move |s, _, event: &InputEvent, w, cx| match event {
-                InputEvent::Changed => s.on_input_changed(slot, cx),
+                InputEvent::Changed => {
+                    s.on_input_changed(slot, cx);
+                    s.prepare_chat_while_writing(tab, w, cx);
+                }
                 InputEvent::Submit => s.submit_hero(slot, group, tab, w, cx),
             },
         )
@@ -2565,12 +2645,13 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
-    /// `discovery.refresh`: rescan local agent installations and refresh
-    /// cached runtime inspections.
+    /// `discovery.refresh`: rescan local agent installations; every Agent's
+    /// models are read again when next asked, the active one at once.
     fn rescan(&mut self, cx: &mut Context<Self>) {
         self.discovery.update(cx, |s, cx| s.refresh(cx));
         self.sync_inventory(cx);
-        self.invalidate_inspections(cx);
+        self.book.update(cx, |book, cx| book.mark_stale(cx));
+        self.check_active_models(true, cx);
     }
 
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat on `project_id`
@@ -2984,7 +3065,6 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
             l.sync_history(cx);
             if root_changed {
                 l.ensure_recent_watch(cx);
-                l.ensure_active_inspection(cx);
             }
         });
     }

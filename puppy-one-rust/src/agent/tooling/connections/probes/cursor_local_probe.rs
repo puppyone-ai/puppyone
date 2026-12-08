@@ -29,6 +29,14 @@ static SIGNED_OUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"not authenticated|not logged[ -]?in|signed[ -]?out|login required|please (?:log|sign)[ -]?in")
         .expect("pattern")
 });
+/// `cursor-agent status` says "Logged in" whenever tokens are stored, even
+/// when the server refuses them ("unable to fetch user details") or the
+/// refresh token is missing. Its ACP `authenticate` then finds the stored
+/// login unusable and opens a browser sign-in, so these count as expired.
+static UNUSABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"unable to fetch user details|partially authenticated|missing refresh token")
+        .expect("pattern")
+});
 static SIGNED_IN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"authenticated|logged[ -]?in|signed[ -]?in").expect("pattern"));
 static FAILED: LazyLock<Regex> = LazyLock::new(|| {
@@ -48,7 +56,7 @@ pub fn parse_cursor_local_version(value: &str) -> Option<String> {
 /// `parseCursorAuthentication(value)`: negative evidence first.
 pub fn parse_cursor_authentication(value: &str) -> &'static str {
     let status = value.to_lowercase();
-    if EXPIRED.is_match(&status) {
+    if EXPIRED.is_match(&status) || UNUSABLE.is_match(&status) {
         "expired"
     } else if SIGNED_OUT.is_match(&status) {
         "signed-out"
@@ -275,6 +283,21 @@ mod unit_tests {
             parse_cursor_authentication("ERROR: SecItemCopyMatching failed -50"),
             "error"
         );
+        // Stored tokens the server refuses are not a usable sign-in: Cursor's
+        // ACP `authenticate` would open a browser for them.
+        assert_eq!(
+            parse_cursor_authentication("\u{2713} Login successful!\nLogged in (unable to fetch user details)"),
+            "expired"
+        );
+        assert_eq!(
+            parse_cursor_authentication("Partially authenticated (missing refresh token)"),
+            "expired"
+        );
+        assert_eq!(
+            parse_cursor_authentication("Logged in (user details not available)"),
+            "signed-in"
+        );
+        assert_eq!(parse_cursor_authentication("Not logged in"), "signed-out");
         assert_eq!(json!(parse_cursor_authentication("")), json!("unknown"));
     }
 }

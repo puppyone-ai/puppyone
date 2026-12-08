@@ -57,6 +57,8 @@ pub struct AgentChoice {
     pub icon_key: String,
     pub available: bool,
     pub focus: Option<FocusHandle>,
+    /// The Agent needs the person (to sign in): its mark carries a "!".
+    pub attention: bool,
 }
 
 /// What a Cloud Agent adds to the menu: who pays for it, the one-time
@@ -199,19 +201,55 @@ pub fn session_trigger(
     id: impl Into<ElementId>,
     selector: impl Into<SharedString>,
     icon_key: Option<&str>,
-    (label, effort): (String, Option<String>),
+    summary: (String, Option<String>),
     open: bool,
     disabled: bool,
     cx: &App,
 ) -> gpui_kit::base::Button {
+    marked_session_trigger(id, selector, icon_key, summary, open, disabled, false, cx)
+}
+
+/// [`session_trigger`] whose mark carries the "!" of an Agent that needs the
+/// person (to sign in) when `attention` is set. It never spins: what the
+/// Agent offers is read only once the menu opens.
+#[allow(clippy::too_many_arguments)]
+pub fn marked_session_trigger(
+    id: impl Into<ElementId>,
+    selector: impl Into<SharedString>,
+    icon_key: Option<&str>,
+    (label, effort): (String, Option<String>),
+    open: bool,
+    disabled: bool,
+    attention: bool,
+    cx: &App,
+) -> gpui_kit::base::Button {
     let t = cx.palette();
-    let a11y = format!("{} {}", label, effort.clone().unwrap_or_default());
-    let (button, ink) = trigger_button(id, selector.into(), a11y, open, disabled, cx);
+    let selector: SharedString = selector.into();
+    let mut a11y = format!("{} {}", label, effort.clone().unwrap_or_default());
+    if attention {
+        a11y = format!("{} — {}", a11y.trim_end(), t_needs_sign_in());
+    }
+    let badge_selector = format!("{selector}-attention");
+    let (button, ink) = trigger_button(id, selector, a11y, open, disabled, cx);
     button
         .when_some(icon_key, |b, key| {
             b.child(
-                launcher_icon(LauncherIdentity::brand(key), true, t.dark, ink)
-                    .when(open, |d| d.opacity(1.)),
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .child(
+                        launcher_icon(LauncherIdentity::brand(key), true, t.dark, ink)
+                            .when(open || attention, |d| d.opacity(1.)),
+                    )
+                    .when(attention, |d| {
+                        d.child(
+                            attention_badge(AgentTheme::new(&t).composer_surface, cx)
+                                .debug_selector(move || badge_selector.clone())
+                                .absolute()
+                                .top(px(-4.))
+                                .right(px(-5.)),
+                        )
+                    }),
             )
         })
         .child(div().min_w_0().truncate().child(label))
@@ -231,39 +269,28 @@ pub fn session_trigger(
         )
 }
 
-/// The composer's session trigger while local Agents or models are loading:
-/// `[spinner] Loading models… ⌄` in the exact same slot and geometry as
-/// [`session_trigger`].
-pub fn loading_session_trigger(
-    id: impl Into<ElementId>,
-    selector: impl Into<SharedString>,
-    spinner_id: impl Into<ElementId>,
-    discovery_selector: Option<&'static str>,
-    open: bool,
-    disabled: bool,
-    cx: &App,
-) -> gpui_kit::base::Button {
-    let p = cx.palette();
-    let label = t("puppytwo.picker.loadingModels");
-    let (button, ink) = trigger_button(id, selector.into(), label.to_owned(), open, disabled, cx);
-    let indicator = div()
-        .flex_shrink_0()
+fn t_needs_sign_in() -> &'static str {
+    t("puppytwo.picker.needsSignIn")
+}
+
+/// The "!" on the mark of an Agent that needs the person: a small amber disc,
+/// ringed in the colour of what it sits on (`ring`) so it reads on any mark.
+pub fn attention_badge(ring: Rgba, cx: &App) -> Div {
+    let pal = cx.palette();
+    div()
+        .size(px(11.))
+        .rounded_full()
+        .border_1()
+        .border_color(ring)
+        .bg(pal.warning)
         .flex()
         .items_center()
         .justify_center()
-        .when_some(discovery_selector, |d, sel| {
-            d.debug_selector(move || sel.into())
-        })
-        .child(Spinner::new(spinner_id, p.border, p.subtle));
-    button
-        .child(indicator)
-        .child(div().min_w_0().truncate().child(label))
-        .child(
-            Icon::new("chevron-down")
-                .with_size(px(12.))
-                .stroke(2.)
-                .color(ink),
-        )
+        .text_size(px(8.))
+        .line_height(px(9.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui::white())
+        .child("!")
 }
 
 /// The prompt's rows in every composer: two at rest, growing to seven
@@ -407,6 +434,7 @@ impl SessionMenu {
             None if self.loading => {
                 menu = menu.item(
                     MenuItem::new(t("puppytwo.picker.loadingModels"))
+                        .selector(format!("{prefix}-models-loading"))
                         .fact(true)
                         .color(pal.subtle),
                 );
@@ -530,10 +558,18 @@ impl SessionMenu {
             let on_agent = self.on_agent.clone();
             let selector = format!("{prefix}-agent-{}", agent.id);
             let hover = pal.hover;
+            let attention = agent.attention;
+            let badge_selector = format!("{selector}-attention");
+            let label = if attention {
+                SharedString::from(format!("{} — {}", agent.label, t_needs_sign_in()))
+            } else {
+                agent.label.clone()
+            };
             rail = rail.child(
                 gpui_kit::base::Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
-                    .accessibility_label(agent.label.clone())
+                    .accessibility_label(label.clone())
+                    .relative()
                     .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
                     .selected(chosen)
                     .size(px(RAIL_BUTTON))
@@ -546,7 +582,7 @@ impl SessionMenu {
                         b.cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(hover))
                     })
-                    .tooltip(tooltip(agent.label.clone()))
+                    .tooltip(tooltip(label))
                     .on_click(move |_, window, cx| {
                         if let Some(choose) = &on_agent {
                             choose(id.clone(), window, cx);
@@ -560,7 +596,16 @@ impl SessionMenu {
                             if chosen { pal.text } else { pal.muted },
                         )
                         .when(chosen, |d| d.opacity(1.)),
-                    ),
+                    )
+                    .when(attention, |b| {
+                        b.child(
+                            attention_badge(pal.menu_bg, cx)
+                                .debug_selector(move || badge_selector.clone())
+                                .absolute()
+                                .top(px(3.))
+                                .right(px(3.)),
+                        )
+                    }),
             );
         }
         rail.into_any_element()

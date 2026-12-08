@@ -8,6 +8,10 @@ mod discovery;
 pub(crate) use discovery::{
     Installations, existing_store as existing_installation_store, store as installation_store,
 };
+mod model_book;
+mod sign_in;
+pub(crate) use model_book::{Access as AgentAccess, ModelBook, agent_model_book};
+pub(crate) use sign_in::sign_in_args;
 mod settings;
 mod setup;
 

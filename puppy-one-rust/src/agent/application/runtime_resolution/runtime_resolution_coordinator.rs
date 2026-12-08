@@ -141,8 +141,19 @@ impl RuntimeResolutionCoordinator {
             }
             Err(error) => {
                 let message = redact_secret_text(&error.message);
-                let failed =
-                    failed_inspection_readiness(&public_readiness, protocol_fallback, &message);
+                let failed = match error.code.as_deref() {
+                    // The Agent answered that it needs the person to sign in:
+                    // that is the runtime's state, not a failed inspection.
+                    Some(code @ ("AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED")) => {
+                        Obj::from(&public_readiness)
+                            .set("status", "installed-not-authenticated")
+                            .set("code", code)
+                            .set("selectable", false)
+                            .set("message", message.clone())
+                            .build()
+                    }
+                    _ => failed_inspection_readiness(&public_readiness, protocol_fallback, &message),
+                };
                 self.store.invalidate(&id, &inspection_root);
                 update_runtime_row(&mut runtimes, &id, &failed);
                 Ok(

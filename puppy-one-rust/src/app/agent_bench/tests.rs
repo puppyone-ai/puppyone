@@ -441,22 +441,15 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
         l.set_picker_open(slot, true, cx);
     });
     assert_eq!(label(cx), Some("terminal.launcher.detecting"));
-    let (agent, feedback, built_in) = (
+    let (agent, built_in) = (
         top(cx, "launcher-agent-codex").unwrap(),
-        top(cx, "launcher-discovery").unwrap(),
         top(cx, "launcher-agent-puppyone-agent").unwrap(),
     );
-    assert!(agent < built_in && feedback > px(0.));
-    let picker_bounds = cx
-        .debug_bounds("launcher-agent-picker")
-        .expect("model selector trigger");
-    let discovery_bounds = cx
-        .debug_bounds("launcher-discovery")
-        .expect("discovery indicator inside model selector");
-    assert!(
-        picker_bounds.contains(&discovery_bounds.center()),
-        "loading indicator sits inside the composer model selector, not below the card"
-    );
+    assert!(agent < built_in);
+    // The composer's trigger never spins: what discovery is doing shows in
+    // the open menu only, and the trigger keeps its words.
+    assert!(cx.debug_bounds("launcher-agent-picker").is_some());
+    assert_eq!(top(cx, "launcher-discovery"), None);
     // A scan that is running is the one Scan again would ask for.
     let store = cx.update(|_, cx| crate::features::local_agents::installation_store(cx));
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
@@ -516,6 +509,106 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
     let scan = cx.debug_bounds("launcher-scan").unwrap().center();
     cx.simulate_click(scan, Modifiers::none());
     assert!(scans.get() > 0, "Scan again asks for a new scan");
+}
+
+/// Showing the launcher reads no Agent: no model check and no prepared chat
+/// until the person asks. Opening the session menu checks the active Agent;
+/// one that needs a sign-in wears a "!" on the composer's trigger and on its
+/// mark in the rail, and its card offers the sign-in in place of models.
+#[gpui::test]
+fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
+    cx: &mut TestAppContext,
+) {
+    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::dto::{RuntimeInspection, RuntimeReadiness};
+
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+    let prefs = cx.update(|_, cx| {
+        cx.new(|_| {
+            let mut store = PreferencesStore::memory();
+            store.state.agent_routing = store.state.agent_routing.select_runtime(Some("cursor"));
+            store
+        })
+    });
+    let installation = |runtime, id, label: &str| Installation {
+        runtime,
+        id,
+        label: label.into(),
+        executable: PathBuf::from(format!("/fixture/{id}")),
+        chat: true,
+    };
+    launcher.update(cx, |l, cx| {
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(PathBuf::from("/project"), cx);
+        l.discovery_override = true;
+        l.scanning = false;
+        l.installations = vec![
+            installation(Runtime::Codex, "codex", "Codex"),
+            installation(Runtime::Cursor, "cursor", "Cursor"),
+        ];
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        draw(cx);
+    };
+    let checks = |cx: &mut VisualTestContext| launcher.read_with(cx, |l, _| l.model_checks.clone());
+    draw(cx);
+    draw(cx);
+
+    // Opening the app and showing the launcher ask no Agent anything.
+    assert!(checks(cx).is_empty(), "showing the launcher checks no Agent");
+    assert!(cx.debug_bounds("launcher-agent-picker-attention").is_none());
+
+    // The person opens the session menu: that one moment reads Cursor.
+    click(cx, "launcher-agent-picker");
+    assert_eq!(checks(cx), vec!["cursor".to_owned()]);
+
+    // The check found Cursor signed out.
+    let book = launcher.read_with(cx, |l, _| l.book.clone());
+    book.update(cx, |book, cx| {
+        let readiness = RuntimeReadiness {
+            status: "installed-not-authenticated".into(),
+            code: "AUTHENTICATION_EXPIRED".into(),
+            message: "Cursor Agent's local sign-in has expired.".into(),
+            ..Default::default()
+        };
+        let inspection = RuntimeInspection {
+            readiness: Some(readiness),
+            ..Default::default()
+        };
+        book.record("cursor", Ok(inspection), cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-agent-picker-attention").is_some(),
+        "the trigger wears the mark"
+    );
+    assert!(cx.debug_bounds("launcher-agent-cursor-attention").is_some());
+    assert!(cx.debug_bounds("launcher-agent-codex-attention").is_none());
+    assert!(cx.debug_bounds("launcher-sign-in").is_some(), "sign-in card");
+    assert!(cx.debug_bounds("launcher-model-0").is_none());
+
+    // Its button opens Cursor's own sign-in in a terminal beside the
+    // launcher; with no folder to open one in, it checks Cursor again.
+    click(cx, "launcher-setup-action");
+    assert_eq!(checks(cx), vec!["cursor".to_owned(), "cursor".to_owned()]);
+
+    // Choosing Codex, which nothing marks, reads Codex; the trigger is calm.
+    launcher.update(cx, |l, cx| l.select_agent_live(LauncherSlot::Tab(tab), "codex".into(), cx));
+    draw(cx);
+    assert_eq!(checks(cx).last().map(String::as_str), Some("codex"));
+    assert!(cx.debug_bounds("launcher-agent-picker-attention").is_none());
 }
 
 /// `supports a standalone Chat launcher without exposing the Shell frame`:
@@ -1519,9 +1612,11 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
         l.scan_started = Some(Instant::now() - Duration::from_millis(200));
     });
     assert_eq!(status(cx), say("terminal.launcher.detecting"));
-    // The feedback row sits outside the Agents rail.
+    // The open menu says it waits, outside the Agents rail; the composer's
+    // trigger never spins.
     assert!(cx.debug_bounds("launcher-agents").is_some());
-    assert!(cx.debug_bounds("launcher-discovery").is_some());
+    assert!(cx.debug_bounds("launcher-models-loading").is_some());
+    assert!(cx.debug_bounds("launcher-discovery").is_none());
     set(cx, &|l, _| {
         l.installations = vec![codex.clone(), bundled.clone()]
     });

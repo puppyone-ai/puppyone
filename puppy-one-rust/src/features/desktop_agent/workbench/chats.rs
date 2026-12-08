@@ -355,6 +355,7 @@ impl AgentChats {
         &mut self,
         root: &Path,
         runtime_id: &str,
+        refresh: bool,
         cx: &mut App,
     ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
         let agent = self.agent_window(cx)?;
@@ -362,7 +363,7 @@ impl AgentChats {
         let request = RuntimeQuery {
             root_path: Some(root.to_string_lossy().into_owned()),
             runtime_id: Some(runtime_id.to_owned()),
-            refresh: Some(false),
+            refresh: Some(refresh),
         };
         Ok(Box::pin(async move {
             client
