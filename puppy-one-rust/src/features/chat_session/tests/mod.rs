@@ -20,8 +20,9 @@ use crate::wake::Wake;
 use crate::workspace::cloud::agent::{
     Client as CloudClient, Error as CloudError, Event as CloudEvent, Transport,
 };
+use crate::features::session_ports::RemoteAgentSessionPort;
 use crate::workspace::hosts::agent_session::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionOutput, RemoteAgentSessionPort,
+    HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
 };
 use crate::workspace::hosts::device::{Opened, open as open_device_folder};
 use crate::workspace::hosts::remote::{Hosts, runtime};
@@ -171,7 +172,8 @@ fn build_remote_host_pair(
     let media = WorkspaceMediaSource::from_workspace(ws);
     let port = Arc::new(
         runtime()
-            .block_on(hosts.agent_session_port(FOLDER))
+            .block_on(hosts.agent_session(FOLDER))
+            .map(RemoteAgentSessionPort::new)
             .expect("Channel 1 RemoteAgentSessionPort over shared russh Hosts"),
     );
     (port, media, hosts)
@@ -540,7 +542,8 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
     let hosts = Hosts::new(cloud);
     let remote_port: Arc<dyn AgentSessionPort> = Arc::new(
         runtime()
-            .block_on(hosts.agent_session_port(FOLDER))
+            .block_on(hosts.agent_session(FOLDER))
+            .map(RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh"),
     );
 

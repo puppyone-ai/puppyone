@@ -511,16 +511,6 @@ impl Hosts {
     ) -> Result<super::agent_session::RemoteAgentSessionClient, HostError> {
         self.access(folder).await?.agent_session().await
     }
-    /// Synchronous Channel 1 [`crate::agent::contract::session_port::AgentSessionPort`]
-    /// adapter multiplexed over the folder's shared SSH connection.
-    pub async fn agent_session_port(
-        &self,
-        folder: &str,
-    ) -> Result<super::agent_session::RemoteAgentSessionPort, HostError> {
-        Ok(super::agent_session::RemoteAgentSessionPort::new(
-            self.agent_session(folder).await?,
-        ))
-    }
     /// Ends the folder's connection; the next use makes a new one.
     pub fn close(&self, folder: &str) {
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());

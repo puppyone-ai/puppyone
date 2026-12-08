@@ -1631,7 +1631,8 @@ mod integration_tests {
         let cloud = fake_with_agent_executor(canonical.clone(), executor);
         let hosts = Hosts::new(cloud);
         let port = runtime()
-            .block_on(hosts.agent_session_port(FOLDER))
+            .block_on(hosts.agent_session(FOLDER))
+            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let caps = port.capabilities();
@@ -1677,7 +1678,8 @@ mod integration_tests {
         let cloud = fake_with_agent_executor(canonical, executor);
         let hosts = Hosts::new(cloud);
         let port = runtime()
-            .block_on(hosts.agent_session_port(FOLDER))
+            .block_on(hosts.agent_session(FOLDER))
+            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let waiting = port
@@ -2418,7 +2420,8 @@ mod integration_tests {
         let cloud = fake_with_agent_executor(canonical.clone(), executor);
         let hosts = Hosts::new(cloud);
         let port = runtime()
-            .block_on(hosts.agent_session_port(FOLDER))
+            .block_on(hosts.agent_session(FOLDER))
+            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port");
 
         let mut replica = port
