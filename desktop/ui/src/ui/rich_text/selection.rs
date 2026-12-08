@@ -325,15 +325,14 @@ impl DocumentSelection {
             let row_count = row_count.clone();
             handle.copy_with(
                 move |cx| {
-                    copy_selected_text(
+                    super::strip_inline_spacers(&copy_selected_text(
                         &handle_for_copy,
                         &frame.borrow(),
                         select_all.get(),
                         row_count.get(),
                         row_text.borrow().as_ref(),
                         cx,
-                    )
-                    .replace(['\u{2002}', '\u{2003}', '\u{2009}'], "")
+                    ))
                 },
                 cx,
             );
