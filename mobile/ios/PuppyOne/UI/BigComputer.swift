@@ -104,9 +104,8 @@ struct BigComputer: View {
 
     enum Face {
         /// What we have without opening anything: the last picture seen, or what the Agent is doing.
+        /// Never opens a screen: opening one wakes a sleeping computer.
         case auto
-        /// The live picture (one stream, opened while this is on screen).
-        case live
         /// Just the dark glass (tiny marks in the bar).
         case plain
     }
@@ -202,8 +201,6 @@ private struct ScreenFace: View {
                         RemoteScreen(cid: c.id).frame(width: max(g.size.width, g.size.height * 1.6), height: max(g.size.height, g.size.width / 1.6))
                             .frame(width: g.size.width, height: g.size.height)
                     }
-                } else if c.isCloud && face == .live && store.core != nil {
-                    LiveFace(cid: c.id) { TerminalFace(c: c, presence: presence) }
                 } else if c.isCloud, let poster = store.screens[c.id]?.poster {
                     Image(decorative: poster, scale: 1).resizable().scaledToFill()
                 } else {
@@ -211,26 +208,6 @@ private struct ScreenFace: View {
                 }
             }
         }
-    }
-}
-
-/// A cloud computer's live picture; until it arrives (or when there is none), what the Agent is doing.
-private struct LiveFace<Fallback: View>: View {
-    @Environment(Store.self) private var store
-    var cid: String
-    @ViewBuilder var fallback: Fallback
-
-    var body: some View {
-        let feed = store.screen(cid)
-        ZStack {
-            if let image = feed.image ?? feed.poster {
-                Image(decorative: image, scale: 1).resizable().scaledToFill()
-            } else {
-                fallback
-            }
-        }
-        .onAppear { if let core = store.core { feed.attach(core) } }
-        .onDisappear { feed.detach() }
     }
 }
 

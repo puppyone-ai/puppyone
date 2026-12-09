@@ -22,7 +22,7 @@ struct ComputerPage: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(store.computers) { c in
-                    ComputerChats(c: c, active: c.id == sel)
+                    ComputerChats(c: c)
                         .containerRelativeFrame(.horizontal)
                         .id(c.id)
                 }
@@ -66,8 +66,6 @@ struct ComputerPage: View {
 private struct ComputerChats: View {
     @Environment(Store.self) private var store
     var c: Computer
-    /// The page on screen: only it opens the live picture.
-    var active: Bool
 
     var body: some View {
         let chats = store.chats(on: c.id)
@@ -109,7 +107,7 @@ private struct ComputerChats: View {
     private var header: some View {
         HStack(spacing: 14) {
             Button { if c.isCloud { open(.screen) } else { open(.files) } } label: {
-                BigComputer(c, size: 72, face: active ? .live : .auto)
+                BigComputer(c, size: 72)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 2) {
