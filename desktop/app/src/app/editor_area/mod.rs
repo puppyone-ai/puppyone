@@ -11,7 +11,7 @@
 use super::{
     Command,
     editor_start::StartContext,
-    editor_workbench::{EditorDrop, EditorResize},
+    editor_workbench::{EditorDrop, EditorResize, InsertTarget},
     explorer::ExplorerSession,
     session::DocumentSession,
 };
@@ -102,6 +102,11 @@ pub(super) struct EditorArea {
     pub resize: Option<EditorResize>,
     /// A drop being previewed over a pane.
     pub drop: Option<EditorDrop>,
+    /// The document showing where a dragged image would be inserted, and
+    /// its pane (`insertTargetPaneId`).
+    pub(super) insert_target: Option<InsertTarget>,
+    /// A drop that failed, until dismissed (`dropFailure`): its message key.
+    pub(super) drop_failure: Option<&'static str>,
     /// Each tab's own focus handle, by slot id.
     pub tab_focus: BTreeMap<u64, FocusHandle>,
     /// Each split's handle is a tab stop, by split id.
@@ -170,6 +175,7 @@ impl EditorArea {
                 return;
             }
             let _ = area.update(cx, |s, cx| {
+                s.clear_insert(cx);
                 if s.drop.take().is_some() {
                     cx.stop_active_drag(window);
                     cx.stop_propagation();
@@ -209,6 +215,8 @@ impl EditorArea {
             hosts,
             resize: None,
             drop: None,
+            insert_target: None,
+            drop_failure: None,
             tab_focus: Default::default(),
             split_focus: Default::default(),
             dismissed_save_error: None,
@@ -257,6 +265,7 @@ impl EditorArea {
     }
     /// The window left: a drag or a split resize in flight ends.
     pub fn cancel_gestures(&mut self, cx: &mut Context<Self>) {
+        self.clear_insert(cx);
         if self.drop.take().is_some() {
             cx.notify();
         }
@@ -346,10 +355,13 @@ impl EditorArea {
 impl Render for EditorArea {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A drop preview outlives no drag.
-        if self.drop.is_some() && !cx.has_active_drag() {
+        if (self.drop.is_some() || self.insert_target.is_some()) && !cx.has_active_drag() {
             cx.defer_in(window, |s, _, cx| {
-                if !cx.has_active_drag() && s.drop.take().is_some() {
-                    cx.notify();
+                if !cx.has_active_drag() {
+                    s.clear_insert(cx);
+                    if s.drop.take().is_some() {
+                        cx.notify();
+                    }
                 }
             });
         }

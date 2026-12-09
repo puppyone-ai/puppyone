@@ -968,5 +968,6 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Reroll (same family)",
   "settings.space.livery.title": "Machine livery",
-  "shell.navigation.projectSettings": "Project settings"
+  "shell.navigation.projectSettings": "Project settings",
+  "workspace.drag.imageInsertFailed": "Unable to insert this image. Supported formats are PNG, JPEG, GIF and WebP, up to 20 MB each."
 }

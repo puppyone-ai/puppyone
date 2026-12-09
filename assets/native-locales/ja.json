@@ -968,5 +968,6 @@
   "settings.space.livery.family.topo": "等高線",
   "settings.space.livery.reroll": "別の柄にする（同じファミリー）",
   "settings.space.livery.title": "スペースの装い",
-  "shell.navigation.projectSettings": "プロジェクト設定"
+  "shell.navigation.projectSettings": "プロジェクト設定",
+  "workspace.drag.imageInsertFailed": "この画像を挿入できません。対応形式は PNG、JPEG、GIF、WebP で、1 枚あたり 20 MB までです。"
 }

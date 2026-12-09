@@ -968,5 +968,6 @@
   "settings.space.livery.family.topo": "等高线",
   "settings.space.livery.reroll": "换一身（同一家族）",
   "settings.space.livery.title": "云电脑涂装",
-  "shell.navigation.projectSettings": "项目设置"
+  "shell.navigation.projectSettings": "项目设置",
+  "workspace.drag.imageInsertFailed": "无法插入这张图片。支持 PNG、JPEG、GIF 和 WebP，单张不超过 20 MB。"
 }

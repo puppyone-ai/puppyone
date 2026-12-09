@@ -154,6 +154,21 @@ impl EditorArea {
             );
         }
 
+        // `workspace.drag.exportFailed` / `imageInsertFailed` (`dropFailure`).
+        if let Some(key) = self.drop_failure {
+            let area = self.weak.clone();
+            items.push(
+                FloatingNotice::new("editor-drop-failure", tr(key))
+                    .tone(NoticeTone::Danger)
+                    .on_dismiss(move |_, cx| {
+                        let _ = area.update(cx, |e, cx| {
+                            e.drop_failure = None;
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+
         if items.is_empty() {
             return None;
         }

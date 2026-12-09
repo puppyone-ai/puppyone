@@ -11,6 +11,7 @@ use crate::file_bench::{
     },
 };
 use core::prelude::v1::test;
+use gpui::{ExternalPaths, FileDropEvent};
 use std::path::Path;
 
 fn settle(view: &Entity<Shell>, cx: &mut VisualTestContext, ready: &dyn Fn(&Shell, &App) -> bool) {
@@ -534,14 +535,10 @@ fn drop_preview(
     cx: &mut VisualTestContext,
 ) -> Option<(String, Direction, Placement)> {
     view.read_with(cx, |s, cx| {
-        s.editor
-            .read(cx)
-            .drop
-            .as_ref()
-            .and_then(|d| {
-                d.split
-                    .map(|(direction, placement)| (d.pane.clone(), direction, placement))
-            })
+        s.editor.read(cx).drop.as_ref().and_then(|d| {
+            d.split
+                .map(|(direction, placement)| (d.pane.clone(), direction, placement))
+        })
     })
 }
 
@@ -771,7 +768,10 @@ fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut Te
     let after = panes(&view, cx);
     assert_eq!(after[0].0, pane);
     assert!(after[1].1.ends_with("b.md"), "{after:?}");
-    assert_eq!((drop_preview(&view, cx), split_cards(&view, cx)), (None, None));
+    assert_eq!(
+        (drop_preview(&view, cx), split_cards(&view, cx)),
+        (None, None)
+    );
 
     // Released in the first pane's centre, c.md replaces a.md there.
     draw(cx);
@@ -793,6 +793,137 @@ fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut Te
         assert_eq!(state.layout.active, pane);
         assert_eq!(state.catalog.editors.len(), 3, "a.md stays open");
     });
+}
+
+/// `shouldRouteToDocumentDrop`, `insertMarkdownImageAt`, `importImage`: an
+/// image dragged over a Markdown document, off the split cards, rings the
+/// pane and a release inserts a document-relative reference instead of
+/// opening the file; a Finder image from outside the workspace is first saved
+/// next to the document; a card still splits.
+#[gpui::test]
+fn an_image_dropped_on_a_markdown_document_is_inserted_not_opened(cx: &mut TestAppContext) {
+    const PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("docs")).unwrap();
+    std::fs::write(temp.path().join("docs/a.md"), "# A\n\nbody\n").unwrap();
+    std::fs::write(temp.path().join("shot.png"), PNG).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let photo = outside.path().join("photo.png");
+    std::fs::write(&photo, PNG).unwrap();
+    let (view, cx) = setup(cx);
+    cx.update(|w, _| w.activate_window());
+    begin(&view, cx, Intent::OpenFolder(temp.path().into()));
+    settle(&view, cx, &|s, cx| {
+        s.files(cx).state().is_some()
+            && s.explorer
+                .session
+                .read(cx)
+                .tree()
+                .rows
+                .iter()
+                .any(|r| r.path == Path::new("shot.png"))
+    });
+    begin(&view, cx, Intent::OpenFile("docs/a.md".into()));
+    settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
+    let (pane, key) = panes(&view, cx)[0].clone();
+    let a = editor_of(&view, cx, &key);
+    let bounds = pane_bounds(&view, cx, &pane);
+    let inserting = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.editor.read(cx).drop.as_ref().is_some_and(|d| d.insert)
+        })
+    };
+
+    let row = cx.debug_bounds("tree-row-name:shot.png").unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        point(row.x + px(8.), row.y + px(4.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(cx);
+    cx.simulate_mouse_move(
+        bounds.center(),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(cx);
+    assert!(inserting(cx), "the document takes the image");
+    assert!(cx.debug_bounds("editor-insert-ring").is_some());
+    assert_eq!(drop_preview(&view, cx), None, "no split preview");
+    cx.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert_eq!(text(&a, cx), "# A\n\nbody\n\n![shot](../shot.png)\n\n");
+    assert!(!inserting(cx));
+    view.read_with(cx, |s, cx| {
+        let state = s.files(cx).state().unwrap();
+        assert_eq!(state.layout.root.panes().len(), 1);
+        assert_eq!(state.catalog.editors.len(), 1, "the image is not opened");
+    });
+
+    // A Finder image from outside lands next to the document first.
+    cx.simulate_event(FileDropEvent::Entered {
+        position: bounds.center(),
+        paths: ExternalPaths(vec![photo.clone()].into()),
+    });
+    cx.simulate_event(FileDropEvent::Submit {
+        position: bounds.center(),
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let saved: Vec<_> = std::fs::read_dir(temp.path().join("docs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("image-") && name.ends_with(".png"))
+        .collect();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(
+        std::fs::read(temp.path().join("docs").join(&saved[0])).unwrap(),
+        PNG
+    );
+    let body = text(&a, cx);
+    assert!(
+        body.ends_with(&format!("\n\n![photo]({})\n\n", saved[0])),
+        "{body:?}"
+    );
+
+    // A Finder file that is no image it can save is refused with a notice.
+    let fake = outside.path().join("fake.png");
+    std::fs::write(&fake, "not an image").unwrap();
+    cx.simulate_event(FileDropEvent::Entered {
+        position: bounds.center(),
+        paths: ExternalPaths(vec![fake].into()),
+    });
+    cx.simulate_event(FileDropEvent::Submit {
+        position: bounds.center(),
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(text(&a, cx), body);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.editor.read(cx).drop_failure,
+            Some("workspace.drag.imageInsertFailed")
+        )
+    });
+
+    // On a split card the image opens beside the document instead.
+    let frame = SplitCard::Right.frame(f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let card = bounds.origin + point(px(frame.x + frame.w / 2.), px(frame.y + frame.h / 2.));
+    let row = cx.debug_bounds("tree-row-name:shot.png").unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        point(row.x + px(8.), row.y + px(4.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(cx);
+    cx.simulate_mouse_move(card, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    assert!(!inserting(cx));
+    cx.simulate_mouse_up(card, MouseButton::Left, Modifiers::default());
+    settle(&view, cx, &|s, cx| s.files(cx).visible_slots().len() == 2);
+    assert_eq!(text(&a, cx), body, "the document is unchanged");
 }
 
 /// `DesktopEditorSplitView: editor runtimes across panes`: in a nested
