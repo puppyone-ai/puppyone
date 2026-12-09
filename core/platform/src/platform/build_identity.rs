@@ -116,7 +116,9 @@ pub fn current() -> Identity {
 /// `dev` included) and not inside an application bundle. Only such a build
 /// takes a development profile of its own ([`super::paths::profile`]).
 pub fn source_checkout() -> bool {
-    unstamped(option_env!("PUPPYONE_BUILD_CHANNEL")) && !current().packaged
+    // Read on every data-directory lookup; the executable never moves.
+    static SOURCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SOURCE.get_or_init(|| unstamped(option_env!("PUPPYONE_BUILD_CHANNEL")) && !current().packaged)
 }
 
 fn unstamped(channel: Option<&str>) -> bool {
