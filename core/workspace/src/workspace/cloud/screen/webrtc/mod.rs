@@ -1,15 +1,12 @@
 //! Pure-Rust WebRTC H.264 receive transport + DataChannel `"input"` sender.
 //!
 //! Pairs with the sandbox's `puppyone-stream` streamer via backend `/screen/signal`
-//! (NDJSON SDP/ICE relay). Decoded H.264 frames go directly through macOS
-//! VideoToolbox (`CVPixelBuffer`) into GPUI Metal with zero CPU copy.
-// The session runs only on macOS; elsewhere `run_session` reports `Protocol`
-// so the caller falls back to RFB, and the receive path is unused.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-mod h264_depacketizer;
+//! (NDJSON SDP/ICE relay). Decoded Annex-B H.264 access units are handed to the
+//! caller's platform [`H264Sink`] (VideoToolbox on macOS/iOS, MediaCodec on Android).
+pub mod h264_depacketizer;
 mod signaling;
 
-use super::{FramePayload, FrameSlot, ScreenCommand, TransportError};
+use super::{H264Decoder, H264Sink, ScreenCommand, TransportError};
 use crate::{
     cloud::auth::ScreenSocket,
     workspace::cloud::sandbox::IceServerSpec,
@@ -49,7 +46,7 @@ use webrtc::{
     },
 };
 
-fn webrtc_runtime() -> &'static Runtime {
+pub fn webrtc_runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
@@ -78,49 +75,38 @@ fn encode_input_command(cmd: ScreenCommand) -> String {
 /// Runs one WebRTC H.264 screen session until disconnect, error, or command channel close.
 /// Returns `Ok(())` on graceful close or `Err(TransportError)` so the caller can
 /// fall back cleanly to accelerated RFB when WebRTC cannot establish.
-pub(in crate::features::cloud::screen) async fn run_session<F>(
+pub async fn run_session<F, S>(
     signal: ScreenSocket,
     ice_servers: Vec<IceServerSpec>,
     cmd_rx: async_channel::Receiver<ScreenCommand>,
     on_connected: F,
-    slot: FrameSlot,
+    sink: S,
 ) -> Result<(), TransportError>
 where
     F: FnOnce() + Send + 'static,
+    S: H264Sink,
 {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (signal, ice_servers, cmd_rx, on_connected, slot);
-        Err(TransportError::Protocol)
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        // Execute WebRTC PeerConnection on our dedicated Tokio multi-thread reactor
-        // (GPUI's background executor is smol-based, whereas `webrtc-rs` requires Tokio).
-        let (done_tx, done_rx) = async_channel::bounded::<Result<(), TransportError>>(1);
-        webrtc_runtime().spawn(async move {
-            let result =
-                run_session_tokio(signal, ice_servers, cmd_rx, on_connected, slot).await;
-            let _ = done_tx.send(result).await;
-        });
-        done_rx.recv().await.unwrap_or(Err(TransportError::Closed))
-    }
+    // Execute WebRTC PeerConnection on our dedicated Tokio multi-thread reactor
+    // (GPUI's background executor is smol-based, whereas `webrtc-rs` requires Tokio).
+    let (done_tx, done_rx) = async_channel::bounded::<Result<(), TransportError>>(1);
+    webrtc_runtime().spawn(async move {
+        let result = run_session_tokio(signal, ice_servers, cmd_rx, on_connected, sink).await;
+        let _ = done_tx.send(result).await;
+    });
+    done_rx.recv().await.unwrap_or(Err(TransportError::Closed))
 }
 
-#[cfg(target_os = "macos")]
-async fn run_session_tokio<F>(
+pub async fn run_session_tokio<F, S>(
     signal: ScreenSocket,
     ice_servers: Vec<IceServerSpec>,
     cmd_rx: async_channel::Receiver<ScreenCommand>,
     on_connected: F,
-    slot: FrameSlot,
+    sink: S,
 ) -> Result<(), TransportError>
 where
     F: FnOnce() + Send + 'static,
+    S: H264Sink,
 {
-    use crate::features::cloud::screen::video::videotoolbox::VideoToolboxDecoder;
-
     let (sig_tx, sig_rx) = signal.into_split();
 
     let mut m = MediaEngine::default();
@@ -203,14 +189,14 @@ where
             let _ = dc_for_open.send_text(r#"{"t":"pli"}"#).await;
         })
     }));
-    let stats_slot = slot.clone();
+    let stats_sink = sink.clone();
     dc.on_message(Box::new(move |msg| {
-        let stats_slot = stats_slot.clone();
+        let stats_sink = stats_sink.clone();
         Box::pin(async move {
             if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data)
                 && v.get("t").and_then(|t| t.as_str()) == Some("s")
             {
-                let mut cur = stats_slot.stats();
+                let mut cur = stats_sink.stats();
                 if let Some(br) = v.get("br").and_then(|x| x.as_u64()) {
                     cur.bitrate_kbps = br as u32;
                 }
@@ -220,7 +206,7 @@ where
                 if let Some(loss) = v.get("loss").and_then(|x| x.as_u64()) {
                     cur.loss_permille = loss as u32;
                 }
-                stats_slot.update_stats(cur);
+                stats_sink.update_stats(cur);
             }
         })
     }));
@@ -284,14 +270,14 @@ where
         })
     }));
 
-    // Handle incoming H.264 RTP track -> VideoToolbox hardware decode -> zero-copy FrameSlot.
+    // Handle incoming H.264 RTP track -> platform hardware decode -> sink.
     let pc_for_pli = Arc::downgrade(&pc);
-    let track_slot = slot.clone();
+    let track_sink = sink.clone();
     let track_conn_flag = Arc::clone(&connected_once);
     let track_cb = Arc::clone(&on_connected);
     pc.on_track(Box::new(move |track, _, _| {
         let pc_for_pli = pc_for_pli.clone();
-        let track_slot = track_slot.clone();
+        let track_sink = track_sink.clone();
         let track_conn_flag = Arc::clone(&track_conn_flag);
         let track_cb = Arc::clone(&track_cb);
         Box::pin(async move {
@@ -310,7 +296,7 @@ where
             }
 
             let mut depkt = H264Depacketizer::default();
-            let mut decoder = VideoToolboxDecoder::new();
+            let mut decoder = track_sink.create_decoder();
             let mut rtp_buf = vec![0u8; 2048];
             let mut last_seq: Option<u16> = None;
             let mut last_pli = std::time::Instant::now();
@@ -347,14 +333,14 @@ where
                     let recv_kbps = ((rx_bytes as f64 * 8.0) / (secs * 1000.0)).round() as u32;
                     let total = rx_pkts + rx_lost;
                     let loss_permille = (rx_lost * 1000).checked_div(total).unwrap_or(0) as u32;
-                    let mut cur = track_slot.stats();
+                    let mut cur = track_sink.stats();
                     if cur.bitrate_kbps == 0 {
                         cur.bitrate_kbps = recv_kbps;
                     }
                     if loss_permille > cur.loss_permille {
                         cur.loss_permille = loss_permille;
                     }
-                    track_slot.update_stats(cur);
+                    track_sink.update_stats(cur);
                     rx_window = std::time::Instant::now();
                     rx_bytes = 0;
                     rx_pkts = 0;
@@ -364,13 +350,12 @@ where
                 if let Some(au) =
                     depkt.push(&pkt.payload, pkt.header.timestamp, pkt.header.marker)
                 {
-                    if let Some(hw_buf) = decoder.decode_annex_b(&au) {
+                    if decoder.decode_annex_b(&au) {
                         if !track_conn_flag.swap(true, Ordering::AcqRel)
                             && let Some(cb) = track_cb.lock().unwrap().take()
                         {
                             cb();
                         }
-                        track_slot.publish_payload(FramePayload::Hardware(hw_buf));
                     } else if !track_conn_flag.load(Ordering::Acquire)
                         && last_pli.elapsed() >= Duration::from_millis(400)
                         && let Some(pc_ref) = pc_for_pli.upgrade()
@@ -538,246 +523,4 @@ mod unit_tests {
         );
     }
 
-}
-
-#[cfg(all(test, target_os = "macos", feature = "live-tests"))]
-mod e2e_live_tests {
-    use super::*;
-
-    /// Local Docker E2E test: connects our REAL production WebRTC H.264 receive pipeline +
-    /// macOS VideoToolbox hardware decoder directly to a live local Docker container running
-    /// `desktop-signal-relay.mjs` -> `Xvnc + XFCE4 + puppyone-stream`.
-    /// Run with `PUPPYONE_E2E_DOCKER_CONTAINER=<name> PUPPYONE_E2E_ICE_JSON=... cargo test --features live-tests --bin puppy-one-rust webrtc_e2e_against_local_docker -- --nocapture`.
-    #[test]
-    fn webrtc_e2e_against_local_docker() {
-        use std::io::{BufRead, BufReader, Write};
-        use std::process::{Command, Stdio};
-
-        let container = std::env::var("PUPPYONE_E2E_DOCKER_CONTAINER")
-            .expect("PUPPYONE_E2E_DOCKER_CONTAINER must be set");
-        let ice_json = std::env::var("PUPPYONE_E2E_ICE_JSON").unwrap_or_else(|_| "[]".into());
-        let raw_ice: Vec<serde_json::Value> = serde_json::from_str(&ice_json).unwrap_or_default();
-        let ice_servers: Vec<IceServerSpec> = raw_ice
-            .iter()
-            .filter_map(|v| {
-                let urls: Vec<String> = v
-                    .get("urls")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|u| u.as_str().map(str::to_owned))
-                    .collect();
-                Some(IceServerSpec {
-                    urls,
-                    username: v.get("username").and_then(|s| s.as_str()).map(str::to_owned),
-                    credential: v
-                        .get("credential")
-                        .and_then(|s| s.as_str())
-                        .map(str::to_owned),
-                })
-            })
-            .collect();
-
-        let mut child = Command::new("docker")
-            .args([
-                "exec",
-                "-i",
-                &container,
-                "node",
-                "/opt/puppyone-agent/desktop-signal-relay.mjs",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("spawn docker exec desktop-signal-relay.mjs");
-        let mut child_stdin = child.stdin.take().unwrap();
-        let child_stdout = child.stdout.take().unwrap();
-
-        // Inject backend-style initial `config` NDJSON line (with ICE/TURN servers).
-        let config_line = serde_json::json!({
-            "type": "config",
-            "region": "local",
-            "ice_servers": raw_ice,
-        });
-        writeln!(child_stdin, "{config_line}").unwrap();
-        child_stdin.flush().unwrap();
-
-        let (socket, peer_socket) = ScreenSocket::pair();
-        let (peer_tx, peer_rx) = peer_socket.into_split();
-
-        let force_relay = std::env::var("PUPPYONE_E2E_FORCE_RELAY").as_deref() == Ok("1");
-        let rt = webrtc_runtime();
-        // Forward client -> Docker stdin
-        std::thread::spawn(move || {
-            let rx = peer_rx;
-            while let Some(bytes) = rt.block_on(rx.recv()) {
-                if force_relay
-                    && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && v.get("type").and_then(|t| t.as_str()) == Some("ice")
-                    && let Some(c) = v.get("candidate").and_then(|c| c.as_str())
-                    && !c.contains(" typ relay ")
-                {
-                    eprintln!("[e2e-relay-filter] drop client non-relay ICE: {c}");
-                    continue;
-                }
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && v.get("type").and_then(|t| t.as_str()) == Some("ice")
-                    && let Some(c) = v.get("candidate").and_then(|c| c.as_str())
-                {
-                    eprintln!("[e2e-ice] client -> docker: {c}");
-                }
-                if child_stdin.write_all(&bytes).is_err()
-                    || child_stdin.write_all(b"\n").is_err()
-                    || child_stdin.flush().is_err()
-                {
-                    break;
-                }
-            }
-        });
-        // Forward Docker stdout -> client
-        let rt_in = webrtc_runtime();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(child_stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    if force_relay
-                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed)
-                        && v.get("type").and_then(|t| t.as_str()) == Some("ice")
-                        && let Some(c) = v.get("candidate").and_then(|c| c.as_str())
-                        && !c.contains(" typ relay ")
-                    {
-                        eprintln!("[e2e-relay-filter] drop docker non-relay ICE: {c}");
-                        continue;
-                    }
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                        match v.get("type").and_then(|t| t.as_str()) {
-                            Some("ice") => {
-                                if let Some(c) = v.get("candidate").and_then(|c| c.as_str()) {
-                                    eprintln!("[e2e-ice] docker -> client: {c}");
-                                }
-                            }
-                            Some("answer") => {
-                                let len = v.get("sdp").and_then(|s| s.as_str()).map_or(0, str::len);
-                                eprintln!("[e2e-sig] docker -> client: answer (sdp {len} bytes)");
-                            }
-                            other => {
-                                eprintln!("[e2e-sig] docker -> client ({other:?}): {trimmed}");
-                            }
-                        }
-                    }
-                    let _ = rt_in.block_on(peer_tx.send(trimmed.as_bytes().to_vec()));
-                }
-            }
-            peer_tx.close();
-        });
-
-        let test_resize = std::env::var("PUPPYONE_E2E_TEST_RESIZE").as_deref() == Ok("1");
-        let started = std::time::Instant::now();
-        let result = rt.block_on(async move {
-            let (cmd_tx, cmd_rx) = async_channel::bounded::<ScreenCommand>(64);
-            let (slot, wake_rx) = FrameSlot::pair();
-            let connected = Arc::new(AtomicBool::new(false));
-            let c2 = Arc::clone(&connected);
-            let session = tokio::spawn(run_session_tokio(
-                socket,
-                ice_servers,
-                cmd_rx,
-                move || c2.store(true, Ordering::Release),
-                slot.clone(),
-            ));
-
-            let mut frames = 0u32;
-            let mut first_dims = None;
-            let mut resized_dims = None;
-            let mut resize_sent = false;
-            let mut ttff_ms = None;
-            let input_tx = cmd_tx.clone();
-            let input_task = tokio::spawn(async move {
-                for i in 0..50u16 {
-                    let _ = input_tx
-                        .send(ScreenCommand::Pointer {
-                            mask: 0,
-                            x: 160 + (i % 30) * 18,
-                            y: 180 + (i % 20) * 10,
-                        })
-                        .await;
-                    tokio::time::sleep(Duration::from_millis(80)).await;
-                }
-            });
-
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(24);
-            while tokio::time::Instant::now() < deadline {
-                if !test_resize && frames >= 10 {
-                    break;
-                }
-                if test_resize && resized_dims == Some((1440, 900)) && slot.stats().encoder_fps > 0
-                {
-                    break;
-                }
-                match tokio::time::timeout(Duration::from_secs(12), wake_rx.recv()).await {
-                    Ok(Ok(())) => {
-                        if let Some(FramePayload::Hardware(buf)) = slot.take() {
-                            let dims = buf.dims();
-                            if ttff_ms.is_none() {
-                                ttff_ms = Some(started.elapsed().as_millis());
-                            }
-                            if first_dims.is_none() {
-                                first_dims = Some(dims);
-                            }
-                            if test_resize && frames >= 2 && !resize_sent {
-                                resize_sent = true;
-                                let _ = cmd_tx
-                                    .send(ScreenCommand::Resize {
-                                        width: 1440,
-                                        height: 900,
-                                    })
-                                    .await;
-                            }
-                            if dims == (1440, 900) {
-                                resized_dims = Some(dims);
-                            }
-                            frames += 1;
-                        }
-                    }
-                    _ => break,
-                }
-            }
-            let stats = slot.stats();
-            drop(cmd_tx);
-            let _ = tokio::time::timeout(Duration::from_secs(5), input_task).await;
-            let _ = tokio::time::timeout(Duration::from_secs(3), session).await;
-            (
-                connected.load(Ordering::Acquire),
-                frames,
-                first_dims,
-                resized_dims,
-                ttff_ms,
-                stats,
-            )
-        });
-        let _ = child.kill();
-        let _ = child.wait();
-
-        eprintln!("DOCKER_MACOS_WEBRTC_E2E_RESULT={result:?}");
-        assert!(result.0, "WebRTC session did not connect");
-        assert!(
-            result.1 >= 2,
-            "Expected >=2 VideoToolbox hardware frames, got {}",
-            result.1
-        );
-        assert_eq!(result.2, Some((1024, 768)));
-        if test_resize {
-            assert_eq!(
-                result.3,
-                Some((1440, 900)),
-                "Expected dynamic XRandR resize to deliver 1440x900 VideoToolbox frames"
-            );
-            assert!(
-                result.5.bitrate_kbps >= 600,
-                "Expected live encoder bitrate telemetry >= 600 kbps, got {:?}",
-                result.5
-            );
-        }
-    }
 }

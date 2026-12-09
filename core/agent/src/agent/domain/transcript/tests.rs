@@ -1225,7 +1225,10 @@ fn does_not_merge_the_same_provider_failure_across_separate_turns() {
         .iter()
         .filter_map(|a| a["turnId"].as_str())
         .collect();
-    assert_eq!(turns, ["turn-1", "turn-2"].into_iter().collect());
+    assert_eq!(
+        turns,
+        std::collections::HashSet::from(["turn-1", "turn-2"])
+    );
 }
 
 #[test]

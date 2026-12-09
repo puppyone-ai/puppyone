@@ -1957,11 +1957,13 @@ mod unit_tests {
                 return Ok(json!({
                     "can_manage": true,
                     "sessions": [{
+                        "thread_id": "th-1",
+                        "conversation_id": "c-1",
                         "session_id": "s-1",
                         "platform": "telegram",
-                        "display_name": "Team Ops",
-                        "synced": true,
-                        "conversation_id": "c-1"
+                        "chat_name": "Team Ops",
+                        "chat_kind": "group",
+                        "synced": true
                     }],
                     "runs": []
                 }));
@@ -1971,11 +1973,13 @@ mod unit_tests {
                     return Err(Error::Status(500));
                 }
                 return Ok(json!({
+                    "thread_id": "th-1",
+                    "conversation_id": "c-1",
                     "session_id": "s-1",
                     "platform": "telegram",
-                    "display_name": "Team Ops",
-                    "synced": false,
-                    "conversation_id": "c-1"
+                    "chat_name": "Team Ops",
+                    "chat_kind": "group",
+                    "synced": false
                 }));
             }
             if request.path.ends_with("/chat-apps/links") && request.method == reqwest::Method::POST

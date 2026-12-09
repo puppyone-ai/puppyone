@@ -5,7 +5,6 @@
     "P1 src/features/cloud/screen/mod.rs",
     "P1 src/features/cloud/screen/session.rs",
     "P1 src/features/cloud/screen/transport/mod.rs",
-    "P1 src/features/cloud/screen/transport/webrtc/mod.rs",
     "P1 src/features/cloud/screen/video/mod.rs",
     "P2 src/capture.rs",
     "P2 src/features/cloud/screen/video/videotoolbox.rs",

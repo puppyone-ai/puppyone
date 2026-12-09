@@ -74,8 +74,6 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
 # A file window's legacy text (`decodeTextFile`: GB18030, src/workspace/local.rs).
 encoding_rs = "=0.8.42"
-# Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
-webrtc = "0.17"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
