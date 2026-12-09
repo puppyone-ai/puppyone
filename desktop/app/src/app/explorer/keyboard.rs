@@ -34,6 +34,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", ExpandOrNext, context),
         KeyBinding::new("left", CollapseOrParent, context),
         KeyBinding::new("enter", OpenSelected, context),
+        KeyBinding::new("space", OpenSelected, context),
         KeyBinding::new("secondary-c", CopyItems, context),
         KeyBinding::new("secondary-x", CutItems, context),
         KeyBinding::new("secondary-v", PasteItems, context),
@@ -71,10 +72,18 @@ impl Explorer {
             }
             s.select_index(previous, cx)
         }))
-        .on_action(cx.listener(|s, _: &SelectFirst, _, cx| s.select_index(0, cx)))
+        // Home and End land on entries, never on a folder's status line.
+        .on_action(cx.listener(|s, _: &SelectFirst, _, cx| {
+            let rows = &s.session.read(cx).tree().rows;
+            if let Some(first) = rows.iter().position(|r| !r.status) {
+                s.select_index(first, cx)
+            }
+        }))
         .on_action(cx.listener(|s, _: &SelectLast, _, cx| {
-            let last = s.session.read(cx).tree().rows.len().saturating_sub(1);
-            s.select_index(last, cx)
+            let rows = &s.session.read(cx).tree().rows;
+            if let Some(last) = rows.iter().rposition(|r| !r.status) {
+                s.select_index(last, cx)
+            }
         }))
         .on_action(cx.listener(|s, _: &ExpandOrNext, _, cx| {
             let Some(i) = s.selected_index(cx) else {

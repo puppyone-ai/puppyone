@@ -154,6 +154,12 @@ pub(in crate::app) struct Explorer {
     /// Mounted below a dedicated pane header (`inspector-drawer-header`), so
     /// headerless mode does not need extra floating-titlebar top clearance.
     embedded_under_header: bool,
+    /// The tree has the focus and the keyboard moved last: the cursor row
+    /// shows its focus ring (`:focus-visible`).
+    keyboard_cursor: bool,
+    /// Renders again when the tree gains or loses the focus (made with the
+    /// first frame, which has the window).
+    focus_watch: Vec<Subscription>,
     #[cfg(test)]
     pub painted_rows: usize,
     /// Times the Explorer rendered (it is a cached view in the shell).
@@ -242,6 +248,8 @@ impl Explorer {
             shown_tree,
             motion: motion::TreeMotion::default(),
             embedded_under_header: false,
+            keyboard_cursor: false,
+            focus_watch: Vec::new(),
             #[cfg(test)]
             painted_rows: 0,
             #[cfg(test)]
@@ -446,6 +454,10 @@ impl Explorer {
     pub fn motion(&self) -> &motion::TreeMotion {
         &self.motion
     }
+    /// The cursor row shows its focus ring.
+    pub fn keyboard_cursor(&self) -> bool {
+        self.keyboard_cursor
+    }
     pub fn painted_ground(&self, cx: &App) -> Rgba {
         self.surface_bg(cx.palette())
     }
@@ -462,6 +474,13 @@ impl Render for Explorer {
             self.painted_rows = 0;
         }
         self.advance_motion(window, cx);
+        if self.focus_watch.is_empty() {
+            self.focus_watch = vec![
+                cx.on_focus(&self.focus, window, |_, _, cx| cx.notify()),
+                cx.on_blur(&self.focus, window, |_, _, cx| cx.notify()),
+            ];
+        }
+        self.keyboard_cursor = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let t = cx.palette();
         let session = self.session.read(cx);
         let rows = session.tree().rows.len();

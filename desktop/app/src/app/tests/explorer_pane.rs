@@ -961,3 +961,58 @@ fn files_an_agent_changed_stay_marked_until_they_are_opened(cx: &mut TestAppCont
     draw(cx);
     assert!(cx.debug_bounds("agent-changed-mark").is_none());
 }
+
+/// `ExplorerTree.tsx`: Space opens like Enter; the disclosure opens a folder
+/// and leaves the selection; Home and End skip a folder's status line; the
+/// keyboard cursor shows its focus ring until a click.
+#[gpui::test]
+fn the_keyboard_cursor_space_and_the_disclosure_follow_the_product(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let folder = Path::new("document");
+    session.update(cx, |s, cx| {
+        s.select(Path::new("Cargo.toml"), false, false, cx)
+    });
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    // The disclosure closes the folder; the selection stays.
+    let name = cx
+        .debug_bounds("tree-row-name:document")
+        .expect("the folder row");
+    let slot = point(name.origin.x - px(13.), name.center().y);
+    cx.simulate_click(slot, Modifiers::none());
+    draw(cx);
+    session.update(cx, |s, _| {
+        assert!(!s.tree_mut().find_mut(folder).unwrap().expanded);
+        assert_eq!(s.tree().selected, Path::new("Cargo.toml"));
+    });
+    explorer.read_with(cx, |e, _| assert!(!e.keyboard_cursor()));
+    // Home lands on the first folder and shows the ring; Space opens it.
+    let first = Path::new(".github");
+    cx.simulate_keystrokes("home");
+    draw(cx);
+    session.read_with(cx, |s, _| assert_eq!(s.tree().selected, first));
+    explorer.read_with(cx, |e, _| assert!(e.keyboard_cursor()));
+    cx.simulate_keystrokes("space");
+    session.update(cx, |s, _| {
+        assert!(s.tree_mut().find_mut(first).unwrap().expanded)
+    });
+    // End stops at the last entry above a trailing status line.
+    session.update(cx, |s, cx| {
+        let tree = s.tree_mut();
+        let last = tree.rows.last().unwrap().clone();
+        tree.rows.push(crate::model::Row {
+            path: last.path.join("\u{0}error"),
+            status: true,
+            error: Some("denied".into()),
+            ..last.clone()
+        });
+        cx.notify();
+    });
+    let last = session.read_with(cx, |s, _| {
+        s.tree().rows[s.tree().rows.len() - 2].path.clone()
+    });
+    cx.simulate_keystrokes("end");
+    session.read_with(cx, |s, _| assert_eq!(s.tree().selected, last));
+}

@@ -303,6 +303,11 @@ impl Explorer {
         crate::features::agent_changes::store(cx)
             .is_some_and(|store| store.read(cx).has(root, &item.path, item.folder))
     }
+    /// The keyboard cursor shows its focus ring (`.tree-row:focus-visible`):
+    /// the tree has the focus from the keyboard and `path` is the cursor.
+    pub(super) fn cursor_ring(&self, path: &Path, cx: &App) -> bool {
+        self.keyboard_cursor && self.session.read(cx).tree().selected == path
+    }
     fn file_presence(
         &self,
         index: usize,
@@ -374,6 +379,7 @@ impl Explorer {
             .row_body(("tree-row", index), &item, turn, changed && !selected, cx)
             .selected(selected)
             .changed(changed)
+            .focused(self.cursor_ring(&item.path, cx))
             .open(lit.is_some());
         // `AgentChangedFileMark`, first in the actions.
         if changed {
@@ -385,6 +391,16 @@ impl Explorer {
                     "native.explorer.agentChangedFile"
                 }),
             ));
+        }
+        // `.tree-icon-slot`: the disclosure opens or closes the folder and
+        // leaves the selection alone.
+        if item.folder {
+            let path = item.path.clone();
+            let expanded = item.expanded;
+            row = row.on_icon_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+                s.session
+                    .update(cx, |session, cx| session.set_expanded(&path, !expanded, cx))
+            }));
         }
         // `.tree-row-actions`: "+" on folders, then "⋮".
         if item.folder {

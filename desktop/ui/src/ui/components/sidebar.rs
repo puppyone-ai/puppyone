@@ -57,12 +57,14 @@ pub struct SidebarRow {
     presence: Option<AnyElement>,
     mark: Option<AnyElement>,
     changed: bool,
+    focused: bool,
     selected: bool,
     open: bool,
     disabled: bool,
     dimmed: bool,
     indent: f32,
     on_click: Option<ClickHandler>,
+    on_icon_click: Option<ClickHandler>,
     /// Draw with this palette instead of the window's (Settings keeps the
     /// ADE View's rows in either view).
     palette: Option<Theme>,
@@ -82,12 +84,14 @@ impl SidebarRow {
             presence: None,
             mark: None,
             changed: false,
+            focused: false,
             selected: false,
             open: false,
             disabled: false,
             dimmed: false,
             indent: 0.,
             on_click: None,
+            on_icon_click: None,
             palette: None,
         }
     }
@@ -140,6 +144,12 @@ impl SidebarRow {
         self.changed = changed;
         self
     }
+    /// The keyboard cursor (`.tree-row:focus-visible`): a 1px focus ring
+    /// inside the row, apart from the selection fill.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
     /// Cut to the clipboard: the glyph and label fade.
     pub fn dimmed(mut self, dimmed: bool) -> Self {
         self.dimmed = dimmed;
@@ -155,6 +165,15 @@ impl SidebarRow {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+    /// A click on the leading slot (`.tree-icon-slot`, a folder's disclosure)
+    /// goes here instead of to the row.
+    pub fn on_icon_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_icon_click = Some(Rc::new(handler));
         self
     }
 }
@@ -259,7 +278,7 @@ impl RenderOnce for SidebarRow {
             1 => 32.,
             _ => 56.,
         };
-        let dimmed = self.dimmed;
+        let (dimmed, focused) = (self.dimmed, self.focused);
         let nav = self.variant == RowVariant::Nav;
         let mut row = self
             .base
@@ -294,6 +313,16 @@ impl RenderOnce for SidebarRow {
             .font_weight(FontWeight::NORMAL)
             .text_color(fg)
             .when_some(rest, |d, fill| d.bg(fill))
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                        .border_1()
+                        .border_color(t.focus_ring),
+                )
+            })
             .when(disabled, |d| d.opacity(0.42))
             .when(!disabled, |d| {
                 d.cursor(theme::clickable_cursor()).hover(move |s| {
@@ -318,6 +347,16 @@ impl RenderOnce for SidebarRow {
                 };
                 // Navigation glyphs sit unslotted (`.po-sidebar-row > svg`).
                 div()
+                    .id(child_id(&self.id, "icon"))
+                    .when_some(
+                        self.on_icon_click.clone().filter(|_| !disabled),
+                        |d, handler| {
+                            d.on_click(move |event, window, cx| {
+                                cx.stop_propagation();
+                                handler(event, window, cx)
+                            })
+                        },
+                    )
                     .when(!nav, |d| d.size(px(metric::SIDEBAR_ICON_SLOT)))
                     .flex_shrink_0()
                     .flex()
