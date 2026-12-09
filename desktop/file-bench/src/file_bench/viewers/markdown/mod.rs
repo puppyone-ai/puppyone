@@ -31,6 +31,7 @@ pub mod style;
 #[cfg(test)]
 mod tests;
 mod viewer;
+mod widget_source;
 
 pub use self::{
     config::{

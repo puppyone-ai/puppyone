@@ -20,6 +20,7 @@ use super::{
     pipeline::{PipelineCache, PipelineInput},
     platform::sessions::{self, Sessions},
     style::MarkdownTheme,
+    widget_source,
 };
 use crate::{
     file_bench::{
@@ -482,6 +483,13 @@ impl EditorExtension for MarkdownExtension {
             )));
         }
         let (syntax, plans) = self.parse(state);
+        if intent == EditIntent::Enter
+            && !self.read_only
+            && let Some(tr) =
+                widget_source::reveal_selected(&mut self.preview, state, &syntax, &plans)
+        {
+            return Some(tr);
+        }
         if intent == EditIntent::Escape {
             let from = state.selection.from();
             let to = state.selection.to();

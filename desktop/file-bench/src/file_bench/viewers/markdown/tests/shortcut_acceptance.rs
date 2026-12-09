@@ -2,7 +2,7 @@
 //! the shortcut table binds every key on this platform, insertion shortcuts
 //! write one undoable transaction, and the Markdown editor's keys win over
 //! window-wide ones while it has focus.
-use super::setup;
+use super::{MarkdownExtension, setup};
 use crate::{
     file_bench::{engines::text::selection::Selection, viewers::markdown::MARKDOWN_SHORTCUTS},
     platform::os::Os,
@@ -167,4 +167,36 @@ fn insertion_shortcuts_leave_code_and_read_only_documents_alone(cx: &mut TestApp
         cx.simulate_keystrokes(key(id));
         view.read_with(cx, |v, _| assert_eq!(v.text(), "hello", "{id}"));
     }
+}
+
+/// `revealSource`: Enter on a selected image or formula shows its source
+/// instead of replacing it with a line break.
+#[gpui::test]
+fn enter_on_a_selected_widget_reveals_its_source(cx: &mut TestAppContext) {
+    for (text, selection, caret, revealed) in [
+        ("![alt](a.png)", Selection::range(0, 13), 2, Some(0..13)),
+        (
+            "intro\n\n![alt](a.png)\n",
+            Selection::range(7, 21),
+            9,
+            Some(7..20),
+        ),
+        ("$$\nx^2\n$$", Selection::range(0, 9), 3, None),
+        ("a $x$ b", Selection::range(2, 5), 3, None),
+    ] {
+        let (view, cx) = setup(cx, text);
+        view.update(cx, |v, cx| v.set_selection(selection, cx));
+        cx.simulate_keystrokes("enter");
+        view.update(cx, |v, _| {
+            assert_eq!(v.text(), text);
+            assert_eq!(v.state().selection, Selection::cursor(caret), "{text:?}");
+            let preview = &v.extension_mut::<MarkdownExtension>().unwrap().preview;
+            assert_eq!(preview.revealed_source, revealed, "{text:?}");
+        });
+    }
+    // Any other selection is still replaced by the line break.
+    assert_eq!(
+        after(cx, "one two", Selection::range(3, 4), "enter"),
+        "one\ntwo"
+    );
 }
