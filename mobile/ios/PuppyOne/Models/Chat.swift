@@ -1,0 +1,111 @@
+import Foundation
+
+enum StepKind: String, Codable { case explore, run, edit, think }
+
+struct Step: Codable, Hashable, Identifiable {
+    var id = UUID().uuidString
+    var k: StepKind
+    var v: String              // verb: Read, Ran, Edited…
+    var o: String              // object: the file or command
+    var m: String?             // meta on the right: time, +/−, exit code
+    var list: [String]?        // what "Explored" covered
+    var out: String?           // command output
+    var failed: Bool?
+    var live: Bool?
+    var diff: [String?]?       // [computer, commit, path]
+
+    enum CodingKeys: String, CodingKey { case k, v, o, m, list, out, failed, live, diff }
+}
+
+struct Block: Codable, Hashable {
+    var t: String              // p, code, h, note, li
+    var text: String
+}
+
+struct Ask: Codable, Hashable {
+    var cmd: String
+    var d: String
+}
+
+/// [kind, start, end, label, flag]
+struct Span: Decodable, Hashable {
+    var kind: String
+    var start: Double
+    var end: Double
+    var label: String
+    var flag: String?
+    init(kind: String, start: Double, end: Double, label: String, flag: String? = nil) {
+        self.kind = kind; self.start = start; self.end = end; self.label = label; self.flag = flag
+    }
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        kind = try c.decode(String.self)
+        start = try c.decode(Double.self)
+        end = try c.decode(Double.self)
+        label = (try? c.decode(String.self)) ?? ""
+        flag = try? c.decode(String.self)
+    }
+}
+
+struct Turn: Decodable, Hashable, Identifiable {
+    var id = UUID().uuidString
+    var u: String
+    var worked: Double?
+    var live: String?
+    var total: Double?
+    var steps: [Step]
+    var a: [Block]
+    /// Core-parsed Markdown AST blocks (`mobile/bridge/src/markdown.rs`).
+    var mdBlocks: [MdBlockInfo] = []
+    var ask: Ask?
+    var tl: [Span]
+    var startedAt: Date?
+    var queued = false
+    var attachments: [String] = []
+
+    enum CodingKeys: String, CodingKey { case u, worked, live, total, steps, a, ask, tl }
+    init(u: String, steps: [Step] = [], a: [Block] = [], mdBlocks: [MdBlockInfo] = [], tl: [Span] = [], startedAt: Date? = .now) {
+        self.u = u; self.steps = steps; self.a = a; self.mdBlocks = mdBlocks; self.tl = tl; self.startedAt = startedAt
+    }
+}
+
+enum ChatState: String, Codable { case done, working, approval, queued, draft }
+
+struct Chat: Decodable, Identifiable, Hashable {
+    var id: String
+    var c: String
+    var f: String?
+    var a: String
+    var model: String?
+    var effort: String?
+    var t: String
+    var tm: String
+    var st: ChatState
+    var turns: [Turn]
+    var alwaysAllow = false
+    /// The Cloud session behind a chat started on this phone, once it exists.
+    var sessionId: String?
+    /// The approval the Agent waits on, and whether it offers "always".
+    var approvalId: String?
+    var canAllowAlways = true
+    /// Owned by a teammate: read-only here.
+    var teammate = false
+    /// Why the last action failed, as the core says it.
+    var error: String?
+    var updated: Date?
+    /// Who started it, when a teammate did.
+    var owner: String?
+    /// Visible to the computer's members.
+    var shared = false
+
+    var agent: AgentKind { AgentKind(rawValue: a) ?? .puppy }
+    var folderName: String { f.map { String($0.split(separator: "/").last ?? "") } ?? "Home folder" }
+    enum CodingKeys: String, CodingKey { case id, c, f, a, t, tm, st, turns }
+}
+
+func fmtSeconds(_ s: Double) -> String {
+    if s < 60 { return s.rounded() == s ? "\(Int(s)) s" : String(format: "%.1f s", s) }
+    return "\(Int(s) / 60) min \(Int(s.rounded()) % 60) s"
+}
+
+func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }

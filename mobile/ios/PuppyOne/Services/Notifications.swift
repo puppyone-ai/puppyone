@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 import UserNotifications
 
 /// Local notifications posted while the app is backgrounded.
@@ -16,7 +15,7 @@ enum Notifications {
     }
 
     private static func post(title: String, body: String) {
-        guard UIApplication.shared.applicationState != .active else { return }
+        guard !HostApp.isActive else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

@@ -173,13 +173,11 @@ struct StatusDot: View {
 
 /// Where the Dynamic Island sits (Apple gives no API for it; these are the island iPhones' values).
 enum Island {
-    static var window: UIWindow? {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }
-    }
-    static var screenWidth: CGFloat { window?.bounds.width ?? 402 }
-    static var safeTop: CGFloat { window?.safeAreaInsets.top ?? 62 }
-    static var exists: Bool { safeTop >= 59 }
-    static var top: CGFloat { exists ? (safeTop >= 62 ? 14 : 11.5) : max(safeTop - 2, 4) }
+    @MainActor static var window: UIWindow? { HostApp.keyWindow }
+    @MainActor static var screenWidth: CGFloat { window?.bounds.width ?? 402 }
+    @MainActor static var safeTop: CGFloat { window?.safeAreaInsets.top ?? 62 }
+    @MainActor static var exists: Bool { safeTop >= 59 }
+    @MainActor static var top: CGFloat { exists ? (safeTop >= 62 ? 14 : 11.5) : max(safeTop - 2, 4) }
     static let height: CGFloat = 37
     static let width: CGFloat = 126
 }

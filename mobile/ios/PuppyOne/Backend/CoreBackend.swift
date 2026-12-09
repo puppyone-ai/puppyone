@@ -51,7 +51,7 @@ private final class CoreAgentsListener: AgentsEvents, @unchecked Sendable {
         guard openUrls else { return }
         Task { @MainActor in
             if let target = URL(string: url) {
-                UIApplication.shared.open(target)
+                HostApp.open(target)
             }
         }
     }
