@@ -12,9 +12,11 @@ final class CoreSyncTests: XCTestCase {
             fired.append(key)
         }
 
+        // Yield instead of sleeping between triggers: on a loaded machine ten 3 ms sleeps can outlast
+        // the 50 ms window and legitimately fire twice.
         for _ in 0..<10 {
             coalescer.schedule("chat-1")
-            try? await Task.sleep(for: .milliseconds(3))
+            await Task.yield()
         }
         try? await Task.sleep(for: .milliseconds(100))
 

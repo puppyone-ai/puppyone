@@ -6,7 +6,7 @@ set -euo pipefail
 #   2. xcodebuild test (Debug, iOS Simulator)
 #   3. mobile/tools/check_ios_structure.py
 #   4. xcodebuild build (Release, iOS Simulator)
-#   5. Optional (--stress): streaming stress runs (Scenarios A and C)
+#   5. Optional (--stress): streaming stress runs (A: 2 turns, C: 51, D: 201, C-slow: 51 with 150 ms reads)
 #   6. Optional (--shots): sample-mode screenshots compared with a baseline folder
 #
 # Usage:
@@ -140,7 +140,7 @@ if [[ "$RUN_STRESS" -eq 1 || "$RUN_SHOTS" -eq 1 ]]; then
 fi
 
 if [[ "$RUN_STRESS" -eq 1 ]]; then
-  echo "==> [5] Running streaming stress scenarios (A, C)"
+  echo "==> [5] Running streaming stress scenarios (A, C, D, C-slow)"
   mkdir -p "$STRESS_OUT"
 
   run_scenario() {
@@ -169,6 +169,8 @@ if [[ "$RUN_STRESS" -eq 1 ]]; then
 
   run_scenario "A" "comp:todo,chat:c2" -PuppyOneStress c2
   run_scenario "C" "comp:todo,chat:c2" -PuppyOneStress c2 -PuppyOneLongChat 50
+  run_scenario "D" "comp:todo,chat:c2" -PuppyOneStress c2 -PuppyOneLongChat 200
+  run_scenario "C-slow" "comp:todo,chat:c2" -PuppyOneStress c2 -PuppyOneLongChat 50 -PuppyOneStressReadDelayMs 150
 fi
 
 if [[ "$RUN_SHOTS" -eq 1 ]]; then

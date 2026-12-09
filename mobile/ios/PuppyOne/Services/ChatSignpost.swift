@@ -76,6 +76,8 @@ enum SignpostStage: String, CaseIterable, Sendable {
     case turnMerge = "merge"
     case chatApply = "apply"
     case mainRefresh = "main"
+    /// From a change event at the bridge to the moment its snapshot is applied on the main actor.
+    case eventToScreen = "latency"
 }
 
 struct LatencySummary: Equatable, Sendable {

@@ -1,132 +1,51 @@
 #if DEBUG
 import Foundation
+import os
 
-/// Off-main-thread reader mirroring `CoreChatReader`: synthesizes `TurnInfo` payloads
-/// and merges them through the real `TurnCache` on its own actor executor.
-actor StressChatReader {
-    private var turns: [TurnInfo]
-    private var title: String
-    private var turnCache = TurnCache()
-    private var streamingAnswer: String
-    private let streamingTurnId: String
-    private let streamingStartedAtMs: Double
+/// The "Rust side" of a stress chat: raw Markdown per turn plus the streaming answer, written by the
+/// stress feed and read by `StressChatReader` from another thread, like `LiveChat` state.
+final class StressSource: Sendable {
+    struct Raw: Sendable {
+        var completedAnswers: [String]
+        var streamingAnswer: String
+        var seq: Int
+    }
 
-    init(title: String, completedTurnCount: Int) {
-        self.title = title
-        var initial: [TurnInfo] = []
-        initial.reserveCapacity(completedTurnCount + 1)
-        for i in 0..<completedTurnCount {
-            let markdown = Self.richMarkdown(forTurn: i)
-            let blocks = parseMarkdown(text: markdown)
-            initial.append(
-                TurnInfo(
-                    id: "stress-turn-\(i)",
-                    prompt: "请分析第 \(i + 1) 批性能指标并给出结构化报告",
-                    sender: nil,
-                    steps: [
-                        StepInfo(
-                            id: "stress-step-\(i)-0",
-                            kind: .explore,
-                            label: "Read",
-                            summary: "metrics/batch_\(i + 1).csv",
-                            output: "",
-                            items: [],
-                            running: false,
-                            failed: false,
-                            durationMs: 240
-                        )
-                    ],
-                    answer: markdown,
-                    answerBlocks: blocks,
-                    running: false,
-                    status: "completed",
-                    startedAtMs: 1_700_000_000_000 + Double(i * 10_000),
-                    durationMs: 2_400
-                )
-            )
+    private struct State: Sendable {
+        var raw: Raw
+        var eventTimes: [Int: ContinuousClock.Instant] = [:]
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(completedTurnCount: Int) {
+        let answers = (0..<completedTurnCount).map(StressSource.richMarkdown(forTurn:))
+        state = OSAllocatedUnfairLock(initialState: State(raw: Raw(completedAnswers: answers, streamingAnswer: "", seq: 0)))
+    }
+
+    /// One streamed character: a change event at the bridge.
+    func append(_ ch: Character) {
+        let now = ContinuousClock.now
+        state.withLock { state in
+            state.raw.streamingAnswer.append(ch)
+            state.raw.seq += 1
+            state.eventTimes[state.raw.seq] = now
         }
-        self.streamingTurnId = "stress-turn-\(completedTurnCount)"
-        self.streamingStartedAtMs = Date.now.timeIntervalSince1970 * 1000 - 30_000
-        self.streamingAnswer = ""
-        initial.append(
-            TurnInfo(
-                id: self.streamingTurnId,
-                prompt: "把 csv.js 里的健身记录做成一个网页，按周画出训练量",
-                sender: nil,
-                steps: [
-                    StepInfo(
-                        id: "stress-live-step-0",
-                        kind: .explore,
-                        label: "Read",
-                        summary: "csv.js",
-                        output: "",
-                        items: [],
-                        running: false,
-                        failed: false,
-                        durationMs: 300
-                    ),
-                    StepInfo(
-                        id: "stress-live-step-1",
-                        kind: .run,
-                        label: "Running",
-                        summary: "npm run build",
-                        output: "",
-                        items: [],
-                        running: true,
-                        failed: false,
-                        durationMs: nil
-                    )
-                ],
-                answer: "",
-                answerBlocks: [],
-                running: true,
-                status: "running",
-                startedAtMs: self.streamingStartedAtMs,
-                durationMs: nil
-            )
-        )
-        self.turns = initial
     }
 
-    func appendCharacter(_ ch: Character) {
-        streamingAnswer.append(ch)
-        guard !turns.isEmpty else { return }
-        let last = turns.count - 1
-        let parsed = parseMarkdown(text: streamingAnswer)
-        turns[last] = TurnInfo(
-            id: streamingTurnId,
-            prompt: turns[last].prompt,
-            sender: nil,
-            steps: turns[last].steps,
-            answer: streamingAnswer,
-            answerBlocks: parsed,
-            running: true,
-            status: "running",
-            startedAtMs: streamingStartedAtMs,
-            durationMs: nil
-        )
+    func copy() -> Raw {
+        state.withLock { $0.raw }
     }
 
-    func readSnapshot() -> ChatSnapshot {
-        dispatchPrecondition(condition: .notOnQueue(.main))
-        let rawTurns = ChatSignpost.measureBridgeRead { turns }
-        let merged = ChatSignpost.measureTurnMerge {
-            turnCache.merge(turns: rawTurns, pendingPrompt: nil, approval: nil)
+    /// Removes and returns the times of events `after < seq <= upTo`.
+    func takeEventTimes(after: Int, upTo: Int) -> [ContinuousClock.Instant] {
+        guard upTo > after else { return [] }
+        return state.withLock { state in
+            (after + 1...upTo).compactMap { state.eventTimes.removeValue(forKey: $0) }
         }
-        return ChatSnapshot(
-            turns: merged,
-            state: .working,
-            sessionId: nil,
-            title: title,
-            timeLabel: "Now",
-            approvalId: nil,
-            canAllowAlways: true,
-            teammate: false,
-            error: nil
-        )
     }
 
-    private static func richMarkdown(forTurn index: Int) -> String {
+    static func richMarkdown(forTurn index: Int) -> String {
         """
         ## Batch \(index + 1) Summary
 
@@ -152,22 +71,128 @@ actor StressChatReader {
     }
 }
 
-/// DEBUG-only `ChatHandle` that feeds synthetic `TurnInfo` through the real
-/// off-main-thread `TurnCache.merge` → `Coalescer` → `AppStore.applySnapshot` pipeline.
-@MainActor
-final class StressChatHandle: ChatHandle {
-    private let reader: StressChatReader
+/// Off-main-thread reader mirroring `CoreChatReader`. Each read does what po-mobile does in every
+/// `LiveChat.info()`: rebuild every turn and parse its Markdown again with core's parser. An optional
+/// delay (`-PuppyOneStressReadDelayMs`) stands in for a slower phone.
+actor StressChatReader {
+    private let source: StressSource
+    private let title: String
+    private let readDelay: Duration
+    private var turnCache = TurnCache()
+    private let streamingStartedAtMs = Date.now.timeIntervalSince1970 * 1000 - 30_000
 
-    init(title: String, completedTurnCount: Int) {
-        self.reader = StressChatReader(title: title, completedTurnCount: completedTurnCount)
+    init(source: StressSource, title: String, readDelay: Duration) {
+        self.source = source
+        self.title = title
+        self.readDelay = readDelay
     }
 
-    func appendCharacter(_ ch: Character) async {
-        await reader.appendCharacter(ch)
+    /// The snapshot plus the newest event it includes.
+    func readSnapshot() -> (ChatSnapshot, Int) {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        let raw = source.copy()
+        let rawTurns = ChatSignpost.measureBridgeRead {
+            let turns = buildTurns(raw)
+            if readDelay > .zero {
+                // A blocking wait, like a slow synchronous FFI call.
+                Thread.sleep(forTimeInterval: Double(readDelay.components.seconds)
+                    + Double(readDelay.components.attoseconds) / 1e18)
+            }
+            return turns
+        }
+        let merged = ChatSignpost.measureTurnMerge {
+            turnCache.merge(turns: rawTurns, pendingPrompt: nil, approval: nil)
+        }
+        let snapshot = ChatSnapshot(
+            turns: merged,
+            state: .working,
+            sessionId: nil,
+            title: title,
+            timeLabel: "Now",
+            approvalId: nil,
+            canAllowAlways: true,
+            teammate: false,
+            error: nil
+        )
+        return (snapshot, raw.seq)
+    }
+
+    private func buildTurns(_ raw: StressSource.Raw) -> [TurnInfo] {
+        var turns: [TurnInfo] = []
+        turns.reserveCapacity(raw.completedAnswers.count + 1)
+        for (i, answer) in raw.completedAnswers.enumerated() {
+            turns.append(TurnInfo(
+                id: "stress-turn-\(i)",
+                prompt: "请分析第 \(i + 1) 批性能指标并给出结构化报告",
+                sender: nil,
+                steps: [StepInfo(
+                    id: "stress-step-\(i)-0",
+                    kind: .explore,
+                    label: "Read",
+                    summary: "metrics/batch_\(i + 1).csv",
+                    output: "",
+                    items: [],
+                    running: false,
+                    failed: false,
+                    durationMs: 240
+                )],
+                answer: answer,
+                answerBlocks: parseMarkdown(text: answer),
+                running: false,
+                status: "completed",
+                startedAtMs: 1_700_000_000_000 + Double(i * 10_000),
+                durationMs: 2_400
+            ))
+        }
+        turns.append(TurnInfo(
+            id: "stress-turn-\(raw.completedAnswers.count)",
+            prompt: "把 csv.js 里的健身记录做成一个网页，按周画出训练量",
+            sender: nil,
+            steps: [
+                StepInfo(id: "stress-live-step-0", kind: .explore, label: "Read", summary: "csv.js",
+                         output: "", items: [], running: false, failed: false, durationMs: 300),
+                StepInfo(id: "stress-live-step-1", kind: .run, label: "Running", summary: "npm run build",
+                         output: "", items: [], running: true, failed: false, durationMs: nil)
+            ],
+            answer: raw.streamingAnswer,
+            answerBlocks: parseMarkdown(text: raw.streamingAnswer),
+            running: true,
+            status: "running",
+            startedAtMs: streamingStartedAtMs,
+            durationMs: nil
+        ))
+        return turns
+    }
+}
+
+/// DEBUG-only `ChatHandle` over a `StressSource`, read through the real off-main `TurnCache.merge` →
+/// single-flight → `AppStore.applySnapshot` path. Records how long each event took to reach the screen.
+@MainActor
+final class StressChatHandle: ChatHandle {
+    private let source: StressSource
+    private let reader: StressChatReader
+    private var lastSeenSeq = 0
+    private(set) var reads = 0
+
+    init(title: String, completedTurnCount: Int, readDelay: Duration = .zero) {
+        source = StressSource(completedTurnCount: completedTurnCount)
+        reader = StressChatReader(source: source, title: title, readDelay: readDelay)
+    }
+
+    func appendCharacter(_ ch: Character) {
+        source.append(ch)
     }
 
     func snapshot() async -> ChatSnapshot {
-        await reader.readSnapshot()
+        let (snapshot, seq) = await reader.readSnapshot()
+        reads += 1
+        // `applySnapshot` runs right after this returns, on the main actor, without suspending.
+        let now = ContinuousClock.now
+        for eventTime in source.takeEventTimes(after: lastSeenSeq, upTo: seq) {
+            SignpostCollector.record(stage: .eventToScreen, duration: eventTime.duration(to: now))
+        }
+        lastSeenSeq = max(lastSeenSeq, seq)
+        return snapshot
     }
 
     func send(text: String, attachments: [String]) throws {}

@@ -188,7 +188,7 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(snap1.turns.count, 52)
         XCTAssertFalse(snap1.turns[0].mdBlocks.isEmpty)
 
-        await handle.appendCharacter("A")
+        handle.appendCharacter("A")
         let snap2 = await handle.snapshot()
         XCTAssertEqual(snap2.turns.count, 52)
         XCTAssertEqual(snap1.turns[0], snap2.turns[0])

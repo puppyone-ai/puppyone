@@ -2,10 +2,12 @@
 import Foundation
 import os
 
-/// Debug-only streaming stress generator (`-PuppyOneStress <chatId>`, optional `-PuppyOneLongChat <turns>`).
+/// Debug-only streaming stress generator (`-PuppyOneStress <chatId>`, optional `-PuppyOneLongChat <turns>`
+/// and `-PuppyOneStressReadDelayMs <ms>`).
 /// Drives `StressChatHandle` → `backendDidChangeChat(immediate: false)` → 50ms `Coalescer` →
-/// off-main-thread `TurnCache.merge` → `@MainActor` `AppStore.applySnapshot` at 30 Hz for 10 seconds,
-/// emitting `os_signpost` intervals and logging p50 / p95 durations at completion.
+/// single-flight off-main read (re-parsing every turn, like po-mobile) → `TurnCache.merge` →
+/// `@MainActor` `AppStore.applySnapshot` at 30 Hz for 10 seconds, then logs p50 / p95 per stage,
+/// the number of reads, discarded snapshots, and the event-to-screen latency.
 @MainActor
 enum StressFeed {
     private static let log = OSLog(subsystem: "ai.puppyone.mobile", category: "stress")
@@ -27,10 +29,20 @@ enum StressFeed {
         return count
     }
 
+    static var readDelayMs: Int {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-PuppyOneStressReadDelayMs"), i + 1 < args.count,
+              let ms = Int(args[i + 1]), ms > 0 else {
+            return 0
+        }
+        return ms
+    }
+
     static func start(on store: AppStore) {
         guard let chatId = targetChatId, let ch = store.directory.chat(chatId) else { return }
         let completedCount = longChatCompletedTurns
-        let handle = StressChatHandle(title: ch.t, completedTurnCount: completedCount)
+        let delayMs = readDelayMs
+        let handle = StressChatHandle(title: ch.t, completedTurnCount: completedCount, readDelay: .milliseconds(delayMs))
         store.open[chatId] = handle
 
         Task { @MainActor in
@@ -44,30 +56,38 @@ enum StressFeed {
                 "%{public}@",
                 log: log,
                 type: .default,
-                "[stress] start chat=\(chatId) completedTurns=\(completedCount) rate=30hz duration=10s"
+                "[stress] start chat=\(chatId) completedTurns=\(completedCount) readDelay=\(delayMs)ms rate=30hz duration=10s"
             )
+            let readsBefore = handle.reads
             let totalTicks = 300
             let intervalNs: UInt64 = 33_333_333
             for tick in 0..<totalTicks {
                 let chChar = chars[tick % chars.count]
-                await handle.appendCharacter(chChar)
+                handle.appendCharacter(chChar)
                 store.backendDidChangeChat(chatId, immediate: false)
                 try? await Task.sleep(nanoseconds: intervalNs)
             }
-            // Wait for final coalesced refresh to finish applying.
-            try? await Task.sleep(for: .milliseconds(150))
+            // Let the last coalesced event's read finish (a slowed read can take two read times).
+            try? await Task.sleep(for: .milliseconds(150 + 2 * delayMs))
+            let counts = SignpostCollector.counts()
             let summary = SignpostCollector.finish()
+            let reads = handle.reads - readsBefore
+            let latency = summary[.eventToScreen] ?? LatencySummary(count: 0, p50Ms: 0, p95Ms: 0, maxMs: 0)
             let main = summary[.mainRefresh] ?? LatencySummary(count: 0, p50Ms: 0, p95Ms: 0, maxMs: 0)
             let apply = summary[.chatApply] ?? LatencySummary(count: 0, p50Ms: 0, p95Ms: 0, maxMs: 0)
             let merge = summary[.turnMerge] ?? LatencySummary(count: 0, p50Ms: 0, p95Ms: 0, maxMs: 0)
             let read = summary[.bridgeRead] ?? LatencySummary(count: 0, p50Ms: 0, p95Ms: 0, maxMs: 0)
             let timingLine = String(
-                format: "[stress] end chat=%@ ticks=%d refreshes=%d main_p50=%.3fms main_p95=%.3fms main_max=%.3fms apply_p50=%.3fms apply_p95=%.3fms merge_p50=%.3fms merge_p95=%.3fms read_p50=%.3fms read_p95=%.3fms",
-                chatId, totalTicks, main.count,
+                format: "[stress] end chat=%@ turns=%d readDelay=%dms ticks=%d reads=%d discarded=%d refreshes=%d "
+                    + "main_p50=%.3fms main_p95=%.3fms main_max=%.3fms apply_p50=%.3fms apply_p95=%.3fms "
+                    + "merge_p50=%.3fms merge_p95=%.3fms read_p50=%.3fms read_p95=%.3fms "
+                    + "latency_p50=%.1fms latency_p95=%.1fms latency_max=%.1fms events_seen=%d",
+                chatId, completedCount + 1, delayMs, totalTicks, reads, counts[.discarded] ?? 0, main.count,
                 main.p50Ms, main.p95Ms, main.maxMs,
                 apply.p50Ms, apply.p95Ms,
                 merge.p50Ms, merge.p95Ms,
-                read.p50Ms, read.p95Ms
+                read.p50Ms, read.p95Ms,
+                latency.p50Ms, latency.p95Ms, latency.maxMs, latency.count
             )
             os_log("%{public}@", log: log, type: .default, timingLine)
         }
