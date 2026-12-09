@@ -168,8 +168,7 @@ pub async fn run_bounded_process_probe(
         let _ = error;
         failure("could not start.")
     })?;
-    let subtree = options
-        .isolated_process_group
+    let subtree = guards_process_tree(options.isolated_process_group, node_platform())
         .then(|| crate::platform::process::SubtreeGuard::attach_pid(child.id()));
     let kill = |child: &mut tokio::process::Child| {
         if subtree.as_ref().is_some_and(|guard| guard.terminate(true)) {
@@ -258,6 +257,31 @@ pub async fn run_bounded_process_probe(
         eprintln!("bounded probe {executable_path}: {result:?}");
     }
     Ok(result)
+}
+
+/// Whether a probe's descendants are contained so a timeout or cancellation
+/// ends the whole tree. Windows always contains it (a Job Object needs no
+/// separate process group): a `.cmd` probe runs under `cmd.exe`, and a
+/// leader-only kill leaves its Node descendants running. On Unix only an
+/// isolated process group is a tree this process may signal.
+fn guards_process_tree(isolated_process_group: bool, host_platform: &str) -> bool {
+    isolated_process_group || host_platform == "win32"
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    /// `terminates a timed-out Windows batch probe as a tree`.
+    #[test]
+    fn windows_probes_always_contain_their_process_tree() {
+        assert!(guards_process_tree(false, "win32"));
+        assert!(guards_process_tree(true, "win32"));
+        assert!(guards_process_tree(true, "darwin"));
+        assert!(!guards_process_tree(false, "darwin"));
+        assert!(!guards_process_tree(false, "linux"));
+    }
 }
 
 #[cfg(test)]
@@ -364,6 +388,31 @@ mod integration_tests {
                 assert_eq!(result.code, Some(0));
                 assert_eq!(result.stdout.trim(), "[hello world][second arg]");
                 assert!(result.stderr.is_empty());
+            });
+        }
+
+        #[test]
+        fn windows_batch_probe_timeout_reaps_descendants_without_an_isolated_group() {
+            run_local(async {
+                let directory = tempfile::tempdir().unwrap();
+                let script = directory.path().join("slow probe.cmd");
+                std::fs::write(&script, "@echo off\r\nping -n 30 127.0.0.1 >nul\r\n").unwrap();
+                let started = Instant::now();
+                let error = run_bounded_process_probe(
+                    script.to_str().unwrap(),
+                    &["--version".into()],
+                    ProbeOptions {
+                        timeout_ms: 250,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(error.message.contains("timed out"), "{}", error.message);
+                assert!(
+                    started.elapsed() < Duration::from_secs(3),
+                    "a batch probe's descendants kept the timeout waiting"
+                );
             });
         }
 

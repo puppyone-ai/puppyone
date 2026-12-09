@@ -406,7 +406,16 @@ pub fn file_name(value: &str) -> String {
 /// `isSameOrInside(root, filename)`).
 pub fn is_same_or_inside(root: impl AsRef<Path>, target: impl AsRef<Path>) -> bool {
     let relative = relative(root, target);
-    relative.is_empty() || (!relative.starts_with("..") && !is_absolute(&relative))
+    relative.is_empty() || (!leaves_base(&relative) && !is_absolute(&relative))
+}
+
+/// Whether a [`relative`] result climbs out of its base: `..` as a whole
+/// first segment, never a name that merely begins with two dots
+/// (`..notes`).
+fn leaves_base(relative: &str) -> bool {
+    relative == ".."
+        || relative.starts_with("../")
+        || relative.starts_with(&format!("..{MAIN_SEPARATOR_STR}"))
 }
 
 fn is_windows_reserved_stem(name: &str) -> bool {
@@ -615,3 +624,25 @@ pub mod flavor {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    /// `permits names beginning with two dots`; `does not treat a sibling
+    /// with the same prefix as a descendant`.
+    #[test]
+    fn containment_compares_whole_segments() {
+        assert!(is_same_or_inside("/workspace", "/workspace/..notes"));
+        assert!(is_same_or_inside("/workspace", "/workspace/..notes/a.md"));
+        assert!(is_same_or_inside("/workspace", "/workspace/a/..b"));
+        assert!(!is_same_or_inside("/workspace", "/workspace/../outside.md"));
+        assert!(!is_same_or_inside("/workspace", "/"));
+        assert!(!is_same_or_inside("/workspace", "/workspace-other/file.md"));
+        assert!(is_same_or_inside("/", "/notes/file.md"));
+        assert!(leaves_base(".."));
+        assert!(leaves_base("../x"));
+        assert!(!leaves_base("..x"));
+        assert!(!leaves_base("..."));
+    }
+}

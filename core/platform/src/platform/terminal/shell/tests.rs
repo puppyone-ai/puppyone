@@ -9,6 +9,29 @@ fn agent(file: &str, args: &[&str]) -> AgentCommand {
         environment: None,
     }
 }
+fn native_with(value: &str) -> AgentCommand {
+    agent("C:\\Tools\\agent.exe", &["--prompt", value])
+}
+/// `launches a cmd Agent without AutoRun or delayed expansion, and never as a
+/// login shell`.
+#[test]
+fn a_cmd_agent_skips_autorun_and_delayed_expansion_without_a_login_shell() {
+    let comspec: Environment = [("ComSpec".into(), "C:\\Windows\\System32\\cmd.exe".into())].into();
+    let launch = ShellHost::build(Some(&native_with("plain")), &comspec, "win32").unwrap();
+    assert_eq!(launch.command.arguments, ["/d", "/v:off"]);
+    assert!(!launch.login_shell);
+    assert_eq!(
+        launch.bootstrap_input.as_deref(),
+        Some("\"C:\\Tools\\agent.exe\" \"--prompt\" \"plain\"\r")
+    );
+    let plain = ShellHost::build(None, &comspec, "win32").unwrap();
+    assert!(plain.command.arguments.is_empty());
+    assert!(!plain.login_shell);
+    let pwsh: Environment = [("PUPPYONE_WINDOWS_SHELL".into(), "pwsh.exe".into())].into();
+    let launch = ShellHost::build(Some(&native_with("plain")), &pwsh, "win32").unwrap();
+    assert!(launch.command.arguments.is_empty());
+    assert!(!launch.login_shell);
+}
 #[test]
 fn posix_powershell_and_cmd_preserve_literal_words_and_batch_refuses_expansion() {
     assert_eq!(
@@ -51,6 +74,20 @@ fn posix_powershell_and_cmd_preserve_literal_words_and_batch_refuses_expansion()
     );
     for value in ["a%HOME%", "line\nbreak", "a\0b", "a\"b"] {
         assert!(serialize(&agent("C:\\tool.cmd", &[value]), "win32", "powershell.exe").is_err());
+    }
+    // cmd expands `%name%` and cannot carry a literal quote or line break in
+    // a native executable's arguments; PowerShell can.
+    for value in ["a%HOME%", "line\nbreak", "a\0b", "say \"hi\""] {
+        let refused = serialize(
+            &native_with(value),
+            "win32",
+            "C:\\Windows\\System32\\cmd.exe",
+        );
+        assert!(refused.unwrap_err().contains("Use PowerShell"), "{value:?}");
+        assert!(
+            serialize(&native_with(value), "win32", "pwsh.exe").is_ok(),
+            "{value:?}"
+        );
     }
     assert_eq!(quote_windows("trailing\\"), "\"trailing\\\\\"");
     assert_eq!(quote_windows("a\\\"b"), "\"a\\\\\\\"b\"");

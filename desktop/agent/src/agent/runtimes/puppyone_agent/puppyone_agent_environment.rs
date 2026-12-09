@@ -121,12 +121,13 @@ pub fn build_puppyone_agent_environment(
     }
     let mut environment: EnvMap = base
         .iter()
+        .map(|(key, value)| (environment_key(key, platform), value))
         .filter(|(key, _)| {
             EXACT_ENVIRONMENT_KEYS.contains(&key.as_str())
                 || key.starts_with("LC_")
                 || PUPPYONE_PROVIDER_ENVIRONMENT_KEYS.contains(&key.as_str())
         })
-        .map(|(key, value)| (key.clone(), value.clone()))
+        .map(|(key, value)| (key, value.clone()))
         .collect();
     let home = paths::absolute(profile_path);
     environment.insert("TERM".into(), "dumb".into());
@@ -149,7 +150,8 @@ pub fn build_puppyone_agent_environment(
     if platform == "win32" {
         environment.insert(
             "PATHEXT".into(),
-            base.get("PATHEXT")
+            environment
+                .get("PATHEXT")
                 .cloned()
                 .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into()),
         );
@@ -157,12 +159,124 @@ pub fn build_puppyone_agent_environment(
     Ok(environment)
 }
 
-/// `stripPuppyOneProviderCredentials(environment)`: provider credentials
-/// reach the model runtime, never model-callable shell subprocesses.
-pub fn strip_puppyone_provider_credentials(environment: &EnvMap) -> EnvMap {
+/// `stripPuppyOneProviderCredentials(environment, { platform })`: provider
+/// credentials reach the model runtime, never model-callable shell
+/// subprocesses. Windows names match case-insensitively (`OpenAI_API_KEY`).
+pub fn strip_puppyone_provider_credentials(environment: &EnvMap, platform: &str) -> EnvMap {
     environment
         .iter()
-        .filter(|(key, _)| !PUPPYONE_PROVIDER_ENVIRONMENT_KEYS.contains(&key.as_str()))
+        .filter(|(key, _)| {
+            !PUPPYONE_PROVIDER_ENVIRONMENT_KEYS.contains(&environment_key(key, platform).as_str())
+        })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
+}
+
+/// The name an inherited variable is matched (and kept) under: Windows
+/// environment names are case-insensitive, including the usual `Path` and
+/// `ComSpec`, so they are canonicalized to upper case there.
+fn environment_key(key: &str, platform: &str) -> String {
+    if platform == "win32" {
+        key.to_uppercase()
+    } else {
+        key.to_string()
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn windows_base(path_key: &str) -> EnvMap {
+        EnvMap::from([
+            (path_key.into(), r"C:\Tools;C:\Windows\System32".into()),
+            ("ComSpec".into(), r"C:\Windows\System32\cmd.exe".into()),
+            ("SystemRoot".into(), r"C:\Windows".into()),
+            ("pathext".into(), ".EXE;.CMD".into()),
+            ("userprofile".into(), r"C:\Users\tester".into()),
+            ("openai_api_key".into(), "provider-fixture".into()),
+            ("internal_api_key".into(), "must-not-inherit".into()),
+            ("pi_coding_agent_dir".into(), r"C:\untrusted".into()),
+        ])
+    }
+
+    /// `preserves Windows %s and canonicalizes allowed environment names`.
+    #[test]
+    fn windows_names_are_matched_case_insensitively_and_canonicalized() {
+        for path_key in ["Path", "path", "PATH"] {
+            let environment =
+                build_puppyone_agent_environment(&windows_base(path_key), "/managed", "win32")
+                    .unwrap();
+            for (key, value) in [
+                ("PATH", r"C:\Tools;C:\Windows\System32"),
+                ("COMSPEC", r"C:\Windows\System32\cmd.exe"),
+                ("SYSTEMROOT", r"C:\Windows"),
+                ("PATHEXT", ".EXE;.CMD"),
+                ("USERPROFILE", r"C:\Users\tester"),
+                ("OPENAI_API_KEY", "provider-fixture"),
+            ] {
+                assert_eq!(
+                    environment.get(key).map(String::as_str),
+                    Some(value),
+                    "{path_key}: {key}"
+                );
+            }
+            assert!(
+                environment.keys().all(|key| *key == key.to_uppercase()),
+                "{environment:?}"
+            );
+            assert!(!environment.contains_key("INTERNAL_API_KEY"));
+            assert_ne!(environment["PI_CODING_AGENT_DIR"], r"C:\untrusted");
+            assert!(
+                !strip_puppyone_provider_credentials(&environment, "win32")
+                    .contains_key("OPENAI_API_KEY")
+            );
+        }
+    }
+
+    #[test]
+    fn windows_default_pathext_applies_only_when_none_is_inherited() {
+        let environment =
+            build_puppyone_agent_environment(&EnvMap::new(), "/managed", "win32").unwrap();
+        assert_eq!(environment["PATHEXT"], ".COM;.EXE;.BAT;.CMD");
+    }
+
+    /// `strips Windows credential aliases before exposing an environment to
+    /// shell tools`.
+    #[test]
+    fn windows_credential_aliases_are_stripped_from_shell_environments() {
+        assert_eq!(
+            strip_puppyone_provider_credentials(
+                &EnvMap::from([
+                    ("Path".into(), r"C:\Tools".into()),
+                    ("OpenAI_API_KEY".into(), "provider-fixture".into()),
+                    ("aws_secret_access_key".into(), "aws-fixture".into()),
+                ]),
+                "win32"
+            ),
+            EnvMap::from([("Path".into(), r"C:\Tools".into())])
+        );
+    }
+
+    /// `keeps POSIX environment names case-sensitive`.
+    #[test]
+    fn posix_names_stay_case_sensitive() {
+        let environment = build_puppyone_agent_environment(
+            &EnvMap::from([
+                ("PATH".into(), "/bin".into()),
+                ("Path".into(), "/ignored".into()),
+                ("openai_api_key".into(), "ignored".into()),
+            ]),
+            "/managed",
+            "linux",
+        )
+        .unwrap();
+        assert_eq!(environment["PATH"], "/bin");
+        assert!(!environment.contains_key("Path"));
+        assert!(!environment.contains_key("openai_api_key"));
+        assert!(!environment.contains_key("OPENAI_API_KEY"));
+        let kept = EnvMap::from([("openai_api_key".into(), "lower".into())]);
+        assert_eq!(strip_puppyone_provider_credentials(&kept, "darwin"), kept);
+    }
 }

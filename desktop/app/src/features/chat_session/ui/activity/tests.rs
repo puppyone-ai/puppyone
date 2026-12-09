@@ -30,7 +30,7 @@ fn evidence(shell: &ActivityShell) -> Vec<(Option<&'static str>, Option<Evidence
             let text = match &node.content {
                 EvidenceContent::Text(text) | EvidenceContent::FilePath(text) => text.clone(),
                 EvidenceContent::Empty(text) => text.clone(),
-                EvidenceContent::SearchResults(lines) => lines.lines.join("\n"),
+                EvidenceContent::SearchResults(lines, _) => lines.lines.join("\n"),
             };
             (node.marker, node.tone, text)
         })
@@ -245,7 +245,7 @@ fn a_search_names_its_pattern_place_and_results() {
     let ShellDetail::Evidence(nodes) = &grep.detail else {
         panic!("evidence")
     };
-    let EvidenceContent::SearchResults(lines) = &nodes[0].content else {
+    let EvidenceContent::SearchResults(lines, _) = &nodes[0].content else {
         panic!("results")
     };
     assert_eq!(lines.lines.len(), 2);
@@ -264,7 +264,7 @@ fn a_search_names_its_pattern_place_and_results() {
     let ShellDetail::Evidence(nodes) = &large.detail else {
         panic!("evidence")
     };
-    let EvidenceContent::SearchResults(lines) = &nodes[0].content else {
+    let EvidenceContent::SearchResults(lines, _) = &nodes[0].content else {
         panic!("results")
     };
     assert_eq!(lines.lines.len(), 80);
@@ -971,6 +971,164 @@ fn reasoning_is_a_folded_branch_and_empty_reasoning_and_compaction_are_not_steps
         activity_view(&compaction),
         ActivityView::ContextDivider("Compacted context".into())
     );
+}
+
+fn search_results(
+    shell: &ActivityShell,
+) -> (Vec<String>, super::agent_activity_views::ResultLinks) {
+    let ShellDetail::Evidence(nodes) = &shell.detail else {
+        panic!("evidence")
+    };
+    let EvidenceContent::SearchResults(lines, links) = &nodes[0].content else {
+        panic!("results")
+    };
+    (lines.lines.clone(), links.clone())
+}
+
+fn pi_query_shells(
+    runtime: &str,
+    history: bool,
+    calls: &[(&str, &str, Value, &str)],
+) -> Vec<ActivityShell> {
+    use crate::agent::protocols::pi_rpc::pi_event_normalizer::{
+        PiEventState, normalize_pi_history, normalize_pi_rpc_event,
+    };
+    crate::localization::set_current("en");
+    let assistant = json!({"role": "assistant", "stopReason": "toolUse", "content": calls
+        .iter()
+        .map(|(id, name, args, _)| json!({"type": "toolCall", "id": id, "name": name, "arguments": args}))
+        .collect::<Vec<_>>()});
+    let results: Vec<Value> = calls
+        .iter()
+        .map(|(id, name, _, output)| {
+            json!({"role": "toolResult", "toolCallId": id, "toolName": name, "isError": false,
+            "content": [{"type": "text", "text": output}]})
+        })
+        .collect();
+    let events: Vec<Value> = if history {
+        let mut messages = vec![
+            json!({"role": "user", "content": "Find the source files."}),
+            assistant,
+        ];
+        messages.extend(results);
+        normalize_pi_history(&messages, Some("native"), Some(runtime), None)
+    } else {
+        let mut state = PiEventState::new(Some("explore"), Some("native"), runtime, "Pi");
+        calls
+            .iter()
+            .zip(&results)
+            .flat_map(|((id, name, args, _), result)| {
+                [
+                    json!({"type": "tool_execution_start", "toolCallId": id, "toolName": name, "args": args}),
+                    json!({"type": "tool_execution_end", "toolCallId": id, "toolName": name, "result": result, "isError": false}),
+                ]
+            })
+            .flat_map(|raw| normalize_pi_rpc_event(&raw, &mut state))
+            .collect()
+    };
+    projected(runtime, events)
+        .parts
+        .iter()
+        .filter_map(|part| match activity_view(part) {
+            ActivityView::Shell(shell) => Some(*shell),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `presents native exploration as file queries in $runtime $mode`: Pi
+/// find/ls results open the files they name, relative to the workspace.
+#[test]
+fn pi_find_and_ls_results_open_the_files_they_name() {
+    use super::agent_activity_views::ResultLinks;
+    for runtime in ["pi", "puppyone-agent"] {
+        for history in [false, true] {
+            let shells = pi_query_shells(
+                runtime,
+                history,
+                &[
+                    (
+                        "find",
+                        "find",
+                        json!({"pattern": "*.ts", "path": "src"}),
+                        "a.ts\nb.ts",
+                    ),
+                    ("ls", "ls", json!({"path": "src"}), "a.ts\nb.ts\nsub/"),
+                ],
+            );
+            let context = format!("{runtime} history={history}");
+            assert_eq!(shells.len(), 2, "{context}");
+            let (find, list) = (&shells[0], &shells[1]);
+            assert_eq!(find.title, "Searched", "{context}");
+            assert_eq!(
+                find.metadata,
+                Some(StepMetadata::Facts("2 results".into())),
+                "{context}"
+            );
+            assert_eq!(list.title, "Listed", "{context}");
+            assert_eq!(list.metadata, None, "{context}");
+            for shell in [find, list] {
+                let (lines, links) = search_results(shell);
+                assert_eq!(&lines[..2], ["src/a.ts", "src/b.ts"], "{context}");
+                assert_eq!(
+                    links.path_for("src/a.ts").as_deref(),
+                    Some("src/a.ts"),
+                    "{context}"
+                );
+                assert_eq!(links.path_for("src/sub/"), None, "{context}");
+                assert!(matches!(links, ResultLinks::Reported(_)), "{context}");
+            }
+        }
+    }
+}
+
+/// `keeps $tool empty and non-file result text inert`; `keeps old %s output
+/// readable without inventing navigation scope`.
+#[test]
+fn empty_notices_and_old_query_records_never_navigate() {
+    use super::agent_activity_views::ResultLinks;
+    for (tool, output, count) in [
+        (
+            "find",
+            "No files found matching pattern",
+            Some("No results"),
+        ),
+        ("ls", "(empty directory)", None),
+        (
+            "find",
+            "sub/\n\n[1 results limit reached]",
+            Some("1 result"),
+        ),
+    ] {
+        let shells = pi_query_shells("pi", false, &[("q", tool, json!({"path": "src"}), output)]);
+        assert_eq!(
+            shells[0].metadata,
+            count.map(|count| StepMetadata::Facts(count.into())),
+            "{output}"
+        );
+        let (lines, links) = search_results(&shells[0]);
+        assert!(
+            lines.iter().all(|line| links.path_for(line).is_none()),
+            "{output}"
+        );
+    }
+    for tool in ["find", "ls"] {
+        let old = shell(
+            json!({"id": "old", "turnId": null, "itemId": "old", "kind": "tool", "label": tool,
+            "status": "completed", "output": "a.ts", "sequence": 1, "detail": {"tool": tool, "input": {"path": "src"}}}),
+        );
+        assert_eq!(old.metadata, None, "{tool}");
+        let (lines, links) = search_results(&old);
+        assert_eq!(lines, ["a.ts"]);
+        assert_eq!(links, ResultLinks::Disabled, "{tool}");
+    }
+    // A failed search reports no count; other tools still infer their links.
+    let failed = shell(
+        json!({"id": "grep-x", "turnId": "t", "itemId": "grep-x", "kind": "tool", "label": "grep",
+        "status": "failed", "output": "src/a.ts:3:x", "sequence": 1, "detail": {"tool": "grep"}}),
+    );
+    assert_eq!(failed.metadata, None);
+    assert_eq!(search_results(&failed).1, ResultLinks::Inferred);
 }
 
 /// `keeps expandable tool results after a model failure (live / history)`.

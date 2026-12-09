@@ -93,6 +93,35 @@ fn normalize_activity_payload(
                 .collect(),
         );
     }
+    // Query results name files as whole preview lines; only those inside the
+    // workspace stay navigable, and their lines show the relative form.
+    if let Some(output_paths) = next.get("outputPaths").and_then(Value::as_array).cloned() {
+        next["outputPaths"] = Value::Array(
+            output_paths
+                .iter()
+                .take(80)
+                .filter_map(Value::as_str)
+                .filter_map(|candidate| {
+                    let normalized = normalize_agent_workspace_event_path(root, candidate)?;
+                    set_replacement(replacements, candidate.to_string(), normalized.clone());
+                    Some(Value::from(normalized))
+                })
+                .collect(),
+        );
+        if let Some(Value::String(preview)) = next.get("outputPreview") {
+            let rewritten = preview
+                .split('\n')
+                .map(|line| {
+                    replacements
+                        .iter()
+                        .find(|(original, _)| original == line)
+                        .map_or(line, |(_, normalized)| normalized.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            next["outputPreview"] = Value::String(rewritten);
+        }
+    }
     next
 }
 
@@ -191,5 +220,38 @@ mod unit_tests {
         assert_eq!(normalized["payload"]["path"], "a.md");
         assert_eq!(normalized["payload"]["label"], "Edit a.md and passwd");
         assert!(normalized["payload"]["input"].get("file_path").is_none());
+    }
+
+    /// `normalizes reported query links and never grants navigation outside
+    /// the workspace`.
+    #[test]
+    fn query_links_become_workspace_relative_and_outside_links_are_dropped() {
+        let event = json!({"type": "tool.completed", "payload": {
+            "outputPreview": "/project/src/a.ts\n/outside/private.ts\n[1 result limit reached]",
+            "outputPaths": ["/project/src/a.ts", "/outside/private.ts", "../outside.ts", 7],
+        }});
+        assert_eq!(
+            normalize_agent_event_workspace_paths(&event, "/project")["payload"],
+            json!({
+                "outputPreview": "src/a.ts\n/outside/private.ts\n[1 result limit reached]",
+                "outputPaths": ["src/a.ts"],
+            })
+        );
+        let relative = json!({"type": "tool.completed", "payload": {
+            "outputPreview": "src/a.ts", "outputPaths": ["src/a.ts"],
+        }});
+        assert_eq!(
+            normalize_agent_event_workspace_paths(&relative, "/project")["payload"],
+            relative["payload"]
+        );
+        let many: Vec<String> = (0..120).map(|index| format!("f-{index}.ts")).collect();
+        let bounded = json!({"type": "tool.completed", "payload": {"outputPaths": many}});
+        assert_eq!(
+            normalize_agent_event_workspace_paths(&bounded, "/project")["payload"]["outputPaths"]
+                .as_array()
+                .unwrap()
+                .len(),
+            80
+        );
     }
 }

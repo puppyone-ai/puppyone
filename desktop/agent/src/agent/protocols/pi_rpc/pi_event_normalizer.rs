@@ -1,5 +1,6 @@
 //! `protocols/pi-rpc/pi-event-normalizer.mjs`: Pi's native session event
 //! stream in the shared adapter-event dialect.
+use super::pi_file_query_result::pi_file_query_result;
 use super::wire::{
     PiAssistantMessageEvent, PiMessage, PiMessageContent, PiToolResultDetails, PiToolResultWire,
     PiUsageWire,
@@ -369,11 +370,14 @@ pub fn normalize_pi_history(
                 } else {
                     "completed"
                 };
+                let result = pi_file_query_result(
+                    &canonical_tool_name(&metadata.tool_name),
+                    &metadata.args,
+                    &result_text(Some(message)),
+                    status == "failed",
+                );
                 let payload = Obj::from(&tool_payload(&metadata.tool_name, &metadata.args, status))
-                    .set(
-                        "outputPreview",
-                        last16(&result_text(Some(message)), 32 * 1024),
-                    )
+                    .spread(&Value::Object(result))
                     .set("restored", true)
                     .build();
                 events.push(event(
@@ -641,12 +645,18 @@ fn finish_tool(message: &Value, state: &mut PiEventState) -> Vec<Value> {
         })]));
     }
     let changes = payload.get("changes").cloned();
+    let query_result = pi_file_query_result(
+        &canonical_tool_name(&previous.tool_name),
+        &previous.args,
+        &output,
+        status == "failed",
+    );
     let mut result = vec![event(
         "tool.completed",
         state,
         Some(&id),
         Obj::from(&payload)
-            .set("outputPreview", last16(&output, 32 * 1024))
+            .spread(&Value::Object(query_result))
             .build(),
     )];
     if path.is_some()

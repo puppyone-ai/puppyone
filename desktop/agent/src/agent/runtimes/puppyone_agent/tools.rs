@@ -54,24 +54,32 @@ pub fn execute(
             cancel,
         ),
         "read" => read(&dir, path),
-        "ls" => Ok(dir
-            .read_dir(path)
-            .map_err(|e| e.to_string())?
-            .take(500)
-            .filter_map(Result::ok)
-            .map(|e| {
-                format!(
-                    "{}{}",
-                    e.file_name().to_string_lossy(),
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
-                        "/"
-                    } else {
-                        ""
-                    }
-                )
+        "ls" => {
+            let listing = dir
+                .read_dir(path)
+                .map_err(|e| e.to_string())?
+                .take(500)
+                .filter_map(Result::ok)
+                .map(|e| {
+                    format!(
+                        "{}{}",
+                        e.file_name().to_string_lossy(),
+                        if e.file_type().is_ok_and(|t| t.is_dir()) {
+                            "/"
+                        } else {
+                            ""
+                        }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            // Pi's wording, so an empty listing is never read as a file.
+            Ok(if listing.is_empty() {
+                "(empty directory)".into()
+            } else {
+                listing
             })
-            .collect::<Vec<_>>()
-            .join("\n")),
+        }
         "write" | "edit" => {
             let content = if name == "write" {
                 args["content"]
@@ -174,8 +182,15 @@ fn search(
         if metadata.is_symlink() {
             continue;
         }
-        if !content && path.to_string_lossy().contains(query) {
-            hits.push(path.to_string_lossy().into_owned());
+        if !content
+            && let Some(entry) = query_relative(start, &path)
+            && entry.contains(query)
+        {
+            hits.push(if metadata.is_dir() {
+                format!("{entry}/")
+            } else {
+                entry
+            });
         }
         if metadata.is_dir() {
             if depth < 12 {
@@ -211,13 +226,32 @@ fn search(
         }
     }
     let mut output = hits.join("\n");
+    // A notice follows a blank line so it never reads as one more result.
     if examined >= 5000 || hits.len() >= 200 || budget == 0 {
-        output.push_str("\n[Search limit reached; narrow the path or query]");
+        output.push_str("\n\n[Search limit reached; narrow the path or query]");
     }
     if output.is_empty() {
-        output = "No matches".into();
+        output = if content {
+            "No matches"
+        } else {
+            "No files found matching pattern"
+        }
+        .into();
     }
     Ok(output)
+}
+
+/// `path` as Pi's `find` prints it: relative to the queried directory with
+/// `/` separators; `None` for that directory itself.
+fn query_relative(start: &Path, path: &Path) -> Option<String> {
+    let entry = path
+        .strip_prefix(start)
+        .ok()?
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    (!entry.is_empty()).then_some(entry)
 }
 
 #[cfg(test)]
@@ -242,6 +276,46 @@ mod integration_tests {
         assert_eq!(
             std::fs::read_to_string(d.path().join("a")).unwrap(),
             "same same"
+        );
+    }
+
+    /// Pi's `find`/`ls` output contract, which `pi_file_query_result` reads:
+    /// entries relative to the queried directory, directories marked with
+    /// `/`, Pi's empty wording, and notices after a blank line.
+    #[test]
+    fn find_and_ls_print_entries_relative_to_the_queried_directory() {
+        let d = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        std::fs::create_dir_all(d.path().join("src/nested")).unwrap();
+        std::fs::write(d.path().join("src/nested/match.rs"), "").unwrap();
+        std::fs::write(d.path().join("src/other.rs"), "").unwrap();
+        std::fs::create_dir_all(d.path().join("empty")).unwrap();
+        let find = |path: &str, query: &str| {
+            execute(
+                d.path(),
+                "find",
+                &json!({"path": path, "query": query}),
+                &cancel,
+            )
+            .unwrap()
+        };
+        assert_eq!(find("src", "match"), "nested/match.rs");
+        assert_eq!(find(".", "match"), "src/nested/match.rs");
+        assert_eq!(find("src", "nest"), "nested/\nnested/match.rs");
+        assert_eq!(find("src", "absent"), "No files found matching pattern");
+        assert_eq!(
+            execute(
+                d.path(),
+                "grep",
+                &json!({"path": "src", "query": "absent"}),
+                &cancel
+            )
+            .unwrap(),
+            "No matches"
+        );
+        assert_eq!(
+            execute(d.path(), "ls", &json!({"path": "empty"}), &cancel).unwrap(),
+            "(empty directory)"
         );
     }
 

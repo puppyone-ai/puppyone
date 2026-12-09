@@ -165,12 +165,15 @@ fn keeps_provider_credentials_but_strips_user_pi_and_puppyone_launch_overrides()
 #[test]
 fn removes_provider_credentials_from_model_callable_shell_subprocesses() {
     assert_eq!(
-        strip_puppyone_provider_credentials(&EnvMap::from([
-            ("PATH".into(), "/usr/bin".into()),
-            ("OPENAI_API_KEY".into(), "provider-key".into()),
-            ("AWS_SECRET_ACCESS_KEY".into(), "aws-secret".into()),
-            ("PI_SESSION_ID".into(), "session-1".into()),
-        ])),
+        strip_puppyone_provider_credentials(
+            &EnvMap::from([
+                ("PATH".into(), "/usr/bin".into()),
+                ("OPENAI_API_KEY".into(), "provider-key".into()),
+                ("AWS_SECRET_ACCESS_KEY".into(), "aws-secret".into()),
+                ("PI_SESSION_ID".into(), "session-1".into()),
+            ]),
+            "darwin"
+        ),
         EnvMap::from([
             ("PATH".into(), "/usr/bin".into()),
             ("PI_SESSION_ID".into(), "session-1".into()),
