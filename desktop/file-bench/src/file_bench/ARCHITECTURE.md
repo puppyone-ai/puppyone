@@ -332,7 +332,8 @@ markdown/
                    embeds via EmbedBroker
     table/         GFM pipe table model, capacity-checked structural rewrites
                    (ROW_LIMIT=2000, COLUMN_LIMIT=64, CELL_LIMIT=20_000, ROW_BYTE_LIMIT=64 KiB),
-                   shared editable-table grips/rails/menu, bounded column width state
+                   shared editable-table grips/rails/menu, bounded column width state,
+                   cell keys (Tab / Shift-Tab / Enter / Mod-Enter / Esc, `keys.rs`)
     rule/          thematic break block widget and style
     task/          [ ] / [x] inline checkbox atom, hotspot toggle, completed_decoration
                    strikethrough overlay
@@ -363,7 +364,8 @@ Rules (enforced by `tools/check-editor-architecture.py` `R1`–`R10` and `tools/
 1. Create `features/<name>/` with `mod.rs` implementing `MarkdownFeature`
    (`id`, and whichever of `semantic_kinds`, `compile_element`,
    `compile_blocks`, `block_widget`, `decorate_block`, `decorate_line`,
-   `command` for document transactions, and `view_command` for pane-local
+   `command` for document transactions, `intercept` for editing keys it owns
+   where the caret is, and `view_command` for pane-local
    `PreviewState` updates such as `ShowSource` or zoom it needs), its `style.rs`,
    and modularized widget submodules (< 500 non-test lines per file).
 2. Route any async asset reads, web embeds, or external rendering through

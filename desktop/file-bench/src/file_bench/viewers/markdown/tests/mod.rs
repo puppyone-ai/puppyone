@@ -58,6 +58,7 @@ mod component_tests {
     mod style_contracts;
     mod table_inline_acceptance;
     mod table_interaction_acceptance;
+    mod table_keys_acceptance;
     mod table_media_acceptance;
     mod table_viewport_acceptance;
     mod viewport_stability;

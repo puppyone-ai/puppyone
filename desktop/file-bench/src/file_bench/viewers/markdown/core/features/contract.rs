@@ -13,7 +13,9 @@ use crate::file_bench::{
         buffer::Buffer,
         state::{EditorState, Transaction},
     },
-    engines::view::{command::Command, decoration::InlineWidget, widget::BlockWidget},
+    engines::view::{
+        command::Command, decoration::InlineWidget, extension::EditIntent, widget::BlockWidget,
+    },
 };
 use std::{ops::Range, rc::Rc};
 
@@ -127,6 +129,13 @@ pub trait MarkdownFeature: Sync {
         &[]
     }
 
+    /// An editing key the feature owns where the caret is (a table cell's
+    /// Tab, Enter or Escape), before the Markdown editing keymap; `None`
+    /// leaves it to that keymap.
+    fn intercept(&self, _intent: EditIntent, _cx: &CommandCx) -> Option<Transaction> {
+        None
+    }
+
     /// A command from its widgets, keybindings or hotspots.
     fn command(&self, _command: &Command, _cx: &CommandCx) -> Option<Transaction> {
         None
@@ -150,4 +159,13 @@ pub type Features = &'static [&'static dyn MarkdownFeature];
 /// The feature with `id`.
 pub fn find(features: Features, id: &str) -> Option<&'static dyn MarkdownFeature> {
     features.iter().copied().find(|f| f.id() == id)
+}
+
+/// The first feature that owns `intent` where the caret is, isolated with
+/// `catch_feature_panic`.
+pub fn intercept(features: Features, intent: EditIntent, cx: &CommandCx) -> Option<Transaction> {
+    features.iter().find_map(|f| {
+        super::isolation::catch_feature_panic(f.id(), "intercept", || f.intercept(intent, cx))
+            .flatten()
+    })
 }

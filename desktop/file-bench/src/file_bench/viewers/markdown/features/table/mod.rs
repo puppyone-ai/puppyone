@@ -8,6 +8,7 @@ pub(crate) mod controls;
 #[cfg(not(test))]
 mod controls;
 mod focus;
+mod keys;
 #[cfg(test)]
 pub(crate) mod interaction;
 #[cfg(not(test))]
@@ -35,14 +36,14 @@ use crate::file_bench::{
     viewers::markdown::{
         core::{
             decorations::BlockDecoration,
-            features::{CommandCx, CompileCx, MarkdownFeature, WidgetFactoryCx},
+            features::{CommandCx, CompileCx, FeatureKeybinding, MarkdownFeature, WidgetFactoryCx},
             plans::{BlockEmbed, Plan},
         },
         platform::sessions::{self, Sessions},
         style::cascade::LineContext,
     },
     engines::text::state::Transaction,
-    engines::view::{command::Command, widget::BlockWidget},
+    engines::view::{command::Command, extension::EditIntent, widget::BlockWidget},
 };
 use model::Table;
 use std::rc::Rc;
@@ -86,9 +87,25 @@ impl MarkdownFeature for TableFeature {
         ))
     }
 
-    /// Structure operations from the widget's rails, grips and menu.
+    /// Structure operations from the widget's rails, grips and menu, and
+    /// Mod-Enter's row below the caret's cell.
     fn command(&self, command: &Command, cx: &CommandCx) -> Option<Transaction> {
+        if command.payload::<keys::InsertRowHere>().is_some() {
+            return keys::insert_row_here(cx);
+        }
         commands::transaction(command, cx)
+    }
+
+    /// Tab, Shift-Tab, Enter and Escape in a cell.
+    fn intercept(&self, intent: EditIntent, cx: &CommandCx) -> Option<Transaction> {
+        keys::intercept(intent, cx)
+    }
+
+    fn keybindings(&self) -> &'static [FeatureKeybinding] {
+        &[FeatureKeybinding {
+            chord: "secondary-enter",
+            command: keys::insert_row_command,
+        }]
     }
 
     /// Cells render their inline Markdown (header cells inherit the header

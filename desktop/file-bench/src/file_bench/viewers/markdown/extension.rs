@@ -517,6 +517,14 @@ impl EditorExtension for MarkdownExtension {
                 )));
             }
         }
+        let feature_cx = CommandCx {
+            state,
+            syntax: &syntax,
+            plans: &plans,
+        };
+        if let Some(tr) = contract::intercept(self.features(), intent, &feature_cx) {
+            return Some(tr);
+        }
         commands::intercept(
             intent,
             &commands::Cx {
