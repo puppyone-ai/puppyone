@@ -71,14 +71,14 @@ final class CoreSyncTests: XCTestCase {
         var convertedIds: [String] = []
         let t0 = makeTurnInfo(id: "t0", prompt: "First", answer: "Done")
 
-        let first = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil) { info in
+        let first = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
-        }
-        let second = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil) { info in
+        })
+        let second = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
-        }
+        })
 
         XCTAssertEqual(convertedIds, ["t0"])
         XCTAssertEqual(first, second)
@@ -91,16 +91,16 @@ final class CoreSyncTests: XCTestCase {
         let t1a = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hel", running: true)
         let t1b = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hello", running: true)
 
-        let first = cache.merge(turns: [t0, t1a], pendingPrompt: nil, approval: nil) { info in
+        let first = cache.merge(turns: [t0, t1a], pendingPrompt: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
-        }
+        })
         convertedIds.removeAll()
 
-        let second = cache.merge(turns: [t0, t1b], pendingPrompt: nil, approval: nil) { info in
+        let second = cache.merge(turns: [t0, t1b], pendingPrompt: nil, approval: nil, convert: { info in
             convertedIds.append(info.id)
             return Turn(core: info)
-        }
+        })
 
         XCTAssertEqual(convertedIds, ["t1"])
         XCTAssertEqual(first[0], second[0])
