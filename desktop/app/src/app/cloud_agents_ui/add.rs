@@ -459,6 +459,9 @@ mod unit_tests {
     /// The common Agents are known brands, so the row never stands empty.
     #[test]
     fn the_common_agents_are_brands() {
+        // The brands of Agents PuppyOne runs come from the provider catalog,
+        // which the app registers at start; a lone test registers it itself.
+        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
         assert!(COMMON.iter().all(|id| agent_brands::get(id).is_some()));
     }
 }

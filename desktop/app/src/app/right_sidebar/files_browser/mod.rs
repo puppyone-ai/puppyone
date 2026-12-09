@@ -14,14 +14,11 @@
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
 mod empty_state;
 mod reflow;
-mod state;
 mod views;
 
+use self::reflow::GridReflow;
 pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
-use self::{
-    reflow::GridReflow,
-    state::{BrowserNav, DirectoryCache, SearchCache},
-};
+use crate::workspace::files_browser::{self as state, BrowserNav, DirectoryCache, SearchCache};
 use crate::{
     app::{
         explorer::{Explorer, ExplorerSession},

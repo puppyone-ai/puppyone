@@ -1,0 +1,14 @@
+[package]
+name = "po-mobile-bindgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Writes po-mobile's Swift / Kotlin bindings (kept apart so the host never builds the core for it)"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "main.rs"
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }

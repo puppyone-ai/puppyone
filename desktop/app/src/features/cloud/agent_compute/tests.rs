@@ -1,18 +1,12 @@
-use super::errors::{
-    format_api_error, format_wake_error, is_not_running_conflict, is_transient_open_error,
-    should_fallback_to_legacy_http,
-};
+//! The window's store over core's CLI lifecycle: GPUI drives the jobs, the
+//! clipboard gets the codes, the picker and the status row read the result.
+//! The lifecycle's own rules are tested in core (`cloud_byo::agent_compute`).
 use super::picker_rows::build_cloud_menu_notice;
-use super::store::{discover_and_inspect_all, open_and_wait_until_running_detailed};
 use super::*;
-use crate::agent::host::remote_byo::RemoteByoUpdate;
-use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::hosted_installation;
-use crate::features::session_ports::ByoTurn;
 use crate::localization::{Arg, t, tf};
 use crate::workspace::cloud::agent_compute_api::{
-    Client, CloudCliAuthMethod, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentRunRequest,
-    PersonalAgentWorkbench, ReasoningEffort,
+    Client, CloudCliAuthMethod, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentWorkbench,
 };
 use crate::workspace::cloud::services::Error as ServiceError;
 use core::prelude::v1::test;
@@ -30,52 +24,6 @@ fn sample_running_wb() -> PersonalAgentWorkbench {
         collaboration_mode: Some("personal_byo".into()),
         internet_access: true,
     }
-}
-
-#[test]
-fn workbench_waking_matches_real_backend_states_and_operation_pending() {
-    let queued: PersonalAgentWorkbench = serde_json::from_value(serde_json::json!({
-        "id": "wb-1",
-        "state": "retired",
-        "operation": { "pending": true, "phase": "queued", "error": null, "retryable": false }
-    }))
-    .unwrap();
-    assert!(queued.is_waking());
-    assert!(!queued.is_running());
-
-    let allocating: PersonalAgentWorkbench = serde_json::from_value(serde_json::json!({
-        "id": "wb-1",
-        "state": "allocating",
-        "operation": { "pending": true, "phase": "allocating", "error": null }
-    }))
-    .unwrap();
-    assert!(allocating.is_waking());
-
-    let resuming: PersonalAgentWorkbench = serde_json::from_value(serde_json::json!({
-        "id": "wb-1",
-        "state": "resuming",
-        "operation": { "pending": true, "phase": "connecting", "error": null }
-    }))
-    .unwrap();
-    assert!(resuming.is_waking());
-
-    let failed: PersonalAgentWorkbench = serde_json::from_value(serde_json::json!({
-        "id": "wb-1",
-        "state": "allocating",
-        "operation": { "pending": false, "phase": "failed", "error": "workbench_start_timeout" }
-    }))
-    .unwrap();
-    assert!(!failed.is_waking());
-    assert_eq!(failed.operation_error(), Some("workbench_start_timeout"));
-
-    let running: PersonalAgentWorkbench = serde_json::from_value(serde_json::json!({
-        "id": "wb-1",
-        "state": "running",
-        "operation": { "pending": false, "phase": "ready", "error": null }
-    }))
-    .unwrap();
-    assert!(running.is_running());
-    assert!(!running.is_waking());
 }
 
 fn sample_codex(logged_in: bool) -> DiscoveredCloudCliAgent {
@@ -129,37 +77,6 @@ fn installation_id_roundtrip_matches_cli_agent_ids() {
         cloud_byo_agent_from_installation_id(hosted_installation().id),
         None
     );
-}
-
-#[test]
-fn controls_only_appear_when_logged_in_and_project_models_and_effort() {
-    let mut project = ProjectPersonalAgent {
-        vm_state: PersonalVmState::Running(sample_running_wb()),
-        selected_agent: Some(CliAgentId::Codex),
-        ..Default::default()
-    };
-    project.apply_discovered_agents(vec![sample_codex(false)]);
-    assert!(project.controls_for(CliAgentId::Codex).is_empty());
-
-    project.apply_discovered_agents(vec![sample_codex(true)]);
-    let controls = project.controls_for(CliAgentId::Codex);
-    assert_eq!(controls.len(), 2);
-    assert_eq!(controls[0].id, AgentSessionControlId::Model);
-    assert_eq!(controls[0].value.as_deref(), Some("gpt-5.4"));
-    assert_eq!(controls[0].options.len(), 2);
-    assert_eq!(controls[1].id, AgentSessionControlId::Effort);
-    assert_eq!(controls[1].value.as_deref(), Some("medium"));
-
-    project
-        .selected_models
-        .insert(CliAgentId::Codex, "gpt-5.3-codex".into());
-    project
-        .selected_efforts
-        .insert(CliAgentId::Codex, ReasoningEffort::High);
-    let sel = project.active_selection().unwrap();
-    assert_eq!(sel.agent_id, CliAgentId::Codex);
-    assert_eq!(sel.model.as_deref(), Some("gpt-5.3-codex"));
-    assert_eq!(sel.reasoning_effort, Some(ReasoningEffort::High));
 }
 
 #[test]
@@ -459,27 +376,6 @@ impl crate::workspace::cloud::services::Transport for ScriptedTransport {
             .pop_front()
             .unwrap_or_else(|| Err(ServiceError::Unavailable))
     }
-}
-
-#[test]
-fn open_and_wait_surfaces_backend_operation_error_immediately() {
-    let transport = ScriptedTransport::new(vec![Ok(serde_json::json!({
-        "personal_agent": {
-            "id": "wb-1",
-            "state": "allocating",
-            "operation": {
-                "pending": false,
-                "phase": "failed",
-                "error": "workbench_host_export_unsupported"
-            }
-        }
-    }))]);
-    let client = Client::new(transport);
-    let err = open_and_wait_until_running_detailed(&client, "proj-1", |_| {}).unwrap_err();
-    assert_eq!(
-        format_wake_error(err),
-        t("cloud.agentCompute.error.startFailed")
-    );
 }
 
 #[test]
@@ -864,170 +760,6 @@ fn start_oauth_login_surfaces_502_failure_and_clears_in_flight_state(
         );
         assert!(!proj.is_cli_logged_in(CliAgentId::Codex));
     });
-}
-
-#[test]
-fn issue_exec_ticket_with_wake_retries_once_after_409_and_flags_legacy_fallback_statuses() {
-    let transport = ScriptedTransport::new(vec![
-        Err(ServiceError::Status(409)),
-        Ok(serde_json::json!({
-            "personal_agent": { "id": "pa-1", "state": "running" }
-        })),
-        Ok(serde_json::json!({
-            "ticket": "p.sig",
-            "protocol": "puppyone.agent-exec.v1",
-            "ticket_protocol_prefix": "puppyone.agent-exec.ticket.",
-            "expires_at": 1_900_000_000
-        })),
-    ]);
-    let client = Client::new(transport.clone());
-    let ticket = issue_exec_ticket_with_wake(&client, "proj-wake", true).unwrap();
-    assert_eq!(ticket.protocol, "puppyone.agent-exec.v1");
-    assert!(should_fallback_to_legacy_http(&ServiceError::Status(404)));
-    assert!(should_fallback_to_legacy_http(&ServiceError::Status(405)));
-    assert!(should_fallback_to_legacy_http(&ServiceError::Status(503)));
-    assert!(!should_fallback_to_legacy_http(&ServiceError::Status(401)));
-    assert!(!should_fallback_to_legacy_http(&ServiceError::Status(403)));
-}
-
-#[test]
-fn spawn_personal_byo_stream_turn_falls_back_cleanly_without_broker() {
-    let transport = ScriptedTransport::new(vec![Ok(serde_json::json!({
-        "run_id": "byo-legacy-1",
-        "status": "completed",
-        "text": "Legacy reply OK",
-        "exit_code": 0
-    }))]);
-    let client = Client::new(transport);
-    let mut handle = spawn_personal_byo_stream_turn(ByoTurn {
-        broker_and_binding: None,
-        client,
-        project_id: "proj-legacy".into(),
-        vm_known_running: true,
-        request: PersonalAgentRunRequest {
-            agent_id: CliAgentId::Codex,
-            prompt: "hello".into(),
-            model: None,
-            reasoning_effort: None,
-            cwd: None,
-            session_id: None,
-            run_id: Some("byo-legacy-1".into()),
-        },
-        provider_session_id: None,
-    });
-    let update = handle.updates.recv_blocking().unwrap();
-    assert_eq!(
-        update,
-        RemoteByoUpdate::Completed {
-            text: "Legacy reply OK".into(),
-            provider_session_id: None,
-        }
-    );
-    assert!(handle.request_stop());
-}
-
-#[test]
-fn open_and_discover_retry_transient_503_before_succeeding() {
-    let transport = ScriptedTransport::new(vec![
-        Err(ServiceError::Status(503)),
-        Ok(serde_json::json!({
-            "personal_agent": {
-                "id": "wb-retry-1",
-                "state": "running",
-                "operation": { "pending": false, "phase": "ready", "error": null }
-            }
-        })),
-        Err(ServiceError::Status(503)),
-        Ok(serde_json::json!({
-            "agents": [{
-                "id": "codex",
-                "name": "Codex",
-                "installed": true,
-                "auth_state": "logged_in",
-                "models": []
-            }]
-        })),
-        Ok(serde_json::json!({
-            "id": "codex",
-            "name": "Codex",
-            "installed": true,
-            "auth_state": "logged_in",
-            "models": [{ "id": "gpt-5.4", "label": "GPT-5.4", "reasoning": ["high"] }]
-        })),
-    ]);
-    let client = Client::new(transport);
-    let wb = open_and_wait_until_running(&client, "proj-503").unwrap();
-    assert!(wb.is_running());
-    let agents = discover_and_inspect_all(None, &client, "proj-503").unwrap();
-    assert_eq!(agents.len(), 1);
-    assert_eq!(agents[0].models.len(), 1);
-}
-
-#[test]
-fn structured_personal_agent_errors_surface_code_stage_request_id_and_retry_policy() {
-    let req_id = crate::cloud::auth::model::RequestId::parse("req_diag_503").unwrap();
-    let detailed_503 = ServiceError::Detailed {
-        status: 503,
-        code: Some("personal_agent_connection_unavailable"),
-        stage: Some("connect"),
-        retryable: Some(true),
-        request_id: Some(req_id),
-    };
-    assert!(is_transient_open_error(&detailed_503));
-    assert!(!should_fallback_to_legacy_http(&detailed_503));
-    let formatted = format_api_error(detailed_503);
-    assert_eq!(
-        formatted,
-        t("cloud.agentCompute.error.startingOrReconnecting")
-    );
-    assert!(!formatted.contains("HTTP 503"), "formatted: {formatted}");
-    assert!(
-        !formatted.contains("personal_agent_connection_unavailable"),
-        "formatted: {formatted}"
-    );
-
-    // Non-retryable 503 (`personal_agent_thin_executor_unsupported`) stops open retries
-    // and triggers graceful legacy HTTP fallback instead.
-    let unsupported = ServiceError::Detailed {
-        status: 503,
-        code: Some("personal_agent_thin_executor_unsupported"),
-        stage: Some("exec_capabilities"),
-        retryable: Some(false),
-        request_id: Some(req_id),
-    };
-    assert!(!is_transient_open_error(&unsupported));
-    assert!(should_fallback_to_legacy_http(&unsupported));
-    assert_eq!(
-        format_api_error(unsupported),
-        t("cloud.agentCompute.error.runtimeUpdating")
-    );
-
-    // 409 Detailed error still triggers auto-wake conflict handling.
-    let not_running = ServiceError::Detailed {
-        status: 409,
-        code: Some("personal_agent_not_running"),
-        stage: Some("connect_worker_lost"),
-        retryable: Some(true),
-        request_id: Some(req_id),
-    };
-    assert!(is_not_running_conflict(&not_running));
-    let formatted_409 = format_api_error(not_running);
-    assert_eq!(formatted_409, t("cloud.agentCompute.error.paused"));
-    assert!(!formatted_409.contains("stage:"));
-    assert!(!formatted_409.contains("ref:"));
-
-    // Rebuilding compute maps to friendly restarting copy without VM/HTTP jargon.
-    let rebuilding = ServiceError::Detailed {
-        status: 503,
-        code: Some("workbench_preparing"),
-        stage: Some("recreate"),
-        retryable: Some(true),
-        request_id: None,
-    };
-    assert_eq!(
-        format_api_error(rebuilding),
-        t("cloud.agentCompute.error.restarting")
-    );
 }
 
 #[gpui::test]
@@ -1477,37 +1209,6 @@ fn readiness_tracks_install_sign_in_unknown_and_clears_when_ready(cx: &mut gpui:
         );
     });
     assert_eq!(readiness(cx), CloudCliReadiness::NotOffered);
-}
-
-#[test]
-fn sign_in_prefers_device_codes_and_names_the_right_account() {
-    assert_eq!(
-        preferred_auth_method(CliAgentId::Codex, None),
-        CloudCliAuthMethod::DeviceCode
-    );
-    assert_eq!(
-        preferred_auth_method(CliAgentId::Copilot, None),
-        CloudCliAuthMethod::DeviceCode
-    );
-    assert_eq!(
-        preferred_auth_method(CliAgentId::Claude, None),
-        CloudCliAuthMethod::Loopback
-    );
-    assert_eq!(
-        preferred_auth_method(
-            CliAgentId::Claude,
-            Some(&claude_with_auth(true, "needs_auth"))
-        ),
-        CloudCliAuthMethod::Loopback
-    );
-    assert_eq!(
-        preferred_auth_method(CliAgentId::Codex, Some(&sample_codex(false))),
-        CloudCliAuthMethod::DeviceCode
-    );
-    assert_eq!(cli_account_name(CliAgentId::Codex), "ChatGPT");
-    assert_eq!(cli_account_name(CliAgentId::Claude), "Claude");
-    assert_eq!(cli_account_name(CliAgentId::Copilot), "GitHub");
-    assert_eq!(cli_plan_name(CliAgentId::Copilot), "GitHub Copilot");
 }
 
 #[gpui::test]

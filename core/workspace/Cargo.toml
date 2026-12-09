@@ -15,11 +15,14 @@ async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
 cap-std = "3.4"
-chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
 encoding_rs = "=0.8.42"
+# The screen's RFB client: zlib streams and Tight JPEG rectangles.
+flate2 = "1.1"
 futures-util = "0.3"
 getrandom = "0.3"
 httparse = "1"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
 regex = "1.13.1"
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }
@@ -33,6 +36,8 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["c
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
+# Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
+webrtc = { version = "0.17", optional = true }
 zeroize = "1"
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -48,3 +53,4 @@ dev-capture = ["po-platform/dev-capture"]
 test-support = ["po-platform/test-support"]
 native-probes = ["dev-capture", "po-platform/native-probes"]
 live-tests = ["test-support"]
+screen-webrtc = ["dep:webrtc"]

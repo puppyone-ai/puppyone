@@ -30,6 +30,7 @@ pub mod publish;
 pub mod recovery;
 pub mod repository;
 pub mod sandbox;
+pub mod screen;
 pub mod services;
 mod wake_gate;
 use super::{Workspace, contracts::*, ports::*};

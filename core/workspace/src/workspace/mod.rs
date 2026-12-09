@@ -1,9 +1,11 @@
 //! Admitted workspace handle: stable resource identity, revocable provider lease
 //! and capability enforcement. Only `local` knows the capability filesystem.
 pub mod cloud;
+pub mod computer_identity;
 #[cfg(all(test, feature = "live-tests"))]
 #[path = "acceptance.rs"]
 mod e2e_live_tests;
+pub mod files_browser;
 pub mod hosts;
 pub mod machine;
 pub use po_contracts::workspace::contracts;

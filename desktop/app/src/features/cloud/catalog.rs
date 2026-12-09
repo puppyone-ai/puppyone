@@ -185,43 +185,9 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
     }
 }
 
-fn parse_time(value: &serde_json::Value) -> Option<i64> {
-    let text = value.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|t| t.timestamp_millis())
-}
-/// `GET /projects/` envelope `{code, data: [...]}` to catalog entries.
-pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
-    value["data"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|p| {
-                    // `projectAllows`: a capability the server listed.
-                    let allows = |capability: &str| {
-                        p["capabilities"]
-                            .as_array()
-                            .is_some_and(|c| c.iter().any(|v| v.as_str() == Some(capability)))
-                    };
-                    Some(CloudEntry {
-                        id: p["id"].as_str()?.to_owned(),
-                        name: p["name"].as_str().unwrap_or("Project").to_owned(),
-                        org: p["org_id"].as_str().map(str::to_owned),
-                        updated: parse_time(&p["updated_at"]),
-                        can_rename: allows("project.settings.manage"),
-                        can_delete: allows("project.delete"),
-                        appearance: p
-                            .get("appearance")
-                            .filter(|v| v.is_object())
-                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
+// The listing's request and parsing live in core, shared with the phone app.
+use crate::workspace::cloud::catalog::{parse_time, projects_request};
+pub use crate::workspace::cloud::catalog::parse_projects;
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -436,13 +402,7 @@ impl CloudCatalog {
             }
         }
         cx.notify();
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: Method::GET,
-            path: "/projects/".into(),
-            query: vec![("include_access_counts".into(), "false".into())],
-            body: None,
-        };
+        let request = projects_request();
         let (b, bind) = (broker.clone(), binding.clone());
         let task = cx
             .background_executor()

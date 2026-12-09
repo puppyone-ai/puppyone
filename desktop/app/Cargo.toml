@@ -12,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
-po-workspace = { path = "../../core/workspace" }
+po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
 po-session = { path = "../../core/session" }
-po-agent = { path = "../agent" }
+po-agent = { path = "../../core/agent" }
 po-ui = { path = "../ui" }
 po-file-bench = { path = "../file-bench" }
 url = "2.5"
@@ -74,8 +74,6 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
 # A file window's legacy text (`decodeTextFile`: GB18030, src/workspace/local.rs).
 encoding_rs = "=0.8.42"
-# Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
-webrtc = "0.17"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
@@ -95,7 +93,7 @@ gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 # The window's tests drive the Agent host's and the Workspace's test doubles.
 po-platform = { path = "../../core/platform", features = ["test-support"] }
-po-agent = { path = "../agent", features = ["test-support"] }
+po-agent = { path = "../../core/agent", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
 po-session = { path = "../../core/session", features = ["test-support"] }
 po-file-bench = { path = "../file-bench", features = ["test-support"] }

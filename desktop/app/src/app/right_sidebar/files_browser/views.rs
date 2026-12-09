@@ -15,9 +15,9 @@ use super::{
     FilesBrowser,
     reflow::{
         GRID_COL_GAP, GRID_PAD_BOTTOM, GRID_PAD_TOP, GRID_PAD_X, GRID_ROW_HEIGHT, GRID_TILE_WIDTH,
-        anchored_scroll_top,
+        anchored_scroll_top, grid_columns,
     },
-    state::{collapse_breadcrumbs, format_modified_date, grid_columns},
+    state::{collapse_breadcrumbs, format_modified_date},
 };
 use crate::{
     features::{cloud::CatalogState, settings::AdeFilesView},

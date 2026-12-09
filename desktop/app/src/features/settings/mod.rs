@@ -1,16 +1,16 @@
 //! Settings: the preference store and its typed slices, the preference
 //! types, and the Settings page. Other features and the window reach it
 //! through these exports.
-// The routing preferences are chat logic, shared with other front ends (po-session).
-use po_session::features::settings::agent_routing_preferences;
+// The preference models, routing preferences, and workspace config live in po-session.
+use po_session::features::settings::{
+    agent_routing_preferences, preference_types, workspace_config,
+};
 mod electron_preferences;
 mod main;
-mod preference_types;
 mod preferences_store;
 mod repository_settings;
 mod settings_workspace_surface;
 mod sidebar;
-mod workspace_config;
 
 pub use agent_routing_preferences::{
     AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences,

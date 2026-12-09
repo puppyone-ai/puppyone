@@ -3,10 +3,18 @@
 //! A card is a workspace: the sessions (Agent
 //! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
 //! facts; it never decides where the session sits.
+//!
+//! Boundary note (desktop-only): machine ownership classification
+//! (`MachineId::{from_session_target, classify, classify_session}`) and
+//! computer-identity / appearance resolution (`workspace::computer_identity`)
+//! live in `po-workspace`. The remainder of this file stays in `desktop/app`
+//! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
+//! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
+//! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
-use crate::ui::components::ComputerIdentity;
 use crate::workspace::cloud::catalog::CloudEntry;
+use crate::workspace::computer_identity::{self, ComputerIdentity};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -127,13 +135,7 @@ impl Session {
         }
     }
     pub fn machine(&self) -> Machine {
-        if let Some(project_id) = &self.cloud_project {
-            Machine::cloud(project_id.clone())
-        } else if let Some(device_id) = &self.remote_device {
-            Machine::remote(device_id.clone())
-        } else {
-            Machine::Local
-        }
+        Machine::from_session_target(self.cloud_project.as_deref(), self.remote_device.as_deref())
     }
     pub fn thread_id(&self) -> Option<&str> {
         match &self.saved {
@@ -369,33 +371,10 @@ impl PartialEq for DefaultIdentities {
 
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
-fn first_unused<T: Copy + Eq + std::hash::Hash>(
-    palette: &[T],
-    preferred: T,
-    used: &mut HashSet<T>,
-) -> T {
-    if palette.iter().all(|item| used.contains(item)) {
-        used.retain(|item| !palette.contains(item));
-    }
-    let start = palette
-        .iter()
-        .position(|item| *item == preferred)
-        .unwrap_or(0);
-    let pick = (0..palette.len())
-        .map(|step| palette[(start + step) % palette.len()])
-        .find(|item| !used.contains(item))
-        .unwrap_or(preferred);
-    used.insert(pick);
-    pick
-}
-
 impl Library {
-    pub fn set_computer_identity(&mut self, key: String, mut identity: ComputerIdentity) {
-        identity.name = identity
-            .name
-            .map(|n| n.trim().to_owned())
-            .filter(|n| !n.is_empty());
-        self.computer_identities.insert(key, identity);
+    pub fn set_computer_identity(&mut self, key: String, identity: ComputerIdentity) {
+        self.computer_identities
+            .insert(key, computer_identity::normalize_identity(identity));
     }
 
     /// Hydrates cloud-persisted visual identities (`projects.appearance`) from
@@ -408,67 +387,12 @@ impl Library {
     /// cloud (chosen while saving failed, or before the cloud kept looks) is
     /// queued to be saved. Uncustomised machines get collision-free defaults.
     pub fn sync_cloud_appearances(&mut self, entries: &[CloudEntry]) -> bool {
-        let mut changed = false;
-        for entry in entries {
-            if self.unsynced_appearances.contains(&entry.id) {
-                continue;
-            }
-            let Some(appearance) = entry.appearance.as_ref() else {
-                if entry.can_rename && self.computer_identities.contains_key(&entry.id) {
-                    self.unsynced_appearances.insert(entry.id.clone());
-                    changed = true;
-                }
-                continue;
-            };
-            let existing = self.computer_identities.get(&entry.id);
-            let hydrated = ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
-            if existing != Some(&hydrated) {
-                self.computer_identities.insert(entry.id.clone(), hydrated);
-                changed = true;
-            }
-        }
-        changed |= self.choose_default_identities(entries);
-        changed
-    }
-
-    /// Gives every listed Cloud Machine without a look of its own a default
-    /// that no other listed machine wears: its stable hashed color and shape
-    /// when free, else the next free one in palette order. Machines are taken
-    /// oldest first (ids sort by creation), so a new machine never repaints the
-    /// existing ones. Colors repeat only once all of them are in use.
-    fn choose_default_identities(&mut self, entries: &[CloudEntry]) -> bool {
-        use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
-        let mut ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut colors = HashSet::new();
-        let mut shapes = HashSet::new();
-        for identity in ids
-            .iter()
-            .filter_map(|id| self.computer_identities.get(*id))
-        {
-            colors.insert(identity.color);
-            shapes.insert(identity.shape);
-        }
-        let mut defaults = HashMap::new();
-        for id in ids {
-            if self.computer_identities.contains_key(id) {
-                continue;
-            }
-            let mut identity = ComputerIdentity::cloud_deterministic(id);
-            identity.color = first_unused(&COMPUTER_COLORS[1..], identity.color, &mut colors);
-            identity.shape = first_unused(
-                &ComputerShape::CLOUD_PICKER_ORDER,
-                identity.shape,
-                &mut shapes,
-            );
-            defaults.insert(id.to_owned(), identity);
-        }
-        if defaults == self.default_identities.0 {
-            return false;
-        }
-        self.default_identities.0 = defaults;
-        true
+        computer_identity::sync_cloud_appearances(
+            &mut self.computer_identities,
+            &mut self.unsynced_appearances,
+            &mut self.default_identities.0,
+            entries,
+        )
     }
 
     /// Cloud Machines whose look still waits to be saved, in a stable order.
@@ -497,23 +421,11 @@ impl Library {
         &self,
         cloud_ids: &[&str],
     ) -> HashMap<String, ComputerIdentity> {
-        let local = self
-            .computer_identities
-            .get("local")
-            .cloned()
-            .unwrap_or_else(ComputerIdentity::local_default);
-        let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
-        resolved.insert("local".to_owned(), local);
-        for id in cloud_ids {
-            let identity = self
-                .computer_identities
-                .get(*id)
-                .or_else(|| self.default_identities.0.get(*id))
-                .cloned()
-                .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(id));
-            resolved.insert((*id).to_owned(), identity);
-        }
-        resolved
+        computer_identity::resolve_identities(
+            &self.computer_identities,
+            &self.default_identities.0,
+            cloud_ids,
+        )
     }
 
     /// Looks every listed Cloud Machine wears right now (its own or its
@@ -2078,8 +1990,8 @@ mod unit_tests {
 
     #[test]
     fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
-        use crate::ui::components::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
         use crate::workspace::cloud::services::{ProjectAppearance, ProjectAppearanceBanner};
+        use crate::workspace::computer_identity::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
 
         let mut lib = Library::default();
         let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
@@ -2138,7 +2050,7 @@ mod unit_tests {
 
     #[test]
     fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
-        use crate::ui::components::COMPUTER_COLORS;
+        use crate::workspace::computer_identity::COMPUTER_COLORS;
         let (rose, sage) = (COMPUTER_COLORS[5], COMPUTER_COLORS[3]);
         let mut lib = Library::default();
         lib.set_computer_identity("proj-a".into(), identity_colored("proj-a", rose));
@@ -2170,7 +2082,7 @@ mod unit_tests {
 
     #[test]
     fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
-        use crate::ui::components::COMPUTER_COLORS;
+        use crate::workspace::computer_identity::COMPUTER_COLORS;
         let mut lib = Library::default();
         lib.set_computer_identity("mine".into(), identity_colored("mine", COMPUTER_COLORS[5]));
         lib.set_computer_identity("team".into(), identity_colored("team", COMPUTER_COLORS[2]));
@@ -2196,7 +2108,7 @@ mod unit_tests {
 
     #[test]
     fn uncustomised_cloud_machines_never_share_a_color() {
-        use crate::ui::components::COMPUTER_COLORS;
+        use crate::workspace::computer_identity::COMPUTER_COLORS;
         let ids: Vec<String> = (0..7).map(|n| format!("01a2-proj-{n}")).collect();
         let entries: Vec<CloudEntry> = ids.iter().map(|id| cloud_entry(id, true, None)).collect();
         let hashed: HashSet<u32> = ids

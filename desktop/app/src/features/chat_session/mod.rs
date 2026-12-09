@@ -82,16 +82,15 @@ pub use presentation::AgentChatTabPresentation;
 pub(crate) use presentation::{agent_state, chat_view};
 
 // Pure presentation domain exports
-pub use domain::backend_routing::{list_agent_runtimes, list_enabled_agent_runtimes};
 #[allow(unused_imports)]
 pub use domain::chat_policy::{
     AgentRouting, ChatPolicy, ComputeView, chat_view_model,
     derive_compute, pending_preferences,
 };
 pub use domain::error_presentation::present_agent_error;
-pub use domain::history_source::{
-    ConversationHistorySource, ConversationHistoryState, NativeScanContinuation,
-};
+pub use domain::history_source::ConversationHistorySource;
+#[cfg(test)]
+pub use domain::history_source::ConversationHistoryState;
 #[cfg(test)]
 pub use domain::history_target::AgentChatHistoryPayload;
 pub use domain::history_target::{
@@ -102,12 +101,9 @@ pub use domain::panel_presentation::present_runtime_readiness;
 pub use domain::prompt_mentions::{agent_prompt_mention_text, is_agent_media_reference};
 pub use domain::seeded::{SeededAttachment, SeededPromptSegment, SeededSubmission};
 pub use domain::session_controls::{
-    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
-    AgentSessionControlSelection, QuestionResolution, derive_agent_session_controls,
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection,
+    derive_agent_session_controls,
 };
-#[cfg(test)]
-pub use domain::ui_state::AgentTimelineScrollAnchor;
-pub use domain::ui_state::AgentViewportGeometry;
 pub use domain::view_model::{AgentChatRuntime, AgentChatViewModel, derive_agent_chat_runtime};
 
 // Reusable GPUI chat UI primitives

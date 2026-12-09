@@ -8,6 +8,7 @@ pub mod formats;
 pub mod geometry;
 pub mod model;
 pub mod text;
+pub mod ui_preferences;
 pub mod wake;
 /// `crate::workspace::contracts` (`src/workspace/contracts.rs`).
 pub mod workspace {

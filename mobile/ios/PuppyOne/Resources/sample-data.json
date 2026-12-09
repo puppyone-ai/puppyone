@@ -1,0 +1,1828 @@
+{
+ "user": {
+  "name": "G",
+  "email": "you@example.com"
+ },
+ "plan": {
+  "name": "Pro",
+  "used": 0.62,
+  "resets": "Dec 28"
+ },
+ "agents": {
+  "puppy": {
+   "name": "Puppyone Agent",
+   "color": "#E08A4A",
+   "models": [
+    "Default"
+   ]
+  },
+  "claude": {
+   "name": "Claude Code",
+   "color": "#D97757",
+   "models": [
+    "Opus 5.5",
+    "Sonnet 5.5",
+    "Haiku 4.5"
+   ]
+  },
+  "codex": {
+   "name": "Codex",
+   "color": "#55524D",
+   "models": [
+    "Default"
+   ]
+  }
+ },
+ "shapes": {
+  "macbook": {
+   "nick": "MacBook",
+   "screen": [
+    4.6,
+    5,
+    14.8,
+    9.4
+   ],
+   "led": null
+  },
+  "apple2": {
+   "nick": "Green screen",
+   "screen": [
+    7.6,
+    3.4,
+    8.8,
+    7.4
+   ],
+   "led": null
+  },
+  "lisa": {
+   "nick": "Lisa",
+   "screen": [
+    3.2,
+    5.7,
+    10.6,
+    8.4
+   ],
+   "led": null
+  },
+  "mac1984": {
+   "nick": "1984",
+   "screen": [
+    6.4,
+    3.6,
+    11.2,
+    9
+   ],
+   "led": null
+  },
+  "nextcube": {
+   "nick": "Cube",
+   "screen": null,
+   "led": [
+    7,
+    15.6
+   ]
+  },
+  "imacg3": {
+   "nick": "Bondi",
+   "screen": [
+    5,
+    4,
+    14,
+    9.6
+   ],
+   "led": null
+  },
+  "imacg4": {
+   "nick": "Lamp",
+   "screen": [
+    4.9,
+    3.4,
+    14.2,
+    8
+   ],
+   "led": null
+  },
+  "macpro13": {
+   "nick": "Trash can",
+   "screen": null,
+   "led": [
+    12,
+    17.6
+   ]
+  },
+  "thinkpad": {
+   "nick": "Red dot",
+   "screen": [
+    4.6,
+    5,
+    14.8,
+    9.4
+   ],
+   "led": null
+  },
+  "spectrum": {
+   "nick": "Rainbow",
+   "screen": null,
+   "led": [
+    4.2,
+    15.6
+   ]
+  },
+  "cray1": {
+   "nick": "Love seat",
+   "screen": null,
+   "led": [
+    12,
+    9
+   ]
+  },
+  "alto": {
+   "nick": "Portrait",
+   "screen": [
+    7.4,
+    2.8,
+    9.2,
+    12.4
+   ],
+   "led": null
+  }
+ },
+ "shapeOrder": [
+  "macbook",
+  "apple2",
+  "lisa",
+  "mac1984",
+  "nextcube",
+  "imacg3",
+  "imacg4",
+  "macpro13",
+  "thinkpad",
+  "spectrum",
+  "cray1",
+  "alto"
+ ],
+ "quietColors": [
+  "#5F6670",
+  "#5D7D9C",
+  "#8C71A8",
+  "#618F78",
+  "#9C7C57",
+  "#9C616E",
+  "#7A8C5C",
+  "#5C8A8A",
+  "#6E7682",
+  "#8A6F9C",
+  "#5F8C7A",
+  "#A07656"
+ ],
+ "computers": [
+  {
+   "id": "mac",
+   "name": "ThinkPad",
+   "shape": "thinkpad",
+   "color": "#5F6670",
+   "kind": "local",
+   "status": "online",
+   "hw": "Windows 11",
+   "folders": [
+    "puppyone-qubits",
+    "Downloads"
+   ]
+  },
+  {
+   "id": "todo",
+   "name": "To-Do-List",
+   "shape": "apple2",
+   "color": "#9C616E",
+   "kind": "cloud",
+   "status": "running",
+   "size": "Medium · 4 vCPU · 8 GB",
+   "region": "Singapore",
+   "folders": [
+    "workspace",
+    "notes"
+   ]
+  },
+  {
+   "id": "bondi",
+   "name": "Bondi",
+   "shape": "imacg3",
+   "color": "#5D7D9C",
+   "kind": "cloud",
+   "status": "asleep",
+   "size": "Small · 2 vCPU · 4 GB",
+   "region": "US West",
+   "folders": [
+    "dashboard"
+   ]
+  },
+  {
+   "id": "p44",
+   "name": "My project 44F1",
+   "shape": "nextcube",
+   "color": "#618F78",
+   "kind": "cloud",
+   "status": "running",
+   "size": "Small · 2 vCPU · 4 GB",
+   "region": "Singapore",
+   "folders": [
+    "site"
+   ]
+  },
+  {
+   "id": "issues",
+   "name": "puppy-issues",
+   "shape": "mac1984",
+   "color": "#9C7C57",
+   "kind": "cloud",
+   "status": "running",
+   "size": "Small · 2 vCPU · 4 GB",
+   "region": "Frankfurt",
+   "folders": [
+    "puppy-issues"
+   ]
+  },
+  {
+   "id": "studio",
+   "name": "Studio",
+   "shape": "imacg4",
+   "color": "#8C71A8",
+   "kind": "local",
+   "status": "offline",
+   "seen": "2 h ago",
+   "hw": "iMac",
+   "folders": [
+    "renders"
+   ]
+  }
+ ],
+ "fs": {
+  "todo": [
+   {
+    "n": "workspace",
+    "d": "Today",
+    "kids": [
+     {
+      "n": "Archived",
+      "d": "Dec 1",
+      "kids": [
+       {
+        "n": "H.md",
+        "d": "Dec 1",
+        "sz": "2 KB"
+       }
+      ]
+     },
+     {
+      "n": "健身",
+      "d": "9:38",
+      "kids": [
+       {
+        "n": "我的健身.html",
+        "d": "9:38",
+        "sz": "4.1 KB"
+       },
+       {
+        "n": "page.js",
+        "d": "9:38",
+        "sz": "2.3 KB"
+       },
+       {
+        "n": "csv.js",
+        "d": "9:38",
+        "sz": "18 KB"
+       }
+      ]
+     },
+     {
+      "n": "Herb.md",
+      "d": "Dec 1",
+      "sz": "3 KB"
+     },
+     {
+      "n": "README.md",
+      "d": "9:02",
+      "sz": "1 KB"
+     },
+     {
+      "n": "Untitled.contextmap",
+      "d": "Nov 29",
+      "sz": "12 KB"
+     },
+     {
+      "n": "all hands.md",
+      "d": "Nov 28",
+      "sz": "6 KB"
+     }
+    ]
+   },
+   {
+    "n": "notes",
+    "d": "Yesterday",
+    "kids": [
+     {
+      "n": "ideas.md",
+      "d": "Yesterday",
+      "sz": "2 KB"
+     },
+     {
+      "n": "reading.md",
+      "d": "Nov 30",
+      "sz": "5 KB"
+     }
+    ]
+   }
+  ],
+  "mac": [
+   {
+    "n": "puppyone-qubits",
+    "d": "Today",
+    "kids": [
+     {
+      "n": "puppy-one-rust",
+      "d": "Today",
+      "kids": [
+       {
+        "n": "Cargo.toml",
+        "d": "Today",
+        "sz": "3 KB"
+       },
+       {
+        "n": "README.md",
+        "d": "Today",
+        "sz": "6 KB"
+       }
+      ]
+     },
+     {
+      "n": "docs",
+      "d": "Nov 30",
+      "kids": [
+       {
+        "n": "architecture.md",
+        "d": "Nov 30",
+        "sz": "18 KB"
+       }
+      ]
+     },
+     {
+      "n": "src",
+      "d": "9:30",
+      "kids": [
+       {
+        "n": "platform",
+        "d": "9:30",
+        "kids": [
+         {
+          "n": "windows.rs",
+          "d": "9:30",
+          "sz": "9 KB"
+         },
+         {
+          "n": "mod.rs",
+          "d": "Nov 20",
+          "sz": "2 KB"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "n": "README.md",
+      "d": "Nov 30",
+      "sz": "6 KB"
+     },
+     {
+      "n": "package.json",
+      "d": "Nov 27",
+      "sz": "4 KB"
+     }
+    ]
+   },
+   {
+    "n": "Downloads",
+    "d": "Yesterday",
+    "kids": [
+     {
+      "n": "report.pdf",
+      "d": "Yesterday",
+      "sz": "1.2 MB"
+     },
+     {
+      "n": "IMG_2031.jpg",
+      "d": "Mon",
+      "sz": "3.4 MB"
+     }
+    ]
+   }
+  ],
+  "bondi": [
+   {
+    "n": "dashboard",
+    "d": "Yesterday",
+    "kids": [
+     {
+      "n": "sync.py",
+      "d": "Yesterday",
+      "sz": "4 KB"
+     },
+     {
+      "n": "data.csv",
+      "d": "Yesterday",
+      "sz": "880 KB"
+     },
+     {
+      "n": "index.html",
+      "d": "Nov 30",
+      "sz": "7 KB"
+     }
+    ]
+   }
+  ],
+  "p44": [
+   {
+    "n": "site",
+    "d": "Tue",
+    "kids": [
+     {
+      "n": "images",
+      "d": "Tue",
+      "kids": [
+       {
+        "n": "hero.png",
+        "d": "Tue",
+        "sz": "420 KB"
+       }
+      ]
+     },
+     {
+      "n": "index.html",
+      "d": "Tue",
+      "sz": "9 KB"
+     },
+     {
+      "n": "styles.css",
+      "d": "Tue",
+      "sz": "5 KB"
+     }
+    ]
+   }
+  ],
+  "issues": [
+   {
+    "n": "puppy-issues",
+    "d": "Dec 2",
+    "kids": [
+     {
+      "n": "agent-view",
+      "d": "Dec 2",
+      "kids": [
+       {
+        "n": "README.md",
+        "d": "Dec 2",
+        "sz": "4 KB"
+       }
+      ]
+     },
+     {
+      "n": "plugins",
+      "d": "Nov 26",
+      "kids": [
+       {
+        "n": "README.md",
+        "d": "Nov 26",
+        "sz": "6 KB"
+       }
+      ]
+     },
+     {
+      "n": "README.md",
+      "d": "Nov 25",
+      "sz": "3 KB"
+     }
+    ]
+   }
+  ],
+  "studio": [
+   {
+    "n": "renders",
+    "d": "Sun",
+    "kids": [
+     {
+      "n": "demo-v3.mov",
+      "d": "Sun",
+      "sz": "1.8 GB"
+     }
+    ]
+   }
+  ]
+ },
+ "chats": [
+  {
+   "id": "c1",
+   "c": "todo",
+   "f": "workspace",
+   "a": "puppy",
+   "t": "Git 文件清单验收",
+   "tm": "9:40",
+   "st": "done",
+   "turns": [
+    {
+     "u": "请检查当前项目，统计 Git 里一共有多少个文件，并逐行列出",
+     "worked": 12.4,
+     "steps": [
+      {
+       "k": "explore",
+       "v": "Explored",
+       "o": "2 folders, 3 files, 1 search",
+       "list": [
+        "Listed /workspace",
+        "Listed /workspace/健身",
+        "Read README.md",
+        "Read 健身/page.js",
+        "Read 健身/csv.js",
+        "Searched “.gitignore” in /workspace"
+       ]
+      },
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "git ls-files",
+       "m": "0.4 s",
+       "out": ".DS_Store\nArchived/H.md\nHerb.md\nREADME.md\nUntitled.contextmap\nall hands.md\n健身/csv.js\n健身/page.js\n健身/我的健身.html"
+      },
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "git ls-files | wc -l",
+       "m": "0.1 s",
+       "out": "9"
+      }
+     ],
+     "a": [
+      {
+       "t": "p",
+       "text": "当前 Git 版本（HEAD = 5a0ccbb）中共有 **9 个文件**，含点文件，已排除 .git 内部文件："
+      },
+      {
+       "t": "code",
+       "text": ".DS_Store\nArchived/H.md\nHerb.md\nREADME.md\nUntitled.contextmap\nall hands.md\n健身/csv.js\n健身/page.js\n健身/我的健身.html"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       1.6,
+       "Thinking",
+       null
+      ],
+      [
+       "explore",
+       1.6,
+       1.9,
+       "Listed /workspace",
+       null
+      ],
+      [
+       "explore",
+       1.9,
+       2.1,
+       "Listed /workspace/健身",
+       null
+      ],
+      [
+       "explore",
+       2.1,
+       2.4,
+       "Read README.md",
+       null
+      ],
+      [
+       "explore",
+       2.4,
+       2.8,
+       "Read 健身/page.js",
+       null
+      ],
+      [
+       "explore",
+       2.8,
+       3.3,
+       "Read 健身/csv.js",
+       null
+      ],
+      [
+       "explore",
+       3.3,
+       3.8,
+       "Searched “.gitignore”",
+       null
+      ],
+      [
+       "think",
+       3.8,
+       5,
+       "Thinking",
+       null
+      ],
+      [
+       "run",
+       5,
+       5.4,
+       "Ran git ls-files",
+       null
+      ],
+      [
+       "think",
+       5.4,
+       6.6,
+       "Thinking",
+       null
+      ],
+      [
+       "run",
+       6.6,
+       6.7,
+       "Ran git ls-files | wc -l",
+       null
+      ],
+      [
+       "think",
+       6.7,
+       12.4,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c2",
+   "c": "todo",
+   "f": "workspace/健身",
+   "a": "claude",
+   "t": "把健身记录做成网页",
+   "tm": "Now",
+   "st": "working",
+   "turns": [
+    {
+     "u": "把 csv.js 里的健身记录做成一个网页，按周画出训练量",
+     "live": "1:20",
+     "total": 80,
+     "steps": [
+      {
+       "k": "explore",
+       "v": "Read",
+       "o": "csv.js",
+       "m": "0.3 s"
+      },
+      {
+       "k": "explore",
+       "v": "Read",
+       "o": "我的健身.html",
+       "m": "0.2 s"
+      },
+      {
+       "k": "edit",
+       "v": "Edited",
+       "o": "page.js",
+       "m": "+48 −6",
+       "diff": [
+        "todo",
+        "k1",
+        "健身/page.js"
+       ]
+      },
+      {
+       "k": "run",
+       "v": "Running",
+       "o": "npm run build",
+       "live": true
+      }
+     ],
+     "a": [],
+     "tl": [
+      [
+       "think",
+       0,
+       6,
+       "Thinking",
+       null
+      ],
+      [
+       "explore",
+       6,
+       6.3,
+       "Read csv.js",
+       null
+      ],
+      [
+       "explore",
+       6.3,
+       6.5,
+       "Read 我的健身.html",
+       null
+      ],
+      [
+       "think",
+       6.5,
+       20,
+       "Thinking",
+       null
+      ],
+      [
+       "edit",
+       20,
+       20.3,
+       "Edited page.js",
+       null
+      ],
+      [
+       "think",
+       20.3,
+       24,
+       "Thinking",
+       null
+      ],
+      [
+       "run",
+       24,
+       80,
+       "Running npm run build",
+       "live"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c3",
+   "c": "mac",
+   "f": "puppyone-qubits",
+   "a": "codex",
+   "t": "Fix the Windows build",
+   "tm": "9:31",
+   "st": "approval",
+   "turns": [
+    {
+     "u": "Windows 上 cargo build 报错了，修一下然后推上去",
+     "worked": 112,
+     "steps": [
+      {
+       "k": "explore",
+       "v": "Explored",
+       "o": "6 files, 1 search",
+       "list": [
+        "Read src/platform/windows.rs",
+        "Read src/platform/mod.rs",
+        "Read Cargo.toml",
+        "Searched “join(” in src/platform",
+        "Read src/paths.rs",
+        "Read build.rs",
+        "Read .github/workflows/windows.yml"
+       ]
+      },
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "cargo check --target x86_64-pc-windows-msvc",
+       "m": "exit 101",
+       "failed": true,
+       "out": "error[E0308]: mismatched types\n  --> src/platform/windows.rs:88:24\n   |\n88 |     let p = base.join(name);\n   |                       ^^^^ expected `&Path`, found `String`"
+      },
+      {
+       "k": "edit",
+       "v": "Edited",
+       "o": "src/platform/windows.rs",
+       "m": "+4 −2",
+       "diff": [
+        "mac",
+        null,
+        "src/platform/windows.rs"
+       ]
+      },
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "cargo check --target x86_64-pc-windows-msvc",
+       "m": "38 s",
+       "out": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 38.1s"
+      },
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "git commit -m \"Fix Windows path join\"",
+       "m": "0.2 s",
+       "out": "[fix/windows-build 3e1c0a2] Fix Windows path join\n 1 file changed, 4 insertions(+), 2 deletions(-)"
+      }
+     ],
+     "a": [
+      {
+       "t": "p",
+       "text": "修好了：`windows.rs` 第 88 行把 `String` 直接传给了 `join`。改成先借用再拼，Windows 目标能编过了，已提交到 `fix/windows-build`。"
+      }
+     ],
+     "ask": {
+      "cmd": "git push origin fix/windows-build",
+      "d": "推上去之后，别人就能看到这个分支。"
+     },
+     "tl": [
+      [
+       "think",
+       0,
+       4,
+       "Thinking",
+       null
+      ],
+      [
+       "explore",
+       4,
+       9,
+       "Explored 6 files",
+       null
+      ],
+      [
+       "run",
+       9,
+       50,
+       "cargo check",
+       "fail"
+      ],
+      [
+       "think",
+       50,
+       60,
+       "Thinking",
+       null
+      ],
+      [
+       "edit",
+       60,
+       61,
+       "Edited windows.rs",
+       null
+      ],
+      [
+       "run",
+       61,
+       99,
+       "cargo check",
+       null
+      ],
+      [
+       "think",
+       99,
+       104,
+       "Thinking",
+       null
+      ],
+      [
+       "run",
+       104,
+       104.2,
+       "git commit",
+       null
+      ],
+      [
+       "think",
+       104.2,
+       112,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c4",
+   "c": "mac",
+   "f": null,
+   "a": "claude",
+   "t": "自己原创写一篇 800 字",
+   "tm": "9:12",
+   "st": "done",
+   "turns": [
+    {
+     "u": "自己原创写一篇 800 字的散文，题目自拟",
+     "worked": 18.3,
+     "steps": [],
+     "a": [
+      {
+       "t": "h",
+       "text": "雨后的楼梯间"
+      },
+      {
+       "t": "p",
+       "text": "雨停的时候，楼梯间的窗还开着一条缝。潮气从缝里挤进来，把台阶上的灰压得服服帖帖……"
+      },
+      {
+       "t": "p",
+       "text": "我常在这里站一会儿，听楼上的人把伞抖干，听楼下的门一开一合……"
+      },
+      {
+       "t": "note",
+       "text": "全文 812 字"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       18.3,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c5",
+   "c": "mac",
+   "f": null,
+   "a": "claude",
+   "t": "给我说一下这个《岳阳楼记》",
+   "tm": "Mon",
+   "st": "done",
+   "turns": [
+    {
+     "u": "给我说一下这个《岳阳楼记》",
+     "worked": 9.6,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "《岳阳楼记》是范仲淹在 1046 年应好友滕子京之请写的。前半写洞庭湖阴天和晴天两种景象，后半落到一句话：**“先天下之忧而忧，后天下之乐而乐。”**"
+      },
+      {
+       "t": "p",
+       "text": "读的时候抓住这个转折：景是为了引出人的心情，心情又是为了引出这句志向。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       9.6,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c6",
+   "c": "bondi",
+   "f": "dashboard",
+   "a": "codex",
+   "t": "Nightly data sync",
+   "tm": "Yesterday",
+   "st": "done",
+   "turns": [
+    {
+     "u": "每天晚上 2 点把 dashboard 的数据同步一下，同步完告诉我新增了多少行",
+     "worked": 41,
+     "steps": [
+      {
+       "k": "run",
+       "v": "Ran",
+       "o": "python sync.py",
+       "m": "32 s",
+       "out": "fetched 214 rows\nwrote data.csv (880 KB)"
+      },
+      {
+       "k": "edit",
+       "v": "Edited",
+       "o": "data.csv",
+       "m": "+214",
+       "diff": [
+        "bondi",
+        "b1",
+        "data.csv"
+       ]
+      }
+     ],
+     "a": [
+      {
+       "t": "p",
+       "text": "同步完成，新增 **214 行**。明晚 2:00 再跑一次。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       5,
+       "Thinking",
+       null
+      ],
+      [
+       "run",
+       5,
+       37,
+       "python sync.py",
+       null
+      ],
+      [
+       "edit",
+       37,
+       37.5,
+       "Edited data.csv",
+       null
+      ],
+      [
+       "think",
+       37.5,
+       41,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c7",
+   "c": "todo",
+   "f": "workspace",
+   "a": "puppy",
+   "t": "这里面有多少文件？",
+   "tm": "9:02",
+   "st": "done",
+   "turns": [
+    {
+     "u": "这里面有多少文件？",
+     "worked": 3.2,
+     "steps": [
+      {
+       "k": "explore",
+       "v": "Listed",
+       "o": "/workspace",
+       "m": "0.1 s"
+      }
+     ],
+     "a": [
+      {
+       "t": "p",
+       "text": "workspace 里有 6 个文件、2 个文件夹（不算隐藏文件）。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       1.1,
+       "",
+       null
+      ],
+      [
+       "explore",
+       1.1,
+       1.2,
+       "Listed /workspace",
+       null
+      ],
+      [
+       "think",
+       1.2,
+       3.2,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c8",
+   "c": "p44",
+   "f": "site",
+   "a": "claude",
+   "t": "Landing page copy",
+   "tm": "Tue",
+   "st": "done",
+   "turns": [
+    {
+     "u": "首页文案改短一点，三句话说清楚",
+     "worked": 22,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "改好了，三句话：……"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       22,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c9",
+   "c": "p44",
+   "f": "site",
+   "a": "puppy",
+   "t": "压缩 images 文件夹",
+   "tm": "Tue",
+   "st": "done",
+   "turns": [
+    {
+     "u": "把 images 里的图压到 200 KB 以内",
+     "worked": 31,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "压完了，12 张图从 6.1 MB 变成 1.9 MB。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       31,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c10",
+   "c": "p44",
+   "f": "site",
+   "a": "codex",
+   "t": "Check broken links",
+   "tm": "Mon",
+   "st": "done",
+   "turns": [
+    {
+     "u": "查一下网站里的坏链接",
+     "worked": 27,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "找到 2 个坏链接，已经修好。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       27,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c11",
+   "c": "p44",
+   "f": "site",
+   "a": "claude",
+   "t": "Translate README",
+   "tm": "Nov 30",
+   "st": "done",
+   "turns": [
+    {
+     "u": "把 README 翻成英文",
+     "worked": 15,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "翻好了，放在 README.en.md。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       15,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c12",
+   "c": "issues",
+   "f": "puppy-issues",
+   "a": "puppy",
+   "t": "Triage new issues",
+   "tm": "Nov 30",
+   "st": "done",
+   "turns": [
+    {
+     "u": "把新 issue 分一下类",
+     "worked": 44,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "7 个新 issue：3 个 bug，4 个需求，已打标签。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       44,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c13",
+   "c": "issues",
+   "f": "puppy-issues",
+   "a": "claude",
+   "t": "Weekly issue report",
+   "tm": "Nov 28",
+   "st": "done",
+   "turns": [
+    {
+     "u": "写本周 issue 周报",
+     "worked": 36,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "本周关了 11 个，新开 7 个。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       36,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c14",
+   "c": "studio",
+   "f": "renders",
+   "a": "codex",
+   "t": "Render the demo video",
+   "tm": "Sun",
+   "st": "done",
+   "turns": [
+    {
+     "u": "把 demo 视频导出成 1080p",
+     "worked": 412,
+     "steps": [],
+     "a": [
+      {
+       "t": "p",
+       "text": "导出好了：renders/demo-v3.mov。"
+      }
+     ],
+     "tl": [
+      [
+       "think",
+       0,
+       412,
+       "Writing the answer",
+       null
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "commits": {
+  "todo": [
+   {
+    "id": "k1",
+    "day": "Today",
+    "tm": "9:38",
+    "a": "claude",
+    "msg": "Add weekly volume chart",
+    "chat": "c2",
+    "files": [
+     [
+      "M",
+      "健身/page.js",
+      48,
+      6
+     ],
+     [
+      "M",
+      "健身/我的健身.html",
+      12,
+      2
+     ],
+     [
+      "M",
+      "健身/csv.js",
+      3,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "k2",
+    "day": "Today",
+    "tm": "9:02",
+    "a": "you",
+    "msg": "Tidy README",
+    "files": [
+     [
+      "M",
+      "README.md",
+      5,
+      9
+     ]
+    ]
+   },
+   {
+    "id": "k3",
+    "day": "Yesterday",
+    "tm": "21:14",
+    "a": "claude",
+    "msg": "Import workout CSV",
+    "files": [
+     [
+      "A",
+      "健身/csv.js",
+      214,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "k4",
+    "day": "Yesterday",
+    "tm": "20:50",
+    "a": "you",
+    "msg": "Add 我的健身.html",
+    "files": [
+     [
+      "A",
+      "健身/我的健身.html",
+      40,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "k5",
+    "day": "Dec 1",
+    "tm": "18:03",
+    "a": "puppy",
+    "msg": "Archive old notes",
+    "files": [
+     [
+      "A",
+      "Archived/H.md",
+      31,
+      0
+     ],
+     [
+      "D",
+      "H.md",
+      0,
+      31
+     ]
+    ]
+   },
+   {
+    "id": "k6",
+    "day": "Dec 1",
+    "tm": "10:12",
+    "a": "cloud",
+    "msg": "Publish to cloud",
+    "files": [
+     [
+      "A",
+      "Herb.md",
+      64,
+      0
+     ],
+     [
+      "A",
+      "README.md",
+      18,
+      0
+     ],
+     [
+      "A",
+      "Untitled.contextmap",
+      120,
+      0
+     ],
+     [
+      "A",
+      "all hands.md",
+      88,
+      0
+     ]
+    ]
+   }
+  ],
+  "bondi": [
+   {
+    "id": "b1",
+    "day": "Yesterday",
+    "tm": "2:00",
+    "a": "codex",
+    "msg": "Nightly sync 12-03",
+    "chat": "c6",
+    "files": [
+     [
+      "M",
+      "data.csv",
+      214,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "b2",
+    "day": "Dec 2",
+    "tm": "2:00",
+    "a": "codex",
+    "msg": "Nightly sync 12-02",
+    "chat": "c6",
+    "files": [
+     [
+      "M",
+      "data.csv",
+      198,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "b3",
+    "day": "Nov 30",
+    "tm": "16:40",
+    "a": "you",
+    "msg": "Add dashboard",
+    "files": [
+     [
+      "A",
+      "index.html",
+      140,
+      0
+     ],
+     [
+      "A",
+      "sync.py",
+      96,
+      0
+     ]
+    ]
+   }
+  ],
+  "p44": [
+   {
+    "id": "p1",
+    "day": "Tue",
+    "tm": "15:20",
+    "a": "puppy",
+    "msg": "Compress images",
+    "chat": "c9",
+    "files": [
+     [
+      "M",
+      "images/hero.png",
+      0,
+      0
+     ]
+    ]
+   },
+   {
+    "id": "p2",
+    "day": "Tue",
+    "tm": "11:05",
+    "a": "claude",
+    "msg": "Shorter landing copy",
+    "chat": "c8",
+    "files": [
+     [
+      "M",
+      "index.html",
+      6,
+      14
+     ]
+    ]
+   }
+  ],
+  "issues": [
+   {
+    "id": "i1",
+    "day": "Dec 2",
+    "tm": "10:30",
+    "a": "puppy",
+    "msg": "Label new issues",
+    "chat": "c12",
+    "files": [
+     [
+      "M",
+      "agent-view/README.md",
+      9,
+      2
+     ]
+    ]
+   }
+  ]
+ },
+ "changes": {
+  "mac": [
+   [
+    "M",
+    "src/app/sidebar.rs",
+    38,
+    12
+   ],
+   [
+    "M",
+    "Cargo.lock",
+    1,
+    1
+   ],
+   [
+    "A",
+    "notes/mobile.md",
+    12,
+    0
+   ]
+  ]
+ },
+ "diffs": {
+  "健身/page.js": [
+   [
+    "@",
+    "@@ -1,6 +1,48 @@",
+    1,
+    1
+   ],
+   [
+    " ",
+    "import { rows } from './csv.js';"
+   ],
+   [
+    "-",
+    "const list = document.querySelector('#list');"
+   ],
+   [
+    "-",
+    "rows.forEach(r => list.append(item(r)));"
+   ],
+   [
+    "+",
+    "const weeks = groupByWeek(rows);"
+   ],
+   [
+    "+",
+    "const chart = document.querySelector('#chart');"
+   ],
+   [
+    "+",
+    "const max = Math.max(...weeks.map(w => w.volume));"
+   ],
+   [
+    "+",
+    ""
+   ],
+   [
+    "+",
+    "for (const w of weeks) {"
+   ],
+   [
+    "+",
+    "  const bar = document.createElement('i');"
+   ],
+   [
+    "+",
+    "  bar.style.height = `${w.volume / max * 100}%`;"
+   ],
+   [
+    "+",
+    "  bar.title = `${w.label} · ${w.volume} kg`;"
+   ],
+   [
+    "+",
+    "  chart.append(bar);"
+   ],
+   [
+    "+",
+    "}"
+   ],
+   [
+    "+",
+    ""
+   ],
+   [
+    "+",
+    "function groupByWeek(rows) {"
+   ],
+   [
+    "+",
+    "  const out = new Map();"
+   ],
+   [
+    "+",
+    "  for (const r of rows) {"
+   ],
+   [
+    "+",
+    "    const key = weekOf(r.date);"
+   ],
+   [
+    "+",
+    "    const w = out.get(key) ?? { label: key, volume: 0 };"
+   ],
+   [
+    "+",
+    "    w.volume += r.sets * r.reps * r.kg;"
+   ],
+   [
+    "+",
+    "    out.set(key, w);"
+   ],
+   [
+    "+",
+    "  }"
+   ],
+   [
+    "+",
+    "  return [...out.values()];"
+   ],
+   [
+    "+",
+    "}"
+   ]
+  ],
+  "src/platform/windows.rs": [
+   [
+    "@",
+    "@@ -84,8 +84,10 @@ fn data_dir(base: &Path, name: String) -> PathBuf {",
+    84,
+    84
+   ],
+   [
+    " ",
+    "    if name.is_empty() {"
+   ],
+   [
+    " ",
+    "        return base.to_path_buf();"
+   ],
+   [
+    " ",
+    "    }"
+   ],
+   [
+    "-",
+    "    let p = base.join(name);"
+   ],
+   [
+    "-",
+    "    p"
+   ],
+   [
+    "+",
+    "    let mut p = base.to_path_buf();"
+   ],
+   [
+    "+",
+    "    p.push(&name);"
+   ],
+   [
+    "+",
+    "    debug_assert!(p.starts_with(base));"
+   ],
+   [
+    "+",
+    "    p"
+   ],
+   [
+    " ",
+    "}"
+   ]
+  ],
+  "data.csv": [
+   [
+    "@",
+    "@@ -4812,0 +4813,214 @@",
+    4812,
+    4813
+   ],
+   [
+    "+",
+    "2026-12-03,02:00,orders,1842"
+   ],
+   [
+    "+",
+    "2026-12-03,02:00,visits,20417"
+   ],
+   [
+    "+",
+    "2026-12-03,02:00,refunds,12"
+   ],
+   [
+    "+",
+    "…（还有 211 行）"
+   ]
+  ]
+ },
+ "bodies": {
+  "todo:workspace/健身/我的健身.html": {
+   "kind": "html"
+  },
+  "todo:workspace/README.md": {
+   "kind": "md",
+   "blocks": [
+    {
+     "t": "h",
+     "text": "To-Do-List"
+    },
+    {
+     "t": "p",
+     "text": "这台云电脑上放我自己的小工具：健身记录、读书笔记、待办。"
+    },
+    {
+     "t": "p",
+     "text": "Agent 改完会自动存一版，去 History 能看到每一次改了什么。"
+    },
+    {
+     "t": "li",
+     "text": "**健身/**：每周训练量网页，数据在 csv.js"
+    },
+    {
+     "t": "li",
+     "text": "**Archived/**：旧笔记"
+    },
+    {
+     "t": "li",
+     "text": "**Herb.md**：草药清单"
+    }
+   ]
+  },
+  "todo:workspace/健身/page.js": {
+   "kind": "code",
+   "lines": [
+    "import { rows } from './csv.js';",
+    "",
+    "const weeks = groupByWeek(rows);",
+    "const chart = document.querySelector('#chart');",
+    "const max = Math.max(...weeks.map(w => w.volume));",
+    "",
+    "for (const w of weeks) {",
+    "  const bar = document.createElement('i');",
+    "  bar.style.height = `${w.volume / max * 100}%`;",
+    "  chart.append(bar);",
+    "}"
+   ]
+  },
+  "todo:workspace/健身/csv.js": {
+   "kind": "code",
+   "lines": [
+    "export const rows = [",
+    "  { date: '2026-12-03', lift: '卧推', sets: 5, reps: 5, kg: 60 },",
+    "  { date: '2026-12-01', lift: '深蹲', sets: 5, reps: 5, kg: 80 },",
+    "  { date: '2026-11-29', lift: '硬拉', sets: 3, reps: 5, kg: 100 },",
+    "  // … 211 more",
+    "];"
+   ]
+  },
+  "bondi:dashboard/sync.py": {
+   "kind": "code",
+   "lines": [
+    "import csv, requests",
+    "",
+    "rows = requests.get(API, timeout=30).json()",
+    "with open('data.csv', 'a') as f:",
+    "    csv.writer(f).writerows(rows)",
+    "print(f'fetched {len(rows)} rows')"
+   ]
+  }
+ }
+}

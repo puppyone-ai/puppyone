@@ -15,7 +15,8 @@ mod sync;
 #[path = "tests.rs"]
 mod component_tests;
 pub mod transcript_layout;
-pub mod transcript_rows;
+// Which rows a turn shows is core's; the layout and drawing are here.
+pub use crate::features::chat_session::domain::transcript_rows;
 /// The ported viewport anchors; product views keep their own scroll
 /// position, so only the tests use them.
 #[cfg(test)]

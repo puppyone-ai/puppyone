@@ -37,6 +37,7 @@ CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
 CHECKS = [
     ('test-layout', ['python3', '-B', 'tools/check-test-layout.py'], 'light', ()),
     ('boundaries', ['python3', '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
+    ('core-dependencies', ['python3', '-B', 'tools/check-core-dependencies.py'], 'light', ()),
     ('provider-names', ['python3', '-B', 'tools/check-provider-names.py'], 'light', ()),
     ('editor-architecture', ['python3', '-B', 'tools/check-editor-architecture.py'], 'light', ()),
     ('assets', ['python3', '-B', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
@@ -54,7 +55,7 @@ CHECKS = [
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.
 LAYER_CHECKS = {
     'architecture': [
-        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
     ],
     'unit': [
         ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),

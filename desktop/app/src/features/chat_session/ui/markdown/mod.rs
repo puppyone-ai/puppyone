@@ -1,9 +1,9 @@
 //! Port of `AgentMarkdownDocument` (`react-markdown` + `remark-gfm`) with the
 //! `.desktop-agent-markdown` rules of `styles/transcript.css`:
 //! `source -> cache/streaming -> parse (+ autolink) -> ast -> blocks/inline/code/table/mermaid -> RichText`.
+//! Parsing, the AST and the reference classifier are core's
+//! (`po_session::…::domain::markdown`); this module lays them out.
 pub(crate) mod artifact_card;
-mod ast;
-mod autolink;
 mod blocks;
 mod cache;
 mod chips;
@@ -13,12 +13,12 @@ mod inline;
 mod inline_images;
 pub(crate) mod media;
 mod mermaid;
-mod parse;
-pub(crate) mod reference;
 mod table;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+
+pub(crate) use crate::features::chat_session::domain::markdown::{ast, parse, reference};
 
 pub use media::WorkspaceMediaSource;
 

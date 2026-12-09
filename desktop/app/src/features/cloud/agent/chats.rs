@@ -9,18 +9,16 @@ use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
 use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
+use crate::features::session_ports::ByoSessionSummary;
 use crate::features::session_ports::CloudByoSessionPort;
 use crate::features::session_ports::HostedHistory;
-use crate::features::session_ports::{ByoSessionRecord, ByoSessionSummary};
 use crate::features::session_ports::{
     CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL, HOSTED_INSTALLATION_ID as INSTALLATION_ID,
-    HOSTED_RUNTIME_ID, Hub, hosted_storage_dir as storage_dir,
+    HOSTED_RUNTIME_ID, Hub, HubPool,
 };
 use crate::wake::Wake;
 use crate::workspace::Workspace;
-use crate::workspace::cloud::agent::{
-    AgentTarget, BrokerTransport, Client, CloudAttachment, Session,
-};
+use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
 use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
@@ -50,10 +48,10 @@ pub fn hosted_installation() -> Installation {
 pub struct HostedChats {
     /// The isolated hosted location shown in IDE View (single-project sidebar).
     hosted: Option<Arc<Hub>>,
-    /// All warm Hubs keyed by `(storage, binding instance/epoch)` so upgrading
-    /// a Control-Plane Hub with a newly woken `workbench_id` mutates it in
-    /// place without replacing the Hub or tearing down open tabs.
-    hubs: HashMap<String, Arc<Hub>>,
+    /// All warm Hubs (core's [`HubPool`], keyed by storage and sign-in) so
+    /// upgrading a Control-Plane Hub with a newly woken `workbench_id` mutates
+    /// it in place without replacing the Hub or tearing down open tabs.
+    hubs: HubPool,
     /// Latest live `(Hub, isolated_root)` indexed by Cloud Machine `project_id`.
     by_project: HashMap<String, (Arc<Hub>, PathBuf)>,
     /// Channel 2 media sources per Cloud Machine `project_id`.
@@ -75,45 +73,7 @@ impl HostedChats {
         target: AgentTarget,
         published: Box<dyn Fn() + Send + Sync>,
     ) -> (Arc<Hub>, PathBuf) {
-        let identity = format!(
-            "{}#{}#{}",
-            target.storage, target.binding.instance, target.binding.epoch
-        );
-        let hub = self
-            .hubs
-            .entry(identity)
-            .or_insert_with(|| {
-                let transport = Arc::new(BrokerTransport {
-                    broker: target.broker.clone(),
-                    binding: target.binding.clone(),
-                    cancel: Default::default(),
-                    wait: crate::workspace::cloud::agent::BATCH_WAIT,
-                });
-                let hub = Hub::new_with_user(
-                    Client::new_optional(
-                        transport,
-                        target.project.clone(),
-                        target.workbench.clone(),
-                    ),
-                    target.storage.clone(),
-                    storage_dir(),
-                    Some(target.binding.user.clone()),
-                    published,
-                );
-                let pa_transport = Arc::new(crate::workspace::cloud::services::BrokerTransport {
-                    broker: target.broker.clone(),
-                    binding: target.binding.clone(),
-                    cancel: Default::default(),
-                });
-                hub.set_personal_agent_client(
-                    crate::workspace::cloud::agent_compute_api::Client::new(pa_transport),
-                );
-                hub
-            })
-            .clone();
-        if let Some(wb) = target.workbench {
-            hub.attach_workbench(wb);
-        }
+        let hub = self.hubs.register(&target, published);
         let isolated_root = PathBuf::from(format!(
             "puppyone-cloud-agent-{}",
             blake3::hash(target.storage.as_bytes()).to_hex()
@@ -217,7 +177,7 @@ impl HostedChats {
             self.hosted = None;
         }
         self.by_project.remove(project_id);
-        self.hubs.retain(|_, hub| hub.project() != project_id);
+        self.hubs.remove_project(project_id);
         self.media_sources.remove(project_id);
         self.conversations.borrow_mut().remove(project_id);
     }
@@ -407,46 +367,15 @@ impl HostedChats {
         let exec_ctx = capture_byo_exec_context(project_id, cx);
         let byo_port = match restore_session_id {
             Some(sid) => {
-                let (record, needs_cloud_hydrate) = if let Some(local) =
-                    crate::features::session_ports::load_byo_session(hub.dir(), hub.storage(), sid)
-                {
-                    (local, false)
-                } else if let Some(summary) = crate::features::session_ports::byo_session_summary(
-                    hub.dir(),
-                    hub.storage(),
-                    sid,
-                ) {
-                    let mut rec = ByoSessionRecord::fallback(
-                        summary.session_id,
-                        project_id.to_owned(),
-                        summary.cli,
-                        Some(&summary.title),
+                let (record, needs_cloud_hydrate) =
+                    crate::features::session_ports::restore_byo_session_record(
+                        hub.dir(),
+                        hub.storage(),
+                        project_id,
+                        sid,
+                        fallback_cli,
+                        fallback_title,
                     );
-                    rec.runtime_id = summary.runtime_id;
-                    if !summary.created_at.trim().is_empty() {
-                        rec.created_at = summary.created_at;
-                    }
-                    if !summary.updated_at.trim().is_empty() {
-                        rec.updated_at = summary.updated_at;
-                    }
-                    rec.updated_at_ms = summary.updated_at_ms;
-                    if let Some(psid) = summary.provider_session_id {
-                        rec.provider_sessions.insert(summary.cli, psid);
-                    }
-                    (rec, true)
-                } else {
-                    (
-                        ByoSessionRecord::fallback(
-                            sid.to_owned(),
-                            project_id.to_owned(),
-                            fallback_cli.unwrap_or_else(
-                                crate::features::cloud::agent_compute::default_cloud_byo_agent,
-                            ),
-                            fallback_title,
-                        ),
-                        true,
-                    )
-                };
                 Arc::new(CloudByoSessionPort::from_restored(
                     hub.clone(),
                     record,

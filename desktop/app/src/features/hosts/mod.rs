@@ -5,7 +5,6 @@
 //! account. Opening another computer's folder needs no device key, so it
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
-mod agent_executor;
 mod computer_access;
 mod link;
 mod recents;
@@ -13,6 +12,7 @@ mod status_feed;
 mod status_reporter;
 mod tools;
 mod window_bridge;
+use po_session::features::hosts::agent_executor;
 #[allow(unused_imports)]
 pub use agent_executor::{
     HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,

@@ -14,7 +14,10 @@
 //!   at `0ms` without waking any Cloud sandbox or Personal Agent VM.
 //! - Bounded process-local LRU cache (`MAX_MEMORY_SESSIONS`) to avoid redundant
 //!   disk I/O while keeping every write atomic (`0600` temp file + rename).
-use super::cli::{cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id};
+use super::cli::{
+    cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
+    default_cloud_byo_agent,
+};
 use crate::workspace::cloud::agent::Run;
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, PersonalAgentSessionRecordWire, PersonalAgentSessionSummaryWire, ReasoningEffort,
@@ -559,6 +562,56 @@ pub fn summary_for(dir: &Path, storage: &str, session_id: &str) -> Option<ByoSes
         .find(|s| s.session_id == session_id)
 }
 
+/// Resolves the [`ByoSessionRecord`] to reopen for `(dir, storage, project_id, session_id)`
+/// and whether the port still needs a lazy cloud hydration (`true` when no local transcript
+/// snapshot is present yet):
+/// 1. Local on-disk/LRU snapshot (`load`) -> `(local, false)`.
+/// 2. Metadata index summary (`summary_for`) -> skeleton record carrying the summary's
+///    runtime, timestamps, and native `provider_session_id` -> `(record, true)`.
+/// 3. Neither -> fresh fallback record using `fallback_cli` (or [`default_cloud_byo_agent`])
+///    and `fallback_title` -> `(record, true)`.
+pub fn restore_record(
+    dir: &Path,
+    storage: &str,
+    project_id: &str,
+    session_id: &str,
+    fallback_cli: Option<CliAgentId>,
+    fallback_title: Option<&str>,
+) -> (ByoSessionRecord, bool) {
+    if let Some(local) = load(dir, storage, session_id) {
+        return (local, false);
+    }
+    if let Some(summary) = summary_for(dir, storage, session_id) {
+        let mut rec = ByoSessionRecord::fallback(
+            summary.session_id,
+            project_id.to_owned(),
+            summary.cli,
+            Some(&summary.title),
+        );
+        rec.runtime_id = summary.runtime_id;
+        if !summary.created_at.trim().is_empty() {
+            rec.created_at = summary.created_at;
+        }
+        if !summary.updated_at.trim().is_empty() {
+            rec.updated_at = summary.updated_at;
+        }
+        rec.updated_at_ms = summary.updated_at_ms;
+        if let Some(psid) = summary.provider_session_id {
+            rec.provider_sessions.insert(summary.cli, psid);
+        }
+        return (rec, true);
+    }
+    (
+        ByoSessionRecord::fallback(
+            session_id.to_owned(),
+            project_id.to_owned(),
+            fallback_cli.unwrap_or_else(default_cloud_byo_agent),
+            fallback_title,
+        ),
+        true,
+    )
+}
+
 /// Reconciles cloud-synced Personal BYO session summaries and soft-delete
 /// tombstones into the local per-storage index without waking any VM:
 /// - Evicts sessions named in `deleted_ids` from memory, disk, and index.
@@ -952,5 +1005,104 @@ mod integration_tests {
             ..Default::default()
         };
         assert!(ByoSessionSummary::from_wire(future_summary).is_none());
+    }
+
+    #[test]
+    fn restore_record_prefers_local_then_summary_then_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = "puppyone-cloud://api/u1/proj-restore/root/";
+
+        // 1. Local on-disk snapshot exists -> returns local record with needs_cloud_hydrate = false.
+        let local = sample_record("byo-session-local", 1_765_000_000_000, "succeeded");
+        save(dir.path(), storage, &local);
+        clear_memory();
+        let (rec, needs_hydrate) = restore_record(
+            dir.path(),
+            storage,
+            "proj-restore",
+            "byo-session-local",
+            Some(CliAgentId::Claude),
+            Some("Ignored fallback title"),
+        );
+        assert!(!needs_hydrate);
+        assert_eq!(rec.cli, CliAgentId::Codex);
+        assert_eq!(rec.title, "你能操纵电脑吗?");
+        assert_eq!(rec.runs.len(), 1);
+        assert_eq!(
+            rec.provider_sessions
+                .get(&CliAgentId::Codex)
+                .map(String::as_str),
+            Some("codex-thread-xyz")
+        );
+
+        // 2. Only metadata summary exists (e.g. synced from another device) -> rebuilds from
+        //    summary with needs_cloud_hydrate = true, preserving timestamps & provider_session_id.
+        let summary = ByoSessionSummary {
+            session_id: "byo-session-summary-only".into(),
+            project_id: "proj-restore".into(),
+            cli: CliAgentId::Claude,
+            runtime_id: "cloud-byo-claude".into(),
+            title: "From phone".into(),
+            created_at: "2026-12-08T01:00:00Z".into(),
+            updated_at: "2026-12-08T02:00:00Z".into(),
+            updated_at_ms: 1_765_100_000_000,
+            provider_session_id: Some("claude-sess-42".into()),
+            terminal_state: "completed".into(),
+        };
+        assert!(merge_remote_summaries(dir.path(), storage, &[summary], &[]));
+        let (rec, needs_hydrate) = restore_record(
+            dir.path(),
+            storage,
+            "proj-restore",
+            "byo-session-summary-only",
+            Some(CliAgentId::Codex),
+            Some("Ignored fallback title"),
+        );
+        assert!(needs_hydrate);
+        assert_eq!(rec.session_id, "byo-session-summary-only");
+        assert_eq!(rec.project_id, "proj-restore");
+        assert_eq!(rec.cli, CliAgentId::Claude);
+        assert_eq!(rec.runtime_id, "cloud-byo-claude");
+        assert_eq!(rec.title, "From phone");
+        assert_eq!(rec.created_at, "2026-12-08T01:00:00Z");
+        assert_eq!(rec.updated_at, "2026-12-08T02:00:00Z");
+        assert_eq!(rec.updated_at_ms, 1_765_100_000_000);
+        assert_eq!(
+            rec.provider_sessions
+                .get(&CliAgentId::Claude)
+                .map(String::as_str),
+            Some("claude-sess-42")
+        );
+        assert!(rec.runs.is_empty());
+
+        // 3. Neither local snapshot nor summary exists -> constructs empty fallback record
+        //    with needs_cloud_hydrate = true (explicit CLI + title, and default CLI when None).
+        let (rec, needs_hydrate) = restore_record(
+            dir.path(),
+            storage,
+            "proj-restore",
+            "byo-session-missing",
+            Some(CliAgentId::Copilot),
+            Some("Recovered chat"),
+        );
+        assert!(needs_hydrate);
+        assert_eq!(rec.session_id, "byo-session-missing");
+        assert_eq!(rec.project_id, "proj-restore");
+        assert_eq!(rec.cli, CliAgentId::Copilot);
+        assert_eq!(rec.title, "Recovered chat");
+        assert!(rec.runs.is_empty());
+        assert!(rec.provider_sessions.is_empty());
+
+        let (default_rec, needs_hydrate_default) = restore_record(
+            dir.path(),
+            storage,
+            "proj-restore",
+            "byo-session-missing-default",
+            None,
+            None,
+        );
+        assert!(needs_hydrate_default);
+        assert_eq!(default_rec.cli, default_cloud_byo_agent());
+        assert!(default_rec.runs.is_empty());
     }
 }

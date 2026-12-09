@@ -1,0 +1,666 @@
+package ai.puppyone.mobile.model
+
+import ai.puppyone.mobile.Notifications
+import uniffi.po_mobile.FilesState
+import uniffi.po_mobile.AccountInfo
+import uniffi.po_mobile.AccountState
+import uniffi.po_mobile.ApprovalDecision
+import uniffi.po_mobile.Change
+import uniffi.po_mobile.ComputerAgentsInfo
+import uniffi.po_mobile.LiveChat
+import uniffi.po_mobile.LoadState
+import uniffi.po_mobile.Mobile
+import uniffi.po_mobile.MobileAgents
+import uniffi.po_mobile.SpaceInfo
+import uniffi.po_mobile.debugByoDemoAgents
+import android.annotation.SuppressLint
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+
+/** Where the phone can go. The stack lives in the store so actions (send a new chat, open a file) can navigate. */
+sealed interface Route {
+    data class ChatR(val id: String) : Route
+    data class ComputerR(val cid: String) : Route
+    data class FolderR(val cid: String, val path: List<String>) : Route
+    data class FileR(val cid: String, val path: List<String>) : Route
+    data class CommitR(val cid: String, val id: String) : Route
+    data class DiffR(val cid: String, val commit: String?, val path: String) : Route
+    data class TerminalR(val cid: String, val folder: String?) : Route
+    data class NewChatR(val cid: String? = null, val folder: String? = null, val text: String = "") : Route
+    data object Computers : Route
+    data object NewComputer : Route
+    data object UseOwnComputer : Route
+    data object Settings : Route
+}
+
+enum class ComputerTab(val label: String) { FILES("Files"), SCREEN("Screen"), HISTORY("History"), SETTINGS("Settings") }
+enum class Appearance(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+enum class Decision { ONCE, ALWAYS, DENY }
+
+/**
+ * The app's state and every action. The app reads the shared Rust core (the same account, computers and sessions
+ * as desktop); previews and tests run on the sample data, worked by a small simulation.
+ */
+@SuppressLint("StaticFieldLeak")
+class Store private constructor(private val ctx: Context, val isSample: Boolean) {
+    companion object {
+        @Volatile private var instance: Store? = null
+        fun get(ctx: Context): Store = instance ?: synchronized(this) { instance ?: Store(ctx.applicationContext, false).also { instance = it; it.start() } }
+        /** Previews and tests. */
+        fun sample(ctx: Context): Store = Store(ctx.applicationContext, true).also { it.start() }
+        /**
+         * Debug-only isolated store driven by Rust bridge's scripted `MobileAgents`
+         * demo (`--es byo_demo <menu|waking|device-code>`), never touching the
+         * signed-in account or real cloud computers.
+         */
+        fun byoDemo(ctx: Context, mode: String): Store =
+            Store(ctx.applicationContext, false).also { it.startByoDemo(mode) }
+    }
+
+    private val scope = MainScope()
+    private val data = SampleData.load(ctx)
+
+    /** The core; `null` when this store runs on the sample data (or the build has no account service). */
+    var core: Mobile? = null
+        private set
+    var account by mutableStateOf<AccountInfo?>(null)
+    /** The sign-in page to show while the core waits for its callback. */
+    var signInUrl by mutableStateOf<String?>(null)
+    var loadState by mutableStateOf<LoadState>(LoadState.Idle)
+    val spaces = mutableStateListOf<SpaceInfo>()
+    var startError by mutableStateOf<String?>(null)
+    /** Chats the core is following now, by chat id. */
+    private val open = mutableMapOf<String, LiveChat>()
+    /** Each computer's files: closed, opening (with desktop's stage line), open or failed. */
+    val filesState = mutableStateMapOf<String, FilesState>()
+    /** Each computer's live screen while a view shows it. */
+    private val screens = mutableMapOf<String, ai.puppyone.mobile.ui.ScreenFeed>()
+    fun screen(cid: String) = screens.getOrPut(cid) { ai.puppyone.mobile.ui.ScreenFeed(cid) }
+    /** Personal BYO CLI controller (Claude Code, Codex, Copilot, …) backed by core. */
+    var personalAgents: MobileAgents? = null
+        private set
+    val computerAgents = mutableStateMapOf<String, ComputerAgentsInfo>()
+    var copiedDeviceCode by mutableStateOf<String?>(null)
+
+    var signedIn by mutableStateOf(isSample)
+    var userName by mutableStateOf(if (isSample) data.userName else "")
+    var userEmail by mutableStateOf(if (isSample) data.userEmail else "")
+    val hasPlan get() = isSample
+    val planName = data.planName
+    val planUsed = data.planUsed
+    val planResets = data.planResets
+    val shapes = data.shapes
+    val shapeOrder = data.shapeOrder
+    val quietColors = data.quietColors
+
+    val computers = mutableStateListOf<Computer>().apply { if (isSample) addAll(data.computers) }
+    val chats = mutableStateListOf<Chat>().apply { if (isSample) addAll(data.chats) }
+    val fs = mutableStateMapOf<String, List<FileNode>>().apply { if (isSample) putAll(data.fs) }
+    val commits = mutableStateMapOf<String, List<Commit>>().apply { if (isSample) putAll(data.commits) }
+    val changes = if (isSample) data.changes else emptyMap()
+    val diffs = if (isSample) data.diffs else emptyMap()
+    val bodies = if (isSample) data.bodies else emptyMap()
+
+    private fun start() {
+        if (isSample) { startSampleWork(); return }
+        core = Core.start(ctx, CoreEvents(::apply))
+        if (core == null) startError = "This build has no account service."
+        account = core?.account()
+        personalAgents = core?.agents(AgentsListener(ctx, ::refreshAgents) { cid, code ->
+            copiedDeviceCode = code
+            refreshAgents(cid)
+        })
+    }
+
+    private fun startByoDemo(mode: String) {
+        val cid = "demo-studio"
+        signedIn = true
+        userName = "Demo"
+        userEmail = "demo@puppyone.local"
+        computers.add(
+            Computer(
+                id = cid,
+                name = "Studio (Demo)",
+                shape = "monitor",
+                color = "#5D7D9C",
+                kind = "cloud",
+                status = Status.RUNNING,
+                size = "4 vCPU · 8 GB",
+                region = "us-west",
+                hw = null,
+                seen = null,
+                folders = listOf("puppyone", "docs"),
+            ),
+        )
+        personalAgents = debugByoDemoAgents(
+            mode,
+            cid,
+            AgentsListener(ctx, ::refreshAgents, openUrls = false) { id, code ->
+                copiedDeviceCode = code
+                refreshAgents(id)
+            },
+        )
+        refreshAgents(cid)
+    }
+
+    // MARK: the core's changes
+
+    private fun apply(change: Change) {
+        val core = core ?: return
+        when (change) {
+            is Change.Account -> {
+                val a = core.account()
+                account = a
+                val wasIn = signedIn
+                signedIn = a.state == AccountState.SIGNED_IN || a.state == AccountState.OFFLINE
+                a.email?.let { email -> userEmail = email; userName = email.substringBefore('@').replaceFirstChar { it.uppercase() } }
+                if (!signedIn && wasIn && a.state != AccountState.RESTORING) {
+                    open.values.forEach { it.leave() }; open.clear()
+                    stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
+                    screens.values.forEach { it.close() }; screens.clear()
+                    computerAgents.clear(); copiedDeviceCode = null
+                }
+            }
+            is Change.OpenUrl -> signInUrl = change.url
+            is Change.CloseBrowser -> signInUrl = null
+            is Change.Computers -> {
+                loadState = core.loadState()
+                spaces.clear(); spaces.addAll(core.spaces())
+                val known = computers.map { it.id }.toSet()
+                val next = core.computers().map { Computer.of(it) }
+                computers.clear(); computers.addAll(next)
+                val ids = next.map { it.id }.toSet()
+                chats.removeAll { it.c !in ids }
+                next.filter { it.id !in known }.forEach { core.loadSessions(it.id) }
+            }
+            is Change.Sessions -> applySessions(core, change.computerId)
+            is Change.Files -> filesState[change.computerId] = core.filesState(change.computerId)
+        }
+    }
+
+    /** Opens the computer's files unless they're open; [again] reopens them. */
+    fun openFiles(cid: String, again: Boolean = false) {
+        val core = core ?: return
+        core.openFiles(cid, again)
+        filesState[cid] = core.filesState(cid)
+    }
+
+    /** Chats started here keep their own id once their session exists; open chats keep their turns. */
+    private fun applySessions(core: Mobile, cid: String) {
+        val rows = core.sessions(cid)
+        val local = chats.filter { it.c == cid && (it.sessionId != null || it.id.startsWith("new-")) }.map { ch ->
+            val row = rows.firstOrNull { it.id == ch.sessionId }
+            if (row == null) ch else parseTime(row.updatedAt).let { ch.copy(updated = it, tm = it?.let(::compactTime) ?: ch.tm) }
+        }
+        val claimed = local.mapNotNull { it.sessionId }.toSet()
+        val fresh = rows.filter { it.id !in claimed }.map { row ->
+            val next = Chat.of(row)
+            val old = chats.firstOrNull { it.id == next.id }
+            if (old != null && open.containsKey(old.id)) old.copy(updated = next.updated, tm = next.tm) else next
+        }
+        chats.removeAll { it.c == cid }
+        chats.addAll(local + fresh)
+        val sorted = chats.sortedByDescending { it.updated ?: Long.MAX_VALUE }
+        chats.clear(); chats.addAll(sorted)
+    }
+
+    /** Signed in with the computers loaded (sample: always). */
+    val askForNotifications get() = isSample || (account?.state == AccountState.SIGNED_IN && loadState == LoadState.Ready)
+
+    /** Pull to refresh: the computers, then each one's sessions. */
+    fun reload() {
+        val core = core ?: return
+        core.refresh()
+        computers.forEach { core.loadSessions(it.id) }
+    }
+
+    // MARK: personal BYO agents
+
+    fun agentsInfo(cid: String): ComputerAgentsInfo? {
+        computerAgents[cid]?.let { return it }
+        val pa = personalAgents ?: return null
+        val name = computer(cid)?.name ?: "Cloud Computer"
+        return pa.computerInfo(cid, name)
+    }
+
+    fun refreshAgents(cid: String) {
+        val pa = personalAgents ?: return
+        val name = computer(cid)?.name ?: "Cloud Computer"
+        computerAgents[cid] = pa.computerInfo(cid, name)
+    }
+
+    fun probeAgents(cid: String) {
+        val pa = personalAgents ?: return
+        pa.probeStatus(cid)
+        refreshAgents(cid)
+    }
+
+    fun selectPersonalAgent(cid: String, cliId: String?, model: String? = null, effort: String? = null) {
+        val pa = personalAgents ?: return
+        pa.selectAgent(cid, cliId, model, effort)
+        refreshAgents(cid)
+    }
+
+    fun requestCliSignIn(cid: String, cliId: String) {
+        val pa = personalAgents ?: return
+        pa.requestSignIn(cid, cliId)
+        refreshAgents(cid)
+    }
+
+    fun reopenCliSignIn(cid: String) {
+        val pa = personalAgents ?: return
+        pa.reopenSignIn(cid)
+        refreshAgents(cid)
+    }
+
+    fun retryCli(cid: String, cliId: String) {
+        val pa = personalAgents ?: return
+        pa.retry(cid, cliId)
+        refreshAgents(cid)
+    }
+
+    fun cancelCliSignIn(cid: String) {
+        val pa = personalAgents ?: return
+        pa.cancelSignIn(cid)
+        refreshAgents(cid)
+    }
+
+    fun logoutCli(cid: String, cliId: String) {
+        val pa = personalAgents ?: return
+        pa.logout(cid, cliId)
+        refreshAgents(cid)
+    }
+
+    // MARK: open chats
+
+    /** The chat came on screen: follow it (its history, then live). */
+    fun openChat(id: String) {
+        val core = core ?: return
+        if (open.containsKey(id)) return
+        val ch = chat(id) ?: return
+        val session = ch.sessionId ?: if (ch.id.startsWith("new-")) null else ch.id
+        val cliId = ch.a.takeIf { it != Agent.PUPPY.key }
+        runCatching { core.openChat(ch.c, session, cliId, ch.model, ch.effort, ChatListener(id, ::refreshChat)) }
+            .onSuccess { open[id] = it; refreshChat(id) }
+            .onFailure { e -> editChat(id) { it.copy(error = e.message) } }
+    }
+
+    /** The chat left the screen; one that is still working keeps being followed. */
+    fun closeChat(id: String) {
+        val live = open[id] ?: return
+        if (chat(id)?.st == ChatState.WORKING) return
+        live.leave(); open.remove(id)
+    }
+
+    fun refreshChat(id: String) {
+        val live = open[id] ?: return
+        val ch = chat(id) ?: return
+        val info = live.info()
+        var turns = info.turns.map { Turn.of(it) }
+        info.pendingPrompt?.let { p -> if (turns.none { it.u == p && it.live != null }) turns = turns + Turn(p) }
+        info.approval?.let { a ->
+            if (turns.isNotEmpty()) turns = turns.dropLast(1) + turns.last().copy(ask = Ask(a.command ?: a.title, a.reason ?: a.cwd?.let { "In $it" } ?: a.title))
+        }
+        val st = when {
+            info.approval != null -> ChatState.APPROVAL
+            info.running || info.submitting || info.pendingPrompt != null -> ChatState.WORKING
+            else -> ChatState.DONE
+        }
+        val next = ch.copy(
+            turns = turns, st = st, approvalId = info.approval?.requestId, canAllowAlways = info.approval?.canAllowAlways ?: true,
+            sessionId = ch.sessionId ?: info.sessionId?.takeIf { it != ch.id },
+            t = info.title?.takeIf { it.isNotBlank() } ?: ch.t, teammate = info.teammate, error = info.error,
+        )
+        editChat(id) { next }
+        sync()
+    }
+
+    val stack = mutableStateListOf<Route>()
+    val folded = mutableStateListOf("p44", "issues")
+    var appearance by mutableStateOf(Appearance.SYSTEM)
+    var notifyFinish by mutableStateOf(true)
+    var notifyNeedsMe by mutableStateOf(true)
+    var notifySleepWake by mutableStateOf(false)
+    var askBeforeCommands by mutableStateOf(true)
+    val tookOver = mutableStateListOf<String>()
+    var screenExpanded by mutableStateOf(false)
+    val createProgress = mutableStateMapOf<String, Float>()
+    val terminal = mutableStateMapOf<String, List<String>>()
+    val computerTab = mutableStateMapOf<String, ComputerTab>()
+    var foreground = true
+    private var counter = 0
+
+    // MARK: lookups
+
+    fun computer(id: String) = computers.firstOrNull { it.id == id }
+    fun chat(id: String) = chats.firstOrNull { it.id == id }
+    fun chatsOn(cid: String) = chats.filter { it.c == cid }
+    fun isBusy(cid: String) = chats.any { it.c == cid && it.st == ChatState.WORKING }
+    fun node(cid: String, path: List<String>): FileNode? {
+        var kids = fs[cid] ?: return null
+        var found: FileNode? = null
+        for (p in path) {
+            found = kids.firstOrNull { it.n == p } ?: return null
+            kids = found.kids ?: emptyList()
+        }
+        return found
+    }
+    fun rootFolders(cid: String) = fs[cid] ?: emptyList()
+
+    /** The chat whose cloud computer's screen hangs around the camera (the chat on top of the stack). */
+    val screenChat: Chat?
+        get() {
+            val r = stack.lastOrNull() as? Route.ChatR ?: return null
+            val ch = chat(r.id) ?: return null
+            val c = computer(ch.c) ?: return null
+            return if (c.isCloud && c.status != Status.CREATING) ch else null
+        }
+
+    fun push(r: Route) { stack.add(r) }
+    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+
+    private fun idx(id: String) = chats.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+    private fun cidx(id: String) = computers.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+    private fun nextId(p: String) = "$p${++counter}"
+    private val nowLabel get() = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+
+    private fun editChat(id: String, f: (Chat) -> Chat) { idx(id)?.let { chats[it] = f(chats[it]) } }
+    private fun editTurn(id: String, f: (Turn) -> Turn) = editChat(id) { ch ->
+        if (ch.turns.isEmpty()) ch else ch.copy(turns = ch.turns.dropLast(1) + f(ch.turns.last()))
+    }
+    private fun editComputer(id: String, f: (Computer) -> Computer) { cidx(id)?.let { computers[it] = f(computers[it]) } }
+
+    // MARK: chats
+
+    /** The Agents a chat on this computer can run: Hosted Puppyone Agent plus Personal BYO CLIs from core. */
+    fun agents(cid: String?): List<Agent> {
+        if (isSample) return Agent.entries
+        val list = mutableListOf(Agent.PUPPY)
+        val info = cid?.let(::agentsInfo)
+        if (info != null && !info.unsupported) {
+            info.clis.forEach { cli ->
+                val a = Agent.of(agentKey(cli.id))
+                if (a !in list) list += a
+            }
+        }
+        return list
+    }
+
+    fun newChat(cid: String, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null): String {
+        val id = if (isSample) nextId("n") else "new-${java.util.UUID.randomUUID()}"
+        chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28), "Now", ChatState.DRAFT, emptyList(), effort = effort))
+        if (text.isNotEmpty()) send(id, text)
+        return id
+    }
+
+    fun send(chatId: String, text: String, attachments: List<String> = emptyList()) {
+        if (!isSample) {
+            editChat(chatId) { it.copy(t = if (it.turns.isEmpty() || it.t == "New chat") text.take(40) else it.t, updated = System.currentTimeMillis(), tm = "Now") }
+            openChat(chatId)
+            open[chatId]?.let { live -> runCatching { live.send(text) }.onFailure { e -> editChat(chatId) { it.copy(error = e.message) } } }
+            refreshChat(chatId)
+            return
+        }
+        val ch = chat(chatId) ?: return
+        val c = computer(ch.c) ?: return
+        val title = if (ch.turns.isEmpty() || ch.t == "New chat") text.take(28) else ch.t
+        if (c.status == Status.OFFLINE) {
+            editChat(chatId) { it.copy(t = title, st = ChatState.QUEUED, turns = it.turns + Turn(text, queued = true, startedAt = null, attachments = attachments)) }
+            return
+        }
+        editChat(chatId) { it.copy(t = title, st = ChatState.WORKING, tm = "Now", turns = it.turns + Turn(text, attachments = attachments)) }
+        val script = genericScript(chat(chatId)!!, text)
+        if (c.status == Status.ASLEEP || c.status == Status.WAKING) {
+            wake(c.id)
+            scope.launch { delay(6000); run(chatId, script) }
+        } else run(chatId, script)
+        sync()
+    }
+
+    fun stop(chatId: String) {
+        if (!isSample) { open[chatId]?.stop(); refreshChat(chatId); return }
+        val ch = chat(chatId) ?: return
+        if (ch.st != ChatState.WORKING || ch.turns.isEmpty()) return
+        editTurn(chatId) { t ->
+            t.copy(steps = t.steps.map { if (it.live) it.copy(live = false, m = "stopped") else it }, a = t.a + Block("note", "Stopped."), worked = elapsed(t))
+        }
+        editChat(chatId) { it.copy(st = ChatState.DONE, tm = nowLabel) }
+        running.remove(chatId)
+        sync()
+    }
+
+    fun decide(chatId: String, d: Decision) {
+        if (!isSample) {
+            val request = chat(chatId)?.approvalId ?: return
+            open[chatId]?.approve(request, when (d) { Decision.ONCE -> ApprovalDecision.ONCE; Decision.ALWAYS -> ApprovalDecision.ALWAYS; Decision.DENY -> ApprovalDecision.DENY })
+            refreshChat(chatId)
+            return
+        }
+        val ch = chat(chatId) ?: return
+        val ask = ch.turns.lastOrNull()?.ask
+        if (ch.st != ChatState.APPROVAL || ask == null) return
+        editTurn(chatId) { it.copy(ask = null) }
+        if (d == Decision.ALWAYS) editChat(chatId) { it.copy(alwaysAllow = true) }
+        if (d == Decision.DENY) {
+            editTurn(chatId) { it.copy(a = it.a + Block("p", "好，没推。分支还在 `fix/windows-build`，想推的时候再叫我。")) }
+            editChat(chatId) { it.copy(st = ChatState.DONE, tm = nowLabel) }
+            sync()
+            return
+        }
+        editChat(chatId) { it.copy(st = ChatState.WORKING) }
+        run(chatId, listOf(
+            Sim.StepS(Step(StepKind.RUN, "Ran", ask.cmd, out = "To github.com:puppyone/puppyone.git\n * [new branch]      fix/windows-build -> fix/windows-build"), 2.4),
+            Sim.Think(1.2),
+            Sim.Answer(listOf(Block("p", "推上去了：`fix/windows-build` 已经在 GitHub 上，别人现在能看到这个分支。"))),
+        ))
+        sync()
+    }
+
+    fun renameChat(id: String, name: String) { if (name.isNotBlank()) editChat(id) { it.copy(t = name) } }
+    fun deleteChat(id: String) {
+        chats.removeAll { it.id == id }
+        stack.removeAll { it == Route.ChatR(id) }
+        sync()
+    }
+    fun setAgent(id: String, agent: Agent, model: String?, effort: String? = null) {
+        editChat(id) { it.copy(a = agent.key, model = model, effort = effort) }
+        val cid = chat(id)?.c ?: return
+        if (!isSample) {
+            selectPersonalAgent(cid, agent.key.takeIf { it != Agent.PUPPY.key }, model, effort)
+        }
+    }
+
+    // MARK: simulation
+
+    sealed interface Sim {
+        data class Think(val s: Double) : Sim
+        data class StepS(val step: Step, val s: Double) : Sim
+        data class Answer(val blocks: List<Block>) : Sim
+        data class AskS(val ask: Ask) : Sim
+    }
+    private val running = mutableSetOf<String>()
+
+    private fun elapsed(t: Turn) = t.startedAt?.let { (System.currentTimeMillis() - it) / 1000.0 } ?: (t.worked ?: 0.0)
+
+    private fun run(chatId: String, script: List<Sim>) {
+        running.add(chatId)
+        scope.launch {
+            for (ev in script) {
+                val ch = chat(chatId) ?: return@launch
+                if (chatId !in running) return@launch
+                val t0 = elapsed(ch.turns.last())
+                when (ev) {
+                    is Sim.Think -> {
+                        delay((ev.s * 1000).toLong())
+                        editTurn(chatId) { it.copy(tl = it.tl + Span("think", t0, t0 + ev.s, "Thinking")) }
+                    }
+                    is Sim.StepS -> {
+                        val st = ev.step.copy(live = true, v = if (ev.step.v == "Ran") "Running" else ev.step.v)
+                        editTurn(chatId) { it.copy(steps = it.steps + st) }
+                        sync()
+                        delay((ev.s * 1000).toLong())
+                        if (chatId !in running) return@launch
+                        editTurn(chatId) { t ->
+                            t.copy(
+                                steps = t.steps.map {
+                                    if (it.key != st.key) it else it.copy(live = false, v = if (it.v == "Running") "Ran" else it.v, m = it.m ?: fmtSeconds(Math.round(ev.s * 10) / 10.0))
+                                },
+                                tl = t.tl + Span(st.k.name.lowercase(), t0, t0 + ev.s, "${ev.step.v} ${st.o}"),
+                            )
+                        }
+                    }
+                    is Sim.Answer -> editTurn(chatId) { it.copy(a = it.a + ev.blocks) }
+                    is Sim.AskS -> {
+                        if (ch.alwaysAllow) continue
+                        editTurn(chatId) { it.copy(ask = ev.ask) }
+                        editChat(chatId) { it.copy(st = ChatState.APPROVAL) }
+                        running.remove(chatId)
+                        sync()
+                        return@launch
+                    }
+                }
+            }
+            editTurn(chatId) { it.copy(worked = Math.round(elapsed(it) * 10) / 10.0, live = null) }
+            editChat(chatId) { it.copy(st = ChatState.DONE, tm = nowLabel) }
+            running.remove(chatId)
+            chat(chatId)?.let { Notifications.finished(ctx, this@Store, it) }
+            sync()
+        }
+    }
+
+    private fun genericScript(ch: Chat, text: String): List<Sim> {
+        val c = computer(ch.c)
+        val folder = ch.f?.let { node(ch.c, it.split("/")) }
+        val kids = folder?.kids ?: rootFolders(ch.c)
+        val files = kids.count { !it.isFolder }
+        val dirs = kids.count { it.isFolder }
+        val listing = kids.joinToString("\n") { if (it.isFolder) "${it.n}/" else it.n }
+        return listOf(
+            Sim.Think(1.4),
+            Sim.StepS(Step(StepKind.EXPLORE, "Listed", "/" + (ch.f ?: "~")), 0.5),
+            Sim.StepS(Step(StepKind.RUN, "Ran", "ls", out = listing.ifEmpty { "(empty)" }), 0.9),
+            Sim.Think(1.2),
+            Sim.Answer(listOf(
+                Block("p", "收到：「$text」"),
+                Block("p", "我在 **${c?.name ?: ""}** 的 `${ch.folderName}` 里看了一下：$files 个文件、$dirs 个文件夹。接下来从哪个开始？"),
+            )),
+        )
+    }
+
+    /** The sample's working chat finishes its build; Codex keeps waiting for you. */
+    private fun startSampleWork() {
+        for (ch in chats.filter { it.st == ChatState.WORKING }) {
+            val total = ch.turns.last().total ?: 60.0
+            editTurn(ch.id) { it.copy(startedAt = System.currentTimeMillis() - (total * 1000).toLong()) }
+            running.add(ch.id)
+            scope.launch {
+                delay(14_000)
+                val cur = chat(ch.id) ?: return@launch
+                if (cur.st != ChatState.WORKING) return@launch
+                editTurn(ch.id) { t ->
+                    val i = t.steps.indexOfLast { it.live }
+                    if (i < 0) t else t.copy(steps = t.steps.mapIndexed { j, s ->
+                        if (j != i) s else s.copy(live = false, v = "Ran", m = "${(elapsed(t) - 24).toInt()} s",
+                            out = "vite v6.0.3 building for production…\n✓ 38 modules transformed.\ndist/index.html   1.2 kB\n✓ built in 2.1 s")
+                    })
+                }
+                run(ch.id, listOf(
+                    Sim.Think(3.0),
+                    Sim.Answer(listOf(Block("p", "网页做好了：`健身/我的健身.html` 现在按周画出训练量，最近 8 周从 **40 kg** 涨到 **82 kg**。打开 Files 里的这个文件就能看。"))),
+                ))
+            }
+        }
+    }
+
+    // MARK: computers
+
+    fun wake(cid: String) {
+        if (computer(cid)?.status != Status.ASLEEP) return
+        editComputer(cid) { it.copy(status = Status.WAKING) }
+        scope.launch { delay(6000); editComputer(cid) { it.copy(status = Status.RUNNING) } }
+    }
+    fun sleep(cid: String) { if (computer(cid)?.isCloud == true) editComputer(cid) { it.copy(status = Status.ASLEEP) } }
+    fun restart(cid: String) {
+        editComputer(cid) { it.copy(status = Status.RESTARTING) }
+        chats.filter { it.c == cid && it.st == ChatState.WORKING }.forEach { stop(it.id) }
+        scope.launch { delay(4000); editComputer(cid) { it.copy(status = Status.RUNNING) } }
+    }
+    fun renameComputer(cid: String, name: String) { if (name.isNotBlank()) editComputer(cid) { it.copy(name = name) } }
+    fun setLook(cid: String, shape: String, color: String) = editComputer(cid) { it.copy(shape = shape, color = color) }
+    fun setSleepAfter(cid: String, v: String) = editComputer(cid) { it.copy(sleepAfter = v) }
+    fun deleteComputer(cid: String) {
+        computers.removeAll { it.id == cid }
+        chats.removeAll { it.c == cid }
+        stack.removeAll {
+            when (it) {
+                is Route.ComputerR -> it.cid == cid; is Route.FolderR -> it.cid == cid; is Route.FileR -> it.cid == cid
+                is Route.CommitR -> it.cid == cid; is Route.DiffR -> it.cid == cid; is Route.TerminalR -> it.cid == cid
+                else -> false
+            }
+        }
+        sync()
+    }
+
+    fun createComputer(name: String, shape: String, color: String, size: String, region: String): String {
+        val id = nextId("m")
+        computers.add(Computer(id, name, shape, color, "cloud", Status.CREATING, size, region, null, null, listOf("workspace")))
+        fs[id] = listOf(FileNode("workspace", "Now", null, emptyList()))
+        createProgress[id] = 0f
+        scope.launch {
+            for (i in 1..10) { delay(650); createProgress[id] = i / 10f }
+            editComputer(id) { it.copy(status = Status.RUNNING) }
+            createProgress.remove(id)
+        }
+        return id
+    }
+
+    fun restore(cid: String, commitId: String) {
+        val c = commits[cid]?.firstOrNull { it.id == commitId } ?: return
+        val undo = Commit(nextId("r"), "Today", nowLabel, "you", "Restore “${c.msg}”", null, c.files.map { FileChange("M", it.path, it.del, it.add) })
+        commits[cid] = listOf(undo) + (commits[cid] ?: emptyList())
+    }
+
+    fun diff(path: String, add: Int, del: Int) = diffs[path] ?: DiffLine.generic(path, add, del)
+
+    // MARK: terminal
+
+    fun runTerminal(cid: String, folder: String?, line: String) {
+        val host = computer(cid)?.name?.lowercase()?.replace(" ", "-") ?: "pc"
+        val out = mutableListOf("$host ${folder ?: "~"} $ $line")
+        val kids = folder?.let { node(cid, it.split("/"))?.kids } ?: rootFolders(cid)
+        val parts = line.trim().split(" ").filter { it.isNotEmpty() }
+        when (parts.firstOrNull() ?: "") {
+            "" -> {}
+            "ls" -> out += kids.joinToString("  ") { if (it.isFolder) "${it.n}/" else it.n }
+            "pwd" -> out += "/" + (folder ?: "home")
+            "whoami" -> out += userName.lowercase()
+            "date" -> out += Date().toString()
+            "echo" -> out += parts.drop(1).joinToString(" ")
+            "git" -> out += if (parts.getOrNull(1) == "log") (commits[cid] ?: emptyList()).take(5).map { "${it.id}  ${it.msg}" }
+                            else listOf("On branch main", "nothing to commit, working tree clean")
+            "clear" -> { terminal[cid] = emptyList(); return }
+            "help" -> out += "ls  pwd  cd  echo  git status  git log  date  whoami  clear"
+            else -> out += "${parts[0]}: command not found"
+        }
+        terminal[cid] = (terminal[cid] ?: emptyList()) + out
+    }
+
+    // MARK: account
+
+    fun signOut() { val c = core; if (c == null) { signedIn = false; stack.clear() } else c.signOut() }
+    fun signIn() { val c = core; if (c == null) signedIn = isSample else c.signIn() }
+    /** The sign-in page was left before it finished. */
+    fun cancelSignIn() { signInUrl = null; core?.cancelSignIn() }
+
+    /** Live Updates and approval notifications follow the chats. */
+    fun sync() = Notifications.sync(ctx, this)
+}

@@ -52,6 +52,7 @@ unsafe extern "C" {
     static kCFProxyTypeAutoConfigurationURL: CFStringRef;
     static kCFProxyTypeAutoConfigurationJavaScript: CFStringRef;
     static kCFNetworkProxiesProxyAutoConfigEnable: CFStringRef;
+    #[cfg(target_os = "macos")]
     static kCFNetworkProxiesProxyAutoDiscoveryEnable: CFStringRef;
 }
 
@@ -132,6 +133,7 @@ unsafe fn number(value: CFTypeRef) -> Option<i64> {
 }
 
 /// Whether the system proxy settings name a PAC script or WPAD.
+#[cfg(target_os = "macos")]
 pub(super) fn uses_custom_proxy() -> bool {
     // SAFETY: a +1 dictionary, released by `Owned`.
     let settings = Owned(unsafe { CFNetworkCopySystemProxySettings() }.cast());
@@ -144,6 +146,15 @@ pub(super) fn uses_custom_proxy() -> bool {
         number(get(dictionary, kCFNetworkProxiesProxyAutoConfigEnable)).unwrap_or(0) != 0
             || number(get(dictionary, kCFNetworkProxiesProxyAutoDiscoveryEnable)).unwrap_or(0) != 0
     }
+}
+
+/// iOS: `reqwest` reads no system settings there, so every URL asks CFNetwork
+/// (static HTTP(S) proxies and PAC alike; no WPAD on iOS).
+#[cfg(target_os = "ios")]
+pub(super) fn uses_custom_proxy() -> bool {
+    // SAFETY: a +1 dictionary, released by `Owned`.
+    let settings = Owned(unsafe { CFNetworkCopySystemProxySettings() }.cast());
+    !settings.0.is_null()
 }
 
 /// The proxy CFNetwork chooses for `url` under the system settings.

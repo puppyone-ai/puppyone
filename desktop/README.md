@@ -75,16 +75,16 @@ python3 tools/verify-ui-assets.py --binary /path/to/dev-capture/puppy-one-rust -
 
 | crate | 位置 | 内容 | 依赖 |
 | --- | --- | --- | --- |
-| `po-contracts` | `core/contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
+| `po-contracts` | `core/contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、UI 偏好契约（`ui_preferences`）、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
 | `po-platform` | `core/platform` | OS 适配（进程、文件、Git、存储、遥测、PDF、Office、主题、Agent CLI 活动）、本地化 | contracts |
-| `po-workspace` | `core/workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布） | platform |
-| `po-session` | `core/session` | 聊天逻辑：`chat_session/{domain,session}`（策略、时间线、展示模型、会话控制器）；Cloud hosted、Cloud BYO、远程主机与内存的会话端口；Agent 路由偏好 | workspace |
-| `po-agent` | `desktop/agent` | 本机 Agent 宿主：domain、application、provider runtime 与协议、transport、persistence、进程内 host | workspace |
+| `po-workspace` | `core/workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布）；屏幕传输（RFB / WebRTC H.264）；文件浏览状态与格式（`files_browser`）；机器归属与外观身份解析（`machine` / `computer_identity`） | platform |
+| `po-agent` | `core/agent` | 各家 Agent CLI：provider runtime 与协议适配器（Claude Code、Codex、Copilot、Cursor、OpenCode、Pi、WorkBuddy…）、transport（本机进程与云电脑 execd）、Agent 宿主、domain、application、persistence；不依赖 gpui，手机一样链接 | workspace |
+| `po-session` | `core/session` | 无界面聊天与云端会话逻辑：`chat_session/{domain,session}`（策略、时间线、Markdown AST 与引用分类、一轮拼装、工具步骤折叠、展示模型、会话控制器）；全部五种会话端口（`cloud_hosted`、`cloud_byo` 含 `agent_compute` CLI 管家与启动器、`local` 含 `session_transport`、`remote_host`、`memory`）；远程主机执行器 `hosts/agent_executor`；Cloud 唤醒策略（`wake_policy`）与 6 个 sans-IO 云端状态机（`machines` / `home_details` / `billing` / `appearance_outbox` / `workspace_agents` / `chat_apps`）；偏好与工作区配置模型（`settings/{preference_types,workspace_config,agent_routing_preferences}`）及新建菜单设置（`create_new`） | agent |
 | `po-ui` | `desktop/ui` | 组件库、theme、typography、内置资产 | workspace |
 | `po-file-bench` | `desktop/file-bench` | 文档会话、编辑内核（Markdown / CSV / 代码 / 表格）、viewer、Web 内容宿主 | ui |
-| `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`（含聊天界面与本机会话端口 `session_ports/local`）、截图与 lab | 以上全部 |
+| `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`（含聊天界面、云端状态仓库与本机会话端口的 GPUI 外壳）、截图与 lab | 以上全部 |
 
-下文的 `src/…` 路径是模块路径：每个模块的文件在它所属 crate 的 `src/` 下（例如 `src/features/…` 在 `desktop/app/src/features/…`，聊天逻辑 `src/features/chat_session/{domain,session}/` 与除 `local` 外的 `src/features/session_ports/` 在 `core/session/src/features/…`，`src/platform/…` 在 `core/platform/src/platform/…`）。资源与测试数据（`assets/`、`fixtures/`）、工具（`tools/`）和打过补丁的第三方 crate（`vendor/`）在仓库根目录，各 crate 共用。
+下文的 `src/…` 路径是模块路径：每个模块的文件在它所属 crate 的 `src/` 下（例如桌面视图与外壳在 `desktop/app/src/features/…`，聊天逻辑 `src/features/chat_session/{domain,session}/`、五种会话端口 `src/features/session_ports/`（桌面仅保留 `local` 的两个 GPUI 适配文件）、`src/features/session_transport/`、`src/features/hosts/agent_executor.rs`、Cloud 唤醒策略与 sans-IO 状态机 `src/features/cloud/`、偏好/新建模型 `src/features/{settings,create_new}/` 在 `core/session/src/features/…`，`src/platform/…` 在 `core/platform/src/platform/…`）。资源与测试数据（`assets/`、`fixtures/`）、工具（`tools/`）和打过补丁的第三方 crate（`vendor/`）在仓库根目录，各 crate 共用。
 
 窗口测试用到的下层测试替身（Cloud 登录与发布 fake、模板商店、Agent harness、编辑器探针）在各 crate 的 `test-support` feature 下。`cargo run` / `cargo build` 默认是桌面 App（`default-members`）；`cargo test --workspace` / `cargo clippy --workspace` 覆盖全部 crate。`tools/check-ui-boundaries.py` 检查每个 crate 根声明了自己 `src/` 下的全部模块。改一个功能文件后的增量构建：debug 13s（拆分前 35s）、测试 19s（71s）、release 152s（440s）。
 

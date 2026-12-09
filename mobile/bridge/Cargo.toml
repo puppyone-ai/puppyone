@@ -1,0 +1,22 @@
+[package]
+name = "po-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The phone app's orchestration over the shared core, exported to Swift and Kotlin with UniFFI"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "lib"]
+name = "po_mobile"
+doctest = false
+
+[dependencies]
+po-contracts = { path = "../../core/contracts" }
+po-platform = { path = "../../core/platform" }
+po-workspace = { path = "../../core/workspace" }
+po-session = { path = "../../core/session" }
+async-channel = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+uniffi = "0.33"

@@ -1,12 +1,13 @@
 //! Model picker installation rows, trigger chip summaries, and Cloud session
 //! menu notices for Cloud Agent Compute.
 
-use super::readiness::{CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness};
 use super::status_row::cloud_computer_name;
-use super::store::{PersonalAgentStore, PersonalVmState, ProjectPersonalAgent};
+use super::store::PersonalAgentStore;
 use super::{
-    cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation,
-    cloud_byo_installation_id, default_cloud_byo_agents, reasoning_effort_as_str,
+    CloudCliReadiness, PersonalVmState, ProjectPersonalAgent, cli_account_name, cli_icon_key,
+    cli_label, cli_plan_name, cloud_byo_agent_from_installation_id, cloud_byo_installation,
+    cloud_byo_installation_id, cloud_cli_readiness, default_cloud_byo_agents,
+    reasoning_effort_as_str,
 };
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::features::chat_session::session_menu::{

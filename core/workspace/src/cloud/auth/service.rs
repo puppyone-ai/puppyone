@@ -328,9 +328,8 @@ impl Broker {
                 .as_ref()
                 .is_some_and(|current| current.url == event.url && current.epoch == event.epoch)
     }
-    /// The product has no way to abandon a sign-in from the app; tests
-    /// stop one here.
-    #[cfg(test)]
+    /// Abandons the sign-in in flight: the phone's in-app sign-in page can be
+    /// closed by the user (desktop never cancels; tests stop one here).
     pub fn cancel(&self) {
         let Ok(fence) = self.begin(Status::SignedOut) else {
             return;

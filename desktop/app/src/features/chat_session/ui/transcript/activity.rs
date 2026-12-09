@@ -18,7 +18,6 @@ use super::super::elements::{
 };
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
-use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -353,27 +352,10 @@ impl TranscriptModel {
                     let open = self.open_folds.contains(&key);
                     let disclosure = self.disclosures.frame(&disclosure_key, open);
                     let fold_height = self.disclosures.height_slot(&disclosure_key);
-                    let (icon, title, summary) = match kind {
-                        StepGroupKind::Explored {
-                            folders,
-                            files,
-                            searches,
-                        } => (
-                            explore_icon(&a),
-                            t("agent.toolStep.explored").into(),
-                            explored_summary(folders, files, searches),
-                        ),
-                        StepGroupKind::Commands { count } => (
-                            command_group_icon(&a),
-                            t("agent.toolStep.command.done").into(),
-                            tf(
-                                "agent.toolStep.commands",
-                                &[
-                                    ("count", Arg::Number(count as i64)),
-                                    ("value", Arg::Text(format_number(count as i64))),
-                                ],
-                            ),
-                        ),
+                    let (title, summary) = kind.title_and_summary();
+                    let icon = match kind {
+                        StepGroupKind::Explored { .. } => explore_icon(&a),
+                        StepGroupKind::Commands { .. } => command_group_icon(&a),
                     };
                     let (toggle, splice) = (key.clone(), row_id.to_string());
                     let line = step_line(
@@ -458,38 +440,3 @@ impl TranscriptModel {
     }
 }
 
-fn explored_summary(folders: usize, files: usize, searches: usize) -> String {
-    let items: Vec<String> = [
-        (folders > 0).then(|| {
-            tf(
-                "agent.toolStep.folders",
-                &[
-                    ("count", Arg::Number(folders as i64)),
-                    ("value", Arg::Text(format_number(folders as i64))),
-                ],
-            )
-        }),
-        (files > 0).then(|| {
-            tf(
-                "agent.toolStep.files",
-                &[
-                    ("count", Arg::Number(files as i64)),
-                    ("value", Arg::Text(format_number(files as i64))),
-                ],
-            )
-        }),
-        (searches > 0).then(|| {
-            tf(
-                "agent.toolStep.searches",
-                &[
-                    ("count", Arg::Number(searches as i64)),
-                    ("value", Arg::Text(format_number(searches as i64))),
-                ],
-            )
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    items.join(t("agent.toolStep.listSep"))
-}

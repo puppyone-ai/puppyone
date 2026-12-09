@@ -39,6 +39,35 @@ pub fn reveal_requests() -> async_channel::Receiver<()> {
     reveal().1.clone()
 }
 
+/// Localized user-facing message for a sign-in error (#121), shared by
+/// desktop and the phone apps: never raw English fallback strings in another
+/// locale, and OS-specific next steps when system credential storage is blocked.
+pub fn error_message(error: Error, status: Option<Status>, os: crate::platform::os::Os) -> &'static str {
+    use crate::platform::os::Os;
+    let key = match error {
+        Error::SecureStorage if status == Some(Status::StorageBlocked) => "native.auth.error.secureStorageSignOut",
+        Error::SecureStorage | Error::Unsupported => match os {
+            Os::Macos => "native.auth.error.secureStorageMac",
+            Os::Windows => "native.auth.error.secureStorageWindows",
+            Os::Linux => "native.auth.error.secureStorageLinux",
+            Os::Other => "native.auth.error.secureStorageGeneric",
+        },
+        Error::Configuration => "native.auth.error.configuration",
+        Error::Unavailable => "native.auth.error.unavailable",
+        Error::Timeout => "native.auth.error.timeout",
+        Error::InvalidResponse => "native.auth.error.invalidResponse",
+        Error::InvalidCredentials => "native.auth.error.invalidCredentials",
+        Error::SessionChanged => "native.auth.error.sessionChanged",
+        Error::Cancelled => "native.auth.error.cancelled",
+        Error::Expired => "native.auth.error.expired",
+        Error::NoProviders => "native.auth.error.noProviders",
+        Error::RemoteLogoutUnavailable => "native.auth.error.remoteLogoutUnavailable",
+        Error::Http(_) | Error::Service(_, _) | Error::Response(..) => "native.auth.error.requestFailed",
+        Error::OutcomeUnknown => "native.auth.error.outcomeUnknown",
+    };
+    crate::localization::t(key)
+}
+
 #[cfg(test)]
 #[path = "."]
 mod integration_tests {
