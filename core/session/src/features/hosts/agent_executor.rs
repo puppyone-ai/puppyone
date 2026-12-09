@@ -1,7 +1,7 @@
 //! Composition-root implementation of `po-workspace`'s [`HostAgentExecutor`]
 //! backed by `po-agent`'s real [`AgentHostHandle`].
 //!
-//! Keeps the crate DAG strictly downward (`po-app` composes `po-agent` and
+//! Keeps the crate DAG strictly downward (`po-session` composes `po-agent` and
 //! `po-workspace`; `po-workspace` never depends on `po-agent`).
 //!
 //! Security boundary:

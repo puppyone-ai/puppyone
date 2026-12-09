@@ -54,6 +54,7 @@ canonical = [
 "desktop/file-bench/src/bench.rs" = "editor"
 "desktop/file-bench/" = "editor"
 "core/workspace/src/workspace/hosts/" = "hosts"
+"core/session/src/features/hosts/" = "hosts"
 "desktop/app/src/features/hosts/" = "hosts"
 "desktop/app/src/features/model_connections/" = "model-connections"
 "core/platform/src/platform/updates/" = "release"

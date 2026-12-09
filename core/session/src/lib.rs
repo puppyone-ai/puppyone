@@ -41,6 +41,17 @@ pub mod features {
         };
     }
 
+    /// `crate::features::hosts` (`src/features/hosts`): remote-host agent
+    /// executor wiring `po-workspace`'s `HostAgentExecutor` to `po-agent`.
+    pub mod hosts {
+        pub mod agent_executor;
+
+        pub use agent_executor::{
+            HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
+            build_runtime_host_agent_executor, build_window_host_agent_executor,
+        };
+    }
+
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_byo;
@@ -56,6 +67,7 @@ pub mod features {
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
         };
+        pub use remote_host::RemoteAgentSessionPort;
     }
 
     /// `crate::features::session_transport` (`src/features/session_transport`).
