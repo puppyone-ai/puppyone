@@ -46,7 +46,9 @@ pub struct Feedback {
     focus: FocusHandle,
     pub submission: Submission,
     pub attachment: Attachment,
-    screenshot: Option<(Screenshot, Arc<Image>)>,
+    /// The screenshot and its 32 pt thumbnail (made with it, off the UI
+    /// thread; this dialog owns it and hands it back to GPUI when it goes).
+    screenshot: Option<(Screenshot, Option<Arc<RenderImage>>)>,
     dragging: bool,
     /// Results of superseded work are ignored (`submissionIdRef`, `attachmentIdRef`).
     submission_id: u64,
@@ -102,7 +104,11 @@ impl Feedback {
                     cx.notify();
                 }
             };
-        let subscriptions = vec![cx.subscribe(&message, rearm), cx.subscribe(&email, rearm)];
+        let subscriptions = vec![
+            cx.subscribe(&message, rearm),
+            cx.subscribe(&email, rearm),
+            cx.on_release(|this, cx| this.let_go_of_screenshot(cx)),
+        ];
         Self {
             message,
             email,
@@ -133,7 +139,7 @@ impl Feedback {
         self.attachment_id += 1;
         self.set_submission(Submission::Idle, cx);
         self.attachment = Attachment::Idle;
-        self.screenshot = None;
+        self.let_go_of_screenshot(cx);
         self.dragging = false;
         self.message.update(cx, |i, cx| i.clear(cx));
         self.email.update(cx, |i, cx| i.clear(cx));
@@ -178,7 +184,12 @@ impl Feedback {
         let id = self.attachment_id;
         self.attachment = Attachment::Processing;
         cx.notify();
-        let task = cx.background_spawn(async move { prepare() });
+        let task = cx.background_spawn(async move {
+            prepare().map(|shot| {
+                let thumbnail = thumbnail(&shot);
+                (shot, thumbnail)
+            })
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -186,7 +197,7 @@ impl Feedback {
                     return;
                 }
                 match result {
-                    Ok(shot) => s.install_screenshot(shot),
+                    Ok((shot, thumbnail)) => s.install_screenshot(shot, thumbnail, cx),
                     Err(error) => {
                         s.attachment = Attachment::Error(
                             tr(match error {
@@ -203,15 +214,21 @@ impl Feedback {
         })
         .detach();
     }
-    fn install_screenshot(&mut self, shot: Screenshot) {
-        let format = match shot.mime {
-            service::Mime::Png => ImageFormat::Png,
-            service::Mime::Jpeg => ImageFormat::Jpeg,
-            service::Mime::Webp => ImageFormat::Webp,
-        };
-        let preview = Arc::new(Image::from_bytes(format, shot.bytes.clone()));
-        self.screenshot = Some((shot, preview));
+    fn install_screenshot(
+        &mut self,
+        shot: Screenshot,
+        thumbnail: Option<Arc<RenderImage>>,
+        cx: &mut App,
+    ) {
+        self.let_go_of_screenshot(cx);
+        self.screenshot = Some((shot, thumbnail));
         self.attachment = Attachment::Idle;
+    }
+    /// Drops the screenshot and hands its thumbnail back to GPUI.
+    fn let_go_of_screenshot(&mut self, cx: &mut App) {
+        if let Some((_, Some(thumbnail))) = self.screenshot.take() {
+            cx.drop_image(thumbnail, None);
+        }
     }
     /// A chosen or dropped file: at most 20 MiB is read.
     pub fn attach_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -242,12 +259,13 @@ impl Feedback {
     #[cfg(feature = "dev-capture")]
     pub fn attach_now(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if let Ok(shot) = service::prepare(bytes) {
-            self.install_screenshot(shot);
+            let thumbnail = thumbnail(&shot);
+            self.install_screenshot(shot, thumbnail, cx);
             cx.notify();
         }
     }
     fn remove_screenshot(&mut self, cx: &mut Context<Self>) {
-        self.screenshot = None;
+        self.let_go_of_screenshot(cx);
         self.attachment = Attachment::Idle;
         cx.notify();
     }
@@ -417,7 +435,7 @@ impl Render for Feedback {
                     .items_center()
                     .gap(px(4.))
                     .child(match &self.screenshot {
-                        Some((_, preview)) => self.screenshot_button(preview.clone(), t, cx),
+                        Some((_, thumbnail)) => self.screenshot_button(thumbnail.clone(), t, cx),
                         None => self.attach_button(t, cx),
                     })
                     .when(matches!(self.attachment, Attachment::Error(_)), |d| {
@@ -605,7 +623,7 @@ impl Feedback {
     /// remove affordance.
     fn screenshot_button(
         &self,
-        preview: Arc<Image>,
+        thumbnail: Option<Arc<RenderImage>>,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -626,7 +644,11 @@ impl Feedback {
                 d.cursor(theme::clickable_cursor())
                     .on_click(cx.listener(|s, _, _, cx| s.remove_screenshot(cx)))
             })
-            .child(img(preview).size_full().object_fit(ObjectFit::Cover))
+            .children(thumbnail.map(|thumbnail| {
+                img(ImageSource::Render(thumbnail))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+            }))
             .child(
                 div()
                     .absolute()
@@ -706,6 +728,23 @@ impl Feedback {
             .child(tr(label))
             .into_any_element()
     }
+}
+
+/// The screenshot's thumbnail: decoded small (the button is 32 pt), never
+/// the whole screen.
+fn thumbnail(shot: &Screenshot) -> Option<Arc<RenderImage>> {
+    const EDGE: u32 = 96;
+    let decoded = crate::platform::media::decode_for_preview(
+        Arc::from(shot.bytes.as_slice()),
+        Some(shot.mime.as_str()),
+        service::MAX_SOURCE_SCREENSHOT,
+        EDGE,
+        1,
+        (EDGE * EDGE * 4) as usize,
+    )
+    .ok()?;
+    let frame = decoded.frames.into_iter().next()?;
+    crate::ui::media::render_image_from_bgra(frame.width, frame.height, frame.bgra, 0)
 }
 
 #[cfg(test)]

@@ -1,8 +1,12 @@
 //! Attachment cards' pictures (the ADE launcher's and the chat composer's
-//! shelves), decoded small and kept by a bounded [`DrawnImages`].
-use crate::ui::media::DrawnImages;
-use gpui::{App, RenderImage};
-use std::{cell::RefCell, sync::Arc};
+//! shelves): decoded small, in the background, and kept by the app's picture
+//! store (`ui::media::pictures`). A 40 pt card never holds the full picture.
+use crate::ui::media::{
+    pictures::{self, Picture, PictureKey},
+    render_image_from_bgra,
+};
+use gpui::{App, Window};
+use std::{hash::Hash, sync::Arc};
 
 /// The longest edge a thumbnail is decoded at: an attachment card is 40 pt,
 /// so this is sharp at 2× with room to spare.
@@ -10,46 +14,36 @@ const THUMBNAIL_MAX_PX: u32 = 160;
 /// The largest attachment read for a thumbnail.
 const THUMBNAIL_MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
 
-thread_local! {
-    static THUMBNAILS: RefCell<DrawnImages<u64>> =
-        RefCell::new(DrawnImages::new(64, 8 * 1024 * 1024));
-}
-
-/// An attached picture (PNG, JPEG, GIF, SVG, …) decoded small for its card,
-/// once per `key` (the attachment's path or bytes). Showing the attachment
-/// through `img(path)` or `Image::from_bytes` would keep the full-size picture
-/// in GPUI's asset cache and atlas for the life of the app.
-pub fn attachment_thumbnail(
-    key: u64,
+/// The card picture of the attachment `identity` names (its id and what
+/// tells its content apart, e.g. a path or a length). `load` is asked for the
+/// work that reads the attachment's bytes only when the picture is missing;
+/// that work and the decoding run off the foreground thread.
+pub fn attachment_thumbnail<L>(
+    identity: impl Hash,
     hint: &str,
-    load: impl FnOnce() -> Option<Vec<u8>>,
+    window: &mut Window,
     cx: &mut App,
-) -> Option<Arc<RenderImage>> {
-    let (image, waiting) = THUMBNAILS.with(|drawn| {
-        let mut drawn = drawn.borrow_mut();
-        let image = drawn.get_or_draw(key, || {
+    load: impl FnOnce() -> L,
+) -> Picture
+where
+    L: FnOnce() -> Option<Vec<u8>> + Send + 'static,
+{
+    let key = PictureKey::new("attachment-thumbnail", identity);
+    pictures::picture(key, window, cx, || {
+        let read = load();
+        let hint = hint.to_owned();
+        move || {
             let decoded = crate::platform::media::decode_for_preview(
-                Arc::from(load()?),
-                Some(hint),
+                Arc::from(read()?),
+                Some(&hint),
                 THUMBNAIL_MAX_SOURCE_BYTES,
                 THUMBNAIL_MAX_PX,
                 1,
                 (THUMBNAIL_MAX_PX * THUMBNAIL_MAX_PX * 4) as usize,
             )
             .ok()?;
-            crate::ui::media::render_image_from_frames(
-                decoded
-                    .frames
-                    .into_iter()
-                    .take(1)
-                    .map(|f| (f.width, f.height, f.bgra, f.delay_ms)),
-            )
-        });
-        (image, drawn.waiting() > 0)
-    });
-    if waiting {
-        // After this update, when the window being drawn is back in the list.
-        cx.defer(|cx| THUMBNAILS.with(|drawn| drawn.borrow_mut().release(None, cx)));
-    }
-    image
+            let frame = decoded.frames.into_iter().next()?;
+            render_image_from_bgra(frame.width, frame.height, frame.bgra, 0)
+        }
+    })
 }

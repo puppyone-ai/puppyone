@@ -2,19 +2,18 @@
 //!
 //! - [`cache::ByteBudgetLru`]: bounded byte-and-entry LRU cache for decoded
 //!   media bitmaps.
-//! - [`drawn::DrawnImages`]: pictures the app draws itself (liveries, SVG
-//!   thumbnails), kept for reuse and handed back to GPUI when let go.
+//! - [`pictures`]: the one owner of every picture the app decodes or draws
+//!   itself; made off the foreground thread, bounded, released to GPUI.
 //! - [`playback::MediaPlayback`]: single-frame & streaming animated media
 //!   controller with double-buffered Metal texture retirement, automatic pause
 //!   when hidden / window inactive / Reduce Motion, and clean GPU release on drop.
 //! - Straight-BGRA [`RenderImage`] constructors shared across Image Preview,
 //!   Markdown images, and Agent Chat inline media.
 pub mod cache;
-pub mod drawn;
+pub mod pictures;
 pub mod playback;
 
 pub use cache::ByteBudgetLru;
-pub use drawn::DrawnImages;
 pub use playback::{MediaFrame, MediaFrameSource, MediaPlayback};
 
 use gpui::RenderImage;

@@ -561,6 +561,30 @@ for path in (root / 'src').rglob('*.rs'):
     if retired_chat_symbols.search(code(path)):
         errors.append(f'{path.relative_to(root)}: references retired duplicate chat UI type; use UnifiedChatConversation / UnifiedChatItem')
 
+# Rendering stays cheap (puppy-docs threads-and-scheduling: foreground never
+# blocks, idle never redraws).
+# - Pictures are made by their owners only. GPUI keeps a painted RenderImage in
+#   the atlas until `drop_image`, and `img(Arc<Image>)` / `img(path)` keep the
+#   decoded picture in the app's asset cache for its lifetime. Everything else
+#   asks the picture store (`ui::media::pictures`), which decodes off the
+#   foreground thread, bounds what it keeps and releases what it lets go of.
+picture_owners = (
+    'src/ui/media/',                                   # the store and its helpers
+    'src/features/cloud/screen/video/',                # streamed frames (MediaPlayback)
+    'src/file_bench/viewers/',                         # viewers own their pages and frames
+    'src/render_service/',                             # diagram and HTML snapshots
+    'src/file_bench/workbench/pane_preview.rs',        # one drag preview, dropped with it
+)
+# Clipboard images are written, never painted.
+clipboard_images = ('src/app/file_mode.rs', 'src/features/cloud/screen/session.rs')
+making_a_picture = re.compile(r'\bRenderImage::new\(|\bImage::from_bytes\(|\.to_image_data\(|ImageSource::from\(\s*(?:std::path::)?PathBuf')
+for path in (root / 'src').rglob('*.rs'):
+    rel = path.relative_to(root).as_posix()
+    if fixture(path) or path.name.endswith('_tests.rs') or rel.startswith(picture_owners) or rel in clipboard_images:
+        continue
+    if making_a_picture.search(code(path)):
+        errors.append(f'{path.relative_to(root)}: makes a picture outside its owner; ask ui::media::pictures')
+
 # Views stay readable: a view file over 500 lines (its tests aside) is
 # reported, not refused; split it along the product's components.
 large_views = []

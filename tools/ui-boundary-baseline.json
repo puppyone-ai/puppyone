@@ -10,6 +10,8 @@
     "src/features/cloud/screen/ui/toolbar.rs: colour literal outside theme.rs": 9,
     "src/file_bench/viewers/code/extension.rs: colour literal outside theme.rs": 1,
     "src/file_bench/viewers/code/lexical.rs: colour literal outside theme.rs": 1,
+    "src/ui/agent_brands.rs: makes a picture outside its owner; ask ui::media::pictures": 1,
+    "src/ui/agent_creature.rs: makes a picture outside its owner; ask ui::media::pictures": 1,
     "src/ui/components/computer_mark.rs: colour literal outside theme.rs": 1,
     "src/ui/components/computer_mark.rs: reverse dependency from UI into composition/features": 1,
     "src/ui/components/file_tile_icon/paint.rs: colour literal outside theme.rs": 33,

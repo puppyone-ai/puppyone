@@ -43,31 +43,36 @@ fn is_image_path(path: &std::path::Path, display_name: &str) -> (String, bool) {
     (mime, is_image)
 }
 
-/// The attachment's card picture, decoded small and kept by the shared
-/// thumbnail cache (never the full-size picture).
-fn visual_image_source(attachment: &StagedAttachment, cx: &mut App) -> Option<ImageSource> {
-    let image = match &attachment.kind {
+/// The attachment's card picture: a small thumbnail made in the background
+/// (none while it is being made).
+fn visual_image_source(
+    attachment: &StagedAttachment,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<ImageSource> {
+    let id = attachment.id.as_str();
+    let picture = match &attachment.kind {
         StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
             let hint = if attachment.display_name.to_ascii_lowercase().ends_with(".svg") {
                 attachment.display_name.as_str()
             } else {
                 mime.as_str()
             };
-            let load = || Some((**bytes).clone());
-            attachment_thumbnail(hash_of(&**bytes), hint, load, cx)?
+            attachment_thumbnail((id, bytes.len()), hint, window, cx, || {
+                let bytes = bytes.clone();
+                move || Some(bytes.to_vec())
+            })
         }
         StagedAttachmentKind::WorkspacePath { path, .. }
         | StagedAttachmentKind::ExternalFile { path, .. } => {
             let hint = path.to_string_lossy();
-            attachment_thumbnail(hash_of(path), &hint, || std::fs::read(path).ok(), cx)?
+            attachment_thumbnail((id, path), &hint, window, cx, || {
+                let path = path.clone();
+                move || std::fs::read(path).ok()
+            })
         }
     };
-    Some(ImageSource::Render(image))
-}
-
-fn hash_of(value: &impl std::hash::Hash) -> u64 {
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
+    picture.ready().cloned().map(ImageSource::Render)
 }
 
 impl AgentBenchLauncher {
@@ -739,6 +744,7 @@ impl AgentBenchLauncher {
     pub(super) fn render_visual_attachments(
         &self,
         slot: LauncherSlot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let images: Vec<StagedAttachment> = self
@@ -769,7 +775,7 @@ impl AgentBenchLauncher {
         for attachment in images {
             let id = attachment.id.clone();
             let name = attachment.display_name.clone();
-            let image = visual_image_source(&attachment, cx);
+            let image = visual_image_source(&attachment, window, cx);
             let group = SharedString::from(format!("launcher-visual-attachment-{key_id}-{id}"));
             let remove_label = tf(
                 "agent.reference.remove",

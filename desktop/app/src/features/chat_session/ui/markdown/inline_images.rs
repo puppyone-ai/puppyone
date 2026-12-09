@@ -6,14 +6,15 @@ use super::{
     Context,
     ast::Inline,
     chips::{format_chip_tooltip, try_render_chip_row},
-    media::{MediaLoadState, get_workspace_image, normalize_workspace_media_path},
+    media::{
+        MediaLoadState, get_workspace_image, local_image, normalize_workspace_media_path,
+        resolve_local_image,
+    },
     reference::local_image_path,
 };
 use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// Renders a standalone workspace image paragraph (`![alt](assets/img.png)`).
 pub(super) fn try_render_inline_image(
@@ -194,24 +195,12 @@ fn render_single_image(
         && let Some(rel_path) =
             normalize_workspace_media_path(src, cx.workspace_root.as_deref())
     {
-        match get_workspace_image(media_source, &rel_path, cx.app) {
-            MediaLoadState::Pending => {
-                let id = SharedString::from(format!("{}:{path}:image-pending", cx.key));
-                return Some(
-                    div()
-                        .id(id)
-                        .debug_selector(|| "agent-markdown-image-pending".into())
-                        .w(px(160.))
-                        .h(px(96.))
-                        .rounded(px(10.))
-                        .bg(a.code_surface)
-                        .into_any_element(),
-                );
-            }
+        match get_workspace_image(media_source, &rel_path, cx.window, cx.app) {
+            MediaLoadState::Pending => return Some(render_pending_image(&a, cx, path)),
             MediaLoadState::Ready(source) => {
                 return Some(render_inline_image_card(
                     source,
-                    rel_path,
+                    ImageOrigin::Workspace(rel_path),
                     alt.to_owned(),
                     max_w,
                     &a,
@@ -223,12 +212,18 @@ fn render_single_image(
         }
     }
 
-    let abs_path = resolve_local_image(src, cx.workspace_root.as_deref())?;
-    let source = load_cached_image(&abs_path, cx, path)?;
-    let display_path = abs_path.to_string_lossy().into_owned();
+    // A picture on this computer outside the workspace: where it is, and
+    // the picture, are worked out in the background.
+    local_image_path(src)?;
+    let root = cx.workspace_root.clone();
+    let source = match local_image(src, root.as_deref(), cx.window, cx.app) {
+        MediaLoadState::Ready(source) => source,
+        MediaLoadState::Pending => return Some(render_pending_image(&a, cx, path)),
+        MediaLoadState::Missing => return None,
+    };
     Some(render_inline_image_card(
         source,
-        display_path,
+        ImageOrigin::Local(src.to_owned()),
         alt.to_owned(),
         max_w,
         &a,
@@ -237,16 +232,46 @@ fn render_single_image(
     ))
 }
 
+/// The image's place while it is read and decoded in the background.
+fn render_pending_image(
+    a: &super::super::theme::AgentTheme,
+    cx: &Context<'_>,
+    path: &str,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{}:{path}:image-pending", cx.key)))
+        .debug_selector(|| "agent-markdown-image-pending".into())
+        .w(px(160.))
+        .h(px(96.))
+        .rounded(px(10.))
+        .bg(a.code_surface)
+        .into_any_element()
+}
+
+/// Where a chat image comes from: what its tooltip names and what a click
+/// opens.
+enum ImageOrigin {
+    /// A workspace file (its workspace-relative path).
+    Workspace(String),
+    /// A file on this computer as the message wrote it; found on the click.
+    Local(String),
+}
+
 fn render_inline_image_card(
     source: ImageSource,
-    display_path: String,
+    origin: ImageOrigin,
     alt: String,
     max_w: f32,
     a: &super::super::theme::AgentTheme,
     cx: &Context<'_>,
     path: &str,
 ) -> AnyElement {
+    let (display_path, local_src) = match origin {
+        ImageOrigin::Workspace(rel_path) => (rel_path, None),
+        ImageOrigin::Local(src) => (src.clone(), Some(src)),
+    };
     let click_path = display_path.clone();
+    let workspace_root = cx.workspace_root.clone();
     let open_file = cx.on_open_file.clone();
     let id = SharedString::from(format!("{}:{path}:image", cx.key));
     let img_id = SharedString::from(format!("{}:{path}:image-media", cx.key));
@@ -276,7 +301,13 @@ fn render_inline_image_card(
         .tooltip(tooltip(tip))
         .on_click(move |_, window, app| {
             if let Some(open) = &open_file {
-                open(click_path.clone(), window, app);
+                // A picture outside the workspace is found on the click.
+                let target = local_src
+                    .as_deref()
+                    .and_then(|src| resolve_local_image(src, workspace_root.as_deref()))
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| click_path.clone());
+                open(target, window, app);
             }
         })
         .child(
@@ -287,84 +318,4 @@ fn render_inline_image_card(
                 .object_fit(ObjectFit::Contain),
         )
         .into_any_element()
-}
-
-struct CachedImage {
-    path: PathBuf,
-    stamp: Option<SystemTime>,
-    source: Option<ImageSource>,
-}
-
-impl Drop for CachedImage {
-    /// The message scrolled away for good: its picture goes back to GPUI on
-    /// the next render (`release_media`).
-    fn drop(&mut self) {
-        super::media::let_go_source(self.source.take());
-    }
-}
-
-fn load_cached_image(path: &Path, cx: &mut Context<'_>, node_path: &str) -> Option<ImageSource> {
-    let stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
-    let key = SharedString::from(format!("{}:{node_path}:img-cache", cx.key));
-    let slot = cx.window.use_keyed_state(key, cx.app, |_, _| CachedImage {
-        path: PathBuf::new(),
-        stamp: None,
-        source: None,
-    });
-    let needs_load = {
-        let cur = slot.read(cx.app);
-        cur.path != path || cur.stamp != stamp
-    };
-    if needs_load {
-        let source = build_image_source(path);
-        let replaced = slot.update(cx.app, |cur, _| {
-            cur.path = path.to_path_buf();
-            cur.stamp = stamp;
-            std::mem::replace(&mut cur.source, source)
-        });
-        super::media::let_go_source(replaced);
-        super::media::release_media(cx.window, cx.app);
-    }
-    slot.read(cx.app).source.clone()
-}
-
-fn build_image_source(path: &Path) -> Option<ImageSource> {
-    let bytes = std::fs::read(path).ok()?;
-    let hint = path.to_string_lossy();
-    super::media::decode_image_bytes(&hint, &bytes)
-}
-
-/// Finds a Markdown image `src` on this computer's disk: core decides it is a
-/// local image path; here it is resolved against home and the workspace.
-fn resolve_local_image(src: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
-    let raw_path = local_image_path(src)?;
-    let candidate = expand_path(&raw_path, workspace_root)?;
-    candidate.is_file().then_some(candidate)
-}
-
-fn expand_path(raw: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return Some(crate::platform::paths::home_dir().join(rest));
-    }
-    let p = Path::new(raw);
-    if p.is_absolute() {
-        return Some(p.to_path_buf());
-    }
-    let root = workspace_root?;
-    let direct = root.join(p);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    // Also check one level down (e.g. monorepo workspace with `puppy-one-rust/`).
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-                let nested = entry.path().join(p);
-                if nested.is_file() {
-                    return Some(nested);
-                }
-            }
-        }
-    }
-    Some(direct)
 }

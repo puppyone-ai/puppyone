@@ -10,7 +10,7 @@
 use super::{
     Context,
     code::code_block,
-    media::{decode_inline_svg, materialize_inline_preview_file},
+    media::{MediaLoadState, inline_svg_picture, materialize_inline_preview_file},
 };
 use crate::render_service::{
     self,
@@ -304,10 +304,12 @@ fn render_svg_stage(
     path: &str,
     a: &super::super::theme::AgentTheme,
 ) -> AnyElement {
-    let image_source = decode_inline_svg(source);
-    super::media::release_media(cx.window, cx.app);
-    let Some(image_source) = image_source else {
-        return code_block("svg", source, cx, path);
+    let place = (cx.key.as_str(), path);
+    let image_source = match inline_svg_picture(place, source, cx.window, cx.app) {
+        MediaLoadState::Ready(image_source) => Some(image_source),
+        // Drawn in the background: the stage keeps its size meanwhile.
+        MediaLoadState::Pending => None,
+        MediaLoadState::Missing => return code_block("svg", source, cx, path),
     };
     let open_cb = cx.on_open_file.clone();
     let open_src = source.to_owned();
@@ -332,12 +334,12 @@ fn render_svg_stage(
                 cb(temp_path.to_string_lossy().into_owned(), window, app);
             }
         })
-        .child(
+        .children(image_source.map(|image_source| {
             img(image_source)
                 .max_w_full()
                 .max_h(px(320.))
-                .object_fit(ObjectFit::Contain),
-        )
+                .object_fit(ObjectFit::Contain)
+        }))
         .into_any_element()
 }
 

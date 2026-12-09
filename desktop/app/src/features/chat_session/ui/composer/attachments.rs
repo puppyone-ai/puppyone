@@ -68,7 +68,11 @@ pub(super) fn reference_details(reference: &DraftReference) -> Vec<String> {
 
 impl ComposerView {
     /// `AgentVisualAttachmentList`: image references on the 40px shelf.
-    pub(super) fn render_visual_attachments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_visual_attachments(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = &self.data;
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
@@ -94,28 +98,33 @@ impl ComposerView {
         for reference in media {
             let id = reference.id.clone();
             let name = reference.display_name.clone();
-            let preview = self.data.previews.get(&id).cloned();
-            // The card's picture, decoded small and kept by the shared
-            // thumbnail cache: an image the machine handed over inline
-            // (`data:`), or a file on this computer.
-            let image: Option<ImageSource> = preview.and_then(|url| {
-                let key = hash_of(&url);
-                let image = if let Some(rest) = url.strip_prefix("data:")
-                    && let Some((mime_part, b64)) = rest.split_once(";base64,")
+            // The card's picture, a small thumbnail made in the background:
+            // an image the machine handed over inline (`data:`), or a file on
+            // this computer. Nothing is copied or read unless it is missing.
+            let image: Option<ImageSource> = self.data.previews.get(&id).and_then(|url| {
+                let identity = (id.as_str(), url.len());
+                let picture = if let Some(rest) = url.strip_prefix("data:")
+                    && let Some((mime_part, _)) = rest.split_once(";base64,")
                 {
-                    use base64::Engine as _;
                     let mime = mime_part.trim().to_ascii_lowercase();
-                    let load = || {
-                        base64::engine::general_purpose::STANDARD
-                            .decode(b64.trim().as_bytes())
-                            .ok()
-                    };
-                    thumbnail(key, &mime, load, cx)?
+                    thumbnail(identity, &mime, window, cx, || {
+                        let url = url.clone();
+                        move || {
+                            use base64::Engine as _;
+                            let (_, b64) = url.split_once(";base64,")?;
+                            base64::engine::general_purpose::STANDARD
+                                .decode(b64.trim().as_bytes())
+                                .ok()
+                        }
+                    })
                 } else {
-                    let hint = reference.mime.clone().unwrap_or_else(|| url.to_string());
-                    thumbnail(key, &hint, || std::fs::read(PathBuf::from(&*url)).ok(), cx)?
+                    let hint = reference.mime.clone().unwrap_or_else(|| url.clone());
+                    thumbnail((identity, url.as_str()), &hint, window, cx, || {
+                        let path = PathBuf::from(url);
+                        move || std::fs::read(path).ok()
+                    })
                 };
-                Some(ImageSource::Render(image))
+                picture.ready().cloned().map(ImageSource::Render)
             });
             let group = SharedString::from(format!("panel-visual-attachment-{id}"));
             let failed = reference.status == ReferenceStatus::Error;
@@ -201,9 +210,4 @@ impl ComposerView {
         }
         Some(shelf.into_any_element())
     }
-}
-
-fn hash_of(value: &impl std::hash::Hash) -> u64 {
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }

@@ -77,7 +77,7 @@ fn render_artifact_card(
     if is_meta_readable
         && let (Some(source), Some(rel_path)) = (cx.media_source.as_ref(), rel.as_deref())
     {
-        match get_workspace_text(source, rel_path, cx.app) {
+        match get_workspace_text(source, rel_path, cx.window, cx.app) {
             TextLoadState::Missing => return None,
             TextLoadState::Pending => {}
             TextLoadState::Ready(content) => {
@@ -236,7 +236,7 @@ fn render_image_link_card(
     let selector = format!("agent-markdown-image-link-card:{}", chip.label);
     let max_w = cx.width.clamp(180., 460.);
 
-    let stage: AnyElement = match get_workspace_image(source, &rel, cx.app) {
+    let stage: AnyElement = match get_workspace_image(source, &rel, cx.window, cx.app) {
         MediaLoadState::Missing => return None,
         MediaLoadState::Pending => div()
             .w(px(160.))

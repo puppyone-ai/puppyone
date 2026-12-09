@@ -2,18 +2,23 @@
 //!
 //! Rasterizes each Space's deterministic [`LiverySpec`] via
 //! [`crate::workspace::cloud::livery::rasterize_livery`] into a 2x HiDPI
-//! `Arc<RenderImage>` backed by a bounded thread-local LRU cache, so repainting
-//! headers, ADE composer place trays, `MachineMark` patches, Place menu chips,
-//! and Settings swatches is a single cached GPU blit.
+//! picture kept by the app's picture store (`ui::media::pictures`), so
+//! repainting headers, ADE composer place trays, `MachineMark` patches, Place
+//! menu chips, and Settings swatches is a single cached GPU blit.
+//!
+//! Rasterising takes tens to hundreds of milliseconds in a dev build, so it
+//! never runs on the foreground thread: while a new size is drawn in the
+//! background, the last picture of the same livery is shown stretched.
 use crate::workspace::cloud::livery::{
     LiveryFamily, LiveryPaintOptions, LiverySpec, LiveryStarMember, rasterize_livery,
 };
 use gpui::{prelude::*, *};
-use crate::ui::media::DrawnImages;
-use std::{cell::RefCell, sync::Arc, time::Duration};
+use crate::ui::media::{
+    pictures::{self, Picture, PictureKey},
+    render_image_from_bgra,
+};
+use std::{sync::Arc, time::Duration};
 
-const MAX_CACHE_ENTRIES: usize = 48;
-const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Convert `[r, g, b]` + `alpha` into a GPUI `Rgba`.
 pub fn livery_rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -64,13 +69,6 @@ pub fn livery_plate(dark: bool) -> LiveryPlate {
             }],
         }
     }
-}
-
-thread_local! {
-    /// Drawn liveries for reuse; the ones it lets go of go back to GPUI on the
-    /// next paint (`DrawnImages`).
-    static CACHE: RefCell<DrawnImages<String>> =
-        RefCell::new(DrawnImages::new(MAX_CACHE_ENTRIES, MAX_CACHE_BYTES));
 }
 
 fn quantized_width(w: f32) -> u32 {
@@ -127,46 +125,70 @@ fn cache_key(
     key
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_cached(
+/// What one livery picture is drawn from (owned, for a background job).
+#[derive(Clone)]
+struct Drawing {
     spec: LiverySpec,
-    logical_w: u32,
-    logical_h: u32,
-    members: &[LiveryStarMember],
-    activity_buckets: &[f32],
+    width: u32,
+    height: u32,
+    members: Vec<LiveryStarMember>,
+    activity_buckets: Vec<f32>,
     free_span: Option<(f32, f32)>,
     preview_mode: bool,
     edge_scrim: bool,
+}
+
+impl Drawing {
+    fn key(&self) -> PictureKey {
+        PictureKey::new(
+            "livery",
+            cache_key(
+                self.spec,
+                self.width,
+                self.height,
+                &self.members,
+                &self.activity_buckets,
+                self.free_span,
+                self.preview_mode,
+                self.edge_scrim,
+            ),
+        )
+    }
+
+    /// The same livery at any width: shown stretched while a new width is
+    /// drawn.
+    fn look(&self) -> PictureKey {
+        PictureKey::new(
+            "livery-look",
+            (self.spec, self.height, self.preview_mode, self.edge_scrim),
+        )
+    }
+
+    fn rasterize(self) -> Option<Arc<RenderImage>> {
+        let opt = LiveryPaintOptions {
+            members: &self.members,
+            activity_buckets: &self.activity_buckets,
+            free_span: self.free_span,
+            preview_mode: self.preview_mode,
+            edge_scrim: self.edge_scrim,
+        };
+        let raster = rasterize_livery(self.spec, self.width, self.height, &opt);
+        render_image_from_bgra(raster.pixel_width, raster.pixel_height, raster.bgra, 0)
+    }
+}
+
+/// The livery picture for `drawing`, or, while it is drawn in the
+/// background, the last picture of the same look.
+fn livery_picture(
+    drawing: Drawing,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    let key = cache_key(
-        spec,
-        logical_w,
-        logical_h,
-        members,
-        activity_buckets,
-        free_span,
-        preview_mode,
-        edge_scrim,
-    );
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.get_or_draw(key, || {
-            let opt = LiveryPaintOptions {
-                members,
-                activity_buckets,
-                free_span,
-                preview_mode,
-                edge_scrim,
-            };
-            let raster = rasterize_livery(spec, logical_w, logical_h, &opt);
-            let buf = image::RgbaImage::from_raw(
-                raster.pixel_width,
-                raster.pixel_height,
-                raster.bgra,
-            )?;
-            Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
-        })
-    })
+    let (look, key) = (drawing.look(), drawing.key());
+    match pictures::picture_at(look, key, window, cx, || move || drawing.rasterize()) {
+        Picture::Ready(image) => Some(image),
+        Picture::Pending | Picture::Missing => None,
+    }
 }
 
 /// Corner radii specification for [`LiverySurface`].
@@ -321,26 +343,19 @@ impl RenderOnce for LiverySurface {
                 let qw = quantized_width(w);
                 let qh = h.round().max(1.0) as u32;
                 let free_span = free_span_ratio.map(|(s, e)| (qw as f32 * s, qw as f32 * e));
-                if let Some(cached) = render_cached(
+                let drawing = Drawing {
                     spec,
-                    qw,
-                    qh,
-                    &members,
-                    &activity_buckets,
+                    width: qw,
+                    height: qh,
+                    members,
+                    activity_buckets,
                     free_span,
                     preview_mode,
                     edge_scrim,
-                ) {
-                    let _ = window.paint_image(
-                        bounds,
-                        bounds,
-                        corners.to_gpui(),
-                        cached,
-                        0,
-                        false,
-                    );
+                };
+                if let Some(image) = livery_picture(drawing, window, cx) {
+                    let _ = window.paint_image(bounds, bounds, corners.to_gpui(), image, 0, false);
                 }
-                CACHE.with(|cache| cache.borrow_mut().release(Some(window), cx));
             },
         )
         .size_full();
@@ -428,24 +443,22 @@ mod component_tests {
         }
     }
 
-    /// Dragging a window through many widths draws a livery per width; the
-    /// ones the cache lets go of go back to GPUI instead of staying in the
-    /// atlas for the life of the app.
+    /// Dragging a window through many widths draws a livery per width in the
+    /// background; what is kept stays within the store's budget and every
+    /// job finishes.
     #[gpui::test]
-    fn liveries_drawn_while_resizing_are_released(cx: &mut TestAppContext) {
+    fn liveries_drawn_while_resizing_stay_bounded(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let (_, cx) = cx.add_window_view(|_, _| Banner);
-        let widths = (0..80).map(|step| 120. + 16. * step as f32);
-        for width in widths {
-            cx.simulate_resize(size(px(width), px(40.)));
-            cx.run_until_parked();
+        for step in 0..80 {
+            cx.simulate_resize(size(px(120. + 16. * step as f32), px(40.)));
         }
-        let (kept, waiting) = CACHE.with(|cache| {
-            let cache = cache.borrow();
-            (cache.len(), cache.waiting())
-        });
-        // 80 widths drawn, so some were let go of.
-        assert!(kept > 0 && kept < 80 && kept <= MAX_CACHE_ENTRIES, "kept {kept}");
-        assert_eq!(waiting, 0, "every livery let go of was handed back");
+        cx.run_until_parked();
+        let census = cx.update(|_, cx| pictures::census(cx));
+        assert!(census.kept > 0 && census.bytes <= pictures::MAX_BYTES, "{census:?}");
+        assert_eq!((census.running, census.queued), (0, 0));
+        // One look per height (the window's first and the 40 pt it was
+        // resized to), whatever the width.
+        assert_eq!(census.places, 2);
     }
 }

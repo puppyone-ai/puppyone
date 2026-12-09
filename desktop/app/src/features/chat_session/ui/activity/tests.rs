@@ -996,7 +996,7 @@ fn extract_viewed_images_html_and_inline_artifacts_covers_changes_and_dedups() {
     // Standalone inline media MUST NOT duplicate the offline preview already bound to `p-html-offline`.
     let standalone_media = extract_inline_media(&parts);
     assert_eq!(standalone_media.len(), 1);
-    assert_eq!(standalone_media[0].0, "p-shot:media:0");
+    assert_eq!(standalone_media[0].key(), "p-shot:media:0");
 }
 
 #[gpui::test]

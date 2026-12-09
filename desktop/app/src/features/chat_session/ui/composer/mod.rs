@@ -530,7 +530,7 @@ impl ComposerView {
         let primary = self.render_primary_action(&view, &a, cx);
         let unified_control = self.render_unified_control(&view, window, cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
-        let visual = self.render_visual_attachments(cx);
+        let visual = self.render_visual_attachments(window, cx);
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
         let body = v_flex()

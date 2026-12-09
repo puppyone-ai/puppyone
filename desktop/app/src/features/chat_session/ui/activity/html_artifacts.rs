@@ -29,7 +29,7 @@ pub(super) fn render_workspace_html_card(
     open_file: Option<OpenFile>,
     palette: Theme,
     a: &AgentTheme,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let basename = artifact
@@ -42,7 +42,7 @@ pub(super) fn render_workspace_html_card(
 
     if artifact.title.is_none()
         && let Some(source) = media_source
-        && let TextLoadState::Ready(html) = get_workspace_text(source, &artifact.rel_path, cx)
+        && let TextLoadState::Ready(html) = get_workspace_text(source, &artifact.rel_path, window, cx)
         && let Some(parsed) = extract_html_title_fast(&html)
     {
         title = parsed;

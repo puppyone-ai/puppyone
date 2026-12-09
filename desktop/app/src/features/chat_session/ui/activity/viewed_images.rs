@@ -4,8 +4,7 @@
 //! Channel 2 (`WorkspaceMediaSource`), sandboxed offscreen HTML snapshots
 //! ([`crate::render_service::html_snapshot`]), and inline [`ActivityMedia`].
 use super::super::markdown::media::{
-    MediaLoadState, WorkspaceMediaSource, decode_activity_media, decode_activity_media_bytes,
-    release_media,
+    MediaLoadState, WorkspaceMediaSource, activity_media_picture, decode_activity_media_bytes,
     get_workspace_image, materialize_inline_preview_file, normalize_workspace_html_path,
     normalize_workspace_media_path,
 };
@@ -176,10 +175,28 @@ pub fn extract_inline_html_artifacts(parts: &[Arc<Part>]) -> Vec<InlineHtmlArtif
     out
 }
 
+/// One standalone inline base64 [`ActivityMedia`] block: the settled part it
+/// belongs to and its index there (shared, never copied).
+#[derive(Clone)]
+pub struct InlineMedia {
+    pub part: Arc<Part>,
+    pub index: usize,
+}
+
+impl InlineMedia {
+    pub fn key(&self) -> String {
+        format!("{}:media:{}", self.part.id, self.index)
+    }
+
+    pub fn media(&self) -> &ActivityMedia {
+        &self.part.media[self.index]
+    }
+}
+
 /// Collects standalone inline base64 [`ActivityMedia`] blocks attached to
 /// settled activity parts (excluding thumbnails already bound to an HTML
 /// artifact so they never render twice).
-pub fn extract_inline_media(parts: &[Arc<Part>]) -> Vec<(String, ActivityMedia)> {
+pub fn extract_inline_media(parts: &[Arc<Part>]) -> Vec<InlineMedia> {
     let mut out = Vec::new();
     for part in parts {
         if !is_settled_part(part) || part.media.is_empty() {
@@ -190,11 +207,14 @@ pub fn extract_inline_media(parts: &[Arc<Part>]) -> Vec<(String, ActivityMedia)>
         {
             continue;
         }
-        for (idx, media) in part.media.iter().enumerate() {
+        for (index, media) in part.media.iter().enumerate() {
             if media.data_base64.trim().is_empty() {
                 continue;
             }
-            out.push((format!("{}:media:{idx}", part.id), media.clone()));
+            out.push(InlineMedia {
+                part: part.clone(),
+                index,
+            });
             if out.len() >= MAX_STRIP_ITEMS {
                 return out;
             }
@@ -237,7 +257,7 @@ pub fn render_viewed_images_strip(
 
     if let Some(source) = media_source {
         for (idx, rel_path) in workspace_images.into_iter().enumerate() {
-            match get_workspace_image(source, &rel_path, cx) {
+            match get_workspace_image(source, &rel_path, window, cx) {
                 MediaLoadState::Missing => continue,
                 MediaLoadState::Pending => {
                     cards.push(
@@ -293,19 +313,33 @@ pub fn render_viewed_images_strip(
         ));
     }
 
-    for (idx, (media_key, media)) in inline_media.into_iter().enumerate() {
-        let image_source = decode_activity_media(&media);
-        release_media(window, cx);
-        let Some(image_source) = image_source else {
-            continue;
+    for (idx, inline) in inline_media.into_iter().enumerate() {
+        let image_source = match activity_media_picture(&inline.part, inline.index, window, cx) {
+            MediaLoadState::Ready(image_source) => image_source,
+            MediaLoadState::Pending => {
+                cards.push(
+                    div()
+                        .id(SharedString::from(format!(
+                            "{scope_key}:inline-media-pending:{idx}"
+                        )))
+                        .w(px(THUMB_PLACEHOLDER_WIDTH))
+                        .h(px(THUMB_PLACEHOLDER_HEIGHT))
+                        .rounded(px(THUMB_RADIUS))
+                        .bg(a.code_surface)
+                        .into_any_element(),
+                );
+                continue;
+            }
+            MediaLoadState::Missing => continue,
         };
+        let media_key = inline.key();
+        let media = inline.media();
         let id = SharedString::from(format!("{scope_key}:inline-media:{idx}:{media_key}"));
         let img_id = SharedString::from(format!("{scope_key}:inline-media-img:{idx}:{media_key}"));
         let alt = media.alt.clone().unwrap_or_else(|| "image".into());
         let selector = format!("agent-activity-media:{alt}");
         let open = open_file.clone();
-        let click_media = media.clone();
-        let tip = match media.alt.filter(|s| !s.trim().is_empty()) {
+        let tip = match media.alt.clone().filter(|s| !s.trim().is_empty()) {
             Some(label) => {
                 format!("{label}\n{}", crate::localization::t("agent.chip.openInPreview"))
             }
@@ -323,7 +357,7 @@ pub fn render_viewed_images_strip(
                 .tooltip(tooltip(tip))
                 .on_click(move |_, window, app| {
                     if let Some(cb) = &open
-                        && let Some((ext, bytes)) = decode_activity_media_bytes(&click_media)
+                        && let Some((ext, bytes)) = decode_activity_media_bytes(inline.media())
                         && let Some(temp) = materialize_inline_preview_file(ext, &bytes)
                     {
                         cb(temp.to_string_lossy().into_owned(), window, app);

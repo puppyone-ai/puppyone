@@ -7,29 +7,37 @@
 //!
 //! Also decodes inline base64 [`ActivityMedia`] payloads returned directly by
 //! sandboxed/MCP tools (e.g. browser screenshots or generated plots).
-use super::reference::strip_file_line_anchor;
+//!
+//! Every picture is made by a background job and kept by the app's picture
+//! store (`ui::media::pictures`), which bounds them, hands the ones it lets
+//! go of back to GPUI, and redraws the view that asked when one is ready.
+//! Pictures are named by cheap identities (a path, a part id and length), so
+//! asking for one on every frame costs a hash-map lookup.
+use super::reference::{local_image_path, strip_file_line_anchor};
 use crate::{
-    agent::contract::dto::ActivityMedia,
+    agent::contract::dto::{ActivityMedia, Part},
     platform::media::{self, MAX_ANIMATION_FRAMES, SniffedMediaFormat, sniff_format_with_hint},
-    ui::media::{ByteBudgetLru, render_image_from_bgra, render_image_from_frames},
+    ui::media::{
+        ByteBudgetLru,
+        pictures::{self, Picture, PictureKey},
+        render_image_from_bgra, render_image_from_frames,
+    },
     workspace::Workspace,
 };
 use base64::Engine as _;
-use gpui::{App, ImageSource, RenderImage, Window};
+use gpui::{App, EntityId, Global, ImageSource, RenderImage, Window};
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 /// Maximum single image byte budget fetched across Channel 2 (10 MiB).
 pub const MAX_CHAT_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// Maximum HTML artifact source fetched across Channel 2 for Chat snapshot cards (256 KiB).
 pub const MAX_CHAT_HTML_BYTES: usize = 256 * 1024;
-const MAX_WORKSPACE_CACHE_ENTRIES: usize = 128;
-const MAX_WORKSPACE_CACHE_BYTES: usize = 48 * 1024 * 1024;
 const MAX_WORKSPACE_TEXT_CACHE_ENTRIES: usize = 64;
 const MAX_WORKSPACE_TEXT_CACHE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_INLINE_CACHE_ENTRIES: usize = 64;
-const MAX_INLINE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SINGLE_CHAT_IMAGE_DECODED_BYTES: usize = 12 * 1024 * 1024;
 const CHAT_DISPLAY_MAX_PX: u32 = 1024;
 
@@ -109,57 +117,22 @@ impl WorkspaceMediaSource {
     }
 }
 
-/// Thread-safe decoded Straight-BGRA image stored in the byte-budgeted LRU
-/// caches and returned across `cx.background_executor()`.
-#[derive(Clone)]
-struct CachedImage {
-    image: Arc<RenderImage>,
-    bytes: usize,
-}
-
-impl CachedImage {
-    fn to_image_source(&self) -> ImageSource {
-        ImageSource::Render(self.image.clone())
-    }
-}
-
-#[derive(Clone)]
-enum CachedLoadState {
-    Pending,
-    Ready(CachedImage),
-    Missing,
-}
-
-impl CachedLoadState {
-    fn into_public(self) -> MediaLoadState {
-        match self {
-            Self::Pending => MediaLoadState::Pending,
-            Self::Ready(img) => MediaLoadState::Ready(img.to_image_source()),
-            Self::Missing => MediaLoadState::Missing,
-        }
-    }
-
-    fn resident_bytes(&self) -> usize {
-        match self {
-            Self::Ready(img) => img.bytes.max(1),
-            Self::Pending | Self::Missing => 64,
-        }
-    }
-
-    fn into_render_image(self) -> Option<Arc<RenderImage>> {
-        match self {
-            Self::Ready(img) => Some(img.image),
-            Self::Pending | Self::Missing => None,
-        }
-    }
-}
-
 /// Non-blocking load state returned to GPUI views during `render()`.
 #[derive(Clone)]
 pub enum MediaLoadState {
     Pending,
     Ready(ImageSource),
     Missing,
+}
+
+impl From<Picture> for MediaLoadState {
+    fn from(picture: Picture) -> Self {
+        match picture {
+            Picture::Pending => Self::Pending,
+            Picture::Ready(image) => Self::Ready(ImageSource::Render(image)),
+            Picture::Missing => Self::Missing,
+        }
+    }
 }
 
 /// Non-blocking UTF-8 text load state returned for Channel 2 HTML/SVG artifacts.
@@ -322,28 +295,20 @@ pub(crate) fn is_renderable_html_ext(ext: &str) -> bool {
 /// Decodes raw image bytes into a GPUI [`ImageSource`] through the unified
 /// `po-platform::media` + `po-ui::media` pipeline (PNG, JPEG, GIF, Animated
 /// WebP, APNG, AVIF, HEIC, BMP, ICO, TIFF, and restricted SVG).
-#[allow(dead_code)]
-pub fn decode_image_bytes(hint: &str, bytes: &[u8]) -> Option<ImageSource> {
-    decode_cached_image(hint, bytes).map(|img| img.to_image_source())
-}
-
-fn decode_cached_image(hint: &str, bytes: &[u8]) -> Option<CachedImage> {
+/// Decodes an image (or rasterises an SVG) for a chat card, at most
+/// [`CHAT_DISPLAY_MAX_PX`] on its longest edge. Runs in picture jobs, never
+/// on the foreground thread.
+fn decode_picture(hint: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES {
         return None;
     }
     let format = sniff_format_with_hint(hint, bytes)?;
     if format == SniffedMediaFormat::Svg {
         let raster = media::svg::rasterize_svg(bytes, 2.0).ok()?;
-        let decoded_bytes = raster.bgra.len().max(1);
-        let image =
-            render_image_from_bgra(raster.pixel_width, raster.pixel_height, raster.bgra, 0)?;
-        return Some(CachedImage {
-            image,
-            bytes: decoded_bytes,
-        });
+        return render_image_from_bgra(raster.pixel_width, raster.pixel_height, raster.bgra, 0);
     }
     let decoded = media::decode_for_preview(
-        Arc::from(bytes.to_vec()),
+        Arc::from(bytes),
         Some(hint),
         MAX_CHAT_IMAGE_BYTES,
         CHAT_DISPLAY_MAX_PX,
@@ -351,47 +316,54 @@ fn decode_cached_image(hint: &str, bytes: &[u8]) -> Option<CachedImage> {
         MAX_SINGLE_CHAT_IMAGE_DECODED_BYTES,
     )
     .ok()?;
-    let decoded_bytes = decoded.total_bytes().max(1);
-    let image = render_image_from_frames(
+    render_image_from_frames(
         decoded
             .frames
             .into_iter()
             .map(|f| (f.width, f.height, f.bgra, f.delay_ms)),
-    )?;
-    Some(CachedImage {
-        image,
-        bytes: decoded_bytes,
-    })
+    )
 }
 
-/// Decodes an inline [`ActivityMedia`] base64 image block into a cached GPUI
-/// [`ImageSource`].
-pub fn decode_activity_media(media: &ActivityMedia) -> Option<ImageSource> {
+/// The bytes of a tool's inline media (base64, with or without a `data:`
+/// prefix).
+fn activity_media_bytes(media: &ActivityMedia) -> Option<Vec<u8>> {
     let raw = strip_data_uri_prefix(&media.data_base64);
     if raw.is_empty() {
         return None;
     }
-    let hash = blake3::hash(raw.as_bytes());
-    let key = format!("{}:{}", media.mime_type, hash.to_hex());
-
-    let cache = inline_media_cache();
-    if let Ok(mut guard) = cache.lock()
-        && let Some(hit) = guard.get(&key)
-    {
-        return hit.as_ref().map(CachedImage::to_image_source);
-    }
-
     let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    let decoded = base64::engine::general_purpose::STANDARD
+    base64::engine::general_purpose::STANDARD
         .decode(compact.as_bytes())
         .ok()
-        .and_then(|bytes| decode_cached_image(&media.mime_type, &bytes));
+}
 
-    let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
-    if let Ok(mut guard) = cache.lock() {
-        let_go(guard.insert(key, decoded.clone(), resident));
-    }
-    decoded.map(|img| img.to_image_source())
+/// The picture a tool handed back inline (`part.media[index]`). A settled
+/// part never changes, so its id, the index and the payload's length name
+/// the picture; the job shares the part instead of copying the payload.
+pub fn activity_media_picture(
+    part: &Arc<Part>,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> MediaLoadState {
+    let Some(media) = part.media.get(index) else {
+        return MediaLoadState::Missing;
+    };
+    let identity = (
+        part.id.as_str(),
+        index,
+        media.mime_type.as_str(),
+        media.data_base64.len(),
+    );
+    let key = PictureKey::new("chat-activity-media", identity);
+    pictures::picture(key, window, cx, || {
+        let part = part.clone();
+        move || {
+            let media = part.media.get(index)?;
+            decode_picture(&media.mime_type, &activity_media_bytes(media)?)
+        }
+    })
+    .into()
 }
 
 fn strip_data_uri_prefix(raw: &str) -> &str {
@@ -404,41 +376,89 @@ fn strip_data_uri_prefix(raw: &str) -> &str {
     trimmed
 }
 
-/// Decodes raw inline SVG markup into a 2x Retina cached GPUI [`ImageSource`].
-pub fn decode_inline_svg(svg_source: &str) -> Option<ImageSource> {
+/// The picture of a fenced SVG block. `place` names the block (its message
+/// and position); a finished message never changes, so the place and the
+/// source's length name the picture without hashing the source each frame.
+pub fn inline_svg_picture(
+    place: impl Hash,
+    svg_source: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> MediaLoadState {
     let trimmed = svg_source.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_CHAT_HTML_BYTES {
-        return None;
+        return MediaLoadState::Missing;
     }
-    let hash = blake3::hash(trimmed.as_bytes());
-    let key = format!("inline-svg:{}", hash.to_hex());
-
-    let cache = inline_media_cache();
-    if let Ok(mut guard) = cache.lock()
-        && let Some(hit) = guard.get(&key)
-    {
-        return hit.as_ref().map(CachedImage::to_image_source);
-    }
-
-    let decoded = decode_cached_image("image/svg+xml", trimmed.as_bytes());
-    let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
-    if let Ok(mut guard) = cache.lock() {
-        let_go(guard.insert(key, decoded.clone(), resident));
-    }
-    decoded.map(|img| img.to_image_source())
+    let key = PictureKey::new("chat-inline-svg", (place, trimmed.len()));
+    pictures::picture(key, window, cx, || {
+        let svg = trimmed.to_owned();
+        move || decode_picture("image/svg+xml", svg.as_bytes())
+    })
+    .into()
 }
 
-/// Decodes an [`ActivityMedia`] payload into raw bytes + canonical extension
-/// for interactive full-size preview materialization.
-pub fn decode_activity_media_bytes(media: &ActivityMedia) -> Option<(&'static str, Vec<u8>)> {
-    let raw = strip_data_uri_prefix(&media.data_base64);
-    if raw.is_empty() {
-        return None;
+/// A picture file on this computer that no workspace serves (a path outside
+/// the chat's workspace): found, read and decoded in the background.
+pub fn local_image(
+    src: &str,
+    workspace_root: Option<&Path>,
+    window: &mut Window,
+    cx: &mut App,
+) -> MediaLoadState {
+    let key = PictureKey::new("chat-local-image", (src, workspace_root));
+    pictures::picture(key, window, cx, || {
+        let src = src.to_owned();
+        let root = workspace_root.map(Path::to_path_buf);
+        move || {
+            let path = resolve_local_image(&src, root.as_deref())?;
+            if std::fs::metadata(&path).ok()?.len() > MAX_CHAT_IMAGE_BYTES {
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            decode_picture(&path.to_string_lossy(), &bytes)
+        }
+    })
+    .into()
+}
+
+/// Finds a Markdown image `src` on this computer's disk: core decides it is a
+/// local image path; here it is resolved against home and the workspace.
+/// Probes the disk: call it from a picture job or an event, never a frame.
+pub(super) fn resolve_local_image(src: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+    let raw_path = local_image_path(src)?;
+    let candidate = expand_path(&raw_path, workspace_root)?;
+    candidate.is_file().then_some(candidate)
+}
+
+fn expand_path(raw: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return Some(crate::platform::paths::home_dir().join(rest));
     }
-    let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(compact.as_bytes())
-        .ok()?;
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        return Some(p.to_path_buf());
+    }
+    let root = workspace_root?;
+    let direct = root.join(p);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    // Also check one level down (e.g. monorepo workspace with `puppy-one-rust/`).
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                let nested = entry.path().join(p);
+                if nested.is_file() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    Some(direct)
+}
+
+pub fn decode_activity_media_bytes(media: &ActivityMedia) -> Option<(&'static str, Vec<u8>)> {
+    let bytes = activity_media_bytes(media)?;
     if bytes.is_empty() || bytes.len() as u64 > MAX_CHAT_IMAGE_BYTES {
         return None;
     }
@@ -486,28 +506,30 @@ pub fn materialize_inline_preview_file(extension: &str, bytes: &[u8]) -> Option<
     Some(path)
 }
 
-/// Non-blocking bounded LRU lookup for a workspace-relative UTF-8 text/HTML
-/// artifact across Channel 2 (`Workspace::markdown_asset_bytes`).
+/// A workspace text file (an HTML artifact's source) read over Channel 2 in
+/// the background; the views that asked are redrawn when it is read.
 pub fn get_workspace_text(
     source: &WorkspaceMediaSource,
     rel_path: &str,
-    cx: &App,
+    window: &Window,
+    cx: &mut App,
 ) -> TextLoadState {
+    let view = window.current_view();
     let cache_key = format!("{}\0text\0{rel_path}", source.cache_key());
-    let cache = workspace_text_cache();
-    {
-        let Ok(mut guard) = cache.lock() else {
-            return TextLoadState::Missing;
-        };
-        if let Some(state) = guard.get(&cache_key) {
-            return state.clone();
-        }
-        let _ = guard.insert(cache_key.clone(), TextLoadState::Pending, 64);
+    let texts = workspace_texts(cx);
+    if let Some(state) = texts.kept.get(&cache_key) {
+        return state.clone();
     }
+    if let Some(views) = texts.waiting.get_mut(&cache_key) {
+        if !views.contains(&view) {
+            views.push(view);
+        }
+        return TextLoadState::Pending;
+    }
+    texts.waiting.insert(cache_key.clone(), vec![view]);
 
     let loader = source.loader.clone();
     let rel_owned = rel_path.to_owned();
-    let key_for_task = cache_key;
     cx.spawn(async move |cx| {
         let loaded = cx
             .background_executor()
@@ -521,142 +543,59 @@ pub fn get_workspace_text(
             })
             .await;
 
-        let (next_state, bytes) = match loaded {
+        let (state, bytes) = match loaded {
             Some(text) => {
                 let len = text.len().max(1);
                 (TextLoadState::Ready(text), len)
             }
             None => (TextLoadState::Missing, 64),
         };
-        if let Ok(mut guard) = workspace_text_cache().lock() {
-            let _ = guard.insert(key_for_task, next_state, bytes);
-        }
-        cx.update(|cx| cx.refresh_windows());
+        cx.update(|cx| {
+            let texts = workspace_texts(cx);
+            let _ = texts.kept.insert(cache_key.clone(), state, bytes);
+            for view in texts.waiting.remove(&cache_key).unwrap_or_default() {
+                cx.notify(view);
+            }
+        });
     })
     .detach();
 
     TextLoadState::Pending
 }
 
-/// Non-blocking bounded LRU lookup for a workspace-relative image across
-/// Channel 2. Never blocks the UI thread: returns [`MediaLoadState::Pending`]
-/// on cache miss while reading and decoding on `cx.background_executor()`,
-/// then refreshes windows upon completion.
+/// A workspace picture read over Channel 2 and decoded in the background;
+/// the views that asked are redrawn when it is ready.
 pub fn get_workspace_image(
     source: &WorkspaceMediaSource,
     rel_path: &str,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> MediaLoadState {
-    let cache_key = format!("{}\0{rel_path}", source.cache_key());
-    let cache = workspace_media_cache();
-    {
-        let Ok(mut guard) = cache.lock() else {
-            return MediaLoadState::Missing;
-        };
-        if let Some(state) = guard.get(&cache_key) {
-            return state.clone().into_public();
-        }
-        let _ = guard.insert(cache_key.clone(), CachedLoadState::Pending, 64);
-    }
+    let key = PictureKey::new("chat-workspace-image", (source.cache_key(), rel_path));
+    pictures::picture(key, window, cx, || {
+        let loader = source.loader.clone();
+        let rel_path = rel_path.to_owned();
+        move || decode_picture(&rel_path, &loader(&rel_path)?)
+    })
+    .into()
+}
 
-    let loader = source.loader.clone();
-    let rel_owned = rel_path.to_owned();
-    let key_for_task = cache_key;
-    cx.spawn(async move |cx| {
-        let decoded = cx
-            .background_executor()
-            .spawn(async move {
-                let bytes = (loader)(&rel_owned)?;
-                decode_cached_image(&rel_owned, &bytes)
-            })
-            .await;
+/// Workspace texts read for chat cards, and the views waiting for each.
+struct WorkspaceTexts {
+    kept: ByteBudgetLru<String, TextLoadState>,
+    waiting: HashMap<String, Vec<EntityId>>,
+}
 
-        let next_state = match decoded {
-            Some(img) => CachedLoadState::Ready(img),
-            None => CachedLoadState::Missing,
-        };
-        let resident = next_state.resident_bytes();
-        let evicted = if let Ok(mut guard) = workspace_media_cache().lock() {
-            guard.insert(key_for_task, next_state, resident)
-        } else {
-            Vec::new()
-        };
-        cx.update(|cx| {
-            for state in evicted {
-                if let Some(img) = state.into_render_image() {
-                    cx.drop_image(img, None);
-                }
-            }
-            cx.refresh_windows();
+impl Global for WorkspaceTexts {}
+
+fn workspace_texts(cx: &mut App) -> &mut WorkspaceTexts {
+    if !cx.has_global::<WorkspaceTexts>() {
+        cx.set_global(WorkspaceTexts {
+            kept: ByteBudgetLru::new(MAX_WORKSPACE_TEXT_CACHE_ENTRIES, MAX_WORKSPACE_TEXT_CACHE_BYTES),
+            waiting: HashMap::new(),
         });
-    })
-    .detach();
-
-    MediaLoadState::Pending
-}
-
-fn workspace_media_cache() -> &'static Mutex<ByteBudgetLru<String, CachedLoadState>> {
-    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, CachedLoadState>>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        Mutex::new(ByteBudgetLru::new(
-            MAX_WORKSPACE_CACHE_ENTRIES,
-            MAX_WORKSPACE_CACHE_BYTES,
-        ))
-    })
-}
-
-fn workspace_text_cache() -> &'static Mutex<ByteBudgetLru<String, TextLoadState>> {
-    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, TextLoadState>>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        Mutex::new(ByteBudgetLru::new(
-            MAX_WORKSPACE_TEXT_CACHE_ENTRIES,
-            MAX_WORKSPACE_TEXT_CACHE_BYTES,
-        ))
-    })
-}
-
-fn inline_media_cache() -> &'static Mutex<ByteBudgetLru<String, Option<CachedImage>>> {
-    static CACHE: OnceLock<Mutex<ByteBudgetLru<String, Option<CachedImage>>>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        Mutex::new(ByteBudgetLru::new(
-            MAX_INLINE_CACHE_ENTRIES,
-            MAX_INLINE_CACHE_BYTES,
-        ))
-    })
-}
-
-/// Pictures the inline cache let go of. GPUI keeps a painted picture in the
-/// atlas until `drop_image`, so they wait here for [`release_media`].
-static RELEASED: Mutex<Vec<Arc<RenderImage>>> = Mutex::new(Vec::new());
-
-fn let_go(gone: impl IntoIterator<Item = Option<CachedImage>>) {
-    let images: Vec<_> = gone.into_iter().flatten().map(|img| img.image).collect();
-    if !images.is_empty()
-        && let Ok(mut released) = RELEASED.lock()
-    {
-        released.extend(images);
     }
-}
-
-/// Hands a picture shown from a replaced source back to GPUI later.
-pub fn let_go_source(source: Option<ImageSource>) {
-    if let Some(ImageSource::Render(image)) = source
-        && let Ok(mut released) = RELEASED.lock()
-    {
-        released.push(image);
-    }
-}
-
-/// Hands the pictures the inline caches let go of back to GPUI, in every
-/// window (`window` is the one being drawn, which GPUI keeps out of its list).
-pub fn release_media(window: &mut Window, cx: &mut App) {
-    let released = match RELEASED.lock() {
-        Ok(mut released) if !released.is_empty() => std::mem::take(&mut *released),
-        _ => return,
-    };
-    for image in released {
-        cx.drop_image(image, Some(&mut *window));
-    }
+    cx.global_mut::<WorkspaceTexts>()
 }
 
 #[cfg(test)]
@@ -735,21 +674,24 @@ mod unit_tests {
     }
 
     #[test]
-    fn decode_image_bytes_decodes_png_and_svg_and_rejects_unknown() {
+    fn decode_picture_decodes_png_and_svg_and_rejects_unknown() {
         let png = sample_png_bytes();
-        assert!(decode_image_bytes("shot.png", &png).is_some());
-        assert!(decode_image_bytes("image/png", &png).is_some());
+        assert!(decode_picture("shot.png", &png).is_some());
+        assert!(decode_picture("image/png", &png).is_some());
 
         let svg = sample_svg_bytes();
-        assert!(decode_image_bytes("diagram.svg", &svg).is_some());
-        assert!(decode_image_bytes("image/svg+xml", &svg).is_some());
+        assert!(decode_picture("diagram.svg", &svg).is_some());
+        assert!(decode_picture("image/svg+xml", &svg).is_some());
 
-        assert!(decode_image_bytes("empty.png", &[]).is_none());
-        assert!(decode_image_bytes("unknown.bin", b"not an image").is_none());
+        assert!(decode_picture("empty.png", &[]).is_none());
+        assert!(decode_picture("unknown.bin", b"not an image").is_none());
     }
 
     #[test]
-    fn decode_activity_media_decodes_base64_and_data_uri() {
+    fn activity_media_decodes_base64_and_data_uri() {
+        let decode_activity_media = |media: &ActivityMedia| {
+            decode_picture(&media.mime_type, &activity_media_bytes(media)?)
+        };
         let b64 = base64::engine::general_purpose::STANDARD.encode(sample_png_bytes());
         let plain = ActivityMedia {
             mime_type: "image/png".into(),
@@ -791,7 +733,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn decode_image_bytes_decodes_multiframe_gif_via_unified_pipeline() {
+    fn decode_picture_decodes_multiframe_gif_via_unified_pipeline() {
         let mut raw = Vec::new();
         {
             let mut enc = image::codecs::gif::GifEncoder::new(&mut raw);
@@ -809,9 +751,10 @@ mod unit_tests {
             );
             enc.encode_frames([f0, f1]).unwrap();
         }
-        let decoded = decode_cached_image("anim.gif", &raw).expect("gif decodes");
-        assert_eq!(decoded.image.frame_count(), 2);
-        assert_eq!(decoded.bytes, 2 * 4 * 4 * 4);
+        let decoded = decode_picture("anim.gif", &raw).expect("gif decodes");
+        assert_eq!(decoded.frame_count(), 2);
+        let bytes: usize = (0..2).filter_map(|f| decoded.as_bytes(f)).map(<[u8]>::len).sum();
+        assert_eq!(bytes, 2 * 4 * 4 * 4);
     }
 }
 
