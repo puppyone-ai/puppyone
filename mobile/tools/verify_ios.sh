@@ -6,13 +6,15 @@ set -euo pipefail
 #   2. xcodebuild test (Debug, iOS Simulator)
 #   3. mobile/tools/check_ios_structure.py
 #   4. xcodebuild build (Release, iOS Simulator)
+#   Steps 2 and 4 fail on any compiler warning in our own Swift (the generated bindings excepted).
 #   5. Optional (--stress): streaming stress runs (A: 2 turns, C: 51, D: 201, C-slow: 51 with 150 ms reads)
 #   6. Optional (--shots): sample-mode screenshots compared with a baseline folder
 #
 # Usage:
-#   mobile/tools/verify_ios.sh [--sim <UDID>] [--stress] [--stress-out <dir>]
+#   mobile/tools/verify_ios.sh [--sim <UDID>] [--results <dir>] [--stress] [--stress-out <dir>]
 #                              [--shots] [--shots-baseline <dir>] [--shots-out <dir>]
 #
+# --results keeps the build logs and the test result bundle (tests.xcresult) in <dir> (CI uploads it).
 # --shots compares each shot below the status bar with <baseline>/before-<name>.png and fails above
 # 0.5% changed pixels. A missing baseline file is recorded from the new shot (and reported).
 
@@ -25,11 +27,16 @@ STRESS_OUT="${TMPDIR:-/tmp}/puppyone-ios-stress"
 RUN_SHOTS=0
 SHOTS_BASELINE="${IOS_SHOTS_BASELINE:-}"
 SHOTS_OUT="${TMPDIR:-/tmp}/puppyone-ios-shots"
+RESULTS_DIR="${IOS_RESULTS_DIR:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sim)
       SIM_ID="${2:?missing UDID after --sim}"
+      shift 2
+      ;;
+    --results)
+      RESULTS_DIR="${2:?missing dir after --results}"
       shift 2
       ;;
     --stress)
@@ -53,7 +60,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '3,19p' "$0"
+      sed -n '4,19p' "$0"
       exit 0
       ;;
     *)
@@ -91,29 +98,59 @@ fi
 DEST="platform=iOS Simulator,id=$SIM_ID"
 echo "==> Simulator: $SIM_ID"
 
+if [[ -n "$RESULTS_DIR" ]]; then
+  mkdir -p "$RESULTS_DIR"
+  RESULTS_DIR="$(cd "$RESULTS_DIR" && pwd)"
+  LOG_DIR="$RESULTS_DIR"
+else
+  LOG_DIR="$(mktemp -d)"
+  trap 'rm -rf "$LOG_DIR"' EXIT
+fi
+
+# Prints the warnings xcodebuild reported for our own Swift files, once each.
+own_warnings() {
+  grep -E '\.swift:[0-9]+:[0-9]+: warning:' "$1" | grep -v '/Generated/' | sort -u || true
+}
+fail_on_warnings() {
+  local found
+  found="$(own_warnings "$1")"
+  if [[ -n "$found" ]]; then
+    echo "$found" >&2
+    echo "ERROR: $2 has $(wc -l <<<"$found" | tr -d ' ') compiler warning(s) in our Swift" >&2
+    exit 1
+  fi
+}
+
 echo "==> [1] Generating Xcode project (xcodegen)"
 (cd "$IOS_DIR" && xcodegen generate)
 
 echo "==> [2] Running unit tests (Debug)"
-TEST_LOG="$(mktemp)"
-trap 'rm -f "$TEST_LOG"' EXIT
+TEST_LOG="$LOG_DIR/tests.log"
+RESULT_ARGS=()
+if [[ -n "$RESULTS_DIR" ]]; then
+  rm -rf "$RESULTS_DIR/tests.xcresult"
+  RESULT_ARGS=(-resultBundlePath "$RESULTS_DIR/tests.xcresult")
+fi
 (cd "$IOS_DIR" && xcodebuild \
   -project PuppyOne.xcodeproj \
   -scheme PuppyOne \
   -destination "$DEST" \
   -derivedDataPath "$DERIVED" \
+  ${RESULT_ARGS[@]+"${RESULT_ARGS[@]}"} \
   test) >"$TEST_LOG" 2>&1 || {
+  grep -E ': error:|error: -\[' "$TEST_LOG" >&2 || true
   tail -n 80 "$TEST_LOG" >&2
   exit 1
 }
-grep -E 'Test Suite .* passed|Executed [0-9]+ tests|TEST SUCCEEDED|warning:' "$TEST_LOG" || true
+grep -E 'Test Suite .* passed|Executed [0-9]+ tests|TEST SUCCEEDED' "$TEST_LOG" || true
+fail_on_warnings "$TEST_LOG" "The Debug build"
 
 echo "==> [3] Running structure checks (check_ios_structure.py)"
 python3 "$ROOT/mobile/tools/check_ios_structure.py"
 echo "check_ios_structure.py: OK"
 
 echo "==> [4] Building Release (iOS Simulator)"
-REL_LOG="$(mktemp)"
+REL_LOG="$LOG_DIR/release.log"
 (cd "$IOS_DIR" && xcodebuild \
   -project PuppyOne.xcodeproj \
   -scheme PuppyOne \
@@ -121,12 +158,12 @@ REL_LOG="$(mktemp)"
   -destination "$DEST" \
   -derivedDataPath "$DERIVED" \
   build) >"$REL_LOG" 2>&1 || {
+  grep -E ': error:' "$REL_LOG" >&2 || true
   tail -n 80 "$REL_LOG" >&2
-  rm -f "$REL_LOG"
   exit 1
 }
-grep -E 'BUILD SUCCEEDED|warning:' "$REL_LOG" || true
-rm -f "$REL_LOG"
+grep -E 'BUILD SUCCEEDED' "$REL_LOG" || true
+fail_on_warnings "$REL_LOG" "The Release build"
 
 if [[ "$RUN_STRESS" -eq 1 || "$RUN_SHOTS" -eq 1 ]]; then
   APP="$DERIVED/Build/Products/Debug-iphonesimulator/PuppyOne.app"

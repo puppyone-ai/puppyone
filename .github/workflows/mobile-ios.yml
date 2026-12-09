@@ -1,0 +1,108 @@
+name: iOS app
+
+# The iPhone app (mobile/ios) over the shared Rust core:
+#   1. builds the phone bridge (po-mobile) for the iOS simulator and writes its Swift bindings;
+#   2. runs mobile/tools/verify_ios.sh: xcodegen, the Swift unit tests (Debug), the layering
+#      check (check_ios_structure.py) and a Release build. Any compiler warning in our own
+#      Swift fails the run.
+# Streaming stress runs and screenshot comparison stay local (verify_ios.sh --stress --shots):
+# a shared runner's timing and rendering differ too much from a developer Mac to gate on them.
+# It runs only when the app or something the bridge is built from changes.
+on:
+  pull_request:
+    paths:
+      - 'mobile/ios/**'
+      - 'mobile/bridge/**'
+      - 'mobile/bindgen/**'
+      - 'mobile/tools/build_bridge_ios.sh'
+      - 'mobile/tools/verify_ios.sh'
+      - 'mobile/tools/check_ios_structure.py'
+      - 'core/**'
+      - 'vendor/russh/**'
+      - 'assets/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/mobile-ios.yml'
+  push:
+    branches: [qubits, main, 'release/**']
+    paths:
+      - 'mobile/ios/**'
+      - 'mobile/bridge/**'
+      - 'mobile/bindgen/**'
+      - 'mobile/tools/build_bridge_ios.sh'
+      - 'mobile/tools/verify_ios.sh'
+      - 'mobile/tools/check_ios_structure.py'
+      - 'core/**'
+      - 'vendor/russh/**'
+      - 'assets/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/mobile-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ios-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios:
+    name: iOS app (simulator tests + Release build)
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      # The same Xcode the app is developed with; the app targets iOS 26.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      XCODEGEN_VERSION: "2.49.0"
+      XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Cache Cargo registry and the simulator bridge build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ios-app-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ios-app-v1-${{ hashFiles('Cargo.lock') }}-
+            ios-app-v1-
+      - name: Install reviewed Rust toolchain with the simulator target
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          rustup target add --toolchain 1.97.1 aarch64-apple-ios-sim
+          cargo fetch --locked
+      - name: Install XcodeGen (pinned)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build the phone bridge for the simulator
+        # Tests run on sample data and never reach a server, so the cloud endpoints are placeholders.
+        env:
+          VITE_DESKTOP_CLOUD_API_URL: https://api.ci.invalid
+          VITE_DESKTOP_CLOUD_WEB_URL: https://app.ci.invalid
+        run: mobile/tools/build_bridge_ios.sh
+      - name: Create a fresh iPhone simulator
+        run: |
+          udid="$(xcrun simctl create "PuppyOne CI" "iPhone 17")"
+          echo "IOS_SIM_ID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$udid"
+      - name: Unit tests, layering check, Release build
+        run: mobile/tools/verify_ios.sh --results "$RUNNER_TEMP/ios-results"
+      - name: Keep the logs and test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-results
+          path: ${{ runner.temp }}/ios-results
+          retention-days: 7
+          if-no-files-found: ignore
