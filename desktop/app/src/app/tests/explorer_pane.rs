@@ -1016,3 +1016,59 @@ fn the_keyboard_cursor_space_and_the_disclosure_follow_the_product(cx: &mut Test
     cx.simulate_keystrokes("end");
     session.read_with(cx, |s, _| assert_eq!(s.tree().selected, last));
 }
+
+/// `explorerDeleteShortcuts.test.tsx`: Delete asks, deletes the selection
+/// the cursor is in, and the cursor moves on to the next row; a held key,
+/// an open menu or a cursor outside the selection deletes nothing.
+#[gpui::test]
+fn the_delete_key_deletes_the_selection_and_the_cursor_moves_on(cx: &mut TestAppContext) {
+    use explorer::{MenuAt, RowTrigger};
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    for name in ["a.md", "b.md", "c.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    session.update(cx, |s, cx| s.select(Path::new("b.md"), false, false, cx));
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    // A held key, or a cursor the selection does not hold, asks nothing.
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("delete").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(!cx.has_pending_prompt());
+    session.update(cx, |s, _| s.tree_mut().selection.clear());
+    cx.simulate_keystrokes("delete");
+    assert!(!cx.has_pending_prompt());
+    // Nor while a menu is open.
+    session.update(cx, |s, cx| s.select(Path::new("b.md"), false, false, cx));
+    let index = session.read_with(cx, |s, _| s.tree().index_of(Path::new("b.md")).unwrap());
+    explorer.update(cx, |e, cx| {
+        e.open_node_menu(index, MenuAt::Row("b.md".into(), RowTrigger::More), cx)
+    });
+    cx.simulate_keystrokes("delete");
+    assert!(!cx.has_pending_prompt());
+    explorer.update(cx, |e, cx| e.dismiss_menu(cx));
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    cx.simulate_keystrokes("delete");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(&crate::localization::tf(
+        "workspace.node.deleteItems",
+        &[("count", 1usize.into())],
+    ));
+    settle_cloud(&view, cx, "the deletion", &|s, cx| {
+        let session = s.explorer.session.read(cx);
+        !session.busy() && session.tree().index_of(Path::new("b.md")).is_none()
+    });
+    assert!(!root.join("b.md").exists());
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.tree().selected, Path::new("c.md"));
+        assert_eq!(s.tree().selected_roots(), vec![PathBuf::from("c.md")]);
+    });
+}

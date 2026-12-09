@@ -20,9 +20,32 @@ actions!(
         CutItems,
         PasteItems,
         DuplicateItems,
-        DeleteItems,
     ]
 );
+
+/// `isExplorerDeleteShortcut`: plain Delete everywhere, and ⌘⌫ where the
+/// platform says so (`backspace`, macOS). Control, Option or Shift, or a
+/// held key, never deletes.
+pub(super) fn delete_shortcut(keystroke: &Keystroke, held: bool, backspace: bool) -> bool {
+    let m = &keystroke.modifiers;
+    if held || m.control || m.alt || m.shift {
+        return false;
+    }
+    match keystroke.key.as_str() {
+        "delete" => !m.platform,
+        "backspace" => backspace && m.platform,
+        _ => false,
+    }
+}
+/// The delete chord as the node menu shows it.
+pub(super) fn delete_shortcut_label() -> String {
+    let conventions = crate::platform::conventions::Conventions::current();
+    if conventions.delete_with_primary_backspace {
+        conventions.format_primary_shortcut("⌫")
+    } else {
+        "Delete".into()
+    }
+}
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
@@ -39,8 +62,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-x", CutItems, context),
         KeyBinding::new("secondary-v", PasteItems, context),
         KeyBinding::new("secondary-d", DuplicateItems, context),
-        KeyBinding::new("secondary-backspace", DeleteItems, context),
-        KeyBinding::new("secondary-delete", DeleteItems, context),
     ]);
 }
 
@@ -151,10 +172,59 @@ impl Explorer {
                 session.duplicate(paths, cx)
             })
         }))
-        .on_action(cx.listener(|s, _: &DeleteItems, w, cx| {
-            let paths = s.session.read(cx).tree().selected_roots();
-            s.confirm_delete(paths, w, cx)
+        // Not a binding: a held key must not delete again.
+        .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+            let conventions = crate::platform::conventions::Conventions::current();
+            let backspace = conventions.delete_with_primary_backspace;
+            if delete_shortcut(&e.keystroke, e.is_held, backspace) {
+                cx.stop_propagation();
+                s.delete_from_keyboard(w, cx)
+            }
         }))
+    }
+    /// The delete shortcut: only what the cursor and the selection agree on,
+    /// and nothing while a menu, a create form or another operation is open.
+    fn delete_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if self.menu.is_some()
+            || session.busy()
+            || session.creating().is_some()
+            || !session.capabilities().remove
+        {
+            return;
+        }
+        let tree = session.tree();
+        let cursor = tree.selected.clone();
+        if !tree.selection.contains(&cursor) {
+            return;
+        }
+        let paths = tree.selected_roots();
+        let focus = tree.index_of(&cursor).map(|index| (cursor, index));
+        self.confirm_delete_then(paths, focus, window, cx)
+    }
+    /// After a deletion from the keyboard the cursor stays in the tree: on
+    /// the next row that is left, else the one before (by place, not by
+    /// the old index's entry).
+    pub(super) fn follow_deletion(&mut self, cx: &mut Context<Self>) {
+        let Some((path, index)) = self.delete_focus.clone() else {
+            return;
+        };
+        let session = self.session.read(cx);
+        if session.busy() {
+            return;
+        }
+        self.delete_focus = None;
+        let rows = &session.tree().rows;
+        if rows.is_empty() || rows.iter().any(|row| row.path == path) {
+            return;
+        }
+        let start = index.min(rows.len() - 1);
+        let next = (start..rows.len())
+            .find(|&i| !rows[i].status)
+            .or_else(|| (0..start).rev().find(|&i| !rows[i].status));
+        if let Some(next) = next {
+            self.select_index(next, cx)
+        }
     }
     fn selected_index(&self, cx: &App) -> Option<usize> {
         let tree = self.session.read(cx).tree();
@@ -182,5 +252,61 @@ impl Explorer {
         if !row.folder {
             self.open_row(index, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+    /// `explorerDeleteShortcut.test.ts`.
+    #[test]
+    fn plain_delete_everywhere_and_command_backspace_only_on_macos() {
+        // Modifiers spelled out: the chord differs by platform on purpose.
+        let key = |key: &str, modifiers: Modifiers| Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: None,
+        };
+        let plain = Modifiers::none();
+        let command = Modifiers {
+            platform: true,
+            ..Modifiers::none()
+        };
+        for mac in [true, false] {
+            assert!(delete_shortcut(&key("delete", plain), false, mac));
+            assert!(
+                !delete_shortcut(&key("delete", plain), true, mac),
+                "a held key"
+            );
+            for other in [
+                command,
+                Modifiers::control(),
+                Modifiers::alt(),
+                Modifiers::shift(),
+            ] {
+                assert!(
+                    !delete_shortcut(&key("delete", other), false, mac),
+                    "{other:?}"
+                );
+            }
+            assert!(!delete_shortcut(&key("backspace", plain), false, mac));
+            let command_shift = Modifiers {
+                shift: true,
+                ..command
+            };
+            assert!(!delete_shortcut(
+                &key("backspace", command_shift),
+                false,
+                mac
+            ));
+        }
+        assert!(delete_shortcut(&key("backspace", command), false, true));
+        assert!(!delete_shortcut(&key("backspace", command), false, false));
+        assert!(!delete_shortcut(
+            &key("backspace", Modifiers::control()),
+            false,
+            false
+        ));
     }
 }

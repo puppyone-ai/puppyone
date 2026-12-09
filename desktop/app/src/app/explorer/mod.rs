@@ -160,6 +160,9 @@ pub(in crate::app) struct Explorer {
     /// Renders again when the tree gains or loses the focus (made with the
     /// first frame, which has the window).
     focus_watch: Vec<Subscription>,
+    /// A deletion from the keyboard is running: the cursor's path and row,
+    /// for the row the cursor moves to once it is done.
+    delete_focus: Option<(PathBuf, usize)>,
     #[cfg(test)]
     pub painted_rows: usize,
     /// Times the Explorer rendered (it is a cached view in the shell).
@@ -219,6 +222,7 @@ impl Explorer {
                 s.menu = None;
                 s.load_agent_changes(cx);
             }
+            s.follow_deletion(cx);
             cx.notify()
         })
         .detach();
@@ -250,6 +254,7 @@ impl Explorer {
             embedded_under_header: false,
             keyboard_cursor: false,
             focus_watch: Vec::new(),
+            delete_focus: None,
             #[cfg(test)]
             painted_rows: 0,
             #[cfg(test)]
@@ -376,6 +381,17 @@ impl Explorer {
     }
     /// Delete asks first (`confirmDelete`), then runs on the session.
     fn confirm_delete(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_delete_then(paths, None, window, cx)
+    }
+    /// [`Self::confirm_delete`], and the cursor follows the deletion of
+    /// `focus` (its path and row) once it is done.
+    fn confirm_delete_then(
+        &mut self,
+        paths: Vec<PathBuf>,
+        focus: Option<(PathBuf, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::localization::tf;
         if paths.is_empty() {
             return;
@@ -409,10 +425,13 @@ impl Explorer {
             &[delete.as_str(), tr("common.action.cancel")],
             cx,
         );
-        let session = self.session.downgrade();
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = session.update(cx, |s, cx| s.run_op(FileOp::Delete(paths), cx));
+                let _ = this.update(cx, |s, cx| {
+                    s.delete_focus = focus;
+                    s.session
+                        .update(cx, |session, cx| session.run_op(FileOp::Delete(paths), cx))
+                });
             }
         })
         .detach();
