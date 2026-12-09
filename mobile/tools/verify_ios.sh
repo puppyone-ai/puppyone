@@ -97,6 +97,11 @@ if [[ "$RUN_STRESS" -eq 1 ]]; then
   mkdir -p "$STRESS_OUT"
   APP="$DERIVED/Build/Products/Debug-iphonesimulator/PuppyOne.app"
   xcrun simctl install "$SIM_ID" "$APP"
+  # Warm-launch once after install so the freshly replaced bundle registers with SpringBoard/logd.
+  xcrun simctl launch "$SIM_ID" ai.puppyone.mobile -PuppyOneSampleData >/dev/null 2>&1 || true
+  sleep 2
+  xcrun simctl terminate "$SIM_ID" ai.puppyone.mobile >/dev/null 2>&1 || true
+  sleep 1
 
   run_scenario() {
     local label="$1"
@@ -116,6 +121,10 @@ if [[ "$RUN_STRESS" -eq 1 ]]; then
     wait "$log_pid" >/dev/null 2>&1 || true
     echo "--- Scenario $label ($log_file) ---"
     grep -E '\[render |\[stress\]' "$log_file" || true
+    if ! grep -q '\[stress\] end' "$log_file"; then
+      echo "ERROR: Scenario $label did not record '[stress] end' in $log_file" >&2
+      exit 1
+    fi
   }
 
   run_scenario "A" "comp:todo,chat:c2" -PuppyOneStress c2
