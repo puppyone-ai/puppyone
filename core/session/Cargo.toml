@@ -16,6 +16,7 @@ po-workspace = { path = "../workspace" }
 async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
+pulldown-cmark = "0.13"
 regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

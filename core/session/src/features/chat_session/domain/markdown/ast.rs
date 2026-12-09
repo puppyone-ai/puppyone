@@ -1,8 +1,7 @@
-//! Pure Markdown AST types and plain-text serialization (no GPUI dependency).
-use gpui::SharedString;
+//! Pure Markdown AST types and plain-text serialization.
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Inline {
+pub enum Inline {
     Text(String),
     Code(String),
     Strong(Vec<Inline>),
@@ -21,7 +20,7 @@ pub(super) enum Inline {
 
 /// A table column's `:---`, `:---:` or `---:`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Align {
+pub enum Align {
     None,
     Left,
     Center,
@@ -29,7 +28,7 @@ pub(super) enum Align {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Block {
+pub enum Block {
     /// `tight`: a list item's bare text (no `<p>`, no margins, normal white-space).
     Paragraph {
         inlines: Vec<Inline>,
@@ -61,13 +60,13 @@ pub(super) enum Block {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Item {
-    pub(super) task: Option<bool>,
-    pub(super) blocks: Vec<Block>,
+pub struct Item {
+    pub task: Option<bool>,
+    pub blocks: Vec<Block>,
 }
 
 /// Single-line plain text of an inline sequence (soft/hard breaks become spaces).
-pub(super) fn plain(inlines: &[Inline]) -> String {
+pub fn plain(inlines: &[Inline]) -> String {
     inlines
         .iter()
         .map(|i| match i {
@@ -82,7 +81,7 @@ pub(super) fn plain(inlines: &[Inline]) -> String {
 }
 
 /// Renders parsed Markdown blocks to plain text for offscreen copy / `SelectAll`.
-pub(super) fn plain_blocks(blocks: &[Block]) -> String {
+pub fn plain_blocks(blocks: &[Block]) -> String {
     let mut parts = Vec::new();
     for block in blocks {
         match block {
@@ -176,7 +175,7 @@ fn plain_preserve(inlines: &[Inline]) -> String {
 /// Product link policy (`classifyAgentMarkdownHref`): only web and mail
 /// links open, web links with a host and no credentials, each as its
 /// normalized address (`url.href`).
-pub(super) fn safe_href(url: &str) -> Option<SharedString> {
+pub fn safe_href(url: &str) -> Option<String> {
     let url = url::Url::parse(url.trim()).ok()?;
     let allowed = match url.scheme() {
         "http" | "https" => {
@@ -187,5 +186,5 @@ pub(super) fn safe_href(url: &str) -> Option<SharedString> {
         "mailto" => !url.path().is_empty(),
         _ => false,
     };
-    allowed.then(|| url.to_string().into())
+    allowed.then(|| url.to_string())
 }

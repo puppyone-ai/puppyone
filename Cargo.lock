@@ -7324,6 +7324,7 @@ dependencies = [
  "po-contracts",
  "po-platform",
  "po-workspace",
+ "pulldown-cmark",
  "regex",
  "serde",
  "serde_json",

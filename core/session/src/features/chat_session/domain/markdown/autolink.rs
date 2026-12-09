@@ -10,7 +10,7 @@ fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
 
 /// Splits `text` into plain runs and GFM autolink literals in $O(N)$ time
 /// with a zero-allocation fast path when no URL or e-mail markers appear.
-pub(super) fn autolink(text: &str) -> Vec<Inline> {
+pub fn autolink(text: &str) -> Vec<Inline> {
     if text.is_empty() {
         return vec![];
     }

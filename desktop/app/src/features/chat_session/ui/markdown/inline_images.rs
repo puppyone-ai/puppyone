@@ -7,7 +7,7 @@ use super::{
     ast::Inline,
     chips::{format_chip_tooltip, try_render_chip_row},
     media::{MediaLoadState, get_workspace_image, normalize_workspace_media_path},
-    reference::resolve_local_image,
+    reference::local_image_path,
 };
 use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
@@ -322,4 +322,39 @@ fn build_image_source(path: &Path) -> Option<ImageSource> {
     let bytes = std::fs::read(path).ok()?;
     let hint = path.to_string_lossy();
     super::media::decode_image_bytes(&hint, &bytes)
+}
+
+/// Finds a Markdown image `src` on this computer's disk: core decides it is a
+/// local image path; here it is resolved against home and the workspace.
+fn resolve_local_image(src: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+    let raw_path = local_image_path(src)?;
+    let candidate = expand_path(&raw_path, workspace_root)?;
+    candidate.is_file().then_some(candidate)
+}
+
+fn expand_path(raw: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return Some(crate::platform::paths::home_dir().join(rest));
+    }
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        return Some(p.to_path_buf());
+    }
+    let root = workspace_root?;
+    let direct = root.join(p);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    // Also check one level down (e.g. monorepo workspace with `puppy-one-rust/`).
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                let nested = entry.path().join(p);
+                if nested.is_file() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    Some(direct)
 }

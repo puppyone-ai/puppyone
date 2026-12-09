@@ -1,17 +1,16 @@
 //! Semantic reference classifier for Agent Chat Markdown: turns raw file links,
 //! `file://` URIs, inline-code workspace file mentions, and web URLs into clean
 //! clickable chip metadata (concise label, type icon, full-path/URL tooltip,
-//! and typed navigation target), and resolves local inline image previews.
+//! and typed navigation target), and says which image sources are local files.
 use super::ast::safe_href;
-use std::path::{Path, PathBuf};
 
 /// Prefix used inside `RichText` link target strings so the markdown click
 /// router distinguishes workspace/local file targets from `http(s):` / `mailto:`.
-pub(super) const FILE_TARGET_PREFIX: &str = "po-file:";
+pub const FILE_TARGET_PREFIX: &str = "po-file:";
 
 /// Visual icon category for a file reference chip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FileChipKind {
+pub enum FileChipKind {
     Image,
     Code,
     Document,
@@ -24,7 +23,7 @@ pub(super) enum FileChipKind {
 
 impl FileChipKind {
     /// Lucide icon name from `assets/icons/{name}.svg`.
-    pub(super) fn icon_name(self) -> &'static str {
+    pub fn icon_name(self) -> &'static str {
         match self {
             Self::Image => "image",
             Self::Code | Self::Html => "code-xml",
@@ -38,7 +37,7 @@ impl FileChipKind {
 
 /// Typed navigation target for a clickable Markdown chip.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+pub enum Target {
     /// Local or workspace file path (without `file://` or `#L..`/`:line`),
     /// optionally paired with a line anchor for display.
     File {
@@ -54,7 +53,7 @@ pub(super) enum Target {
 
 impl Target {
     /// Lucide icon name for this chip target.
-    pub(super) fn icon_name(&self) -> &'static str {
+    pub fn icon_name(&self) -> &'static str {
         match self {
             Self::File { kind, .. } => kind.icon_name(),
             Self::Web { .. } => "globe-2",
@@ -63,7 +62,7 @@ impl Target {
     }
 
     /// Encodes the target for `RichText` link routing.
-    pub(super) fn encode_for_rich_text(&self) -> String {
+    pub fn encode_for_rich_text(&self) -> String {
         match self {
             Self::File { path, .. } => format!("{FILE_TARGET_PREFIX}{path}"),
             Self::Web { url } => url.clone(),
@@ -74,18 +73,18 @@ impl Target {
 
 /// Presentation metadata for one clickable inline reference chip.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReferenceChip {
+pub struct ReferenceChip {
     /// Short, scannable label displayed on the chip (`完整 SVG`, `table.rs:230`, `localhost:3000`).
-    pub(super) label: String,
+    pub label: String,
     /// Full path or URL shown in the hover tooltip.
-    pub(super) tooltip: String,
-    pub(super) target: Target,
+    pub tooltip: String,
+    pub target: Target,
 }
 
 /// Classifies an explicit Markdown link `[label](href)` into a typed clickable
 /// chip (web URL, `mailto:`, `file://` URI, or local/workspace file path).
 /// Rejects unsafe schemes (`javascript:`, `data:`, etc.) and empty anchors.
-pub(super) fn classify_link(href: &str, raw_label: &str) -> Option<ReferenceChip> {
+pub fn classify_link(href: &str, raw_label: &str) -> Option<ReferenceChip> {
     let trimmed = href.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
@@ -122,7 +121,7 @@ pub(super) fn classify_link(href: &str, raw_label: &str) -> Option<ReferenceChip
 /// Upgrades an inline code span (`` `src/app/mod.rs:42` ``, `` `/Users/.../v1.html` ``,
 /// `` `table.rs` ``) into a clickable file chip when it unambiguously names a file,
 /// while leaving ordinary code identifiers, flags, and commands untouched.
-pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
+pub fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
     let text = raw.trim();
     if text.is_empty() || text.len() > 320 {
         return None;
@@ -222,10 +221,12 @@ pub(super) fn classify_inline_code_path(raw: &str) -> Option<ReferenceChip> {
     })
 }
 
-/// Resolves a Markdown image `src` to an existing local image file on disk.
-/// Remote `http://`/`https://` URLs are deliberately NEVER loaded to prevent
-/// tracking pixels or ambient network fetches.
-pub(super) fn resolve_local_image(src: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+/// The path a Markdown image `src` names when it is a local image file the
+/// chat may show (no line anchor, an image extension). Remote
+/// `http://`/`https://` and `data:` sources are deliberately never offered,
+/// so no tracking pixel or ambient fetch happens; finding the file on disk
+/// is the host's part.
+pub fn local_image_path(src: &str) -> Option<String> {
     let trimmed = src.trim();
     if trimmed.is_empty()
         || trimmed.starts_with("http://")
@@ -236,11 +237,7 @@ pub(super) fn resolve_local_image(src: &str, workspace_root: Option<&Path>) -> O
     }
     let (raw_path, _) = parse_file_href(trimmed)?;
     let ext = extension_lower(&raw_path)?;
-    if !is_renderable_image_extension(&ext) {
-        return None;
-    }
-    let candidate = expand_path(&raw_path, workspace_root)?;
-    candidate.is_file().then_some(candidate)
+    is_renderable_image_extension(&ext).then_some(raw_path)
 }
 
 /// Strips `#L10`, `#L10-L20`, `:42`, or `:42:5` from an agent file path so
@@ -603,31 +600,4 @@ fn clean_mailto_label(raw_label: &str, url: &str) -> String {
         return trimmed.to_owned();
     }
     url.strip_prefix("mailto:").unwrap_or(url).to_owned()
-}
-
-fn expand_path(raw: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return Some(crate::platform::paths::home_dir().join(rest));
-    }
-    let p = Path::new(raw);
-    if p.is_absolute() {
-        return Some(p.to_path_buf());
-    }
-    let root = workspace_root?;
-    let direct = root.join(p);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    // Also check one level down (e.g. monorepo workspace with `puppy-one-rust/`).
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-                let nested = entry.path().join(p);
-                if nested.is_file() {
-                    return Some(nested);
-                }
-            }
-        }
-    }
-    Some(direct)
 }
