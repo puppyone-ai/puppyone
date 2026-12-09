@@ -1,19 +1,42 @@
-//! PuppyOne Session: UI-free chat, session, cloud-store, and settings logic
-//! shared between the desktop app and the mobile bridge:
-//! - `features::chat_session::{domain, session}`: chat policy, timeline,
-//!   GFM Markdown AST and reference classifier, turn rows, tool-step folding,
-//!   presentation models, and the unified session controller.
-//! - `features::session_ports::{cloud_hosted, cloud_byo, local, remote_host, memory}`
-//!   and `features::session_transport`: all five session ports, including
-//!   `cloud_byo::agent_compute` (`PersonalAgents` sans-IO CLI lifecycle state
-//!   machine, device-code / loopback sign-in, and BYO turn starter).
-//! - `features::hosts::agent_executor`: remote-host agent executor bridging
-//!   `po-workspace`'s `HostAgentExecutor` to `po-agent`.
-//! - `features::cloud`: compute `wake_policy` and six sans-IO cloud stores
-//!   (`machines_store`, `home_details_store`, `billing_store`,
-//!   `appearance_outbox`, `workspace_agents_store`, `chat_apps_store`).
-//! - `features::settings` and `features::create_new`: persisted `Preferences`,
-//!   `workspace_config`, `AgentRoutePreference`, and create-menu settings/drafts.
+//! PuppyOne's application layer: everything the apps decide that is not a
+//! view. The desktop app (`po-app`) and the phone bridge (`po-mobile`) both
+//! sit on it, so a rule written here is the same rule on every screen.
+//!
+//! The name is historical. The crate began as the chat session's logic, and
+//! chats are still most of it, but it now holds every UI-free part of the
+//! product that sits above the Cloud and file APIs (`po-workspace`) and the
+//! Agent CLIs' adapters (`po-agent`):
+//! - `features::chat_session::{domain, session}`: the chat itself. Chat
+//!   policy, timeline, GFM Markdown AST and reference classifier, turn rows,
+//!   tool-step folding, presentation models, and the unified session
+//!   controller every chat view drives.
+//! - `features::session_ports` and `features::session_transport`: where a
+//!   chat runs, one port each.
+//!   - `cloud_hosted`: the Cloud's own Agent. Its per-computer `Hub`, the
+//!     app's warm Hubs (`HubPool`), and one computer's whole chat list
+//!     (`computer_chats`).
+//!   - `cloud_byo`: the user's own CLIs on a cloud computer. `PersonalAgents`
+//!     (sans-IO CLI lifecycle, device-code / loopback sign-in), the local
+//!     chat index, `restore_record`, and the turn starter.
+//!   - `local`: this computer; the Agent engine runs in this process.
+//!   - `remote_host`: another computer, over SSH.
+//!   - `memory`: in memory; the reference the conformance suite checks
+//!     every other port against, and what chat tests drive.
+//! - `features::cloud`: when to wake a computer (`wake_policy`), and six
+//!   sans-IO Cloud stores (`machines_store`, `home_details_store`,
+//!   `billing_store`, `appearance_outbox`, `workspace_agents_store`,
+//!   `chat_apps_store`).
+//! - `features::hosts::agent_executor`: runs Agents for another computer,
+//!   bridging `po-workspace`'s `HostAgentExecutor` to `po-agent`.
+//! - `features::settings` and `features::create_new`: persisted
+//!   `Preferences`, `workspace_config`, `AgentRoutePreference`, and the
+//!   create menu's settings and drafts.
+//!
+//! What stays out: anything that paints, lays out or takes gestures (desktop/,
+//! the phone apps), OS calls (`po-platform`) and wire calls (`po-workspace`).
+//! A rule both apps need belongs here, not in `desktop/app` or
+//! `mobile/bridge`. `tools/check-core-dependencies.py` and the phone-target
+//! CI job keep GPUI and the desktop out of this crate's tree.
 //!
 //! The folders keep the module paths the app has always used
 //! (`crate::features::chat_session::domain`, `…::session_ports::cloud_hosted`),
