@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use po_session::features::cloud::wake_policy::{
+    ComputePlaneSnapshot, ComputeSurface, WakeReason, decide_wake,
+};
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::sandbox::{
     CLOUD_SCREEN_RECONNECTS, SandboxError, SandboxTarget, ScreenAvailability, ScreenConnectError,
@@ -124,12 +127,13 @@ pub(crate) fn open(shared: &Arc<Shared>, computer_id: String, rgba: bool, events
         run: Mutex::new(0),
         closed: AtomicBool::new(false),
     });
-    start(&inner, false);
+    start(&inner, ComputeSurface::Screen.wake_reason(), false);
     Ok(Arc::new(LiveScreen { inner }))
 }
 
-/// (Re)starts the stream; `wake` reopens the computer's files, waking it.
-fn start(inner: &Arc<Inner>, wake: bool) {
+/// (Re)starts the stream; `reopen` reopens the computer's files when its
+/// sandbox went to sleep while the workspace handle stayed cached.
+fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
     let run = {
         let mut run = inner.run.lock().unwrap();
         *run += 1;
@@ -141,16 +145,21 @@ fn start(inner: &Arc<Inner>, wake: bool) {
     inner.set(ScreenState::Opening { stage: String::new() });
     let inner = inner.clone();
     crate::runtime::get().spawn(async move {
-        if let Some(target) = workspace_target(&inner, run, wake).await {
+        if let Some(target) = workspace_target(&inner, run, reason, reopen).await {
             stream(&inner, run, target, cancel).await;
         }
     });
 }
 
 /// Waits for the computer's files to open and returns its screen target.
-async fn workspace_target(inner: &Arc<Inner>, run: u64, wake: bool) -> Option<SandboxTarget> {
+async fn workspace_target(
+    inner: &Arc<Inner>,
+    run: u64,
+    reason: Option<WakeReason>,
+    reopen: bool,
+) -> Option<SandboxTarget> {
     let id = inner.computer_id.clone();
-    files::open(&inner.shared, id.clone(), wake);
+    files::open(&inner.shared, id.clone(), reason, reopen);
     loop {
         if !inner.current(run) {
             return None;
@@ -162,7 +171,13 @@ async fn workspace_target(inner: &Arc<Inner>, run: u64, wake: bool) -> Option<Sa
                 return None;
             }
             FilesState::Opening { stage } => inner.set(ScreenState::Opening { stage }),
-            FilesState::Closed => files::open(&inner.shared, id.clone(), false),
+            FilesState::Closed => {
+                if !decide_wake(reason, ComputePlaneSnapshot::default()).wakes_compute() {
+                    inner.set(ScreenState::Asleep);
+                    return None;
+                }
+                files::open(&inner.shared, id.clone(), reason, false);
+            }
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -287,10 +302,10 @@ impl LiveScreen {
         }
     }
 
-    /// Connects again; `wake` wakes an asleep computer first.
+    /// Connects again; `wake` reopens an asleep computer's files first.
     pub fn retry(&self, wake: bool) {
         if !self.inner.closed.load(Ordering::Acquire) {
-            start(&self.inner, wake);
+            start(&self.inner, ComputeSurface::Screen.wake_reason(), wake);
         }
     }
 

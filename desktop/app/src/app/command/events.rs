@@ -1,22 +1,9 @@
 //! What the window's owners ask of it: their events routed to the window
 //! and to each other.
 use super::super::*;
-
-/// Explicit user compute intents accepted by `IntentWakeRouter`
-/// (`src/app/ARCHITECTURE.md` §1). Read-only history browsing never wakes
-/// a sleeping Cloud sandbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum WakeReason {
-    /// User started a new chat or selected a Cloud Machine in the Place picker.
-    NewChat,
-    /// User typed non-empty draft text in a Cloud Chat composer (400ms debounced).
-    TypingIntent,
-    /// User opened or switched to a compute-dependent right-drawer surface
-    /// (`Files`, `Preview`, `Screen`, `CloudHistory`) while viewing a Cloud card.
-    ComputeSurfaceVisible,
-    /// User submitted a prompt while Compute Plane was not yet `Live`.
-    Submit,
-}
+pub(in crate::app) use po_session::features::cloud::wake_policy::{
+    ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,
+};
 
 /// What the window's owners ask of it.
 impl Shell {
@@ -839,7 +826,12 @@ impl Shell {
                 });
                 match target {
                     explorer::SwitchingTarget::Cloud { project_id, .. } => {
-                        self.sync_cloud_workspace_silently(project_id, true, window, cx);
+                        self.sync_cloud_workspace_silently(
+                            project_id,
+                            Some(WakeReason::ComputeSurfaceVisible),
+                            window,
+                            cx,
+                        );
                     }
                     explorer::SwitchingTarget::Local(root) => {
                         self.sync_local_workspace_silently(root, window, cx);
@@ -1124,29 +1116,32 @@ impl Shell {
         self.agent.launcher.update(cx, |l, cx| {
             l.ensure_cloud_chat_plane(&project_id, cx);
         });
-        let drawer_needs_compute = self.sidebar.read(cx).needs_cloud_compute(cx);
-        match reason {
-            WakeReason::ComputeSurfaceVisible | WakeReason::NewChat => {
-                self.sync_cloud_workspace_silently(project_id, true, window, cx);
+        let snapshot = ComputePlaneSnapshot {
+            compute_live: self.agent.launcher.read(cx).is_cloud_live(&project_id),
+            workspace_warm: self.has_warm_cloud(&project_id, cx),
+            compute_surface_visible: self.sidebar.read(cx).needs_cloud_compute(cx),
+            files_primary: !self.is_agent_view(cx),
+        };
+        match decide_wake(Some(reason), snapshot) {
+            WakeDecision::OpenWorkspace => {
+                self.sync_cloud_workspace_silently(project_id, Some(reason), window, cx);
             }
-            WakeReason::TypingIntent | WakeReason::Submit => {
-                if drawer_needs_compute {
-                    self.sync_cloud_workspace_silently(project_id, true, window, cx);
-                } else if !self.agent.launcher.read(cx).is_cloud_live(&project_id) {
-                    self.prewarm_cloud_machine(project_id, cx);
-                }
+            WakeDecision::PrewarmBackground => {
+                self.prewarm_cloud_machine(project_id, cx);
             }
+            WakeDecision::DoNotWake => {}
         }
     }
     /// Syncs `ActiveContext`, Control Plane (`Hub` @ `0ms`), and right-drawer
     /// state for `project_id`, waking the Cloud Compute / Sandbox Plane ONLY
-    /// when `wake_compute` is requested, the right drawer displays a compute
-    /// surface (`Files | Preview | Screen | CloudHistory`), the machine is
-    /// already warm in `WorkspacePool` (`0ms` hit), or we are in IDE View.
+    /// when `wake_reason` carries an explicit compute intent, the right drawer
+    /// displays a compute surface (`Files | Preview | Screen | CloudHistory`),
+    /// the machine is already warm in `WorkspacePool` (`0ms` hit), or we are in
+    /// IDE View.
     fn sync_cloud_workspace_silently(
         &mut self,
         project_id: String,
-        wake_compute: bool,
+        wake_reason: Option<WakeReason>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1205,14 +1200,17 @@ impl Shell {
         if already_opening {
             return;
         }
+        let snapshot = ComputePlaneSnapshot {
+            compute_live: self.agent.launcher.read(cx).is_cloud_live(&project_id),
+            workspace_warm: self.has_warm_cloud(&project_id, cx),
+            compute_surface_visible: self.sidebar.read(cx).needs_cloud_compute(cx),
+            files_primary: !self.is_agent_view(cx),
+        };
         if self.is_agent_view(cx) {
-            let warm_hit = self.has_warm_cloud(&project_id, cx);
-            let should_wake =
-                wake_compute || warm_hit || self.sidebar.read(cx).needs_cloud_compute(cx);
-            if !should_wake {
+            if decide_wake(wake_reason, snapshot) != WakeDecision::OpenWorkspace {
                 return;
             }
-            if !self.agent.launcher.read(cx).is_cloud_live(&project_id) {
+            if !snapshot.compute_live {
                 self.agent
                     .launcher
                     .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
@@ -1294,7 +1292,7 @@ impl Shell {
                     ActivationTarget::Cloud(project_id) => {
                         self.sync_cloud_workspace_silently(
                             project_id.clone(),
-                            *is_draft,
+                            is_draft.then_some(WakeReason::NewChat),
                             window,
                             cx,
                         );
@@ -1431,7 +1429,7 @@ impl Shell {
                     self.agent
                         .launcher
                         .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
-                    self.sync_cloud_workspace_silently(project_id.clone(), false, window, cx);
+                    self.sync_cloud_workspace_silently(project_id.clone(), None, window, cx);
                 }
             }
         }
@@ -1514,10 +1512,14 @@ impl Shell {
                                 l.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
                             });
                         }
-                        let wake_compute = !matches!(surface, InspectComputerSurface::Settings);
+                        let surface_kind = match surface {
+                            InspectComputerSurface::Files => ComputeSurface::Files,
+                            InspectComputerSurface::Screen => ComputeSurface::Screen,
+                            InspectComputerSurface::Settings => ComputeSurface::Settings,
+                        };
                         self.sync_cloud_workspace_silently(
                             project_id.clone(),
-                            wake_compute,
+                            surface_kind.wake_reason(),
                             window,
                             cx,
                         );
@@ -1585,14 +1587,24 @@ impl Shell {
                             s.new_hosted_team_chat(Some(project_id), window, cx)
                         });
                     }
-                    self.sync_cloud_workspace_silently(project_id.clone(), *new_chat, window, cx);
+                    self.sync_cloud_workspace_silently(
+                        project_id.clone(),
+                        new_chat.then_some(WakeReason::NewChat),
+                        window,
+                        cx,
+                    );
                     cx.notify();
                     return;
                 }
                 self.session.project.update(cx, |p, _| {
                     p.record.pending_new_hosted_chat = new_chat.then(|| project_id.clone());
                 });
-                self.sync_cloud_workspace_silently(project_id.clone(), *new_chat, window, cx);
+                self.sync_cloud_workspace_silently(
+                    project_id.clone(),
+                    new_chat.then_some(WakeReason::NewChat),
+                    window,
+                    cx,
+                );
             }
             AgentSidebarEvent::SyncCloudSessions(project_id) => {
                 self.sync_cloud_sessions(project_id.clone(), cx);
@@ -1667,7 +1679,7 @@ impl Shell {
                         if !is_ready(self, cx) {
                             self.sync_cloud_workspace_silently(
                                 project_id.to_owned(),
-                                true,
+                                ComputeSurface::Preview.wake_reason(),
                                 window,
                                 cx,
                             );
@@ -1753,12 +1765,7 @@ impl Shell {
                     if let Some(project_id) =
                         crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                     {
-                        self.sync_cloud_workspace_silently(
-                            project_id.to_owned(),
-                            false,
-                            window,
-                            cx,
-                        );
+                        self.sync_cloud_workspace_silently(project_id.to_owned(), None, window, cx);
                     } else if *root != crate::platform::paths::home_dir()
                         || self.hosted_project(cx).is_some()
                         || self.files(cx).cloud_opening().is_some()

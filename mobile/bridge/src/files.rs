@@ -15,6 +15,9 @@ use std::sync::Arc;
 use po_contracts::formats;
 use po_contracts::model::{DEFAULT_EXCLUDE_PATTERNS, Visibility};
 use po_platform::localization::t;
+use po_session::features::cloud::wake_policy::{
+    ComputePlaneSnapshot, WakeReason, decide_wake,
+};
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::Workspace;
 use po_workspace::workspace::cloud::{Target, history, opening};
@@ -111,17 +114,31 @@ pub(crate) fn state(shared: &Shared, id: &str) -> FilesState {
     shared.files.lock().unwrap().get(id).map(|s| s.state.clone()).unwrap_or_default()
 }
 
-/// Opens the computer's files unless they are open or opening.
-pub(crate) fn open(shared: &Arc<Shared>, id: String, again: bool) {
+/// Opens the computer's files when core's wake policy permits waking for
+/// `reason` (`None` = read-only browsing never wakes a sleeping computer).
+pub(crate) fn open(shared: &Arc<Shared>, id: String, reason: Option<WakeReason>, again: bool) {
     let Some(binding) = shared.broker.signed_in_binding() else { return };
     let (run, cancel) = {
         let mut all = shared.files.lock().unwrap();
         let slot = all.entry(id.clone()).or_default();
         let open = slot.workspace.as_ref().is_some_and(|w| !w.lost());
+        let workspace_warm = open && !again;
         match slot.state {
             FilesState::Opening { .. } => return,
-            FilesState::Ready if open && !again => return,
+            FilesState::Ready if workspace_warm => return,
             _ => {}
+        }
+        let decision = decide_wake(
+            reason,
+            ComputePlaneSnapshot {
+                compute_live: workspace_warm,
+                workspace_warm,
+                compute_surface_visible: false,
+                files_primary: false,
+            },
+        );
+        if !decision.wakes_compute() {
+            return;
         }
         if let Some(cancel) = slot.cancel.take() {
             cancel.cancel();

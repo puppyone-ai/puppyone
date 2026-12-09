@@ -56,6 +56,22 @@ pub(super) enum Surface {
 }
 
 impl Surface {
+    /// Maps this right-column surface to the core wake-policy surface kind.
+    pub(super) const fn compute_surface(self) -> po_session::features::cloud::wake_policy::ComputeSurface {
+        use po_session::features::cloud::wake_policy::ComputeSurface;
+        match self {
+            Self::Agent => ComputeSurface::ChatHistory,
+            Self::Files => ComputeSurface::Files,
+            Self::Preview => ComputeSurface::Preview,
+            Self::Browser => ComputeSurface::Browser,
+            Self::Screen => ComputeSurface::Screen,
+            Self::Git => ComputeSurface::Git,
+            Self::CloudHistory => ComputeSurface::CloudHistory,
+            Self::ComputerSettings => ComputeSurface::Settings,
+            Self::HostTools => ComputeSurface::HostTools,
+        }
+    }
+
     /// Initial right-column surface from `PUPPYONE_CAPTURE_SURFACE` (defaults to `Agent`).
     pub(super) fn from_capture_env() -> Self {
         match std::env::var("PUPPYONE_CAPTURE_SURFACE").as_deref() {
@@ -535,10 +551,9 @@ impl RightSidebar {
     /// or `CloudHistory`).
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
-            && self.open(cx)
-            && matches!(
-                self.surface,
-                Surface::Files | Surface::Preview | Surface::Screen | Surface::CloudHistory
+            && po_session::features::cloud::wake_policy::surface_needs_compute(
+                self.open(cx),
+                self.surface.compute_surface(),
             )
     }
 

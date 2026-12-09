@@ -193,7 +193,12 @@ impl Mobile {
     /// does); `again` reopens files that are already open. Progress arrives as
     /// [`Change::Files`].
     pub fn open_files(&self, computer_id: String, again: bool) {
-        files::open(&self.shared, computer_id, again);
+        files::open(
+            &self.shared,
+            computer_id,
+            po_session::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
+            again,
+        );
     }
     pub fn files_state(&self, computer_id: String) -> FilesState {
         files::state(&self.shared, &computer_id)

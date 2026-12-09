@@ -23,6 +23,17 @@ pub mod features {
         pub use session::{HistoryLoad, PortHistory, history_row, history_state};
     }
 
+    /// `crate::features::cloud` (`src/features/cloud`): Cloud-plane policies
+    /// and state machines shared with mobile.
+    pub mod cloud {
+        pub mod wake_policy;
+
+        pub use wake_policy::{
+            ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,
+            surface_needs_compute,
+        };
+    }
+
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_byo;

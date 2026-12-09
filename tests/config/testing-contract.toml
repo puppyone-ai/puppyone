@@ -41,6 +41,7 @@ canonical = [
 "core/session/src/features/session_ports/" = "chat"
 "core/workspace/src/cloud/" = "cloud"
 "core/workspace/src/workspace/cloud/" = "cloud"
+"core/session/src/features/cloud/" = "cloud"
 "desktop/app/src/features/cloud/" = "cloud"
 "desktop/app/src/features/computer_mode/" = "computer-mode"
 "core/platform/src/platform/local_computers" = "computer-mode"
