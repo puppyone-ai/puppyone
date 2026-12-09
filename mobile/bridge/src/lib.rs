@@ -31,7 +31,7 @@ use po_workspace::cloud::auth::{self, Broker};
 pub use account::{AccountState, AccountInfo};
 pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
-    CliAgentInfo, ComputerAgentsInfo, MobileAgents,
+    CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_byo_demo_agents,
 };
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};

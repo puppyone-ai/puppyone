@@ -6,7 +6,14 @@ import UserNotifications
 struct PuppyOneApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
-    private let store = Store.shared
+    private let store: Store = {
+        #if DEBUG
+        if let mode = ByoDemoLaunch.mode {
+            return Store.byoDemo(mode: mode)
+        }
+        #endif
+        return Store.shared
+    }()
 
     init() {
         ApprovalBridge.handle = { chatId, decision in

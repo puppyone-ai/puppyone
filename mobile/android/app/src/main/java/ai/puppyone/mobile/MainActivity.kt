@@ -21,9 +21,16 @@ import android.net.Uri
 
 class MainActivity : ComponentActivity() {
     private val isDebuggable by lazy { (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    private val byoDemoMode by lazy {
+        if (isDebuggable) intent?.getStringExtra("byo_demo")?.trim()?.takeIf { it.isNotEmpty() } else null
+    }
     private val store by lazy {
-        if (isDebuggable && intent?.getBooleanExtra("sample", false) == true) Store.sample(this)
-        else Store.get(this)
+        val demo = byoDemoMode
+        when {
+            demo != null -> Store.byoDemo(this, demo)
+            isDebuggable && intent?.getBooleanExtra("sample", false) == true -> Store.sample(this)
+            else -> Store.get(this)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,8 +39,17 @@ class MainActivity : ComponentActivity() {
         Notifications.channels(this)
         openFrom(intent)
         setContent {
+            val demo = byoDemoMode
             if (isDebuggable && intent?.getBooleanExtra("markdown_sample", false) == true) {
                 PuppyTheme(store.appearance) { ai.puppyone.mobile.ui.MarkdownSampleScreen() }
+            } else if (demo != null) {
+                PuppyTheme(store.appearance) {
+                    ai.puppyone.mobile.ui.NewChatScreen(
+                        store = store,
+                        r = Route.NewChatR(cid = "demo-studio"),
+                        initialAgentMenuOpen = demo == "menu",
+                    )
+                }
             } else {
                 PuppyTheme(store.appearance) { App(store) }
             }

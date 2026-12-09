@@ -3,6 +3,7 @@ import SwiftUI
 /// A new chat: pick where it works (a computer's folder), pick the Agent (Hosted
 /// Puppyone Agent or a Personal BYO CLI + model), say what to do.
 struct NewChatSheet: View {
+    var demoOpenAgentMenu = false
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var place: Place?
@@ -128,6 +129,12 @@ struct NewChatSheet: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
+            #if DEBUG
+            if demoOpenAgentMenu, let info = agentsInfo, !info.unsupported,
+               info.clis.contains(where: { !$0.models.isEmpty }) {
+                demoExpandedAgentMenu(info)
+            }
+            #endif
             if let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
                 AgentSetupCard(computerId: cid, status: status)
                     .padding(.horizontal, 12)
@@ -135,6 +142,83 @@ struct NewChatSheet: View {
             composer
         }
     }
+
+    #if DEBUG
+    /// Debug-only expanded popover rendering the exact core `ComputerAgentsInfo`
+    /// CLIs and models so `-PuppyOneByoDemo menu` can show the menu without tapping.
+    private func demoExpandedAgentMenu(_ info: ComputerAgentsInfo) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                agent = .puppy; model = nil; effort = nil
+                if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil) }
+            } label: {
+                HStack(spacing: 10) {
+                    AgentMark(kind: .puppy, size: 18)
+                    Text(AgentKind.puppy.name).foregroundStyle(.primary)
+                    Spacer()
+                    if agent == .puppy {
+                        Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+
+            ForEach(info.clis, id: \.id) { cli in
+                let kind = AgentKind(agentId: cli.id)
+                if cli.loggedIn && !cli.models.isEmpty {
+                    ForEach(cli.models, id: \.id) { m in
+                        let active = agent == kind && (model ?? cli.selectedModel) == m.id
+                        Button {
+                            chooseCli(kind, cliId: cli.id, model: m.id, effort: m.defaultEffort)
+                        } label: {
+                            HStack(spacing: 10) {
+                                AgentMark(kind: kind, size: 18)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(cli.label) · \(m.label)").foregroundStyle(.primary)
+                                    if !m.efforts.isEmpty {
+                                        Text(m.efforts.joined(separator: " / "))
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if active {
+                                    Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                        }
+                        .buttonStyle(.plain)
+                        Divider()
+                    }
+                } else {
+                    Button {
+                        chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
+                    } label: {
+                        HStack(spacing: 10) {
+                            AgentMark(kind: kind, size: 18)
+                            Text(cli.loggedIn ? cli.label : "\(cli.label) · Sign in").foregroundStyle(.primary)
+                            Spacer()
+                            if agent == kind {
+                                Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: 300)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal, 12)
+    }
+    #endif
 
     private func note(_ c: Computer) -> String? {
         switch c.status {

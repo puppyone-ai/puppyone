@@ -593,6 +593,288 @@ impl Drop for MobileAgents {
     }
 }
 
+#[cfg(debug_assertions)]
+mod byo_demo {
+    use super::*;
+    use po_workspace::cloud::auth::model::ApiRequest;
+    use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
+    use serde_json::{Value, json};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Menu,
+        Waking,
+        DeviceCode,
+    }
+
+    impl Mode {
+        fn parse(raw: &str) -> Self {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "waking" | "installing" | "preparing" => Self::Waking,
+                "device-code" | "device_code" | "devicecode" => Self::DeviceCode,
+                _ => Self::Menu,
+            }
+        }
+    }
+
+    struct DemoTransport {
+        mode: Mode,
+        closed: Arc<AtomicBool>,
+    }
+
+    impl DemoTransport {
+        fn running_wb() -> Value {
+            json!({
+                "personal_agent": {
+                    "id": "wb-demo",
+                    "state": "running",
+                    "internet_access": true
+                }
+            })
+        }
+
+        fn waking_wb() -> Value {
+            json!({
+                "personal_agent": {
+                    "id": "wb-demo",
+                    "state": "starting",
+                    "operation": {
+                        "id": "op-demo-wake",
+                        "pending": true,
+                        "phase": "booting"
+                    },
+                    "internet_access": true
+                }
+            })
+        }
+
+        fn codex_logged_in() -> Value {
+            json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "binary_path": "/home/node/.local/bin/codex",
+                "installed_version": "0.174.0",
+                "wanted_version": "0.174.0",
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "models": [
+                    {
+                        "id": "gpt-5.4",
+                        "label": "GPT-5.4",
+                        "reasoning": ["low", "medium", "high"],
+                        "default_reasoning": "medium",
+                        "is_default": true
+                    },
+                    {
+                        "id": "gpt-5.3-codex",
+                        "label": "GPT-5.3 Codex",
+                        "reasoning": ["medium", "high"],
+                        "default_reasoning": "high",
+                        "is_default": false
+                    }
+                ]
+            })
+        }
+
+        fn claude_logged_in() -> Value {
+            json!({
+                "id": "claude",
+                "name": "Claude Code",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "binary_path": "/home/node/.local/bin/claude",
+                "installed_version": "2.1.0",
+                "wanted_version": "2.1.0",
+                "auth_state": "logged_in",
+                "auth_methods": ["device_code", "loopback"],
+                "models": [
+                    {
+                        "id": "claude-opus-4-6",
+                        "label": "Claude Opus 4.6",
+                        "reasoning": ["medium", "high"],
+                        "default_reasoning": "high",
+                        "is_default": true
+                    },
+                    {
+                        "id": "claude-sonnet-4-6",
+                        "label": "Claude Sonnet 4.6",
+                        "reasoning": ["low", "medium"],
+                        "default_reasoning": "medium",
+                        "is_default": false
+                    }
+                ]
+            })
+        }
+
+        fn copilot_uninstalled() -> Value {
+            json!({
+                "id": "copilot",
+                "name": "GitHub Copilot",
+                "tier": 1,
+                "installed": false,
+                "installable": true,
+                "auth_state": "needs_auth",
+                "auth_methods": ["device_code"],
+                "models": []
+            })
+        }
+
+        fn codex_needs_auth() -> Value {
+            json!({
+                "id": "codex",
+                "name": "Codex",
+                "tier": 1,
+                "installed": true,
+                "installable": true,
+                "binary_path": "/home/node/.local/bin/codex",
+                "installed_version": "0.174.0",
+                "wanted_version": "0.174.0",
+                "auth_state": "needs_auth",
+                "auth_methods": ["device_code", "loopback"],
+                "models": []
+            })
+        }
+    }
+
+    impl Transport for DemoTransport {
+        fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(ServiceError::Unavailable);
+            }
+            let path = request.path.as_str();
+            match self.mode {
+                Mode::Menu => {
+                    if path.ends_with("/workbench/personal-agent")
+                        || path.ends_with("/workbench/personal-agent/open")
+                    {
+                        Ok(Self::running_wb())
+                    } else if path.ends_with("/workbench/personal-agent/agents") {
+                        Ok(json!({
+                            "agents": [
+                                Self::claude_logged_in(),
+                                Self::codex_logged_in(),
+                                Self::copilot_uninstalled(),
+                            ]
+                        }))
+                    } else if path.ends_with("/workbench/personal-agent/agents/codex") {
+                        Ok(Self::codex_logged_in())
+                    } else if path.ends_with("/workbench/personal-agent/agents/claude") {
+                        Ok(Self::claude_logged_in())
+                    } else {
+                        Err(ServiceError::Unavailable)
+                    }
+                }
+                Mode::Waking => {
+                    if path.ends_with("/workbench/personal-agent/open")
+                        || path.ends_with("/workbench/personal-agent")
+                    {
+                        Ok(Self::waking_wb())
+                    } else {
+                        Err(ServiceError::Unavailable)
+                    }
+                }
+                Mode::DeviceCode => {
+                    if path.ends_with("/workbench/personal-agent")
+                        || path.ends_with("/workbench/personal-agent/open")
+                    {
+                        Ok(Self::running_wb())
+                    } else if path.ends_with("/workbench/personal-agent/agents") {
+                        Ok(json!({
+                            "agents": [
+                                Self::codex_needs_auth(),
+                                Self::copilot_uninstalled(),
+                            ]
+                        }))
+                    } else if path.ends_with("/workbench/personal-agent/agents/codex/auth/start") {
+                        Ok(json!({
+                            "session_id": "demo-auth-1",
+                            "agent_id": "codex",
+                            "mode": "device_code",
+                            "auth_url": "https://auth.openai.com/codex/device",
+                            "user_code": "WXYZ-9876",
+                            "callback_port": null,
+                            "expires_at": "2099-01-01T00:00:00Z"
+                        }))
+                    } else if path.ends_with("/workbench/personal-agent/agents/codex/auth/status") {
+                        Ok(json!({
+                            "status": "pending",
+                            "agent_id": "codex",
+                            "mode": "device_code",
+                            "auth_state": "needs_auth"
+                        }))
+                    } else {
+                        Err(ServiceError::Unavailable)
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn build(
+        mode: &str,
+        computer_id: String,
+        events: Arc<dyn AgentsEvents>,
+    ) -> Arc<MobileAgents> {
+        let parsed_mode = Mode::parse(mode);
+        let core = AgentsCore::new(Pace::REAL);
+        let handle = core.attach_events(events);
+        let transport = Arc::new(DemoTransport {
+            mode: parsed_mode,
+            closed: handle.closed.clone(),
+        });
+        let client = agent_compute_api::Client::new(transport);
+        core.set_access_provider(Arc::new(move || {
+            Some(Access {
+                client: client.clone(),
+                broker_and_binding: None,
+            })
+        }));
+        let mobile = Arc::new(MobileAgents { core, handle });
+        match parsed_mode {
+            Mode::Menu => {
+                mobile.select_agent(
+                    computer_id,
+                    Some("codex".into()),
+                    Some("gpt-5.4".into()),
+                    Some("medium".into()),
+                );
+            }
+            Mode::Waking | Mode::DeviceCode => {
+                mobile.select_agent(computer_id.clone(), Some("codex".into()), None, None);
+                mobile.request_sign_in(computer_id, "codex".into());
+            }
+        }
+        mobile
+    }
+}
+
+/// Debug-only helper that drives a real [`MobileAgents`] controller through a
+/// scripted fake [`agent_compute_api::Client`] (`"menu"`, `"waking"`, or
+/// `"device-code"`). In release builds, returns an inert controller with no
+/// transport attached.
+#[uniffi::export]
+pub fn debug_byo_demo_agents(
+    mode: String,
+    computer_id: String,
+    events: Arc<dyn AgentsEvents>,
+) -> Arc<MobileAgents> {
+    #[cfg(debug_assertions)]
+    {
+        byo_demo::build(&mode, computer_id, events)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (mode, computer_id);
+        let core = AgentsCore::new(Pace::REAL);
+        let handle = core.attach_events(events);
+        Arc::new(MobileAgents { core, handle })
+    }
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;
@@ -906,5 +1188,75 @@ mod unit_tests {
         let status = info.status.expect("expected failed status row");
         assert_eq!(status.tone, AgentStatusTone::Failed);
         agents.leave();
+    }
+
+    #[test]
+    fn debug_byo_demo_agents_drives_menu_waking_and_device_code_states() {
+        // (a) Menu: core discovers logged-in CLIs with live models and unauthenticated Copilot.
+        let events = RecordingEvents::new();
+        let menu = debug_byo_demo_agents("menu".into(), "demo-studio".into(), events.clone());
+        let menu_ready = events.wait_until(Duration::from_secs(5), || {
+            let info = menu.computer_info("demo-studio".into(), "Studio (Demo)".into());
+            info.clis
+                .iter()
+                .any(|c| c.id == "codex" && c.logged_in && c.models.len() == 2)
+                && info
+                    .clis
+                    .iter()
+                    .any(|c| c.id == "claude" && c.logged_in && c.models.len() == 2)
+        });
+        assert!(menu_ready, "menu demo did not discover CLI models");
+        let menu_info = menu.computer_info("demo-studio".into(), "Studio (Demo)".into());
+        assert_eq!(menu_info.selected_cli.as_deref(), Some("codex"));
+        assert!(menu_info.status.is_none());
+        let codex = menu_info.clis.iter().find(|c| c.id == "codex").unwrap();
+        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.4"));
+        assert_eq!(codex.models[0].label, "GPT-5.4");
+        assert_eq!(codex.models[1].label, "GPT-5.3 Codex");
+        let claude = menu_info.clis.iter().find(|c| c.id == "claude").unwrap();
+        assert_eq!(claude.models[0].label, "Claude Opus 4.6");
+        let copilot = menu_info.clis.iter().find(|c| c.id == "copilot").unwrap();
+        assert!(!copilot.logged_in);
+        menu.leave();
+
+        // (b) Waking / preparing: long job ticks elapsed_secs while waiting for VM boot.
+        let events = RecordingEvents::new();
+        let waking = debug_byo_demo_agents("waking".into(), "demo-studio".into(), events.clone());
+        let waking_ticked = events.wait_until(Duration::from_secs(5), || {
+            let info = waking.computer_info("demo-studio".into(), "Studio (Demo)".into());
+            info.status.as_ref().is_some_and(|s| {
+                s.tone == AgentStatusTone::Busy && s.elapsed_secs.unwrap_or(0) >= 1
+            })
+        });
+        assert!(waking_ticked, "waking demo did not tick elapsed_secs");
+        let waking_info = waking.computer_info("demo-studio".into(), "Studio (Demo)".into());
+        let waking_status = waking_info.status.expect("expected waking status row");
+        assert_eq!(waking_status.tone, AgentStatusTone::Busy);
+        assert!(waking_status.elapsed_secs.unwrap_or(0) >= 1);
+        assert!(waking_status.hint.is_some());
+        waking.leave();
+
+        // (c) Device-code card: displays one-time code, auth_url, Copy and Reopen actions.
+        let events = RecordingEvents::new();
+        let device =
+            debug_byo_demo_agents("device-code".into(), "demo-studio".into(), events.clone());
+        let device_ready = events.wait_until(Duration::from_secs(5), || {
+            let info = device.computer_info("demo-studio".into(), "Studio (Demo)".into());
+            info.status
+                .as_ref()
+                .and_then(|s| s.code.as_deref())
+                == Some("WXYZ-9876")
+        });
+        assert!(device_ready, "device-code demo did not reach code card");
+        let device_info = device.computer_info("demo-studio".into(), "Studio (Demo)".into());
+        let device_status = device_info.status.expect("expected device-code status");
+        assert_eq!(device_status.code.as_deref(), Some("WXYZ-9876"));
+        assert_eq!(
+            device_status.auth_url.as_deref(),
+            Some("https://auth.openai.com/codex/device")
+        );
+        assert!(device_status.actions.contains(&AgentStatusAction::Copy));
+        assert!(device_status.actions.contains(&AgentStatusAction::Reopen));
+        device.leave();
     }
 }

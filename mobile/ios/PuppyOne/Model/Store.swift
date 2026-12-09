@@ -33,10 +33,16 @@ final class Store {
     static let shared = Store(sample: false)
     /// Previews and tests.
     static func sample() -> Store { Store(sample: true) }
+    #if DEBUG
+    /// Debug-only isolated store driven by Rust bridge's scripted `MobileAgents`
+    /// demo (`-PuppyOneByoDemo <menu|waking|device-code>`), never touching the
+    /// signed-in account or real cloud computers.
+    static func byoDemo(mode: String) -> Store { Store(byoDemoMode: mode) }
+    #endif
 
     /// The core; `nil` when this store runs on the sample data.
     @ObservationIgnored let core: Mobile?
-    var isSample: Bool { core == nil }
+    let isSample: Bool
     var account: AccountInfo?
     /// The sign-in page to show while the core waits for its callback.
     var signInURL: URL?
@@ -89,6 +95,7 @@ final class Store {
     private var counter = 0
 
     private init(sample: Bool) {
+        self.isSample = sample
         let d = SampleData.load()
         shapes = d.shapes; shapeOrder = d.shapeOrder; quietColors = d.quietColors
         if sample {
@@ -109,7 +116,7 @@ final class Store {
         events.store = self
         if let core {
             account = core.account()
-            personalAgents = core.agents(events: CoreAgentsListener())
+            personalAgents = core.agents(events: CoreAgentsListener(store: self))
         }
         #if DEBUG
         // `-PuppyOneSignIn` starts the sign-in at launch (checks without tapping).
@@ -121,6 +128,39 @@ final class Store {
         }
         #endif
     }
+
+    #if DEBUG
+    private init(byoDemoMode: String) {
+        self.isSample = false
+        let d = SampleData.load()
+        shapes = d.shapes; shapeOrder = d.shapeOrder; quietColors = d.quietColors
+        core = nil
+        user = UserInfo(name: "Demo", email: "demo@puppyone.local"); plan = nil
+        signedIn = true
+        computers = [
+            Computer(
+                id: ByoDemoLaunch.computerId,
+                name: "Studio (Demo)",
+                shape: "monitor",
+                color: "#5D7D9C",
+                kind: "cloud",
+                status: .running,
+                size: "4 vCPU · 8 GB",
+                region: "us-west",
+                hw: nil,
+                seen: nil,
+                folders: ["puppyone", "docs"]
+            )
+        ]
+        fs = [:]; chats = []; commits = [:]; changes = [:]; diffs = [:]; bodies = [:]
+        personalAgents = debugByoDemoAgents(
+            mode: byoDemoMode,
+            computerId: ByoDemoLaunch.computerId,
+            events: CoreAgentsListener(store: self, openUrls: false)
+        )
+        refreshAgents(ByoDemoLaunch.computerId)
+    }
+    #endif
 
     // MARK: the core's changes
 

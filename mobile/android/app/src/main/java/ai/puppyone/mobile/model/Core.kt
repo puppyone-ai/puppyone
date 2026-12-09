@@ -67,6 +67,7 @@ class ChatListener(private val chatId: String, private val refresh: (String) -> 
 class AgentsListener(
     private val ctx: Context,
     private val refresh: (String) -> Unit,
+    private val openUrls: Boolean = true,
     private val onCode: (String, String) -> Unit,
 ) : AgentsEvents {
     private val main = Handler(Looper.getMainLooper())
@@ -79,6 +80,7 @@ class AgentsListener(
         }
     }
     override fun openUrl(url: String) {
+        if (!openUrls) return
         main.post {
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

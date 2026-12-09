@@ -10,6 +10,8 @@ struct RootView: View {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-PuppyOneMarkdownSample") {
                 MarkdownSampleSheet()
+            } else if let byoMode = ByoDemoLaunch.mode {
+                NewChatSheet(demoOpenAgentMenu: byoMode == "menu")
             } else if store.account?.state == .restoring {
                 ProgressView().controlSize(.large)
             } else if !store.signedIn {

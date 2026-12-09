@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.dp
 /** A new chat: pick where it works (a computer's folder), pick the Agent (Hosted or Personal BYO CLI), say what to do. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewChatScreen(store: Store, r: Route.NewChatR) {
+fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean = false) {
     val first = r.cid?.let { cid -> cid to (r.folder ?: store.computer(cid)?.folders?.firstOrNull()) }
         ?: (store.computers.firstOrNull { it.status.isUp && it.isCloud } ?: store.computers.firstOrNull())?.let { it.id to it.folders.firstOrNull() }
     var place by remember { mutableStateOf(first) }
@@ -88,6 +88,13 @@ fun NewChatScreen(store: Store, r: Route.NewChatR) {
     }
 
     val agentsInfo = if (!store.isSample && selectedCid != null) store.agentsInfo(selectedCid) else null
+    var autoOpenedAgentMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(initialAgentMenuOpen, agentsInfo) {
+        if (initialAgentMenuOpen && !autoOpenedAgentMenu && agentsInfo?.clis?.any { it.models.isNotEmpty() } == true) {
+            autoOpenedAgentMenu = true
+            agentMenu = true
+        }
+    }
     val selectedCliInfo = if (agent != Agent.PUPPY) agentsInfo?.clis?.firstOrNull { it.id == agent.key } else null
     val pickerLabel = if (agent != Agent.PUPPY) {
         val m = model ?: selectedCliInfo?.selectedModel

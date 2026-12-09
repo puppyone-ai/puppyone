@@ -12,6 +12,7 @@ import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileAgents
 import uniffi.po_mobile.SpaceInfo
+import uniffi.po_mobile.debugByoDemoAgents
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.runtime.getValue
@@ -56,6 +57,13 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         fun get(ctx: Context): Store = instance ?: synchronized(this) { instance ?: Store(ctx.applicationContext, false).also { instance = it; it.start() } }
         /** Previews and tests. */
         fun sample(ctx: Context): Store = Store(ctx.applicationContext, true).also { it.start() }
+        /**
+         * Debug-only isolated store driven by Rust bridge's scripted `MobileAgents`
+         * demo (`--es byo_demo <menu|waking|device-code>`), never touching the
+         * signed-in account or real cloud computers.
+         */
+        fun byoDemo(ctx: Context, mode: String): Store =
+            Store(ctx.applicationContext, false).also { it.startByoDemo(mode) }
     }
 
     private val scope = MainScope()
@@ -111,6 +119,37 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             copiedDeviceCode = code
             refreshAgents(cid)
         })
+    }
+
+    private fun startByoDemo(mode: String) {
+        val cid = "demo-studio"
+        signedIn = true
+        userName = "Demo"
+        userEmail = "demo@puppyone.local"
+        computers.add(
+            Computer(
+                id = cid,
+                name = "Studio (Demo)",
+                shape = "monitor",
+                color = "#5D7D9C",
+                kind = "cloud",
+                status = Status.RUNNING,
+                size = "4 vCPU · 8 GB",
+                region = "us-west",
+                hw = null,
+                seen = null,
+                folders = listOf("puppyone", "docs"),
+            ),
+        )
+        personalAgents = debugByoDemoAgents(
+            mode,
+            cid,
+            AgentsListener(ctx, ::refreshAgents, openUrls = false) { id, code ->
+                copiedDeviceCode = code
+                refreshAgents(id)
+            },
+        )
+        refreshAgents(cid)
     }
 
     // MARK: the core's changes
