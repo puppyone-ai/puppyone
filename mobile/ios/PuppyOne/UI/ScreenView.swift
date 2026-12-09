@@ -305,8 +305,8 @@ struct FullScreenView: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if mine && typing && !store.isSample {
-                VStack { Spacer(); ScreenKeyboard(feed: store.screen(cid), name: store.computer(cid)?.name ?? "").padding(16) }
+            if mine && typing && !store.isSample, let feed = store.screenFeed(cid) {
+                VStack { Spacer(); ScreenKeyboard(feed: feed, name: store.computer(cid)?.name ?? "").padding(16) }
             }
             HStack(spacing: 12) {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }

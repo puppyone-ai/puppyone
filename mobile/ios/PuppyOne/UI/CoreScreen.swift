@@ -99,8 +99,11 @@ final class ScreenListener: ScreenEvents, @unchecked Sendable {
 }
 
 extension Store {
-    /// The computer's live screen feed (one per computer).
-    func screen(_ cid: String) -> ScreenFeed {
+    /// Read-only lookup of a computer's live screen feed (safe to call from `body`).
+    func screenFeed(_ cid: String) -> ScreenFeed? { screens[cid] }
+
+    /// Returns or creates the computer's live screen feed; call only from lifecycle hooks (`.onAppear` / `.task`).
+    func ensureScreen(_ cid: String) -> ScreenFeed {
         if let f = screens[cid] { return f }
         let f = ScreenFeed(cid: cid)
         screens[cid] = f
@@ -117,31 +120,40 @@ struct LiveScreenView: View {
     var compact = false
 
     var body: some View {
-        let feed = store.screen(cid)
-        let ratio = feed.size == .zero ? 4.0 / 3.0 : feed.size.width / feed.size.height
+        let feed = store.screenFeed(cid)
+        let ratio = (feed?.size ?? .zero) == .zero ? 4.0 / 3.0 : feed!.size.width / feed!.size.height
         ZStack {
             Color.black
-            if let image = feed.image {
-                Image(decorative: image, scale: 1).resizable().interpolation(.medium)
-                    .opacity(isLive(feed.state) ? 1 : 0.35)
+            if let feed {
+                if let image = feed.image {
+                    Image(decorative: image, scale: 1).resizable().interpolation(.medium)
+                        .opacity(isLive(feed.state) ? 1 : 0.35)
+                }
+                if !compact && !isLive(feed.state) { StateLine(feed: feed) }
             }
-            if !compact && !isLive(feed.state) { StateLine(feed: feed) }
         }
         .aspectRatio(ratio, contentMode: .fit)
         .overlay {
             GeometryReader { g in
                 Color.clear.contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { v in feed.move(to: remote(v.location, in: g.size, feed)) }
+                        .onChanged { v in
+                            guard let feed = store.screenFeed(cid) else { return }
+                            feed.move(to: remote(v.location, in: g.size, feed))
+                        }
                         .onEnded { v in
+                            guard let feed = store.screenFeed(cid) else { return }
                             let p = remote(v.location, in: g.size, feed)
                             if hypot(v.translation.width, v.translation.height) < 8 { feed.click(at: p) } else { feed.move(to: p) }
                         })
-                    .allowsHitTesting(interactive && isLive(feed.state))
+                    .allowsHitTesting(interactive && (feed.map { isLive($0.state) } ?? false))
             }
         }
-        .onAppear { if let core = store.core { feed.attach(core) } }
-        .onDisappear { feed.detach() }
+        .onAppear {
+            let f = store.ensureScreen(cid)
+            if let core = store.core { f.attach(core) }
+        }
+        .onDisappear { store.screenFeed(cid)?.detach() }
     }
 
     private func isLive(_ s: ScreenState) -> Bool { if case .live = s { true } else { false } }

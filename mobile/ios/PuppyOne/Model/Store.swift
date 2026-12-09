@@ -73,7 +73,7 @@ final class Store {
     /// Each computer's files: closed, opening (with desktop's stage line), open or failed.
     var filesState: [String: FilesState] = [:]
     /// Each computer's live screen while a view shows it.
-    @ObservationIgnored var screens: [String: ScreenFeed] = [:]
+    var screens: [String: ScreenFeed] = [:]
     /// Personal BYO CLIs controller (Claude Code, Codex, Copilot, …) backed by core.
     @ObservationIgnored var personalAgents: MobileAgents?
     /// Latest snapshot of each cloud computer's CLIs, models, and status row.

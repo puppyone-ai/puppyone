@@ -204,7 +204,7 @@ private struct ScreenFace: View {
                         RemoteScreen(cid: c.id).frame(width: max(g.size.width, g.size.height * 1.6), height: max(g.size.height, g.size.width / 1.6))
                             .frame(width: g.size.width, height: g.size.height)
                     }
-                } else if c.isCloud, let poster = store.screens[c.id]?.poster {
+                } else if c.isCloud, let poster = store.screenFeed(c.id)?.poster {
                     Image(decorative: poster, scale: 1).resizable().scaledToFill()
                 } else {
                     TerminalFace(c: c, presence: presence)
