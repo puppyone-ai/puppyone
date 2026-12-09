@@ -212,6 +212,11 @@ pub(crate) fn clear(shared: &Shared) {
     }
 }
 
+/// The open workspace, for what else it carries (the screen).
+pub(crate) fn workspace_handle(shared: &Shared, id: &str) -> Option<Arc<Workspace>> {
+    shared.files.lock().unwrap().get(id).and_then(|slot| slot.workspace.clone())
+}
+
 fn workspace(shared: &Shared, id: &str) -> Result<Arc<Workspace>, MobileError> {
     let all = shared.files.lock().unwrap();
     all.get(id)

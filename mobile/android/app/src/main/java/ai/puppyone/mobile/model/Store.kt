@@ -72,6 +72,9 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     private val open = mutableMapOf<String, LiveChat>()
     /** Each computer's files: closed, opening (with desktop's stage line), open or failed. */
     val filesState = mutableStateMapOf<String, FilesState>()
+    /** Each computer's live screen while a view shows it. */
+    private val screens = mutableMapOf<String, ai.puppyone.mobile.ui.ScreenFeed>()
+    fun screen(cid: String) = screens.getOrPut(cid) { ai.puppyone.mobile.ui.ScreenFeed(cid) }
 
     var signedIn by mutableStateOf(isSample)
     var userName by mutableStateOf(if (isSample) data.userName else "")
@@ -113,6 +116,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 if (!signedIn && wasIn && a.state != AccountState.RESTORING) {
                     open.values.forEach { it.leave() }; open.clear()
                     stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
+                    screens.values.forEach { it.close() }; screens.clear()
                 }
             }
             is Change.OpenUrl -> signInUrl = change.url

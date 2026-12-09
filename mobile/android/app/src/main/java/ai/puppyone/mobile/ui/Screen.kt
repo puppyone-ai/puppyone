@@ -147,7 +147,8 @@ fun CameraScreen(store: Store) {
         ) {
             ComputerMark(c, 18.dp, store.isBusy(c.id), store.shapes)
             Spacer(Modifier.weight(1f))
-            RemoteScreen(c.id, off = !c.status.isUp, modifier = Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)))
+            if (store.isSample) RemoteScreen(c.id, off = !c.status.isUp, modifier = Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)))
+            else LiveScreenView(store, c.id, Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)), compact = true)
         }
         if (k > 0.2f) Column(
             Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(panelW, panelH).alpha(((k - 0.2f) * 2).coerceIn(0f, 1f))
@@ -193,6 +194,13 @@ fun ScreenWithControl(store: Store, cid: String, modifier: Modifier = Modifier) 
     val c = store.computer(cid)
     val mine = cid in store.tookOver
     var pointer by remember { mutableStateOf<Offset?>(null) }
+    if (!store.isSample) {
+        Box(modifier) {
+            LiveScreenView(store, cid, Modifier.fillMaxWidth(), interactive = mine)
+            if (mine) Box(Modifier.matchParentSize().border(3.dp, Orange, RoundedCornerShape(14.dp)))
+        }
+        return
+    }
     Box(modifier) {
         RemoteScreen(cid, off = !(c?.status?.isUp ?: false), pointer = if (mine) pointer else null,
             modifier = Modifier.fillMaxWidth().then(if (mine) Modifier.pointerInput(Unit) {
@@ -318,10 +326,14 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
     }
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val mine = cid in store.tookOver
+        var typing by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val wFit = minOf(maxWidth, maxHeight * 1.6f)
                 ScreenWithControl(store, cid, Modifier.width(wFit))
+            }
+            if (mine && typing && !store.isSample) {
+                ScreenKeyboard(store.screen(cid), store.computer(cid)?.name ?: "", Modifier.align(Alignment.BottomCenter).padding(16.dp))
             }
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -330,7 +342,7 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
                 }
                 Text(store.computer(cid)?.name ?: "", color = Color.White, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.weight(1f))
-                if (mine) FilledTonalIconButton({}, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
+                if (mine) FilledTonalIconButton({ typing = !typing }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
                     Sym(R.drawable.ms_keyboard, 20.dp, tint = Color.White)
                 }
                 FilledTonalButton({ if (mine) store.tookOver.remove(cid) else store.tookOver.add(cid) },

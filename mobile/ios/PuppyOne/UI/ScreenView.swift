@@ -71,7 +71,10 @@ private struct IslandEars: View {
         HStack {
             ComputerMark(computer, size: 20, busy: store.isBusy(computer.id))
             Spacer()
-            RemoteScreen(cid: computer.id, off: !computer.status.isUp)
+            Group {
+                if store.isSample { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
+                else { LiveScreenView(cid: computer.id, compact: true) }
+            }
                 .frame(width: 44, height: 27.5)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
@@ -134,9 +137,18 @@ struct ScreenWithControl: View {
     @State private var pointer: CGPoint?
 
     var body: some View {
+        if store.isSample { sample } else {
+            LiveScreenView(cid: cid, interactive: store.tookOver.contains(cid))
+                .overlay {
+                    if store.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
+                }
+        }
+    }
+
+    private var sample: some View {
         let c = store.computer(cid)
         let mine = store.tookOver.contains(cid)
-        RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
+        return RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
             .overlay {
                 if mine { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
             }
@@ -278,19 +290,24 @@ struct FullScreenView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     var cid: String
+    @State private var typing = false
 
     var body: some View {
         let mine = store.tookOver.contains(cid)
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if mine && typing && !store.isSample {
+                VStack { Spacer(); ScreenKeyboard(feed: store.screen(cid), name: store.computer(cid)?.name ?? "").padding(16) }
+            }
             HStack(spacing: 12) {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
                     .buttonStyle(.glass).buttonBorderShape(.circle)
                 Text(store.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
                 Spacer()
                 if mine {
-                    Button { } label: { Image(systemName: "keyboard").frame(width: 40, height: 40) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                    Button { typing.toggle() } label: { Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 40, height: 40) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle)
                 }
                 Button { if mine { store.tookOver.remove(cid) } else { store.tookOver.insert(cid) } } label: {
                     Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)

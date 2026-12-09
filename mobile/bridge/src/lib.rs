@@ -11,12 +11,15 @@
 //!   hosted Agent — and its conversation, projected for a phone.
 //! - [`files`]: a computer's files, live from its Cloud Workspace, and its
 //!   saved versions from the Control Plane.
+//! - [`screen`]: a computer's live screen over core's RFB client, and the
+//!   input the user sends once they take over.
 
 mod account;
 mod chat;
 mod files;
 mod places;
 mod runtime;
+mod screen;
 
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +29,7 @@ pub use account::{AccountState, AccountInfo};
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use places::{ComputerKind, ComputerInfo, LoadState, SessionInfo, SpaceInfo};
+pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
 
 uniffi::setup_scaffolding!();
 
@@ -212,6 +216,19 @@ impl Mobile {
     pub async fn version(&self, computer_id: String, version_id: String) -> Result<VersionInfo, MobileError> {
         let s = self.shared.clone();
         blocking(move || files::version(&s, &computer_id, &version_id)).await
+    }
+
+    // MARK: screen
+
+    /// Opens the computer's live screen (opening its files first, as
+    /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
+    pub fn open_screen(
+        &self,
+        computer_id: String,
+        rgba: bool,
+        events: Arc<dyn ScreenEvents>,
+    ) -> Result<Arc<LiveScreen>, MobileError> {
+        screen::open(&self.shared, computer_id, rgba, events)
     }
 }
 

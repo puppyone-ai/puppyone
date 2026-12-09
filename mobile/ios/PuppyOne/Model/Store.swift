@@ -48,6 +48,8 @@ final class Store {
     @ObservationIgnored var open: [String: LiveChat] = [:]
     /// Each computer's files: closed, opening (with desktop's stage line), open or failed.
     var filesState: [String: FilesState] = [:]
+    /// Each computer's live screen while a view shows it.
+    @ObservationIgnored var screens: [String: ScreenFeed] = [:]
 
     var signedIn = true
     var user: UserInfo
@@ -123,6 +125,8 @@ final class Store {
                 for chat in open.values { chat.leave() }
                 open = [:]
                 path = []; computers = []; chats = []; spaces = []; filesState = [:]
+                for f in screens.values { f.close() }
+                screens = [:]
             }
         case .openUrl(let url):
             signInURL = URL(string: url)
