@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "Show the Header",
   "native.experimental.showHomeViewControls.detail": "Show the Grid/List layout and sort controls on Home.",
   "native.experimental.showHomeViewControls.title": "Show Home view & sort buttons",
+  "native.explorer.agentChangedFile": "Modified by Agent — not yet viewed",
+  "native.explorer.agentChangedFolder": "Contains files modified by Agent — not yet viewed",
   "native.explorer.empty": "No files yet",
   "native.git.binaryPreview": "Binary file — preview unavailable",
   "native.git.commitPlaceholder": "Commit message",

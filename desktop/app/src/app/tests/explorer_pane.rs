@@ -921,3 +921,43 @@ fn a_document_opened_elsewhere_replaces_a_stale_selection(cx: &mut TestAppContex
         );
     });
 }
+
+/// `agentChangedFileMark.test.tsx`: files an Agent changed carry a mark
+/// (and their folders do) until the person opens them.
+#[gpui::test]
+fn files_an_agent_changed_stay_marked_until_they_are_opened(cx: &mut TestAppContext) {
+    cx.update(crate::features::agent_changes::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/plan.md"), "a").unwrap();
+    std::fs::write(root.join("notes.md"), "b").unwrap();
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let store = cx.update(|_, cx| crate::features::agent_changes::store(cx).unwrap());
+    let key = root.to_string_lossy().into_owned();
+    store.update(cx, |s, cx| {
+        s.mark(&key, &["docs/plan.md".into(), "notes.md".into()], cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-changed-mark").is_some());
+    let open = |path: &'static str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            s.explorer_event(&ExplorerEvent::Open(PathBuf::from(path)), w, cx)
+        });
+        settle_cloud(&view, cx, "opened from the tree", &|s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, opened)| opened == Path::new(path))
+        });
+    };
+    open("notes.md", cx);
+    store.read_with(cx, |s, _| {
+        assert!(!s.has(&root, Path::new("notes.md"), false));
+        assert!(s.has(&root, Path::new("docs"), true));
+    });
+    open("docs/plan.md", cx);
+    store.read_with(cx, |s, _| assert!(!s.has(&root, Path::new(""), true)));
+    draw(cx);
+    assert!(cx.debug_bounds("agent-changed-mark").is_none());
+}

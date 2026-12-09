@@ -938,6 +938,7 @@ impl ExplorerSession {
         let is_active = active.as_deref() == Some(owner);
         if is_active {
             self.carry_pins(&outcome.moved, &outcome.removed, cx);
+            self.carry_agent_changes(&outcome.moved, &outcome.removed, cx);
         }
         let inline = is_active && std::mem::take(&mut self.op_inline);
         // A paste or duplicate reports in its notice, not a dialog.
@@ -1111,6 +1112,29 @@ impl ExplorerSession {
     /// The tree folds away under the pins, or comes back.
     pub fn set_files_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         self.change_pins(|pins| pins.set_files_collapsed(collapsed), cx);
+    }
+    /// A file operation's moves carry the Agent's changed-file marks and its
+    /// deletions drop them, so no folder stays marked for a file gone.
+    fn carry_agent_changes(&self, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf], cx: &mut App) {
+        let Some(root) = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.local_root())
+            .map(|root| root.to_string_lossy().into_owned())
+        else {
+            return;
+        };
+        let Some(store) = crate::features::agent_changes::store(cx) else {
+            return;
+        };
+        store.update(cx, |store, cx| {
+            for (from, to) in moved {
+                store.moved(&root, from, to, cx);
+            }
+            for path in removed {
+                store.forget(&root, path, cx);
+            }
+        });
     }
     /// A file operation's moves and deletions carry their pins.
     fn carry_pins(&self, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf], cx: &mut App) {

@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "Mostrar el Header",
   "native.experimental.showHomeViewControls.detail": "Muestra los botones de cuadrícula/lista y ordenación en la página de Inicio.",
   "native.experimental.showHomeViewControls.title": "Mostrar vista y orden en Inicio",
+  "native.explorer.agentChangedFile": "Modificado por el Agent; pendiente de revisar",
+  "native.explorer.agentChangedFolder": "Contiene archivos modificados por el Agent pendientes de revisar",
   "native.explorer.empty": "Todavía no hay archivos",
   "native.git.binaryPreview": "Archivo binario: vista previa no disponible",
   "native.git.commitPlaceholder": "Mensaje de commit",

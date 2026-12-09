@@ -211,12 +211,16 @@ impl Explorer {
             let tree = session.read(cx).tree().id;
             if std::mem::replace(&mut s.shown_tree, tree) != tree {
                 s.menu = None;
+                s.load_agent_changes(cx);
             }
             cx.notify()
         })
         .detach();
         if let Some(presence) = crate::features::agent_presence::store(cx) {
             cx.observe(&presence, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(changes) = crate::features::agent_changes::store(cx) {
+            cx.observe(&changes, |_, _, cx| cx.notify()).detach();
         }
         let shown_tree = session.read(cx).tree().id;
         let explorer_entity = cx.entity();
@@ -284,6 +288,18 @@ impl Explorer {
             && rows == 0
             && session.operation_error().is_none()
             && session.pins(cx).files.is_empty()
+    }
+    /// The project's saved changed-file marks are read once it shows.
+    fn load_agent_changes(&self, cx: &mut App) {
+        let root = self
+            .session
+            .read(cx)
+            .workspace()
+            .and_then(|ws| ws.local_root())
+            .map(Path::to_path_buf);
+        if let (Some(root), Some(store)) = (root, crate::features::agent_changes::store(cx)) {
+            store.update(cx, |store, _| store.load(&root));
+        }
     }
     /// The owner window (`agent_presence::owner`).
     pub fn with_presence_owner(mut self, owner: String) -> Self {

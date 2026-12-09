@@ -55,6 +55,8 @@ pub struct SidebarRow {
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
     presence: Option<AnyElement>,
+    mark: Option<AnyElement>,
+    changed: bool,
     selected: bool,
     open: bool,
     disabled: bool,
@@ -78,6 +80,8 @@ impl SidebarRow {
             children: vec![],
             actions: vec![],
             presence: None,
+            mark: None,
+            changed: false,
             selected: false,
             open: false,
             disabled: false,
@@ -120,6 +124,20 @@ impl SidebarRow {
     /// shows, and the row's own actions appear only while hovered.
     pub fn presence(mut self, presence: impl IntoElement) -> Self {
         self.presence = Some(presence.into_any_element());
+        self
+    }
+    /// A mark first in the actions (`.desktop-agent-changed-file-mark`): it
+    /// always shows, and the row's own actions appear only while hovered
+    /// or while their menu is open.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
+    }
+    /// An Agent changed what the row stands for and the person has not
+    /// viewed it: unless selected, the row rests and hovers on an 8% accent
+    /// tint.
+    pub fn changed(mut self, changed: bool) -> Self {
+        self.changed = changed;
         self
     }
     /// Cut to the clipboard: the glyph and label fade.
@@ -194,6 +212,10 @@ impl RenderOnce for SidebarRow {
         };
         // (resting background, hover background); `None` keeps the rest.
         let (rest, hover): (Option<Background>, Option<Background>) = match self.variant {
+            RowVariant::Tree if self.changed && !selected => {
+                let tint = solid(theme::alpha(t.accent, 0.08));
+                (Some(tint), Some(tint))
+            }
             RowVariant::Tree if selected => (
                 Some(if open {
                     selected_gradient(t)
@@ -224,11 +246,14 @@ impl RenderOnce for SidebarRow {
         } else {
             theme::ty().left.content
         };
+        let has_mark = self.mark.is_some();
         let has_presence = self.presence.is_some();
-        let has_actions = !self.actions.is_empty() || has_presence;
+        let has_actions = !self.actions.is_empty() || has_presence || has_mark;
         // `--tree-row-action-reserve`: the content's end padding while the
-        // actions show (one 24px button 32px, two 56px, with a presence 68px).
+        // actions show (one 24px button 32px, two 56px, with a presence 68px,
+        // with a changed mark 78px).
         let reserve = match self.actions.len() {
+            _ if has_mark => 78.,
             _ if has_presence => 68.,
             0 => metric::SIDEBAR_ROW_CONTENT_RIGHT,
             1 => 32.,
@@ -250,6 +275,9 @@ impl RenderOnce for SidebarRow {
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + self.indent))
             .pr(px(if open && has_actions {
                 reserve
+            } else if has_mark {
+                // `.tree-row:has(mark) .tree-row-content`: room for the mark.
+                20.
             } else {
                 metric::SIDEBAR_ROW_CONTENT_RIGHT
             }))
@@ -308,7 +336,22 @@ impl RenderOnce for SidebarRow {
             }))
             .children(self.children);
         if has_actions {
-            let actions: Vec<AnyElement> = if has_presence {
+            let actions: Vec<AnyElement> = if has_mark {
+                // Out of the layout until hovered, so the mark sits at the end.
+                let hover = group.clone();
+                self.actions
+                    .into_iter()
+                    .map(|action| {
+                        div()
+                            .when(!open, |d| {
+                                d.hidden().group_hover(hover.clone(), |s| s.flex())
+                            })
+                            .when(open, |d| d.flex())
+                            .child(action)
+                            .into_any_element()
+                    })
+                    .collect()
+            } else if has_presence {
                 let hover = group.clone();
                 self.actions
                     .into_iter()
@@ -333,9 +376,10 @@ impl RenderOnce for SidebarRow {
                     .flex()
                     .items_center()
                     .gap(px(metric::TREE_ROW_ACTION_GAP))
-                    .when(!open && !has_presence, |d| {
+                    .when(!open && !has_presence && !has_mark, |d| {
                         d.invisible().group_hover(group, |s| s.visible())
                     })
+                    .children(self.mark)
                     .children(self.presence)
                     .children(actions),
             );

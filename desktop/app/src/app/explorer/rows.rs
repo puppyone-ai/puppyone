@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     localization::tf,
-    ui::components::{FileIcon, Icon, RowActionButton, RowVariant, SidebarRow},
+    ui::components::{AgentChangedMark, FileIcon, Icon, RowActionButton, RowVariant, SidebarRow},
 };
 use gpui_kit::{
     base::{Disableable as _, Selectable as _},
@@ -144,6 +144,7 @@ impl Explorer {
                         ("tree-ghost", ghost.index),
                         &ghost.row,
                         None,
+                        false,
                         cx,
                     )))
                     .into_any_element()
@@ -152,12 +153,14 @@ impl Explorer {
     }
     /// What a tree row shows: disclosure marker or file glyph, indent guides,
     /// name and the disambiguating extension. `turn`: the marker's progress
-    /// from closed (0) to open (1) while it animates.
+    /// from closed (0) to open (1) while it animates. `changed`: an Agent
+    /// changed it and the name takes the accent.
     fn row_body(
         &self,
         id: impl Into<ElementId>,
         item: &crate::model::Row,
         turn: Option<f32>,
+        changed: bool,
         cx: &App,
     ) -> SidebarRow {
         let t = cx.palette();
@@ -216,7 +219,13 @@ impl Explorer {
                 .items_baseline()
                 .gap(px(5.))
                 .when(cut, |d| d.opacity(0.48))
-                .child(div().min_w_0().truncate().child(item.display.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(changed, |d| d.text_color(t.accent))
+                        .child(item.display.clone()),
+                )
                 .children(item.extension.clone().map(|ext| {
                     // `.tree-label-extension` with its `· ` prefix.
                     div()
@@ -279,6 +288,20 @@ impl Explorer {
                     })),
             )
             .into_any_element()
+    }
+    /// `AgentChangedFileMark` for a local row: an Agent changed the file (or
+    /// something in the folder) and the person has not viewed it.
+    fn agent_changed(&self, item: &crate::model::Row, cx: &App) -> bool {
+        let Some(root) = self
+            .session
+            .read(cx)
+            .workspace()
+            .and_then(|ws| ws.local_root())
+        else {
+            return false;
+        };
+        crate::features::agent_changes::store(cx)
+            .is_some_and(|store| store.read(cx).has(root, &item.path, item.folder))
     }
     fn file_presence(
         &self,
@@ -346,10 +369,23 @@ impl Explorer {
             .as_ref()
             .and_then(|menu| menu.row_trigger(&item.path));
         let turn = self.motion.disclosure(index);
+        let changed = self.agent_changed(&item, cx);
         let mut row = self
-            .row_body(("tree-row", index), &item, turn, cx)
+            .row_body(("tree-row", index), &item, turn, changed && !selected, cx)
             .selected(selected)
+            .changed(changed)
             .open(lit.is_some());
+        // `AgentChangedFileMark`, first in the actions.
+        if changed {
+            row = row.mark(AgentChangedMark::new(
+                ("tree-row-changed", index),
+                tr(if item.folder {
+                    "native.explorer.agentChangedFolder"
+                } else {
+                    "native.explorer.agentChangedFile"
+                }),
+            ));
+        }
         // `.tree-row-actions`: "+" on folders, then "⋮".
         if item.folder {
             let parent = item.path.clone();

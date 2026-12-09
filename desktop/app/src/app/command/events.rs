@@ -1696,6 +1696,7 @@ impl Shell {
                         clean
                     };
                     if let Some(rel_path) = resolve_local_agent_file_relative(root, &expanded) {
+                        self.review_agent_change(root, &rel_path, cx);
                         self.cloud.update(cx, |c, cx| c.close_screen(cx));
                         let is_ready = |s: &Self, cx: &App| {
                             s.workspace_root(cx).as_deref() == Some(root.as_path())
@@ -2545,6 +2546,29 @@ impl Shell {
         self.receive(window, cx);
         cx.notify();
     }
+    /// `requestReview`: the person opens `relative` in `root`; once it
+    /// shows, its Agent change is viewed (at once when it already shows).
+    fn review_agent_change(
+        &mut self,
+        root: &std::path::Path,
+        relative: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = crate::features::agent_changes::store(cx) else {
+            return;
+        };
+        let showing = self.workspace_root(cx).as_deref() == Some(root)
+            && self
+                .files(cx)
+                .opened()
+                .is_some_and(|(_, open)| open == relative);
+        store.update(cx, |store, cx| {
+            store.request_review(root, relative);
+            if showing {
+                store.viewed(root, relative, cx);
+            }
+        });
+    }
     /// What the person asks for through the Explorer.
     pub(in crate::app) fn explorer_event(
         &mut self,
@@ -2555,6 +2579,9 @@ impl Shell {
         match event {
             ExplorerEvent::Open(path) => {
                 let path = path.clone();
+                if let Some(root) = self.workspace_root(cx) {
+                    self.review_agent_change(&root, &path, cx);
+                }
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.session
                     .docs

@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "Afficher le Header",
   "native.experimental.showHomeViewControls.detail": "Affiche les contrôles grille/liste et de tri sur la page d’accueil.",
   "native.experimental.showHomeViewControls.title": "Afficher les boutons de vue et de tri sur l’accueil",
+  "native.explorer.agentChangedFile": "Modifié par l’Agent — pas encore consulté",
+  "native.explorer.agentChangedFolder": "Contient des fichiers modifiés par l’Agent à consulter",
   "native.explorer.empty": "Aucun fichier pour l’instant",
   "native.git.binaryPreview": "Fichier binaire — aperçu indisponible",
   "native.git.commitPlaceholder": "Message de commit",
