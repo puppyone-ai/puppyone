@@ -207,6 +207,10 @@ impl EditorView {
             }
         }
         self.pointer.reveal_caret |= scroll;
+        // A newer caret reveal or an edit supersedes a pending top reveal.
+        if scroll || doc_modified {
+            self.pointer.reveal_top = None;
+        }
         self.blink.epoch = Instant::now();
         cx.notify();
         doc_modified

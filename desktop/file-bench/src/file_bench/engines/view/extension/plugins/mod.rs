@@ -121,8 +121,14 @@ pub trait ViewPlugin: Any {
         Vec::new()
     }
 
-    /// Floating GPUI elements rendered above the document scrollport.
-    fn overlay(&self, _view: &EditorView, _cx: &mut Context<EditorView>) -> Vec<AnyElement> {
+    /// Floating GPUI elements rendered above the document scrollport,
+    /// positioned in the editor box (`DocLayout::bounds`).
+    fn overlay(
+        &self,
+        _view: &EditorView,
+        _window: &mut Window,
+        _cx: &mut Context<EditorView>,
+    ) -> Vec<AnyElement> {
         Vec::new()
     }
 }

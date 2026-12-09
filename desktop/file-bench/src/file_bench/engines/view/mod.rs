@@ -153,7 +153,7 @@ impl Render for EditorView {
         let mut overlays = Vec::new();
         for plugin in &self.extensions.plugins {
             headers.extend(plugin.header(self, cx));
-            overlays.extend(plugin.overlay(self, cx));
+            overlays.extend(plugin.overlay(self, window, cx));
         }
         self.has_header_banner = !headers.is_empty();
 

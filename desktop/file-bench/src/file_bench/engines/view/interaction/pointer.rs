@@ -338,6 +338,8 @@ impl EditorView {
     pub(crate) fn scroll_by(&mut self, dy: f32, _: &mut Window, cx: &mut Context<Self>) {
         let max = self.max_scroll();
         let next = (self.scroll_y + dy).clamp(0., max);
+        // The person scrolls: a pending top reveal stops holding the view.
+        self.pointer.reveal_top = None;
         if next != self.scroll_y {
             self.scroll_y = next;
             cx.notify();
