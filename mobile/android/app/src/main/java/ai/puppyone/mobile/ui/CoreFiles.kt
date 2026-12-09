@@ -16,7 +16,6 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.text.format.DateUtils
-import android.text.format.Formatter
 import android.webkit.WebView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -105,12 +104,11 @@ private fun parts(path: String) = path.split('/').filter { it.isNotEmpty() }
 
 @Composable
 fun EntryItem(e: FileEntry, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val ctx = LocalContext.current
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).then(modifier).heightIn(min = 52.dp).padding(start = 16.dp, end = 24.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Sym(kindIcon(e.kind), 22.dp)
         Text(e.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        val side = if (e.folder) (if (e.empty == true) "Empty" else "") else e.size?.let { Formatter.formatShortFileSize(ctx, it.toLong()) } ?: ""
+        val side = if (e.folder) (if (e.empty == true) "Empty" else "") else e.sizeText
         Text(side, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

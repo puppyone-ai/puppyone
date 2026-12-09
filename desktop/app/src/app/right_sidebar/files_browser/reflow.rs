@@ -41,6 +41,17 @@ fn ease(t: f32) -> f32 {
     cubic_bezier(0.2, 0.8, 0.2, 1.0, t.clamp(0.0, 1.0))
 }
 
+/// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
+/// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
+/// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
+pub(super) fn grid_columns(pane_width: f32) -> usize {
+    if !pane_width.is_finite() || pane_width <= 0. {
+        return 4;
+    }
+    let inner = (pane_width - 2. * GRID_PAD_X).max(GRID_TILE_WIDTH);
+    ((inner + GRID_COL_GAP) / GRID_CELL_STEP).floor().max(1.) as usize
+}
+
 /// Canonical `(x, y)` slot position for `idx` in a `cols`-column Grid,
 /// measured relative to the grid's padded inner origin `(GRID_PAD_X, GRID_PAD_TOP)`.
 #[inline]
@@ -366,6 +377,14 @@ mod unit_tests {
             "expected {a:.3} ≈ {b:.3} (diff {:.4})",
             (a - b).abs()
         );
+    }
+
+    #[test]
+    fn responsive_grid_columns_follow_plan_a_fixed_pitch() {
+        assert_eq!(grid_columns(560.), 6);
+        assert_eq!(grid_columns(420.), 4);
+        assert_eq!(grid_columns(320.), 3);
+        assert_eq!(grid_columns(120.), 1);
     }
 
     #[test]

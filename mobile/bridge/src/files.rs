@@ -21,6 +21,7 @@ use po_session::features::cloud::wake_policy::{
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::Workspace;
 use po_workspace::workspace::cloud::{Target, history, opening};
+use po_workspace::workspace::files_browser;
 
 use crate::{Change, MobileError, Shared};
 
@@ -47,7 +48,11 @@ pub struct FileEntry {
     /// `pdf`, `code`, `text`, `spreadsheet`, `archive`, …
     pub kind: String,
     pub size: Option<u64>,
+    /// Preformatted Finder-style file size (`"42 KB"`, `"1.4 MB"`), empty for folders.
+    pub size_text: String,
     pub modified_ms: Option<i64>,
+    /// Preformatted Finder-style modified timestamp (`"Today 10:42"`, `"Yesterday"`, `"Nov 3"`, `"2025-08-19"`), empty for folders.
+    pub modified_text: String,
     /// For a folder: known to be empty.
     pub empty: Option<bool>,
 }
@@ -265,18 +270,12 @@ pub(crate) fn list(shared: &Shared, id: &str, path: &str) -> Result<Vec<FileEntr
         show_hidden: false,
         patterns: DEFAULT_EXCLUDE_PATTERNS.iter().map(|p| (*p).to_owned()).collect(),
     };
+    let today = t("ade.files.today");
+    let yesterday = t("ade.files.yesterday");
     let mut rows: Vec<FileEntry> = nodes
         .into_iter()
         .filter(|n| !visibility.excluded(&n.path))
-        .map(|n| FileEntry {
-            path: n.path.to_string_lossy().replace('\\', "/"),
-            kind: if n.folder { "folder".into() } else { formats::of(&n.name).semantic_kind().to_owned() },
-            folder: n.folder,
-            size: n.size,
-            modified_ms: n.modified_ms,
-            empty: n.empty,
-            name: n.name,
-        })
+        .map(|n| entry_from_node(n, today, yesterday))
         .collect();
     rows.sort_by(|a, b| {
         b.folder
@@ -285,6 +284,32 @@ pub(crate) fn list(shared: &Shared, id: &str, path: &str) -> Result<Vec<FileEntr
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(rows)
+}
+
+fn entry_from_node(n: po_contracts::model::Node, today: &str, yesterday: &str) -> FileEntry {
+    let size_text = if n.folder {
+        String::new()
+    } else {
+        n.size.map(files_browser::format_byte_size).unwrap_or_default()
+    };
+    let modified_text = if n.folder {
+        String::new()
+    } else {
+        n.modified_ms
+            .map(|ms| files_browser::format_modified_date_now(ms, today, yesterday))
+            .unwrap_or_default()
+    };
+    FileEntry {
+        path: files_browser::selector_path(&n.path),
+        kind: if n.folder { "folder".into() } else { formats::of(&n.name).semantic_kind().to_owned() },
+        folder: n.folder,
+        size: n.size,
+        size_text,
+        modified_ms: n.modified_ms,
+        modified_text,
+        empty: n.empty,
+        name: n.name,
+    }
 }
 
 pub(crate) fn read(shared: &Shared, id: &str, path: &str) -> Result<FileContent, MobileError> {
@@ -394,5 +419,48 @@ fn version_info(c: &history::Commit, labels: &HashMap<String, Vec<history::Label
         changes_loaded: c.changes_loaded,
         labels: mine.map(|ls| ls.iter().map(|l| l.name.clone()).collect()).unwrap_or_default(),
         current: head == Some(c.id.as_str()) || mine.is_some_and(|ls| ls.iter().any(|l| l.current)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn entry_formatting_uses_core_files_browser_formatters() {
+        let file = entry_from_node(
+            po_contracts::model::Node {
+                name: "report.md".into(),
+                folder: false,
+                path: PathBuf::from("docs\\report.md"),
+                size: Some(43_008),
+                modified_ms: Some(1_755_594_000_000), // 2025-08-19
+                ..Default::default()
+            },
+            "Today",
+            "Yesterday",
+        );
+        assert_eq!(file.path, "docs/report.md");
+        assert_eq!(file.kind, "markdown");
+        assert_eq!(file.size_text, "42 KB");
+        assert!(file.modified_text.starts_with("2025-08-1"));
+
+        let folder = entry_from_node(
+            po_contracts::model::Node {
+                name: "empty".into(),
+                folder: true,
+                path: PathBuf::from("empty"),
+                size: Some(4096),
+                modified_ms: Some(1_755_594_000_000),
+                empty: Some(true),
+                ..Default::default()
+            },
+            "Today",
+            "Yesterday",
+        );
+        assert_eq!(folder.size_text, "");
+        assert_eq!(folder.modified_text, "");
+        assert_eq!(folder.empty, Some(true));
     }
 }

@@ -1,11 +1,10 @@
 //! Pure navigation state machine, recursive tree search, long-path breadcrumb
-//! collapsing, and Finder display formatters for the ADE View right-sidebar
-//! `Files` browser (`ade-drawer-cleanup/v3.1.html`).
+//! collapsing, and Finder display formatters for the `Files` browser, shared
+//! by desktop and mobile.
 //!
-//! Kept completely free of GPUI/window dependencies so history traversal,
-//! external-deletion fallback, long-path collapsing, search hits, responsive
-//! grid column math, and human date/size formatting can be exhaustively
-//! unit-tested.
+//! Kept completely free of UI/window dependencies so history traversal,
+//! external-deletion fallback, long-path collapsing, search hits, and human
+//! date/size formatting can be exhaustively unit-tested.
 use crate::model::Tree;
 use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _};
 use std::path::{Path, PathBuf};
@@ -16,7 +15,7 @@ const MAX_SEARCH_HITS: usize = 80;
 /// Per-drawer Finder folder navigation state (resets automatically whenever the
 /// active workspace / computer changes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct BrowserNav {
+pub struct BrowserNav {
     tree_id: u64,
     /// Workspace-relative folder path (`""` for workspace root).
     pub current: PathBuf,
@@ -125,13 +124,13 @@ impl BrowserNav {
 
 /// Normalizes a workspace-relative path into forward-slash form for stable
 /// cross-OS debug selectors (`ade-files-item:`, `ade-files-crumb:`, etc.).
-pub(in crate::app::right_sidebar) fn selector_path(path: &Path) -> String {
+pub fn selector_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
 /// Breaks a workspace-relative path (folder or file) into cumulative
 /// `(segment_label, relative_path)` crumbs beneath the workspace root.
-pub(in crate::app::right_sidebar) fn path_breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
+pub fn path_breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     let mut acc = PathBuf::new();
     for comp in path.components() {
@@ -145,7 +144,7 @@ pub(in crate::app::right_sidebar) fn path_breadcrumbs(path: &Path) -> Vec<(Strin
 
 /// Result of collapsing a deep breadcrumb trail (`v3.1.html` "路径太长").
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app::right_sidebar) struct CollapsedBreadcrumbs {
+pub struct CollapsedBreadcrumbs {
     /// Leading ancestor segments collapsed into the clickable `…` menu
     /// (empty when the full trail fits).
     pub hidden: Vec<(String, PathBuf)>,
@@ -156,7 +155,7 @@ pub(in crate::app::right_sidebar) struct CollapsedBreadcrumbs {
 
 /// Collapses `[root_name, ...crumbs]` into `… › parent › current` whenever the
 /// full trail exceeds `max_visible` segments (matching `v3.1.html` `C2`).
-pub(in crate::app::right_sidebar) fn collapse_breadcrumbs(
+pub fn collapse_breadcrumbs(
     root_name: &str,
     crumbs: &[(String, PathBuf)],
     max_visible: usize,
@@ -186,7 +185,7 @@ pub(in crate::app::right_sidebar) fn collapse_breadcrumbs(
 /// List rows and is materialized once per `(tree.id, tree.revision, folder)`
 /// inside [`DirectoryCache`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct BrowserEntry {
+pub struct BrowserEntry {
     pub path: PathBuf,
     pub name: String,
     /// Preformatted debug selector (`ade-files-item:<path>`).
@@ -204,12 +203,12 @@ pub(super) struct BrowserEntry {
 /// Prevents per-frame glob filtering, sorting, and recursive `Node` subtree
 /// cloning during 60–120 Hz scrolling and hover repaints.
 #[derive(Clone, Debug, Default)]
-pub(super) struct DirectoryCache {
+pub struct DirectoryCache {
     key: Option<(u64, u64, PathBuf)>,
     pub loaded: bool,
     pub error: Option<String>,
     pub entries: Vec<BrowserEntry>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub rebuilds: usize,
 }
 
@@ -256,7 +255,7 @@ impl DirectoryCache {
                 }
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.rebuilds += 1;
         }
@@ -266,7 +265,7 @@ impl DirectoryCache {
 
 /// One flat recursive search match across loaded workspace folders (`v3.1.html` `C3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SearchHit {
+pub struct SearchHit {
     pub path: PathBuf,
     pub name: String,
     /// Preformatted debug selector (`ade-files-search-hit:<path>`).
@@ -282,10 +281,10 @@ pub(super) struct SearchHit {
 /// Revision- and query-keyed cache for recursive search matches so scrolling
 /// search results never re-walks the workspace tree.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SearchCache {
+pub struct SearchCache {
     key: Option<(u64, u64, String, String)>,
     pub hits: Vec<SearchHit>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub rebuilds: usize,
 }
 
@@ -307,7 +306,7 @@ impl SearchCache {
             trimmed.to_owned(),
         ));
         self.hits = search_tree(tree, root_name, trimmed);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.rebuilds += 1;
         }
@@ -323,7 +322,7 @@ impl SearchCache {
 /// Searches all loaded visible folders in `tree` for names matching `query`
 /// (case-insensitive substring), returning up to [`MAX_SEARCH_HITS`] matches
 /// with their short parent breadcrumb location.
-pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<SearchHit> {
+pub fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<SearchHit> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
@@ -373,20 +372,8 @@ pub(super) fn search_tree(tree: &Tree, root_name: &str, query: &str) -> Vec<Sear
     hits
 }
 
-/// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
-/// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
-/// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
-pub(super) fn grid_columns(pane_width: f32) -> usize {
-    use super::reflow::{GRID_CELL_STEP, GRID_COL_GAP, GRID_PAD_X, GRID_TILE_WIDTH};
-    if !pane_width.is_finite() || pane_width <= 0. {
-        return 4;
-    }
-    let inner = (pane_width - 2. * GRID_PAD_X).max(GRID_TILE_WIDTH);
-    ((inner + GRID_COL_GAP) / GRID_CELL_STEP).floor().max(1.) as usize
-}
-
 /// Compact Finder file size (`42 KB`, `1.4 MB`, `880 B`).
-pub(super) fn format_byte_size(bytes: u64) -> String {
+pub fn format_byte_size(bytes: u64) -> String {
     const KB: f64 = 1024.;
     const MB: f64 = 1024. * 1024.;
     const GB: f64 = 1024. * 1024. * 1024.;
@@ -414,7 +401,7 @@ pub(super) fn format_byte_size(bytes: u64) -> String {
 }
 
 /// Compact Finder modification timestamp (`Today 10:42`, `Yesterday`, `Nov 3`, `2025-08-19`).
-pub(super) fn format_modified_date(
+pub fn format_modified_date(
     modified_ms: i64,
     now: DateTime<Local>,
     today_label: &str,
@@ -441,6 +428,15 @@ pub(super) fn format_modified_date(
     } else {
         format!("{:04}-{:02}-{:02}", dt.year(), dt.month(), dt.day())
     }
+}
+
+/// Formats `modified_ms` relative to the current local wall clock.
+pub fn format_modified_date_now(
+    modified_ms: i64,
+    today_label: &str,
+    yesterday_label: &str,
+) -> String {
+    format_modified_date(modified_ms, Local::now(), today_label, yesterday_label)
 }
 
 #[cfg(test)]
@@ -648,12 +644,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn responsive_grid_columns_and_byte_size_formatting() {
-        assert_eq!(grid_columns(560.), 6);
-        assert_eq!(grid_columns(420.), 4);
-        assert_eq!(grid_columns(320.), 3);
-        assert_eq!(grid_columns(120.), 1);
-
+    fn byte_size_formatting() {
         assert_eq!(format_byte_size(512), "512 B");
         assert_eq!(format_byte_size(1024), "1 KB");
         assert_eq!(format_byte_size(1536), "1.5 KB");

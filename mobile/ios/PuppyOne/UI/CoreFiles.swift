@@ -34,7 +34,7 @@ func fileSymbol(kind: String) -> String {
 
 private func sizeText(_ e: FileEntry) -> String {
     if e.folder { return e.empty == true ? String(localized: "Empty") : "" }
-    return e.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+    return e.sizeText
 }
 
 private func components(_ path: String) -> [String] { path.split(separator: "/").map(String.init) }

@@ -5,6 +5,7 @@ pub mod computer_identity;
 #[cfg(all(test, feature = "live-tests"))]
 #[path = "acceptance.rs"]
 mod e2e_live_tests;
+pub mod files_browser;
 pub mod hosts;
 pub mod machine;
 pub use po_contracts::workspace::contracts;
