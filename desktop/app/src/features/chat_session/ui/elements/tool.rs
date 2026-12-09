@@ -1,6 +1,7 @@
 //! `AgentToolGlyph`, `AgentActivityShell`'s quiet single-line step row, and
 //! step subject / metadata. Keeps the chat first screen calm: uniform 16px
-//! left tool glyphs in one tone, 13px step rows, 12px subtle metadata,
+//! left tool glyphs in one tone, step rows at the working status's meta
+//! size, 12px subtle metadata,
 //! right-side hover chevrons, and zero pass/fail checkmarks or alert badges
 //! on step rows.
 use super::super::activity::agent_activity_views::{
@@ -19,8 +20,6 @@ const STEP_ICON_STROKE: f32 = TOOL_GLYPH_STROKE;
 const CHEVRON_SIZE: f32 = TOOL_ICON;
 const STEP_ROW_HEIGHT: f32 = 26.;
 const NESTED_STEP_ROW_HEIGHT: f32 = 24.;
-const STEP_FONT_SIZE: f32 = TOOL_STEP_FONT_SIZE;
-const STEP_LINE_HEIGHT: f32 = TOOL_STEP_LINE_HEIGHT;
 const STEP_META_FONT_SIZE: f32 = TOOL_DETAIL_FONT_SIZE;
 
 /// `AgentToolGlyph`: one calm 16px Lucide icon per tool type in one tone
@@ -160,8 +159,8 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .px(px(ROW_PADDING))
         .gap(px(8.))
         .rounded(px(ROW_RADIUS))
-        .text_size(px(STEP_FONT_SIZE))
-        .line_height(px(STEP_LINE_HEIGHT))
+        .text_size(px(tool_step_font_size()))
+        .line_height(px(tool_step_line_height()))
         .text_color(verb_color)
         .when(props.expandable, |d| {
             d.cursor(theme::clickable_cursor())
@@ -230,7 +229,7 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
                     .min_w_0()
                     .truncate()
                     .font_family(theme::mono())
-                    .text_size(px(STEP_META_FONT_SIZE))
+                    .text_size(px(tool_step_font_size()))
                     .child(text.clone()),
             )
             .children(scope.clone().map(context))
