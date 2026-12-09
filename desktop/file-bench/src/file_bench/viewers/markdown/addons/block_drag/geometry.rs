@@ -70,16 +70,27 @@ pub(super) fn drop_indicator_y(
     }
 }
 
-pub(super) fn handle_anchor_y(layout: &DocLayout, doc: &Buffer, block: &Movable) -> Option<Pixels> {
+/// `readHandlePoint` / `handleAnchorCenterY`: text centres the handle on its
+/// first row; a widget aligns it to the top of its visible surface (below
+/// the block gap it carries as padding), never to that padding.
+pub(super) fn handle_anchor_y(
+    layout: &DocLayout,
+    doc: &Buffer,
+    block: &Movable,
+    handle_height: f32,
+) -> Option<Pixels> {
     let start = doc.clamp(block.range.start);
     if layout.leaf_of(start).is_some() {
         let c = layout.caret(start, false);
-        Some(c.row_top + c.row_height / 2.)
-    } else {
-        let top = block_top(layout, doc, &block.range)?;
-        let bottom = block_bottom(layout, doc, &block.range)?;
-        Some(top + ((bottom - top) / 2.).min(px(26.)))
+        return Some(c.row_top + c.row_height / 2.);
     }
+    let first = layout
+        .blocks
+        .iter()
+        .find(|b| b.source.start <= start && start <= b.source.end)?;
+    let top = first.bounds.top() + first.inset;
+    let bottom = block_bottom(layout, doc, &block.range)?.max(top);
+    Some(top + ((bottom - top) / 2.).min(px(handle_height / 2.)))
 }
 
 pub(super) fn compute_edge_scroll_delta(

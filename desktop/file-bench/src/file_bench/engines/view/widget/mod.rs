@@ -184,6 +184,13 @@ pub trait BlockWidget: Any {
         false
     }
 
+    /// How far below its block's top the widget's visible surface starts:
+    /// a block gap it carries as padding (`.cm-md-code-block` padding-top).
+    /// Block-level chrome beside it (the drag handle) aligns to that surface.
+    fn surface_inset(&self) -> f32 {
+        0.
+    }
+
     /// Initial height estimate before the widget has been laid out.
     fn estimate_height(&self, lines: Range<usize>, _width: f32) -> f32 {
         lines.len() as f32 * 24. + 24.

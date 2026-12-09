@@ -9,6 +9,7 @@ use super::{
         syntax::{Kind, Syntax},
     },
     features, shared,
+    shortcuts::{bind_shortcut_actions, bind_shortcut_keys},
 };
 use crate::{
     file_bench::{
@@ -24,37 +25,14 @@ use crate::{
     },
     formats::markdown::MarkdownDialect,
 };
-use gpui::{Action, App, Context, Div, KeyBinding, actions, prelude::*};
+use gpui::{Action, App, Context, Div, KeyBinding, prelude::*};
 use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
 };
 
-pub const FORMAT_FEATURE_ID: &str = "markdown.format";
+pub use super::core::commands::FORMAT_FEATURE_ID;
 pub const KEY_CONTEXT: &str = "MarkdownEditor";
-
-actions!(
-    markdown_editor,
-    [
-        ToggleBold,
-        ToggleItalic,
-        ToggleStrike,
-        ToggleCode,
-        ToggleUnderline,
-        InsertLink,
-        Heading0,
-        Heading1,
-        Heading2,
-        Heading3,
-        Heading4,
-        Heading5,
-        Heading6,
-        ToggleBulletList,
-        ToggleOrderedList,
-        ToggleTaskList,
-        ToggleQuote,
-    ]
-);
 
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
 #[action(no_json)]
@@ -94,26 +72,7 @@ pub(super) fn parse_format_command(cmd: &Command) -> Option<FormatCommand> {
 
 pub(super) fn register_markdown_keymap(cx: &mut App) {
     let c = Some(KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("secondary-b", ToggleBold, c),
-        KeyBinding::new("secondary-i", ToggleItalic, c),
-        KeyBinding::new("secondary-shift-x", ToggleStrike, c),
-        KeyBinding::new("secondary-d", ToggleStrike, c),
-        KeyBinding::new("secondary-e", ToggleCode, c),
-        KeyBinding::new("secondary-u", ToggleUnderline, c),
-        KeyBinding::new("secondary-k", InsertLink, c),
-        KeyBinding::new("secondary-alt-0", Heading0, c),
-        KeyBinding::new("secondary-alt-1", Heading1, c),
-        KeyBinding::new("secondary-alt-2", Heading2, c),
-        KeyBinding::new("secondary-alt-3", Heading3, c),
-        KeyBinding::new("secondary-alt-4", Heading4, c),
-        KeyBinding::new("secondary-alt-5", Heading5, c),
-        KeyBinding::new("secondary-alt-6", Heading6, c),
-        KeyBinding::new("secondary-shift-8", ToggleBulletList, c),
-        KeyBinding::new("secondary-shift-7", ToggleOrderedList, c),
-        KeyBinding::new("secondary-shift-9", ToggleTaskList, c),
-        KeyBinding::new("secondary-shift-.", ToggleQuote, c),
-    ]);
+    bind_shortcut_keys(cx, c);
     // A focused MDX tab switches tabs with these keys
     // (`markdownMdxComponent.test.ts`).
     let tab = Some(features::mdx::TAB_KEY_CONTEXT);
@@ -137,64 +96,17 @@ pub(super) fn register_markdown_keymap(cx: &mut App) {
     }
 }
 
-/// `matchMarkdownFormatInput`: the window's format shortcuts, which apply
-/// once while held; their auto-repeats do nothing.
-fn applies_once_while_held(cmd: FormatCommand) -> bool {
-    matches!(
-        cmd,
-        FormatCommand::Bold
-            | FormatCommand::Italic
-            | FormatCommand::Underline
-            | FormatCommand::Strike
-    )
-}
-
 pub(super) fn bind_markdown_actions(root: Div, cx: &mut Context<EditorView>) -> Div {
-    macro_rules! bind_fmt {
-        ($div:expr, $($action:ty => $cmd:expr),* $(,)?) => {{
-            let mut d = $div;
-            $(
-                d = d.on_action(cx.listener(|view, _: &$action, window, cx| {
-                    let cmd = $cmd;
-                    if applies_once_while_held(cmd) && crate::platform::key_repeat::repeating() {
-                        return;
-                    }
-                    view.run_command(&format_command(cmd), window, cx);
-                }));
-            )*
-            d
-        }};
-    }
-    bind_fmt!(
-        root,
-        ToggleBold => FormatCommand::Bold,
-        ToggleItalic => FormatCommand::Italic,
-        ToggleStrike => FormatCommand::Strike,
-        ToggleCode => FormatCommand::Code,
-        ToggleUnderline => FormatCommand::Underline,
-        InsertLink => FormatCommand::Link,
-        Heading0 => FormatCommand::Heading(0),
-        Heading1 => FormatCommand::Heading(1),
-        Heading2 => FormatCommand::Heading(2),
-        Heading3 => FormatCommand::Heading(3),
-        Heading4 => FormatCommand::Heading(4),
-        Heading5 => FormatCommand::Heading(5),
-        Heading6 => FormatCommand::Heading(6),
-        ToggleBulletList => FormatCommand::BulletList,
-        ToggleOrderedList => FormatCommand::OrderedList,
-        ToggleTaskList => FormatCommand::TaskList,
-        ToggleQuote => FormatCommand::Quote,
-    )
-    .on_action(
-        cx.listener(|view, action: &RunFeatureKeybinding, window, cx| {
+    bind_shortcut_actions(root, cx).on_action(cx.listener(
+        |view, action: &RunFeatureKeybinding, window, cx| {
             if let Some(feat) = MDX_FEATURES.get(action.feature_index)
                 && let Some(kb) = feat.keybindings().get(action.binding_index)
             {
                 let cmd = (kb.command)();
                 view.run_command(&cmd, window, cx);
             }
-        }),
-    )
+        },
+    ))
 }
 
 /// Rewrite pasted multiline/pipe text inside an editable Markdown table cell

@@ -26,17 +26,17 @@ pub mod features;
 mod pipeline;
 pub mod platform;
 pub mod shared;
+mod shortcuts;
 pub mod style;
 #[cfg(test)]
 mod tests;
 mod viewer;
+mod widget_source;
 
 pub use self::{
     config::{
-        FORMAT_FEATURE_ID, Heading0, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6,
-        InsertLink, KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences, ToggleBold,
-        ToggleBulletList, ToggleCode, ToggleItalic, ToggleLivePreview, ToggleOrderedList,
-        ToggleQuote, ToggleStrike, ToggleTaskList, ToggleUnderline, format_command,
+        FORMAT_FEATURE_ID, KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences,
+        ToggleLivePreview, format_command,
     },
     core::{
         commands::{FormatCommand, block_move::set_enabled as set_block_drag_enabled},
@@ -48,6 +48,7 @@ pub use self::{
         },
     },
     extension::MarkdownExtension,
+    shortcuts::{MarkdownShortcut, SHORTCUTS as MARKDOWN_SHORTCUTS},
     features::image::drop::is_drop_image_name,
     viewer::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID, open_markdown},
 };

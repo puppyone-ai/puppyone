@@ -1072,11 +1072,12 @@ fn format_shortcuts_follow_the_product_contract(cx: &mut TestAppContext) {
         ("secondary-u", "<u>word</u>"),
         ("secondary-d", "~~word~~"),
         ("secondary-shift-x", "~~word~~"),
-        ("secondary-shift-b", "word"),
         ("secondary-alt-i", "word"),
         ("alt-i", "word"),
     ];
     if crate::platform::os::Os::current().is_macos() {
+        // Elsewhere Ctrl-Shift-B inserts a math block.
+        cases.push(("secondary-shift-b", "word"));
         cases.push(("ctrl-i", "word"));
         cases.push(("secondary-ctrl-i", "word"));
     } else {

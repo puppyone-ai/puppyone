@@ -42,7 +42,7 @@ const FRONT_MATTER_MAX_LINES: usize = 256;
 
 /// `getMarkdownFrontMatterEndLine`: the closing `---` line of metadata at
 /// the very top, as a line index.
-fn front_matter_end_line(doc: &Buffer) -> Option<usize> {
+pub fn front_matter_end_line(doc: &Buffer) -> Option<usize> {
     if doc.line_count() < 2 || doc.line_cow(0).trim_end() != "---" {
         return None;
     }

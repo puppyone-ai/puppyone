@@ -52,7 +52,7 @@ pub(super) fn build_overlay(
 
     let shown = dragging.map(|(b, _)| b).or(hover);
     if let Some(block) = shown {
-        let Some(y) = handle_anchor_y(layout, doc, block) else {
+        let Some(y) = handle_anchor_y(layout, doc, block, HANDLE_HEIGHT) else {
             return out;
         };
         let edge = block_edge_x(layout, doc, block, left);
@@ -69,6 +69,7 @@ pub(super) fn build_overlay(
         out.push(
             div()
                 .id("md-block-drag-handle")
+                .debug_selector(|| "md-block-drag-handle".into())
                 .absolute()
                 .left(center - origin.x - px(HANDLE_WIDTH / 2.))
                 .top(y - origin.y - px(HANDLE_HEIGHT / 2.))

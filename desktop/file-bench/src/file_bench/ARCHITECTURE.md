@@ -290,6 +290,9 @@ markdown/
     links.rs, commands/
     interaction/outline/  the heading outline (from `Syntax`, cached per revision
                    by the pipeline) and the heading rail's geometry (pure)
+    interaction/selection_toolbar.rs  the selection toolbar's model, commands
+                   and placement (pure; block types and highlight colours are
+                   `commands/selection.rs`, `commands/highlight.rs`)
   style/           one typed style per element type + the line cascade + marks
     surface.rs body.rs heading.rs inline.rs blockquote.rs list.rs block.rs
     cascade.rs     the product's line CSS in cascade order
@@ -314,7 +317,8 @@ markdown/
     source_toggle.rs clamped top-right "show source" toolbar button
   addons/          optional workflow add-ons installed only by markdown/mod.rs
                    (e.g. ai_review/, block_drag/, image_drop/, heading_outline/ — the
-                   heading rail and its centred heading list), isolated to explicit
+                   heading rail and its centred heading list, selection_toolbar/ — the
+                   floating formatting bar and its block / highlight menus), isolated to explicit
                    core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`)
   features/        12 independent vertical slices (zero cross-feature imports)
     front_matter/  YAML front matter property table + source reveal while focused
@@ -328,7 +332,8 @@ markdown/
                    embeds via EmbedBroker
     table/         GFM pipe table model, capacity-checked structural rewrites
                    (ROW_LIMIT=2000, COLUMN_LIMIT=64, CELL_LIMIT=20_000, ROW_BYTE_LIMIT=64 KiB),
-                   shared editable-table grips/rails/menu, bounded column width state
+                   shared editable-table grips/rails/menu, bounded column width state,
+                   cell keys (Tab / Shift-Tab / Enter / Mod-Enter / Esc, `keys.rs`)
     rule/          thematic break block widget and style
     task/          [ ] / [x] inline checkbox atom, hotspot toggle, completed_decoration
                    strikethrough overlay
@@ -359,7 +364,8 @@ Rules (enforced by `tools/check-editor-architecture.py` `R1`–`R10` and `tools/
 1. Create `features/<name>/` with `mod.rs` implementing `MarkdownFeature`
    (`id`, and whichever of `semantic_kinds`, `compile_element`,
    `compile_blocks`, `block_widget`, `decorate_block`, `decorate_line`,
-   `command` for document transactions, and `view_command` for pane-local
+   `command` for document transactions, `intercept` for editing keys it owns
+   where the caret is, and `view_command` for pane-local
    `PreviewState` updates such as `ShowSource` or zoom it needs), its `style.rs`,
    and modularized widget submodules (< 500 non-test lines per file).
 2. Route any async asset reads, web embeds, or external rendering through

@@ -20,6 +20,7 @@ use super::{
     pipeline::{PipelineCache, PipelineInput},
     platform::sessions::{self, Sessions},
     style::MarkdownTheme,
+    widget_source,
 };
 use crate::{
     file_bench::{
@@ -230,7 +231,12 @@ impl EditorExtension for MarkdownExtension {
         });
         let live = Rc::clone(&self.live_flag);
         plugins.push(addons::heading_outline::HeadingOutlineAddon::install(
-            outline, live,
+            outline,
+            Rc::clone(&live),
+        ));
+        let toolbar = boundaries::selection_toolbar(Rc::downgrade(&self.cache));
+        plugins.push(addons::selection_toolbar::SelectionToolbarAddon::install(
+            toolbar, live,
         ));
     }
 
@@ -482,6 +488,13 @@ impl EditorExtension for MarkdownExtension {
             )));
         }
         let (syntax, plans) = self.parse(state);
+        if intent == EditIntent::Enter
+            && !self.read_only
+            && let Some(tr) =
+                widget_source::reveal_selected(&mut self.preview, state, &syntax, &plans)
+        {
+            return Some(tr);
+        }
         if intent == EditIntent::Escape {
             let from = state.selection.from();
             let to = state.selection.to();
@@ -503,6 +516,14 @@ impl EditorExtension for MarkdownExtension {
                     state.doc.clamp(exit),
                 )));
             }
+        }
+        let feature_cx = CommandCx {
+            state,
+            syntax: &syntax,
+            plans: &plans,
+        };
+        if let Some(tr) = contract::intercept(self.features(), intent, &feature_cx) {
+            return Some(tr);
         }
         commands::intercept(
             intent,
