@@ -150,7 +150,10 @@ fn tool_actions_explain_their_purpose_and_targets() {
     }
     // Raw shell syntax stays a literal command; encoded arguments do not.
     for command in ["{ echo hello; }", "[ -f report.md ]"] {
-        let raw = shell(tool(json!({"tool": "bash", "input": command}), json!({"kind": "command"})));
+        let raw = shell(tool(
+            json!({"tool": "bash", "input": command}),
+            json!({"kind": "command"}),
+        ));
         assert_eq!(command_line(&raw), command);
     }
     let encoded = shell(tool(
