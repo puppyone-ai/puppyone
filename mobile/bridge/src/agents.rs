@@ -401,26 +401,27 @@ impl AgentsCore {
     }
 }
 
+fn client_for_binding(
+    shared: &Shared,
+    binding: po_workspace::cloud::auth::model::Binding,
+) -> agent_compute_api::Client {
+    agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
+        broker: shared.broker.clone(),
+        binding,
+        cancel: Cancellation::default(),
+    }))
+}
+
 /// Builds a [`agent_compute_api::Client`] for the signed-in account.
 pub(crate) fn personal_agent_client(shared: &Shared) -> Option<agent_compute_api::Client> {
     let binding = shared.broker.signed_in_binding()?;
-    Some(agent_compute_api::Client::new(Arc::new(
-        services::BrokerTransport {
-            broker: shared.broker.clone(),
-            binding,
-            cancel: Cancellation::default(),
-        },
-    )))
+    Some(client_for_binding(shared, binding))
 }
 
 /// Captures [`Access`] for [`PersonalAgents`] jobs from `shared`.
 pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
     let binding = shared.broker.signed_in_binding()?;
-    let client = agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
-        broker: shared.broker.clone(),
-        binding: binding.clone(),
-        cancel: Cancellation::default(),
-    }));
+    let client = client_for_binding(shared, binding.clone());
     Some(Access {
         client,
         broker_and_binding: Some((shared.broker.clone(), binding)),
@@ -432,13 +433,7 @@ pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
 pub(crate) fn capture_byo_exec_context(shared: &Shared, computer_id: &str) -> ByoExecContext {
     let binding = shared.broker.signed_in_binding();
     let broker_and_binding = binding.as_ref().map(|b| (shared.broker.clone(), b.clone()));
-    let client = binding.map(|b| {
-        agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
-            broker: shared.broker.clone(),
-            binding: b,
-            cancel: Cancellation::default(),
-        }))
-    });
+    let client = binding.map(|b| client_for_binding(shared, b));
     ByoExecContext {
         broker_and_binding,
         client,

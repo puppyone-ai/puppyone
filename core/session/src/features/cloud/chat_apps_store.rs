@@ -2106,4 +2106,13 @@ mod unit_tests {
         // Rolled back to true after 500 error.
         assert!(index.session_link("p1", "s-1").unwrap().synced);
     }
+
+    #[test]
+    fn each_app_has_its_own_number_of_steps() {
+        let steps = |p, ready| AddFlow::new(p).steps(ready);
+        assert_eq!(steps(Platform::Telegram, false), 2);
+        assert_eq!(steps(Platform::Slack, false), 3);
+        assert_eq!(steps(Platform::Slack, true), 2);
+        assert_eq!(steps(Platform::Wecom, false), 3);
+    }
 }

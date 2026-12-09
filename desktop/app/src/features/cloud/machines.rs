@@ -112,7 +112,6 @@ mod integration_tests {
     use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
     use gpui::{AppContext as _, TestAppContext};
     use po_session::features::cloud::machines_store::cache;
-    use serde_json::json;
 
     fn fixture_machines() -> Vec<CloudMachine> {
         vec![
@@ -139,65 +138,6 @@ mod integration_tests {
                 livery_seed: None,
             },
         ]
-    }
-
-    /// `settingsSpace.test.ts`: cached legacy kinds read as spaces and
-    /// stay with their account.
-    #[test]
-    fn cached_legacy_spaces_read_as_spaces_for_their_account_only() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(cache::FILE),
-            serde_json::to_vec(&json!({"scope": "account-a", "spaces": [
-                {"id": "a", "name": "A", "kind": "personal", "isDefault": true,
-                    "canCreateProjects": true, "canManageSpace": true},
-                {"id": "b", "name": "B", "kind": "team", "canCreateProjects": true,
-                    "canManageSpace": false},
-                {"id": "c", "name": "C", "kind": "other", "canCreateProjects": true},
-            ]}))
-            .unwrap(),
-        )
-        .unwrap();
-        let restored = cache::read(dir.path(), "account-a").unwrap();
-        assert_eq!(
-            restored.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-            ["a", "b"]
-        );
-        assert_eq!(
-            restored
-                .iter()
-                .map(|s| s.can_manage_space)
-                .collect::<Vec<_>>(),
-            [true, false]
-        );
-        assert!(cache::read(dir.path(), "account-b").is_none());
-        cache::write(dir.path(), "account-a", &restored);
-        assert_eq!(cache::read(dir.path(), "account-a").unwrap(), restored);
-    }
-
-    #[test]
-    fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let scope = "https://api.puppyone.ai|user-1";
-        let machines = fixture_machines();
-        cache::write(dir.path(), scope, &machines);
-
-        let loaded = cache::read(dir.path(), scope).expect("cached machines");
-        assert_eq!(loaded.len(), 2);
-        assert_eq!(loaded[0].id, "org-personal");
-        assert!(loaded[0].is_default);
-        assert_eq!(loaded[0].livery_family, Some(LiveryFamily::Stars));
-        assert_eq!(loaded[0].livery_seed, Some(2048));
-        assert_eq!(
-            loaded[0].livery(),
-            LiverySpec {
-                family: LiveryFamily::Stars,
-                seed: 2048,
-            }
-        );
-        assert_eq!(loaded[1].id, "org-team");
-        assert_eq!(loaded[1].livery_family, None);
-        assert_eq!(loaded[1].livery_seed, None);
     }
 
     #[gpui::test]

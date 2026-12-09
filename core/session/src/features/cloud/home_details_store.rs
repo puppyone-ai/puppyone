@@ -554,6 +554,51 @@ mod unit_tests {
         assert!(cache.prune_to_catalog(&known));
         assert!(cache.projects().is_empty());
     }
+
+    #[test]
+    fn fetch_plan_skips_unchanged_previews_and_respects_focus_cooldown() {
+        let base = 1_700_000_000_000i64;
+        let cached = CachedCloudProjectDetails {
+            previews: vec![CachedFilePreview {
+                name: "README.md".into(),
+                kind: "md".into(),
+            }],
+            previews_modified: Some(12345),
+            previews_fetched_ms: base,
+            agents: vec![],
+            agents_fetched_ms: base,
+            ..Default::default()
+        };
+
+        let p = fetch_plan(Some(&cached), Some(12345), base + 10_000, false);
+        assert!(!p.fetch_previews && !p.fetch_agents);
+        let p_focus = fetch_plan(Some(&cached), Some(12345), base + 10_000, true);
+        assert!(!p_focus.fetch_previews && !p_focus.fetch_agents);
+
+        let p_focus_agents = fetch_plan(Some(&cached), Some(12345), base + 35_000, true);
+        assert!(!p_focus_agents.fetch_previews && p_focus_agents.fetch_agents);
+
+        let p_changed = fetch_plan(Some(&cached), Some(99999), base + 10_000, false);
+        assert!(p_changed.fetch_previews && !p_changed.fetch_agents);
+
+        let p_expired = fetch_plan(Some(&cached), Some(12345), base + 11 * 60 * 1000, false);
+        assert!(p_expired.fetch_previews && p_expired.fetch_agents);
+
+        let errored = CachedCloudProjectDetails {
+            agents_error_ms: base,
+            previews_error_ms: base,
+            ..Default::default()
+        };
+        let p_backed_off = fetch_plan(Some(&errored), Some(12345), base + 10_000, true);
+        assert!(!p_backed_off.fetch_previews && !p_backed_off.fetch_agents);
+        let p_retry = fetch_plan(
+            Some(&errored),
+            Some(12345),
+            base + ERROR_BACKOFF_MS + 1,
+            true,
+        );
+        assert!(p_retry.fetch_previews && p_retry.fetch_agents);
+    }
 }
 
 #[cfg(test)]
@@ -563,24 +608,58 @@ mod integration_tests {
     #[test]
     fn disk_roundtrip_is_account_scoped_and_clears_stale_active_flag() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cache = HomeDetailsCore::new(Some(dir.path().to_path_buf()), None);
-        cache.record_cloud_agents(
-            "https://api.a:user-1",
-            "p-1",
-            vec![CachedProjectAgent {
-                id: "a-1".into(),
-                name: "Grok Bot".into(),
-                avatar: None,
-                active: true,
-                last_active_at: Some("2026-11-26T10:00:00Z".into()),
-            }],
-            1000,
+        let mut projects = HashMap::new();
+        projects.insert(
+            "p-1".into(),
+            CachedCloudProjectDetails {
+                previews: vec![CachedFilePreview {
+                    name: "index.html".into(),
+                    kind: "html".into(),
+                }],
+                previews_modified: Some(500),
+                previews_fetched_ms: 1000,
+                agents: vec![CachedProjectAgent {
+                    id: "a-1".into(),
+                    name: "Grok Bot".into(),
+                    avatar: None,
+                    active: true,
+                    last_active_at: Some("2026-11-26T10:00:00Z".into()),
+                }],
+                agents_fetched_ms: 1000,
+                ..Default::default()
+            },
         );
+        disk::write_cloud(dir.path(), "https://api.a:user-1", &projects);
 
         assert!(disk::read_cloud(dir.path(), "https://api.a:user-2").is_none());
         let restored = disk::read_cloud(dir.path(), "https://api.a:user-1").unwrap();
-        assert_eq!(restored["p-1"].agents[0].name, "Grok Bot");
-        assert!(!restored["p-1"].agents[0].active);
+        let p1 = &restored["p-1"];
+        assert_eq!(p1.previews.len(), 1);
+        assert_eq!(p1.agents.len(), 1);
+        assert_eq!(p1.agents[0].name, "Grok Bot");
+        assert!(
+            !p1.agents[0].active,
+            "cold disk read must never fake a stale live active dot"
+        );
+
+        // Recording agents through HomeDetailsCore also persists under the active scope
+        // and drops the live active dot on cold read.
+        let mut cache = HomeDetailsCore::new(Some(dir.path().to_path_buf()), None);
+        cache.record_cloud_agents(
+            "https://api.a:user-1",
+            "p-2",
+            vec![CachedProjectAgent {
+                id: "a-2".into(),
+                name: "Coder".into(),
+                avatar: None,
+                active: true,
+                last_active_at: None,
+            }],
+            2000,
+        );
+        let restored2 = disk::read_cloud(dir.path(), "https://api.a:user-1").unwrap();
+        assert_eq!(restored2["p-2"].agents[0].name, "Coder");
+        assert!(!restored2["p-2"].agents[0].active);
 
         clear_disk_cache(dir.path());
         assert!(disk::read_cloud(dir.path(), "https://api.a:user-1").is_none());

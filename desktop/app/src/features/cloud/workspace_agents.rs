@@ -569,21 +569,6 @@ mod component_tests {
         (server, agents)
     }
 
-    /// The host, the account, its sign-in generation and the Project each
-    /// make a scope of their own.
-    #[test]
-    fn every_part_of_the_identity_makes_its_own_scope() {
-        let key = scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p1");
-        for other in [
-            scope_key("https://other.puppyone.ai/api/v1", "alice", 1, "p1"),
-            scope_key("https://api.puppyone.ai/api/v1", "bob", 1, "p1"),
-            scope_key("https://api.puppyone.ai/api/v1", "alice", 2, "p1"),
-            scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p2"),
-        ] {
-            assert_ne!(key, other);
-        }
-    }
-
     /// `workspaceAgentStatus`: working now, or thinking between commands;
     /// when it last worked, nothing recent, and nothing at all when its
     /// sessions could not be read.
@@ -1021,23 +1006,6 @@ mod component_tests {
             assert_eq!(a.invite_phase(), InvitePhase::Give);
             assert_eq!((a.copy, a.made.as_deref()), (CopyStatus::Idle, None));
         });
-    }
-
-    /// Connected means any session of the Agent's grant is known; a list of
-    /// sessions that could not be read says nothing either way.
-    #[test]
-    fn an_agent_is_connected_once_any_session_of_its_grant_is_known() {
-        let at = |known, active, last: Option<&str>| WorkspaceAgent {
-            agent: serde_json::from_value(agent("c1")).unwrap(),
-            active,
-            busy: active,
-            last_active_at: last.map(str::to_owned),
-            activity_known: known,
-        };
-        assert!(!connected(&at(true, false, None)));
-        assert!(connected(&at(true, true, None)));
-        assert!(connected(&at(true, false, Some("2026-10-30T12:00:08Z"))));
-        assert!(connected(&at(false, false, None)));
     }
 
     fn connecting(server: &Server, agents: &Entity<CloudAgents>, cx: &mut TestAppContext) {

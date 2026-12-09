@@ -675,15 +675,6 @@ mod component_tests {
         assert_eq!(state(cx), (false, false));
     }
 
-    #[test]
-    fn each_app_has_its_own_number_of_steps() {
-        let steps = |p, ready| AddFlow::new(p).steps(ready);
-        assert_eq!(steps(Platform::Telegram, false), 2);
-        assert_eq!(steps(Platform::Slack, false), 3);
-        assert_eq!(steps(Platform::Slack, true), 2);
-        assert_eq!(steps(Platform::Wecom, false), 3);
-    }
-
     #[gpui::test]
     fn a_telegram_wait_ends_on_the_knock_or_lapses(cx: &mut TestAppContext) {
         let (server, chats) = setup(cx);

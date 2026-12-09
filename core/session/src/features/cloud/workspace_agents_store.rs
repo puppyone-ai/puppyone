@@ -1140,4 +1140,47 @@ mod unit_tests {
         assert!(!core.manageable && core.agents.is_empty());
         assert!(core.poll_interval().is_none());
     }
+
+    fn sample_agent(id: &str) -> Value {
+        json!({
+            "id": id,
+            "name": "Claude Code",
+            "admission": "sign_in",
+            "grant_id": format!("g-{id}"),
+            "connected_at": "2026-10-30T12:00:00Z",
+            "expires_at": null
+        })
+    }
+
+    /// The host, the account, its sign-in generation and the Project each
+    /// make a scope of their own.
+    #[test]
+    fn every_part_of_the_identity_makes_its_own_scope() {
+        let key = scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p1");
+        for other in [
+            scope_key("https://other.puppyone.ai/api/v1", "alice", 1, "p1"),
+            scope_key("https://api.puppyone.ai/api/v1", "bob", 1, "p1"),
+            scope_key("https://api.puppyone.ai/api/v1", "alice", 2, "p1"),
+            scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p2"),
+        ] {
+            assert_ne!(key, other);
+        }
+    }
+
+    /// Connected means any session of the Agent's grant is known; a list of
+    /// sessions that could not be read says nothing either way.
+    #[test]
+    fn an_agent_is_connected_once_any_session_of_its_grant_is_known() {
+        let at = |known, active, last: Option<&str>| WorkspaceAgent {
+            agent: serde_json::from_value(sample_agent("c1")).unwrap(),
+            active,
+            busy: active,
+            last_active_at: last.map(str::to_owned),
+            activity_known: known,
+        };
+        assert!(!connected(&at(true, false, None)));
+        assert!(connected(&at(true, true, None)));
+        assert!(connected(&at(true, false, Some("2026-10-30T12:00:08Z"))));
+        assert!(connected(&at(false, false, None)));
+    }
 }
