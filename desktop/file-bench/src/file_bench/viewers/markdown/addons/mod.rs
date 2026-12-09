@@ -3,3 +3,4 @@
 pub mod block_drag;
 pub mod heading_outline;
 pub mod image_drop;
+pub mod selection_toolbar;

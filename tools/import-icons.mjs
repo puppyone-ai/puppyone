@@ -96,3 +96,26 @@ await writeFile(path.join(root, 'assets/icons', 'textarea-resizer-highlight.svg'
     await writeFile(path.join(root, 'assets/icons', `table-${name}.svg`), table(body));
   }
 }
+// Product-owned Markdown selection toolbar icons
+// (src/shared-ui/editor/markdown/core/interaction/selection-toolbar/selectionToolbarDom.ts
+// ICONS / blockIcon), 24-unit frame at stroke 1.7. The heading icon's level
+// digit is drawn as text beside it.
+const selectionToolbar = [
+  ['md-format-strong', ['M6 12h8a4 4 0 0 1 0 8H6V4h7a4 4 0 0 1 0 8']],
+  ['md-format-emphasis', ['M19 4h-9M14 20H5M15 4 9 20']],
+  ['md-format-underline', ['M6 3v7a6 6 0 0 0 12 0V3M4 21h16']],
+  ['md-format-strike', ['M17 5c-1-1-3-2-5-2-3 0-5 2-5 4 0 2 2 3 5 4M4 12h16M7 18c1 2 3 3 5 3 3 0 5-2 5-4 0-1-.4-2-1-2.5']],
+  ['md-format-inline-code', ['m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16']],
+  ['md-format-highlight', ['m9 11 6 6M6 14l4-4 8-8 4 4-8 8-4 4-4-4Zm0 0-3 3v3h3l4-4M3 22h7']],
+  ['md-format-link', ['M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2']],
+  ['md-block-paragraph', ['M13 4H9a5 5 0 0 0 0 10h4M13 4v17M18 4v17M10 4h11']],
+  ['md-block-quote', ['M3 4h7v8H7c0 4-2 6-4 7M14 4h7v8h-3c0 4-2 6-4 7']],
+  ['md-block-bullet-list', ['M9 5h12M9 12h12M9 19h12M3 5h.01M3 12h.01M3 19h.01']],
+  ['md-block-ordered-list', ['M10 5h11M10 12h11M10 19h11M3 3h1v6M2 14c0-3 5-3 5 0 0 2-5 3-5 6h5']],
+  ['md-block-task-list', ['m2 5 2 2 3-4M10 5h11m-19 7 2 2 3-4M10 12h11m-19 7 2 2 3-4M10 19h11']],
+  ['md-block-heading', ['M3 5v14M13 5v14M3 12h10']],
+  ['md-menu-check', ['m5 12 4 4L19 6']]
+];
+for (const [name, paths] of selectionToolbar) {
+  await writeFile(path.join(root, 'assets/icons', `${name}.svg`), `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths.map(d => `<path d="${d}"/>`).join('')}</svg>\n`);
+}

@@ -69,6 +69,8 @@ ADDON_CORE_PORTS = (
     ("commands", "block_move"),
     # The heading outline rail reads the outline model and rail geometry.
     ("interaction", "outline"),
+    # The selection toolbar reads its model and runs its commands.
+    ("interaction", "selection_toolbar"),
     ("localization",),
     ("syntax", "block_boundaries"),
     ("syntax", "insert_boundaries"),

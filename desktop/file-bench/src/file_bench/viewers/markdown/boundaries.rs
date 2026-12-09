@@ -3,6 +3,7 @@
 use super::{
     core::{
         features::Features,
+        interaction::selection_toolbar::{self, ToolbarProvider},
         syntax::{
             Syntax,
             block_boundaries::{BlockBoundaries, BoundaryProvider},
@@ -55,4 +56,19 @@ pub(super) fn providers(
         out
     });
     (block_provider, insert_provider)
+}
+
+/// The selection toolbar's port: its model over the pipeline's parse of
+/// the shown revision (none while that parse is behind, for at most a frame).
+pub(super) fn selection_toolbar(cache: Weak<RefCell<PipelineCache>>) -> ToolbarProvider {
+    Rc::new(move |state, read_only| {
+        let rc = cache.upgrade()?;
+        let mut borrow = rc.try_borrow_mut().ok()?;
+        let parsed = borrow
+            .parsed
+            .as_mut()
+            .filter(|p| p.revision == state.revision && p.len == state.doc.len())?;
+        parsed.materialize_tail();
+        selection_toolbar::model(state, &parsed.syntax, &parsed.plans, read_only)
+    })
 }

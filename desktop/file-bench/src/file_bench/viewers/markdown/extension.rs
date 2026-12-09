@@ -231,7 +231,12 @@ impl EditorExtension for MarkdownExtension {
         });
         let live = Rc::clone(&self.live_flag);
         plugins.push(addons::heading_outline::HeadingOutlineAddon::install(
-            outline, live,
+            outline,
+            Rc::clone(&live),
+        ));
+        let toolbar = boundaries::selection_toolbar(Rc::downgrade(&self.cache));
+        plugins.push(addons::selection_toolbar::SelectionToolbarAddon::install(
+            toolbar, live,
         ));
     }
 
