@@ -41,6 +41,11 @@ pub(super) fn logs_dir() -> PathBuf {
     base.join("puppyone-gpui").join("logs")
 }
 
+/// `$XDG_DATA_HOME/puppyone-gpui-dev`: one folder per source checkout.
+pub(super) fn development_profiles_dir() -> PathBuf {
+    data_dir().with_file_name("puppyone-gpui-dev")
+}
+
 /// Electron stores Linux userData under `$XDG_CONFIG_HOME/<channel>` (`~/.config/<channel>`).
 pub(super) fn electron_user_data_under(home: &Path, channel: Channel) -> PathBuf {
     pick_electron_dir(&home.join(".config"), channel)

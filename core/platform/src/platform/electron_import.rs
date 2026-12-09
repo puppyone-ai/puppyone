@@ -35,7 +35,18 @@ impl ElectronData {
 }
 
 /// The Electron product's data directory for this channel, or `PUPPYONE_ELECTRON_DATA_DIR`.
+/// A source build's development profile starts empty: it imports nothing
+/// from the Electron product unless `PUPPYONE_ELECTRON_DATA_DIR` names it.
 pub fn default_dir() -> Option<PathBuf> {
+    let named = std::env::var_os("PUPPYONE_ELECTRON_DATA_DIR").is_some_and(|v| !v.is_empty());
+    if !named
+        && matches!(
+            super::paths::profile(),
+            super::paths::Profile::Development { .. }
+        )
+    {
+        return None;
+    }
     super::paths::electron_user_data(super::build_identity::current().channel)
 }
 

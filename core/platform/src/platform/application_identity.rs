@@ -1,10 +1,11 @@
 //! Channel application identity policy (`shared/desktop/application-identity.mjs`),
 //! kept pure of OS/UI side effects. Maps build channels to their application IDs
-//! and display names, and disambiguates concurrent local Rust `dev` worktrees or
-//! isolated `PUPPYONE_RUST_DATA_DIR` environments.
+//! and display names, and disambiguates concurrent local Rust `dev` worktrees,
+//! development profiles or isolated `PUPPYONE_RUST_DATA_DIR` environments.
 
 use super::build_identity::{self, Channel};
-use std::path::{Path, PathBuf};
+use super::paths::{self, Profile};
+use std::path::Path;
 
 /// Static channel policy (`CHANNEL_APPLICATION_POLICIES` in `application-identity.mjs`,
 /// adapted for the GPUI runtime alongside `tools/release/identity.py`).
@@ -37,12 +38,10 @@ pub const fn channel_policy(channel: Channel) -> ChannelApplicationPolicy {
 
 /// Resolves the human-readable application name. Published channels (`Internal`,
 /// `Stable`) strictly return their canonical product names, while `Dev` appends
-/// any secondary git worktree (`puppyone-rust-<slug>`) or isolated data-dir tag.
-pub fn resolve_application_name(
-    channel: Channel,
-    exe: Option<&Path>,
-    custom_data_dir: Option<&Path>,
-) -> String {
+/// any secondary git worktree (`puppyone-rust-<slug>`), isolated data-dir tag
+/// or development profile, so each source checkout has its own name, `.app`
+/// wrapper and bundle identifier.
+pub fn resolve_application_name(channel: Channel, exe: Option<&Path>, profile: &Profile) -> String {
     let base = channel_policy(channel).application_name;
     if channel != Channel::Dev {
         return base.to_owned();
@@ -61,8 +60,12 @@ pub fn resolve_application_name(
             }
         }
     }
-    if let Some(dir) = custom_data_dir
-        && let Some(tag) = extract_data_dir_tag(dir)
+    let profile_tag = match profile {
+        Profile::Standard => None,
+        Profile::Custom(dir) => extract_data_dir_tag(dir),
+        Profile::Development { id, .. } => sanitize_tag(id),
+    };
+    if let Some(tag) = profile_tag
         && !tags
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(&tag))
@@ -106,11 +109,10 @@ pub fn current_application_name() -> String {
         return channel_policy(Channel::Stable).application_name.to_owned();
     }
     let identity = build_identity::current();
-    let custom_data = std::env::var_os("PUPPYONE_RUST_DATA_DIR").map(PathBuf::from);
     resolve_application_name(
         identity.channel,
         std::env::current_exe().ok().as_deref(),
-        custom_data.as_deref(),
+        &paths::profile(),
     )
 }
 
@@ -191,32 +193,52 @@ mod unit_tests {
         let wt_exe = Path::new(
             "/Users/me/project/puppyone-rust-cloud-desktop/puppy-one-rust/target/debug/puppy-one-rust",
         );
-        let e2e_data = Path::new("/Users/me/Library/Application Support/PuppyOne GPUI E2E");
-        let tmp_data = Path::new("/var/folders/xx/.tmpAbCd12");
+        let e2e_data =
+            Profile::Custom("/Users/me/Library/Application Support/PuppyOne GPUI E2E".into());
+        let tmp_data = Profile::Custom("/var/folders/xx/.tmpAbCd12".into());
+        let checkout = Profile::Development {
+            id: "worktree-0123456789ab".into(),
+            root: "/Users/me/Library/Application Support/PuppyOne GPUI Dev/worktree-0123456789ab"
+                .into(),
+        };
+        let standard = Profile::Standard;
 
         assert_eq!(
-            resolve_application_name(Channel::Stable, Some(wt_exe), Some(e2e_data)),
+            resolve_application_name(Channel::Stable, Some(wt_exe), &e2e_data),
             "PuppyOne"
         );
         assert_eq!(
-            resolve_application_name(Channel::Internal, Some(wt_exe), None),
+            resolve_application_name(Channel::Internal, Some(wt_exe), &checkout),
             "PuppyOne Internal"
         );
         assert_eq!(
-            resolve_application_name(Channel::Dev, Some(main_exe), None),
+            resolve_application_name(Channel::Dev, Some(main_exe), &standard),
             "PuppyOne Rust Dev"
         );
         assert_eq!(
-            resolve_application_name(Channel::Dev, Some(main_exe), Some(tmp_data)),
+            resolve_application_name(Channel::Dev, Some(main_exe), &tmp_data),
             "PuppyOne Rust Dev"
         );
         assert_eq!(
-            resolve_application_name(Channel::Dev, Some(wt_exe), None),
+            resolve_application_name(Channel::Dev, Some(wt_exe), &standard),
             "PuppyOne Rust Dev [cloud-desktop]"
         );
         assert_eq!(
-            resolve_application_name(Channel::Dev, Some(wt_exe), Some(e2e_data)),
+            resolve_application_name(Channel::Dev, Some(wt_exe), &e2e_data),
             "PuppyOne Rust Dev [cloud-desktop - E2E]"
+        );
+        // Each source checkout: its own name, so its own `.app` wrapper and bundle id.
+        assert_eq!(
+            resolve_application_name(Channel::Dev, Some(main_exe), &checkout),
+            "PuppyOne Rust Dev [worktree-0123456789ab]"
+        );
+        assert_eq!(
+            resolve_application_name(Channel::Dev, Some(wt_exe), &checkout),
+            "PuppyOne Rust Dev [cloud-desktop - worktree-0123456789ab]"
+        );
+        assert_eq!(
+            dev_wrapper_bundle_id("PuppyOne Rust Dev [worktree-0123456789ab]"),
+            "local.puppyone.gpui.puppyone-rust-dev--worktree-0123456789ab"
         );
         assert_eq!(
             dev_wrapper_bundle_id("PuppyOne Rust Dev [cloud-desktop]"),

@@ -21,6 +21,12 @@ pub(super) fn logs_dir() -> PathBuf {
     home_dir().join("Library/Logs/PuppyOne GPUI")
 }
 
+/// `~/Library/Application Support/PuppyOne GPUI Dev`: one folder per source checkout.
+pub(super) fn development_profiles_dir() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| home_dir().join("Library/Application Support"));
+    base.join("PuppyOne GPUI Dev")
+}
+
 pub(super) fn electron_user_data_under(home: &Path, channel: Channel) -> PathBuf {
     pick_electron_dir(&home.join("Library/Application Support"), channel)
 }

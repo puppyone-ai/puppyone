@@ -100,6 +100,18 @@ pub fn current() -> Identity {
     }
 }
 
+/// Whether this is a source build run from its checkout (`cargo run`): no
+/// release stamp at all (every packaging path stamps `PUPPYONE_BUILD_CHANNEL`,
+/// `dev` included) and not inside an application bundle. Only such a build
+/// takes a development profile of its own ([`super::paths::profile`]).
+pub fn source_checkout() -> bool {
+    unstamped(option_env!("PUPPYONE_BUILD_CHANNEL")) && !current().packaged
+}
+
+fn unstamped(channel: Option<&str>) -> bool {
+    channel.is_none_or(str::is_empty)
+}
+
 fn bundled(exe: &std::path::Path) -> bool {
     let mut parts = exe.ancestors().skip(1);
     let (Some(macos), Some(contents), Some(app)) = (parts.next(), parts.next(), parts.next())
@@ -202,6 +214,21 @@ mod unit_tests {
         )));
         assert!(!bundled(Path::new("/x/Contents/MacOS/puppy-one-rust")));
         assert!(!bundled(Path::new("puppy-one-rust")));
+    }
+
+    /// Any release stamp, `dev` included, makes a build a package's: only an
+    /// unstamped build from a checkout is a source build.
+    #[test]
+    fn only_an_unstamped_build_is_a_source_checkout() {
+        assert!(unstamped(None));
+        assert!(unstamped(Some("")));
+        for channel in ["dev", "internal", "stable", "unknown"] {
+            assert!(!unstamped(Some(channel)), "{channel}");
+        }
+        assert_eq!(
+            source_checkout(),
+            option_env!("PUPPYONE_BUILD_CHANNEL").is_none_or(str::is_empty)
+        );
     }
 
     #[test]
