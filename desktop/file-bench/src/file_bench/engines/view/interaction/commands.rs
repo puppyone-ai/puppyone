@@ -370,6 +370,18 @@ impl EditorView {
         self.insert(text, UserEvent::Input, cx);
     }
 
+    /// A line-wise command (`lines.rs`); edits stand aside while read-only.
+    pub fn line_command(&mut self, command: super::lines::LineCommand, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
+        if self.read_only && command.edits() {
+            return;
+        }
+        let unit = self.extensions.indent_unit();
+        if let Some(tr) = super::lines::run(command, &self.state, unit) {
+            self.dispatch(tr, cx);
+        }
+    }
+
     pub fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
         let range = self.state.selection.as_range();
         if range.is_empty() {

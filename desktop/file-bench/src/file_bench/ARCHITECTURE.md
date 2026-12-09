@@ -237,7 +237,9 @@ no host is installed, and the layer is exercised by its tests only.
   measurement caches (`cache.rs`).
 - `element.rs`, `layout.rs`, `commands.rs`, `input.rs`, `pointer.rs`,
   `find.rs` — layout, geometry, keymap, platform text input, pointer, find
-  marks.
+  marks; `lines.rs` — CodeMirror's line commands (move / copy / delete
+  lines, blank line, select line, indent by the format's `indent_unit`,
+  matching bracket) as pure functions of the state.
 - `heights.rs` — the viewport (CodeMirror's viewport and HeightMap): a frame
   builds only the blocks from a viewport above to a viewport below the
   visible one; every other block is height, measured when it was last laid

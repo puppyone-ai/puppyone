@@ -216,6 +216,12 @@ pub trait EditorExtension: Any {
         None
     }
 
+    /// Spaces one indentation level takes (`indentUnit`), for the line-wise
+    /// indent commands; `None` keeps the view's default.
+    fn indent_unit(&self) -> Option<usize> {
+        None
+    }
+
     /// A widget control, format shortcut, or hotspot ran a command.
     fn command(&mut self, _command: &Command, _state: &EditorState) -> Option<Transaction> {
         None
@@ -523,6 +529,14 @@ impl ExtensionSet {
             }
         }
         None
+    }
+
+    /// The first extension's indent unit, else CodeMirror's two spaces.
+    pub fn indent_unit(&self) -> usize {
+        self.extensions
+            .iter()
+            .find_map(|e| e.indent_unit())
+            .unwrap_or(2)
     }
 
     pub fn command(&mut self, command: &Command, state: &EditorState) -> Option<Transaction> {
