@@ -8,6 +8,9 @@ Checks:
 4. No empty function bodies inside extensions of Backend service protocols.
 5. `live.info()` may only run inside a non-@MainActor `actor`.
 6. No semicolons (`;`) separating multiple statements on one line outside strings/comments.
+7. Views never reach into the backend: no `.backend` in Features/ or DesignSystem/ (they call
+   `AppStore` actions, gated by `capabilities`).
+8. DesignSystem/ is pure drawing: it never names `AppStore`.
 
 Exits silently with status 0 when clean; prints every violation and exits 1 otherwise.
 """
@@ -20,6 +23,8 @@ MAX_LINES = 400
 APP_ROOT = Path(__file__).resolve().parent.parent / "ios" / "PuppyOne"
 IOS_ROOT = Path(__file__).resolve().parent.parent / "ios"
 
+BACKEND_ACCESS_RE = re.compile(r"\.backend\b")
+APP_STORE_RE = re.compile(r"\bAppStore\b")
 SAMPLE_OR_CORE_RE = re.compile(r"\bisSample\b|\bcore\s*[=!]=\s*nil\b")
 SINGLETON_SHARED_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\.shared\b")
 BACKEND_PROTOCOL_EXT_RE = re.compile(
@@ -209,7 +214,7 @@ def check_repo() -> list[str]:
                 violations.append(f"{rel}: {len(lines)} lines (limit {MAX_LINES})")
             violations.extend(check_semicolons(swift_file, rel))
 
-    # 2, 3, 4, 5. Boundary, protocol extension, and off-main checks inside PuppyOne/ outside Generated/.
+    # 2, 3, 4, 5, 7, 8. Boundary, protocol extension, and off-main checks inside PuppyOne/ outside Generated/.
     for swift_file in sorted(APP_ROOT.rglob("*.swift")):
         if is_generated(swift_file):
             continue
@@ -217,6 +222,8 @@ def check_repo() -> list[str]:
         rel_ios = swift_file.relative_to(IOS_ROOT)
         in_backend = rel_app.parts and rel_app.parts[0] == "Backend"
         in_app = rel_app.parts and rel_app.parts[0] == "App"
+        in_views = rel_app.parts and rel_app.parts[0] in ("Features", "DesignSystem")
+        in_design = rel_app.parts and rel_app.parts[0] == "DesignSystem"
 
         for lineno, raw in enumerate(swift_file.read_text(encoding="utf-8").splitlines(), start=1):
             code = strip_comments(raw)
@@ -224,6 +231,10 @@ def check_repo() -> list[str]:
                 violations.append(f"{rel_ios}:{lineno}: sample/core branch outside Backend/: {raw.strip()}")
             if not in_app and SINGLETON_SHARED_RE.search(code):
                 violations.append(f"{rel_ios}:{lineno}: .shared singleton reference outside App/: {raw.strip()}")
+            if in_views and BACKEND_ACCESS_RE.search(code):
+                violations.append(f"{rel_ios}:{lineno}: view reaches into the backend (use an AppStore action): {raw.strip()}")
+            if in_design and APP_STORE_RE.search(code):
+                violations.append(f"{rel_ios}:{lineno}: DesignSystem/ must not know AppStore: {raw.strip()}")
 
         violations.extend(check_backend_protocol_extensions(swift_file, rel_ios))
         violations.extend(check_live_info_off_main(swift_file, rel_ios))

@@ -5,7 +5,7 @@ struct HistoryTab: View {
     var c: Computer
 
     var body: some View {
-        let all = store.backend.localContent?.commits(computerId: c.id) ?? []
+        let all = store.commits(c.id)
         if all.isEmpty {
             Section { ContentUnavailableView("No versions yet", systemImage: "clock.arrow.circlepath", description: Text("Every time an Agent finishes, a version is saved here.")) }
         }
@@ -60,7 +60,7 @@ struct ChangesTab: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     var body: some View {
-        let ch = store.backend.localContent?.changes(computerId: c.id) ?? []
+        let ch = store.changes(c.id)
         Section {
             if ch.isEmpty { Text("Nothing changed since the last save").foregroundStyle(.secondary) }
             ForEach(ch, id: \.path) { f in
@@ -101,7 +101,7 @@ struct CommitView: View {
     @State private var confirm = false
 
     var body: some View {
-        if let k = store.backend.localContent?.commits(computerId: cid).first(where: { $0.id == id }) {
+        if let k = store.commits(cid).first(where: { $0.id == id }) {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -129,7 +129,7 @@ struct CommitView: View {
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Go back to before “\(k.msg)”?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Go Back") {
-                    store.backend.localContent?.restoreCommit(computerId: cid, commitId: id)
+                    store.restoreCommit(cid, commitId: id)
                     dismiss()
                 }
             } message: { Text("This saves a new version that undoes it. Nothing is lost.") }
@@ -144,9 +144,9 @@ struct DiffView: View {
     var path: String
 
     var body: some View {
-        let local = store.backend.localContent
-        let f = (commit.flatMap { c in local?.commits(computerId: cid).first { $0.id == c }?.files } ?? local?.changes(computerId: cid) ?? []).first { $0.path == path }
-        let lines = local?.diff(path: path, add: f?.add ?? 3, del: f?.del ?? 1) ?? []
+        let files = commit.flatMap { c in store.commits(cid).first { $0.id == c }?.files } ?? store.changes(cid)
+        let f = files.first { $0.path == path }
+        let lines = store.diff(path: path, add: f?.add ?? 3, del: f?.del ?? 1)
         ScrollView([.vertical, .horizontal]) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in DiffRow(line: l) }

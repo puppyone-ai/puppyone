@@ -27,7 +27,7 @@ struct SettingsTab: View {
                 Section {
                     LabeledContent("Size", value: c.size ?? "")
                     LabeledContent("Region", value: c.region ?? "")
-                    Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.backend.admin?.setSleepAfter(computerId: c.id, $0) })) {
+                    Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.setSleepAfter(c.id, $0) })) {
                         ForEach(["15 minutes", "1 hour", "4 hours", "Never"], id: \.self) { Text($0) }
                     }
                 } footer: { Text("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.") }
@@ -38,8 +38,8 @@ struct SettingsTab: View {
                             Text(c.status.label)
                         }
                     }
-                    if c.status == .asleep { Button("Wake") { store.backend.admin?.wake(computerId: c.id) } }
-                    else { Button("Sleep Now") { store.backend.admin?.sleep(computerId: c.id) }.disabled(!c.status.isUp) }
+                    if c.status == .asleep { Button("Wake") { store.wakeComputer(c.id) } }
+                    else { Button("Sleep Now") { store.sleepComputer(c.id) }.disabled(!c.status.isUp) }
                     Button("Restart…", action: restart).disabled(!c.status.isUp)
                 }
                 Section { Button("Delete Computer…", role: .destructive, action: delete) }
@@ -90,7 +90,7 @@ struct LookPicker: View {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(role: .confirm) {
-                            store.backend.admin?.setLook(computerId: cid, shape: shape, color: color)
+                            store.setLook(cid, shape: shape, color: color)
                             dismiss()
                         }
                     }

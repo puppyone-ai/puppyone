@@ -21,7 +21,7 @@ struct AgentPicker: View {
                     }
                 }
                 Section("Agent") {
-                    if store.backend.agents == nil {
+                    if !store.capabilities.personalAgents {
                         ForEach(store.agents(on: cid)) { k in
                             Button { store.setAgent(chatId, k, model: k.models.first) } label: {
                                 HStack(spacing: 12) {
@@ -63,7 +63,7 @@ struct AgentPicker: View {
                         }
                     }
                 }
-                if store.backend.agents == nil, let ch, ch.agent.models.count > 1 {
+                if !store.capabilities.personalAgents, let ch, ch.agent.models.count > 1 {
                     Section("Model") {
                         ForEach(ch.agent.models, id: \.self) { m in
                             Button { store.setAgent(chatId, ch.agent, model: m) } label: {
@@ -104,7 +104,7 @@ struct AgentPicker: View {
                     }
                     if let cid {
                         Section {
-                            Button(role: .destructive) { store.backend.agents?.logoutCli(computerId: cid, cliId: cli.id) } label: {
+                            Button(role: .destructive) { store.logoutCli(cid, cliId: cli.id) } label: {
                                 Text("Sign out \(cli.label)")
                             }
                         }
@@ -120,7 +120,7 @@ struct AgentPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Image(systemName: "checkmark") } } }
             .onAppear {
-                if let cid { store.backend.agents?.probeAgents(computerId: cid) }
+                if let cid { store.probeAgents(cid) }
             }
         }
     }

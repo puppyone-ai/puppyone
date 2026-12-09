@@ -11,10 +11,10 @@ struct FilesTab: View {
         if c.status == .offline {
             Section { ContentUnavailableView("\(c.name) is offline", systemImage: "wifi.slash", description: Text("Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")) }
         } else if c.status == .creating {
-            Section { ProgressView(value: store.backend.provisioning?.createProgress(computerId: c.id) ?? 0) { Text("Setting up \(c.name)…") } }
+            Section { ProgressView(value: store.createProgress(c.id) ?? 0) { Text("Setting up \(c.name)…") } }
         } else {
             Section {
-                let roots = store.backend.localContent?.rootFolders(computerId: c.id) ?? []
+                let roots = store.rootFolders(c.id)
                 ForEach(roots) { top in
                     let isOpen = opened.contains(top.n) || (top.n == roots.first?.n && !closed.contains(top.n))
                     Button {
@@ -70,7 +70,7 @@ struct FolderView: View {
     var path: [String]
 
     var body: some View {
-        let n = store.backend.localContent?.fileNode(computerId: cid, path: path)
+        let n = store.fileNode(cid, path: path)
         List {
             if let kids = n?.kids, !kids.isEmpty {
                 ForEach(kids) { k in
@@ -104,8 +104,8 @@ struct FileView: View {
     var path: [String]
 
     var body: some View {
-        let node = store.backend.localContent?.fileNode(computerId: cid, path: path)
-        let body = store.backend.localContent?.fileBody(computerId: cid, path: path)
+        let node = store.fileNode(cid, path: path)
+        let body = store.fileBody(cid, path: path)
         Group {
             switch body?.kind {
             case "html": WebPage(html: FitnessPage.html).ignoresSafeArea(edges: .bottom)

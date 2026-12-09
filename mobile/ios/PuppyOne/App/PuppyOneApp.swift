@@ -33,6 +33,7 @@ struct PuppyOneApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
+                .environment(\.computerShapes, store.shapes)
                 // Asked once the account's computers are on screen: never over the sign-in page, nor while
                 // a saved sign-in is still being checked (it may turn out expired).
                 .task(id: store.askForNotifications) {

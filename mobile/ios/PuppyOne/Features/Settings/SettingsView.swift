@@ -54,7 +54,7 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { store.backend.account.signOut() }
+            Button("Sign Out", role: .destructive) { store.signOut() }
         } message: { Text("Agents on your computers keep working.") }
     }
 }

@@ -81,11 +81,11 @@ struct CoreHistoryTab: View {
     private func days(_ vs: [VersionInfo]) -> [String] { vs.map(\.day).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
     private func load(more: Bool) async {
-        guard let files = store.backend.files else { return }
+        guard store.capabilities.remoteFiles else { return }
         loadingMore = more
         defer { loadingMore = false }
         do {
-            list = try await files.versions(computerId: c.id, more: more)
+            list = try await store.versions(c.id, more: more)
             error = nil
         } catch {
             if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
@@ -153,8 +153,8 @@ struct CoreVersionView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
-            guard let files = store.backend.files else { return }
-            do { v = try await files.version(computerId: cid, versionId: id) }
+            guard store.capabilities.remoteFiles else { return }
+            do { v = try await store.version(cid, id: id) }
             catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
         }
     }

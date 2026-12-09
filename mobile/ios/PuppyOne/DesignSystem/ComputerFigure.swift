@@ -1,49 +1,40 @@
 import SwiftUI
 
-// The computer as an object: its Hall-of-Fame body in its colour, and in the screen cut-out what is on its
-// screen (a cloud computer's real picture) or what its Agent is doing (your own computers don't send theirs).
+// The computer as an object: its Hall-of-Fame body in its colour, the floor under it, a badge when its
+// Agent needs you, and whatever the caller puts in the screen cut-out. Pure drawing: it knows the
+// shape catalog (from the environment) but not the store, the backend, or where pictures come from.
 
-/// A computer, big: body, highlight, the floor under it, and a real screen.
-struct BigComputer: View {
-    @Environment(AppStore.self) private var store
+extension EnvironmentValues {
+    /// The computer shape catalog (screen cut-outs and LED positions), injected once at the root.
+    /// `ShapeInfo` is `Equatable`, so re-applying an unchanged catalog does not redraw its readers.
+    @Entry var computerShapes: [String: ShapeInfo] = [:]
+}
+
+/// A computer, big: body, highlight, the floor under it, and `screen` drawn in its screen cut-out.
+struct ComputerFigure<Screen: View>: View {
+    @Environment(\.computerShapes) private var shapes
     var c: Computer
     var size: CGFloat
-    var face: Face = .auto
-    var badge = true
+    var presence: Presence
+    var badge: Bool
+    var screen: Screen
 
-    enum Face {
-        /// What we have without opening anything: the last picture seen, or what the Agent is doing.
-        /// Never opens a screen: opening one wakes a sleeping computer.
-        case auto
-        /// Just the dark glass (tiny marks in the bar).
-        case plain
-    }
-
-    init(_ c: Computer, size: CGFloat, face: Face = .auto, badge: Bool = true) {
+    init(_ c: Computer, size: CGFloat, presence: Presence, badge: Bool = true, @ViewBuilder screen: () -> Screen) {
         self.c = c
         self.size = size
-        self.face = face
+        self.presence = presence
         self.badge = badge
+        self.screen = screen()
     }
 
-    /// Corner radius of each shape's screen, and where its feet touch the floor (24-unit box).
-    static let screenRadius: [String: CGFloat] = ["macbook": 1, "thinkpad": 0.5, "apple2": 0.9, "lisa": 0.8, "mac1984": 1.4,
-                                                  "imacg3": 1.4, "imacg4": 0.8, "alto": 0.6]
-    static let foot: [String: CGFloat] = ["macbook": 19.6, "thinkpad": 19.6, "apple2": 21.8, "lisa": 21.6, "mac1984": 22.4,
-                                          "imacg3": 22, "imacg4": 22.2, "alto": 21.8,
-                                          "nextcube": 22, "macpro13": 22.1, "spectrum": 17.5, "cray1": 22.4]
-
     var body: some View {
-        #if DEBUG
-        let _ = RenderCount.tick("BigComputer")
-        #endif
         let k = size / 24
-        let s = store.shape(c.shape)?.screen
+        let s = shapes[c.shape]?.screen
         // Computers without a screen of their own (Cube, Mac Pro, Spectrum, Cray) are drawn just as they are.
         let scr: CGRect? = s.flatMap { $0.count >= 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
-        let radius = (Self.screenRadius[c.shape] ?? 0.8) * k
-        let foot = (Self.foot[c.shape] ?? 21.6) * k
-        let p = store.directory.presence[c.id] ?? .empty
+        let radius = (ComputerMetrics.screenRadius[c.shape] ?? 0.8) * k
+        let foot = (ComputerMetrics.foot[c.shape] ?? 21.6) * k
+        let p = presence
         ZStack(alignment: .topLeading) {
             Ellipse()
                 .fill(EllipticalGradient(colors: [.black.opacity(0.17), .black.opacity(0)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
@@ -51,7 +42,7 @@ struct BigComputer: View {
                 .offset(x: size * 0.08, y: foot - size * 0.055)
             Shell(shape: c.shape, color: Color(hex: c.color))
             if let scr {
-                ScreenFace(c: c, face: face, presence: p)
+                screen
                     .frame(width: scr.width * k, height: scr.height * k)
                     .overlay {
                         LinearGradient(stops: [.init(color: .white.opacity(0.2), location: 0), .init(color: .white.opacity(0), location: 0.4)],
@@ -76,58 +67,34 @@ struct BigComputer: View {
         .accessibilityElement()
         .accessibilityLabel("\(c.name), \(p.text)")
     }
-
-    /// The Hall-of-Fame body, lit from above.
-    private struct Shell: View {
-        var shape: String
-        var color: Color
-        var body: some View {
-            ZStack {
-                Image("mark-\(shape)-body").resizable().renderingMode(.template).foregroundStyle(color)
-                LinearGradient(stops: [.init(color: .white.opacity(0.55), location: 0), .init(color: .white.opacity(0), location: 0.55),
-                                       .init(color: .black.opacity(0.12), location: 1)], startPoint: .top, endPoint: .bottom)
-                    .mask(Image("mark-\(shape)-body").resizable())
-                    .opacity(0.5)
-            }
-        }
-    }
 }
 
-/// What shows in the screen cut-out.
-private struct ScreenFace: View {
-    @Environment(AppStore.self) private var store
-    var c: Computer
-    var face: BigComputer.Face
-    var presence: Presence
+/// Where each shape's screen corners round and where its feet touch the floor (24-unit box).
+enum ComputerMetrics {
+    static let screenRadius: [String: CGFloat] = ["macbook": 1, "thinkpad": 0.5, "apple2": 0.9, "lisa": 0.8, "mac1984": 1.4,
+                                                  "imacg3": 1.4, "imacg4": 0.8, "alto": 0.6]
+    static let foot: [String: CGFloat] = ["macbook": 19.6, "thinkpad": 19.6, "apple2": 21.8, "lisa": 21.6, "mac1984": 22.4,
+                                          "imacg3": 22, "imacg4": 22.2, "alto": 21.8,
+                                          "nextcube": 22, "macpro13": 22.1, "spectrum": 17.5, "cray1": 22.4]
+}
 
+/// The Hall-of-Fame body, lit from above.
+private struct Shell: View {
+    var shape: String
+    var color: Color
     var body: some View {
         ZStack {
-            Color(hex: "#101114")
-            switch c.status {
-            case .creating, .waking, .restarting:
-                BootFace(progress: c.status == .creating ? store.backend.provisioning?.createProgress(computerId: c.id) : nil)
-            case .asleep, .offline:
-                LinearGradient(colors: [Color(hex: "#1D1E22"), Color(hex: "#121316")], startPoint: .topLeading, endPoint: .bottomTrailing)
-            default:
-                if face == .plain {
-                    EmptyView()
-                } else if c.isCloud && store.backend.screen == nil {
-                    GeometryReader { g in
-                        RemoteScreen(cid: c.id).frame(width: max(g.size.width, g.size.height * 1.6), height: max(g.size.height, g.size.width / 1.6))
-                            .frame(width: g.size.width, height: g.size.height)
-                    }
-                } else if c.isCloud, let poster = store.screenFeed(c.id)?.poster {
-                    Image(decorative: poster, scale: 1).resizable().scaledToFill()
-                } else {
-                    TerminalFace(c: c, presence: presence)
-                }
-            }
+            Image("mark-\(shape)-body").resizable().renderingMode(.template).foregroundStyle(color)
+            LinearGradient(stops: [.init(color: .white.opacity(0.55), location: 0), .init(color: .white.opacity(0), location: 0.55),
+                                   .init(color: .black.opacity(0.12), location: 1)], startPoint: .top, endPoint: .bottom)
+                .mask(Image("mark-\(shape)-body").resizable())
+                .opacity(0.5)
         }
     }
 }
 
 /// Your own computer doesn't send its screen to the phone; its screen shows what the Agent is doing instead.
-private struct TerminalFace: View {
+struct TerminalFace: View {
     var c: Computer
     var presence: Presence
 
@@ -171,7 +138,7 @@ private struct TerminalFace: View {
 }
 
 /// Starting up: a thin bar across the dark screen.
-private struct BootFace: View {
+struct BootFace: View {
     var progress: Double?
     var body: some View {
         GeometryReader { g in

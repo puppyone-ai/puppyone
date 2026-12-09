@@ -22,7 +22,7 @@ enum AgentKind: String, CaseIterable, Identifiable {
     var hasAsset: Bool { self != .copilot }
 }
 
-struct ShapeInfo: Decodable {
+struct ShapeInfo: Decodable, Equatable {
     var nick: String
     var screen: [Double]?
     var led: [Double]?

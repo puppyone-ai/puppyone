@@ -291,42 +291,6 @@ final class AppStore: BackendSink {
         )
     }
 
-    // MARK: Actions
-
-    func reload() {
-        backend.directory.refresh()
-        for c in directory.computers {
-            backend.directory.loadSessions(computerId: c.id)
-        }
-    }
-
-    func cancelSignIn() {
-        signInURL = nil
-        backend.account.cancelSignIn()
-    }
-
-    func openFiles(_ cid: String, again: Bool = false) {
-        if let files = backend.files {
-            filesState[cid] = files.openFiles(computerId: cid, again: again)
-        }
-    }
-
-    func agents(on cid: String?) -> [AgentKind] {
-        backend.chats.availableAgents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) })
-    }
-
-    func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
-        computerAgents[cid] ?? backend.agents?.agentsInfo(
-            computerId: cid,
-            computerName: directory.computer(cid)?.name ?? "Cloud Computer"
-        )
-    }
-
-    func deleteComputer(_ cid: String) {
-        backend.admin?.deleteComputer(computerId: cid)
-        navigator.removeComputerRoutes(cid)
-    }
-
     // MARK: BackendSink
 
     func backendDidUpdateAccount(_ a: AccountInfo, signedIn nextSignedIn: Bool) {

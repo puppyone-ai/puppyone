@@ -179,10 +179,7 @@ struct LiveScreenView: View {
             }
         }
         .onAppear {
-            if let screenService = store.backend.screen {
-                let f = store.ensureScreen(cid)
-                f.attach(screenService)
-            }
+            store.attachScreen(cid)
         }
         .onDisappear { store.screenFeed(cid)?.detach() }
     }

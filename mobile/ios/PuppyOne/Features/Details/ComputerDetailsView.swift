@@ -61,11 +61,11 @@ struct ComputerView: View {
             .alert("Rename Computer", isPresented: $renaming) {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
-                Button("Rename") { store.backend.admin?.renameComputer(computerId: cid, to: newName) }
+                Button("Rename") { store.renameComputer(cid, to: newName) }
             }
             .sheet(isPresented: $lookPicker) { LookPicker(cid: cid).presentationDetents([.medium, .large]) }
             .confirmationDialog("Restart \(c.name)?", isPresented: $confirmRestart, titleVisibility: .visible) {
-                Button("Restart") { store.backend.admin?.restart(computerId: cid) }
+                Button("Restart") { store.restartComputer(cid) }
             } message: { Text("Agents working on it stop. Files stay.") }
             .confirmationDialog("Delete \(c.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(c.isCloud ? "Delete Computer" : "Remove", role: .destructive) { store.deleteComputer(cid) }
@@ -83,7 +83,7 @@ struct ComputerView: View {
         List {
             switch t {
             case .files:
-                if store.backend.files != nil {
+                if store.capabilities.remoteFiles {
                     CoreFilesTab(c: c)
                 } else {
                     FilesTab(c: c)
@@ -91,7 +91,7 @@ struct ComputerView: View {
             case .screen:
                 if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
             case .history:
-                if store.backend.files != nil {
+                if store.capabilities.remoteFiles {
                     CoreHistoryTab(c: c)
                 } else if c.isCloud {
                     HistoryTab(c: c)

@@ -21,7 +21,7 @@ struct ScreenTab: View {
                     Label("\(c.name) is asleep", systemImage: "moon.zzz")
                 } description: { Text("It wakes in a few seconds.") } actions: {
                     if store.capabilities.computerActions {
-                        Button("Wake") { store.backend.admin?.wake(computerId: c.id) }.buttonStyle(.glassProminent)
+                        Button("Wake") { store.wakeComputer(c.id) }.buttonStyle(.glassProminent)
                     }
                 }
             } else if !c.status.isUp {
