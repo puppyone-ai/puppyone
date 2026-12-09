@@ -1,6 +1,9 @@
 //! `electron.agent-runtime-contract.test.mjs`: a second runtime (the
 //! TypeScript fixture, copied as is) runs through the Agent service with no
 //! branch on its name.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::harness::{FakePersistence, RecordingLogger, create_sender, run};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::domain::agent_error::AgentResult;
@@ -46,7 +49,7 @@ impl AgentRuntimeAdapter for Adapter {
         inspection["warnings"] = json!([]);
         Box::pin(async move { Ok(inspection) })
     }
-    fn create_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
         Box::pin(async {
             Ok(
                 json!({"providerSessionId": "native-fixture", "title": "Fixture",
@@ -54,31 +57,39 @@ impl AgentRuntimeAdapter for Adapter {
             )
         })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        let request = request.to_value();
         Box::pin(async move {
             Ok(json!({"providerSessionId": request["threadId"], "title": "Fixture"}))
         })
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let emit = self.0.on_event.clone();
-        Box::pin(async move {
-            emit(
-                json!({"type": "turn.started", "providerSessionId": "native-fixture",
-                "turnId": "turn-fixture", "payload": {"prompt": request["prompt"]}}),
-            );
-            emit(
-                json!({"type": "assistant.completed", "providerSessionId": "native-fixture",
-                "turnId": "turn-fixture", "itemId": "message-fixture", "payload": {"text": "done"}}),
-            );
-            emit(
-                json!({"type": "turn.completed", "providerSessionId": "native-fixture",
-                "turnId": "turn-fixture", "payload": {"status": "completed"}}),
-            );
-            Ok(json!({"turnId": "turn-fixture"}))
-        })
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let emit = self.0.on_event.clone();
+            Box::pin(async move {
+                emit(
+                    json!({"type": "turn.started", "providerSessionId": "native-fixture",
+                    "turnId": "turn-fixture", "payload": {"prompt": request["prompt"]}}),
+                );
+                emit(
+                    json!({"type": "assistant.completed", "providerSessionId": "native-fixture",
+                    "turnId": "turn-fixture", "itemId": "message-fixture", "payload": {"text": "done"}}),
+                );
+                emit(
+                    json!({"type": "turn.completed", "providerSessionId": "native-fixture",
+                    "turnId": "turn-fixture", "payload": {"status": "completed"}}),
+                );
+                Ok(json!({"turnId": "turn-fixture"}))
+            })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    fn interrupt_turn(&self, _: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async { Ok(Value::Null) })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         Box::pin(async { Ok(()) })

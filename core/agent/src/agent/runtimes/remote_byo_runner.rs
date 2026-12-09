@@ -3,6 +3,10 @@
 //! adapters (`CodexAppServerAdapter`, `ClaudeAgentSdkAdapter`, and the generic
 //! ACP adapter for GitHub Copilot) over [`remote_process_spawner`].
 
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, ApprovalResolution, SessionResume, SessionSelection, TurnInterrupt,
+    TurnStart,
+};
 use crate::agent::contract::dto::{EventPayload, NormalizedAdapterEvent};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::protocols::acp::acp_runtime_adapter::AcpAdapterOptions;
@@ -601,15 +605,15 @@ pub async fn run_remote_byo_turn_local(
     {
         let mut resume_req = selection.clone();
         resume_req.insert("threadId".into(), Value::String(thread_id.to_owned()));
-        match adapter.resume_session(Value::Object(resume_req)).await {
+        match adapter.resume_session(SessionResume::from_value(&Value::Object(resume_req)).unwrap_or_default()).await {
             Ok(res) => Ok(res),
             Err(err) if is_agent_provider_session_unavailable_error(&err) => {
-                adapter.create_session(selection_val.clone()).await
+                adapter.create_session(SessionSelection::from_value(&selection_val).unwrap_or_default()).await
             }
-            Err(_) => adapter.create_session(selection_val.clone()).await,
+            Err(_) => adapter.create_session(SessionSelection::from_value(&selection_val).unwrap_or_default()).await,
         }
     } else {
-        adapter.create_session(selection_val.clone()).await
+        adapter.create_session(SessionSelection::from_value(&selection_val).unwrap_or_default()).await
     };
 
     let session_info = match session_result {
@@ -650,7 +654,9 @@ pub async fn run_remote_byo_turn_local(
                 if let Some(turn_id) = req.turn_id {
                     payload.insert("turnId".into(), Value::String(turn_id));
                 }
-                let _ = adapter.resolve_approval(Value::Object(payload)).await;
+                if let Ok(resolution) = ApprovalResolution::from_value(&Value::Object(payload)) {
+                    let _ = adapter.resolve_approval(resolution).await;
+                }
             }
         })
     };
@@ -658,7 +664,7 @@ pub async fn run_remote_byo_turn_local(
     // Start the native turn.
     let mut turn_req = selection;
     turn_req.insert("prompt".into(), Value::String(request.prompt));
-    let turn_started = match adapter.start_turn(Value::Object(turn_req)).await {
+    let turn_started = match adapter.start_turn(TurnStart::from_value(&Value::Object(turn_req)).unwrap_or_default()).await {
         Ok(started) => started,
         Err(err) => {
             approval_task.abort();
@@ -667,10 +673,7 @@ pub async fn run_remote_byo_turn_local(
             return fail_and_dispose(adapter, on_update, err, partial, sid).await;
         }
     };
-    let turn_id = turn_started
-        .get("turnId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let turn_id = Some(turn_started.turn_id).filter(|id| !id.is_empty());
 
     let signal = tokio::select! {
         sig = terminal_rx.recv() => sig.unwrap_or(TerminalSignal::Failed(
@@ -678,7 +681,7 @@ pub async fn run_remote_byo_turn_local(
         )),
         _ = &mut stop_rx => {
             if let Some(tid) = turn_id.as_deref() {
-                let _ = adapter.interrupt_turn(json!({ "turnId": tid })).await;
+                let _ = adapter.interrupt_turn(TurnInterrupt { turn_id: tid.to_owned() }).await;
             }
             // Give the native CLI a brief grace window to emit `turn.interrupted`,
             // then forcefully terminate via `adapter.dispose()`.

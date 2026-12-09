@@ -2,6 +2,10 @@
 //! runtime adapter implements. Application code holds no provider method
 //! names or wire envelopes; requests and results are the product's plain
 //! objects.
+pub use crate::agent::runtime::adapter_commands::{
+    AdapterCommand, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
+    TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
+};
 use super::agent_session_history_port::{
     SessionHistoryPort, assert_agent_session_history_capabilities,
 };
@@ -286,12 +290,14 @@ fn unsupported<'a, T: 'a>(method: &str) -> AdapterFuture<'a, T> {
 /// required methods; an optional method exists when [`Self::supports`] /
 /// [`Self::implements`] reports it.
 pub trait AgentRuntimeAdapter {
+    /// The runtime's inspection (`assertAgentRuntimeInspection` checks it).
     fn inspect(&self) -> AdapterFuture<'_, Value>;
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value>;
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value>;
-    /// Resolves with `{ turnId }`.
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value>;
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value>;
+    /// Opens a native session; resolves with the provider session record.
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value>;
+    /// Reopens a native session; resolves with the provider session record.
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value>;
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted>;
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()>;
     fn dispose(&self) -> AdapterFuture<'_, ()>;
 
     /// Whether the optional method `name` exists.
@@ -322,13 +328,13 @@ pub trait AgentRuntimeAdapter {
         })
     }
 
-    fn steer_turn(&self, _request: Value) -> AdapterFuture<'_, Value> {
+    fn steer_turn(&self, _request: TurnSteer) -> AdapterFuture<'_, ()> {
         unsupported("steerTurn")
     }
-    fn resolve_approval(&self, _request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_approval(&self, _request: ApprovalResolution) -> AdapterFuture<'_, ()> {
         unsupported("resolveApproval")
     }
-    fn resolve_question(&self, _request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_question(&self, _request: QuestionResolution) -> AdapterFuture<'_, ()> {
         unsupported("resolveQuestion")
     }
     fn fork_session(&self, _request: Value) -> AdapterFuture<'_, Value> {

@@ -215,9 +215,9 @@ fn does_not_turn_a_lost_acp_response_into_a_native_failed_turn() {
             Some(events.clone()),
             Some(exits.clone()),
         );
-        adapter.create_session(json!({})).await.unwrap();
+        adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         adapter
-            .start_turn(json!({ "prompt": "Hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
             .await
             .unwrap();
         settle().await;
@@ -238,9 +238,9 @@ async fn completion_payload(updates: Vec<Value>) -> Value {
     let connection = CursorConnection::new(Script::default());
     let events: Events = Rc::default();
     let adapter = adapter(&connection, readiness(), Some(events.clone()), None);
-    adapter.create_session(json!({})).await.unwrap();
+    adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
     let turn = adapter
-        .start_turn(json!({ "prompt": "Finish the work" }))
+        .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Finish the work" })))
         .await
         .unwrap();
     settle().await;
@@ -250,7 +250,7 @@ async fn completion_payload(updates: Vec<Value>) -> Value {
     connection.finish_prompt(Ok(json!({ "stopReason": "end_turn" })));
     settle().await;
     let completed = find(&events, "turn.completed").unwrap();
-    assert_eq!(completed["turnId"], turn["turnId"]);
+    assert_eq!(completed["turnId"], serde_json::json!(turn.turn_id));
     assert!(find(&events, "turn.failed").is_none());
     adapter.dispose().await.unwrap();
     completed["payload"].clone()
@@ -464,13 +464,13 @@ fn uses_agent_acp_with_cursor_login_permissions_questions_and_streaming() {
         .unwrap();
 
         adapter
-            .create_session(json!({ "mode": "agent" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "mode": "agent" })))
             .await
             .unwrap();
         let staged = tempfile::NamedTempFile::new().unwrap();
         let staged_path = staged.path().to_string_lossy().into_owned();
         let turn = adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Fix @cursor-notes.txt",
                 "references": [{
                     "kind": "staged-attachment",
@@ -480,7 +480,7 @@ fn uses_agent_acp_with_cursor_login_permissions_questions_and_streaming() {
                     "inlineMentioned": true,
                     "mentionDelivery": "resource",
                 }],
-            }))
+            })))
             .await
             .unwrap();
         settle().await;
@@ -521,13 +521,13 @@ fn uses_agent_acp_with_cursor_login_permissions_questions_and_streaming() {
         );
         settle().await;
         let question = find(&events, "question.requested").unwrap();
-        assert_eq!(question["turnId"], turn["turnId"]);
+        assert_eq!(question["turnId"], serde_json::json!(turn.turn_id));
         adapter
             .resolve_question_now(&json!({
                 "requestId": question["payload"]["requestId"],
                 "answers": [["agent"]],
                 "rejected": false,
-                "turnId": turn["turnId"],
+                "turnId": serde_json::json!(turn.turn_id),
             }))
             .unwrap();
         settle().await;
@@ -606,7 +606,7 @@ fn discovers_and_hydrates_native_acp_sessions_only_when_the_runtime_advertises_t
         assert_eq!(page["sessions"][0]["providerSessionId"], "cursor-history");
         assert_eq!(page["sessions"][0]["title"], "Fix tabs");
         adapter
-            .resume_session(json!({ "threadId": "cursor-history" }))
+            .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "cursor-history" })))
             .await
             .unwrap();
         settle().await;
@@ -653,7 +653,7 @@ fn classifies_a_stale_cursor_acp_locator_as_unavailable() {
         });
         let adapter = adapter(&connection, readiness(), None, None);
         let error = adapter
-            .resume_session(json!({ "threadId": "cursor-stale" }))
+            .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "cursor-stale" })))
             .await
             .unwrap_err();
         assert_eq!(
@@ -673,7 +673,7 @@ fn uses_acp_session_resume_when_an_agent_can_reconnect_but_cannot_replay_history
         });
         let adapter = adapter(&connection, readiness(), None, None);
         adapter
-            .resume_session(json!({ "threadId": "cursor-history" }))
+            .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "cursor-history" })))
             .await
             .unwrap();
         assert!(connection.methods().contains(&"session/resume".to_string()));
@@ -701,7 +701,7 @@ fn history_replay_cannot_modify_a_real_workspace_file() {
         options.project_instruction_loader = Some(Rc::new(|_| Ok(None)));
         let adapter = cursor_acp_adapter(options).unwrap();
         adapter
-            .resume_session(json!({ "threadId": "cursor-history" }))
+            .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "cursor-history" })))
             .await
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -744,9 +744,9 @@ fn resolves_the_advertised_session_permission_through_the_live_acp_adapter() {
         let connection = CursorConnection::new(Script::default());
         let events: Events = Rc::default();
         let adapter = adapter(&connection, readiness(), Some(events.clone()), None);
-        adapter.create_session(json!({})).await.unwrap();
+        adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let turn = adapter
-            .start_turn(json!({"prompt": "Inspect"}))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({"prompt": "Inspect"})))
             .await
             .unwrap();
         send_request(
@@ -773,7 +773,7 @@ fn resolves_the_advertised_session_permission_through_the_live_acp_adapter() {
         adapter
             .resolve_approval_now(&json!({
                 "requestId": requested["payload"]["requestId"],
-                "turnId": turn["turnId"], "decision": "acceptForSession"
+                "turnId": serde_json::json!(turn.turn_id), "decision": "acceptForSession"
             }))
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), async {

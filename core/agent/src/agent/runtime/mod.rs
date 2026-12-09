@@ -1,3 +1,4 @@
+pub mod adapter_commands;
 pub mod agent_file_change_blocks;
 pub mod agent_file_change_evidence;
 pub mod agent_history_read_result;

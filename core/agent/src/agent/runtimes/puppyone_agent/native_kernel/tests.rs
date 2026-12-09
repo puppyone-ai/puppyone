@@ -191,17 +191,17 @@ mod integration_tests {
             assert_eq!(inspection["models"][0]["model"], route());
             assert_eq!(inspection["account"]["requiresRuntimeSetup"], false);
             let session = adapter
-                .create_session(json!({ "model": route() }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
                 .unwrap();
             assert!(session["providerSessionId"].is_string());
             assert_eq!(session["model"], route());
             let turn = adapter
-                .start_turn(json!({ "prompt": "Hello", "model": route() }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello", "model": route() })))
                 .await
                 .unwrap();
             let completed = until(&events, "turn.completed").await;
-            assert_eq!(completed["turnId"], turn["turnId"]);
+            assert_eq!(completed["turnId"], serde_json::json!(turn.turn_id));
             // The saved session confirms its native persistence (`sessionFile`).
             for _ in 0..200 {
                 if !persisted.borrow().is_empty() {
@@ -257,11 +257,11 @@ mod integration_tests {
             let generation = Rc::new(RefCell::new("g1".to_string()));
             let (adapter, events) = adapter(&project, data.path(), complete, generation);
             adapter
-                .create_session(json!({ "model": route() }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
                 .unwrap();
             let turn = adapter
-                .start_turn(json!({ "prompt": "Write notes", "model": route() }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Write notes", "model": route() })))
                 .await
                 .unwrap();
             let approval = until(&events, "approval.requested").await;
@@ -272,11 +272,11 @@ mod integration_tests {
                 "nothing runs before approval"
             );
             adapter
-                .resolve_approval(json!({
+                .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
                     "requestId": approval["payload"]["requestId"],
                     "decision": "accept",
-                    "turnId": turn["turnId"],
-                }))
+                    "turnId": serde_json::json!(turn.turn_id),
+                })))
                 .await
                 .unwrap();
             until(&events, "turn.completed").await;
@@ -317,21 +317,21 @@ mod integration_tests {
             let generation = Rc::new(RefCell::new("g1".to_string()));
             let (adapter, events) = adapter(&project, data.path(), complete, generation);
             adapter
-                .create_session(json!({ "model": route() }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
                 .unwrap();
             let turn = adapter
-                .start_turn(json!({ "prompt": "Go", "model": route() }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Go", "model": route() })))
                 .await
                 .unwrap();
             let approval = until(&events, "approval.requested").await;
             assert_eq!(approval["payload"]["kind"], "command");
             adapter
-                .resolve_approval(json!({
+                .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
                     "requestId": approval["payload"]["requestId"],
                     "decision": "decline",
-                    "turnId": turn["turnId"],
-                }))
+                    "turnId": serde_json::json!(turn.turn_id),
+                })))
                 .await
                 .unwrap();
             until(&events, "turn.completed").await;
@@ -360,20 +360,20 @@ mod integration_tests {
             let generation = Rc::new(RefCell::new("g1".to_string()));
             let (adapter, events) = adapter(&root(&workspace), data.path(), complete, generation);
             adapter
-                .create_session(json!({ "model": route() }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
                 .unwrap();
             let turn = adapter
-                .start_turn(json!({ "prompt": "Wait", "model": route() }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Wait", "model": route() })))
                 .await
                 .unwrap();
             until(&events, "turn.started").await;
             adapter
-                .interrupt_turn(json!({ "turnId": turn["turnId"] }))
+                .interrupt_turn(crate::agent::runtime::adapter_commands::command(json!({ "turnId": serde_json::json!(turn.turn_id) })))
                 .await
                 .unwrap();
             let interrupted = until(&events, "turn.interrupted").await;
-            assert_eq!(interrupted["turnId"], turn["turnId"]);
+            assert_eq!(interrupted["turnId"], serde_json::json!(turn.turn_id));
             adapter.dispose().await.unwrap();
         });
     }
@@ -387,11 +387,11 @@ mod integration_tests {
             let generation = Rc::new(RefCell::new("g1".to_string()));
             let (first, events) = adapter(&project, data.path(), complete, generation.clone());
             let session = first
-                .create_session(json!({ "model": route() }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
                 .unwrap();
             first
-                .start_turn(json!({ "prompt": "Hello", "model": route() }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello", "model": route() })))
                 .await
                 .unwrap();
             until(&events, "turn.completed").await;
@@ -401,7 +401,7 @@ mod integration_tests {
             let (second, _) = adapter(&project, data.path(), complete, generation.clone());
             let resumed = second
                 .resume_session(
-                    json!({ "threadId": session["providerSessionId"], "model": route() }),
+                    crate::agent::runtime::adapter_commands::command(json!({ "threadId": session["providerSessionId"], "model": route() })),
                 )
                 .await
                 .unwrap();
@@ -421,7 +421,7 @@ mod integration_tests {
             let (third, _) = adapter(&project, data.path(), complete, generation);
             let missing = third
                 .resume_session(
-                    json!({ "threadId": "00000000-0000-4000-8000-0000000000ff", "model": route() }),
+                    crate::agent::runtime::adapter_commands::command(json!({ "threadId": "00000000-0000-4000-8000-0000000000ff", "model": route() })),
                 )
                 .await
                 .unwrap_err();

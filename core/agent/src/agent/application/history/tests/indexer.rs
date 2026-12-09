@@ -1,5 +1,8 @@
 //! Acceptance for bounded native history scans, using the real resolver and
 //! process supervisor with a scripted native history port and catalog boundary.
+use crate::agent::runtime::adapter_commands::{
+    SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::*;
 use crate::agent::application::ports::Pending;
 use crate::agent::application::runtime_resolution::runtime_readiness_store::RuntimeReadinessStore;
@@ -53,16 +56,16 @@ impl AgentRuntimeAdapter for Adapter {
     fn inspect(&self) -> AdapterFuture<'_, Value> {
         panic!("history must not inspect a live session")
     }
-    fn create_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
         panic!("history must not create a chat")
     }
-    fn resume_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, _: SessionResume) -> AdapterFuture<'_, Value> {
         panic!("history must not resume a chat")
     }
-    fn start_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn start_turn(&self, _: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         panic!("history must not run a turn")
     }
-    fn interrupt_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn interrupt_turn(&self, _: TurnInterrupt) -> AdapterFuture<'_, ()> {
         panic!("history must not interrupt a turn")
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {

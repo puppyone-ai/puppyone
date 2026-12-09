@@ -371,12 +371,12 @@ fn keeps_an_unexpected_sdk_stream_failure_distinct_from_a_native_terminal_result
         let controller = PersistentQuery::default();
         let sdk = persistent_sdk(vec![controller.clone()]);
         let fixture = create_adapter(sdk.clone(), default_environment(), None);
-        let created = fixture.adapter.create_session(json!({})).await.unwrap();
+        let created = fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let id = created["providerSessionId"].as_str().unwrap().to_string();
         assert!(regex::Regex::new(r"^[a-f0-9-]{36}$").unwrap().is_match(&id));
         fixture
             .adapter
-            .start_turn(json!({ "prompt": "Hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
             .await
             .unwrap();
         assert_eq!(sdk.options(0).session_id.as_deref(), Some(id.as_str()));
@@ -612,7 +612,7 @@ fn classifies_a_missing_native_conversation_as_an_unavailable_saved_session() {
         let fixture = create_adapter(FakeSdk::new(None), default_environment(), None);
         let error = fixture
             .adapter
-            .resume_session(json!({ "threadId": "claude-stale" }))
+            .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "claude-stale" })))
             .await
             .unwrap_err();
         assert!(is_agent_provider_session_unavailable_error(&error));
@@ -648,52 +648,52 @@ fn keeps_one_native_sdk_query_alive_across_follow_up_turns() {
         fixture.adapter.inspect().await.unwrap();
         fixture
             .adapter
-            .create_session(json!({ "model": "claude-sonnet", "effort": "high", "mode": "agent" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "claude-sonnet", "effort": "high", "mode": "agent" })))
             .await
             .unwrap();
         let unsafe_reference = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Unsafe",
                 "contextReferences": [{ "kind": "workspace-entry", "path": "/outside/secret.txt" }],
-            }))
+            })))
             .await
             .unwrap_err();
         let unsupported = regex::Regex::new(r"(?i)unsupported|unauthorized").unwrap();
         assert!(unsupported.is_match(&unsafe_reference.message));
         let staged = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Unsupported",
                 "attachments": [{ "kind": "staged-attachment", "path": "/private/staging/image.snapshot" }],
-            }))
+            })))
             .await
             .unwrap_err();
         assert!(unsupported.is_match(&staged.message));
 
         let first = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "First",
                 "model": "claude-sonnet",
                 "effort": "high",
                 "mode": "agent",
                 "contextReferences": [{ "path": "/workspace/src/app.ts" }],
-            }))
+            })))
             .await
             .unwrap();
         wait_for(|| controller.messages().len() == 1).await;
         controller.finish("First answer");
-        wait_for(|| completed(&fixture, &first["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(first.turn_id))).await;
 
         let second = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Second", "model": "claude-sonnet", "effort": "high", "mode": "agent" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Second", "model": "claude-sonnet", "effort": "high", "mode": "agent" })))
             .await
             .unwrap();
         wait_for(|| controller.messages().len() == 2).await;
         controller.finish("Second answer");
-        wait_for(|| completed(&fixture, &second["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(second.turn_id))).await;
 
         assert_eq!(sdk.calls.borrow().len(), 2);
         assert_eq!(sdk.options(1).effort.as_deref(), Some("high"));
@@ -732,23 +732,23 @@ fn restarts_the_native_query_when_authorized_project_instructions_change_without
         );
         fixture
             .adapter
-            .create_session(json!({ "model": "claude-sonnet", "mode": "agent" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "claude-sonnet", "mode": "agent" })))
             .await
             .unwrap();
         let first = fixture
             .adapter
-            .start_turn(json!({ "prompt": "First", "model": "claude-sonnet", "mode": "agent" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "First", "model": "claude-sonnet", "mode": "agent" })))
             .await
             .unwrap();
         wait_for(|| controllers[0].messages().len() == 1).await;
         controllers[0].finish("First answer");
-        wait_for(|| completed(&fixture, &first["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(first.turn_id))).await;
 
         *instructions.borrow_mut() =
             Some(json!({ "source": "AGENTS.md", "text": "bravo", "bytes": 5 }));
         let second = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Second", "model": "claude-sonnet", "mode": "agent" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Second", "model": "claude-sonnet", "mode": "agent" })))
             .await
             .unwrap();
         wait_for(|| controllers[1].messages().len() == 1).await;
@@ -760,7 +760,7 @@ fn restarts_the_native_query_when_authorized_project_instructions_change_without
         assert!(append(0).contains("alpha"));
         assert!(append(1).contains("bravo"));
         controllers[1].finish("Second answer");
-        wait_for(|| completed(&fixture, &second["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(second.turn_id))).await;
         fixture.adapter.dispose().await.unwrap();
     });
 }
@@ -773,15 +773,15 @@ fn correlates_native_approvals_and_structured_questions_without_persisting_permi
         let fixture = create_adapter(sdk.clone(), default_environment(), None);
         fixture
             .adapter
-            .create_session(json!({ "model": "claude-sonnet", "mode": "agent" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "claude-sonnet", "mode": "agent" })))
             .await
             .unwrap();
         let turn = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Fix it", "model": "claude-sonnet", "mode": "agent" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Fix it", "model": "claude-sonnet", "mode": "agent" })))
             .await
             .unwrap();
-        let turn_id = turn["turnId"].clone();
+        let turn_id = serde_json::json!(turn.turn_id).clone();
         wait_for(|| controller.messages().len() == 1).await;
 
         let can_use_tool = sdk.options(0).can_use_tool.unwrap();
@@ -804,11 +804,11 @@ fn correlates_native_approvals_and_structured_questions_without_persisting_permi
         assert_eq!(requested.len(), 1);
         fixture
             .adapter
-            .resolve_approval(json!({
+            .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
                 "requestId": requested[0]["payload"]["requestId"],
                 "decision": "acceptForSession",
                 "turnId": turn_id,
-            }))
+            })))
             .await
             .unwrap();
         let approval = approval.await.unwrap();
@@ -828,12 +828,12 @@ fn correlates_native_approvals_and_structured_questions_without_persisting_permi
         assert_eq!(asked.len(), 1);
         fixture
             .adapter
-            .resolve_question(json!({
+            .resolve_question(crate::agent::runtime::adapter_commands::command(json!({
                 "requestId": asked[0]["payload"]["requestId"],
                 "answers": [["Yes"]],
                 "rejected": false,
                 "turnId": turn_id,
-            }))
+            })))
             .await
             .unwrap();
         let question = question.await.unwrap();
@@ -1592,7 +1592,7 @@ fn bootstrap_session_reuses_initialized_persistent_query_for_first_turn() {
         let turn = fixture
             .adapter
             .start_turn(
-                json!({ "prompt": "Hello warm Claude", "model": "claude-sonnet", "mode": "agent" }),
+                crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello warm Claude", "model": "claude-sonnet", "mode": "agent" })),
             )
             .await
             .unwrap();
@@ -1611,7 +1611,7 @@ fn bootstrap_session_reuses_initialized_persistent_query_for_first_turn() {
                 .events
                 .borrow()
                 .iter()
-                .any(|e| e["type"] == "turn.completed" && e["turnId"] == turn["turnId"])
+                .any(|e| e["type"] == "turn.completed" && e["turnId"] == serde_json::json!(turn.turn_id))
         })
         .await;
         fixture.adapter.dispose().await.unwrap();
@@ -1695,12 +1695,12 @@ fn bootstrap_create_restart_before_first_turn_uses_session_id_not_resume() {
         // `--session-id`, NOT `--resume`.
         let turn = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "First prompt after effort switch",
                 "model": "claude-sonnet",
                 "effort": "low",
                 "mode": "agent",
-            }))
+            })))
             .await
             .unwrap();
         assert_eq!(sdk.calls.borrow().len(), 2);
@@ -1712,7 +1712,7 @@ fn bootstrap_create_restart_before_first_turn_uses_session_id_not_resume() {
         assert_eq!(sdk.options(1).session_id.as_deref(), Some(id.as_str()));
         wait_for(|| controllers[1].messages().len() == 1).await;
         controllers[1].finish("Answer");
-        wait_for(|| completed(&fixture, &turn["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(turn.turn_id))).await;
         fixture.adapter.dispose().await.unwrap();
     });
 }
@@ -1801,11 +1801,11 @@ fn start_turn_errors_instead_of_silently_dropping_prompt_when_query_closes_mid_r
             .unwrap();
         let err = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Do not silently drop me",
                 "model": "claude-sonnet",
                 "mode": "agent",
-            }))
+            })))
             .await
             .unwrap_err();
         assert!(
@@ -1816,16 +1816,16 @@ fn start_turn_errors_instead_of_silently_dropping_prompt_when_query_closes_mid_r
         // Adapter must not remain wedged with a ghost active turn.
         let retry = fixture
             .adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Retry works",
                 "model": "claude-sonnet",
                 "mode": "agent",
-            }))
+            })))
             .await
             .unwrap();
         wait_for(|| recovery.messages().len() == 1).await;
         recovery.finish("Recovered");
-        wait_for(|| completed(&fixture, &retry["turnId"])).await;
+        wait_for(|| completed(&fixture, &serde_json::json!(retry.turn_id))).await;
         fixture.adapter.dispose().await.unwrap();
     });
 }

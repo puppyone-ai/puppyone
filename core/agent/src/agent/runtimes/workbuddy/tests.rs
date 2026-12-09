@@ -648,7 +648,7 @@ mod integration_tests {
                 .await
                 .unwrap();
             adapter
-                .start_turn(json!({ "prompt": "hello" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello" })))
                 .await
                 .unwrap();
             for _ in 0..8 {

@@ -2,6 +2,10 @@
 //! harness route over the shared Pi RPC adapter. It never reads the user's
 //! Pi profile or binary; with a model-connection port, every session holds
 //! a lease on one connection.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
+    TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
+};
 use super::model_connection_binding::{
     ModelConnectionBinding, ModelConnectionPort, connection_models,
 };
@@ -262,9 +266,10 @@ impl PuppyOneAgentAdapter {
             binding.enable_read_only()?;
             let provider_session = inner
                 .pi
-                .resume_session(
-                    json!({ "threadId": request["threadId"], "model": null, "effort": null }),
-                )
+                .resume_session(SessionResume {
+                    thread_id: request["threadId"].as_str().map(str::to_owned),
+                    selection: SessionSelection::default(),
+                })
                 .await?;
             *inner.selected_connection_model.borrow_mut() = model.clone();
             let capabilities = Obj::from(&inspection["capabilities"])
@@ -311,9 +316,9 @@ impl PuppyOneAgentAdapter {
             binding.acquire(model.as_deref()).await?;
         }
         let result = if resume {
-            inner.pi.resume_session(request).await
+            inner.pi.resume_session(SessionResume::from_value(&request)?).await
         } else {
-            inner.pi.create_session(request).await
+            inner.pi.create_session(SessionSelection::from_value(&request)?).await
         };
         match result {
             Ok(result) => {
@@ -394,9 +399,9 @@ impl PuppyOneAgentAdapter {
             };
             self.assert_model_references(route.as_deref(), &references)?;
         }
-        let result = inner.pi.start_turn(request).await?;
+        let result = inner.pi.start_turn(TurnStart::from_value(&request)?).await?;
         *inner.selected_connection_model.borrow_mut() = route;
-        Ok(result)
+        Ok(result.to_value())
     }
 
     async fn steer_turn_inner(&self, request: Value) -> AgentResult<Value> {
@@ -413,7 +418,8 @@ impl PuppyOneAgentAdapter {
                 .unwrap_or_default();
             self.assert_model_references(selected.as_deref(), &references)?;
         }
-        inner.pi.steer_turn(request).await
+        inner.pi.steer_turn(TurnSteer::from_value(&request)?).await?;
+        Ok(Value::Null)
     }
 
     async fn compact_session_inner(&self) -> AgentResult<Value> {
@@ -458,16 +464,18 @@ impl AgentRuntimeAdapter for PuppyOneAgentAdapter {
     fn inspect(&self) -> AdapterFuture<'_, Value> {
         Box::pin(self.inspect_now())
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.create_session_inner(selection))
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
+        Box::pin(self.create_session_inner(selection.to_value()))
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.resume_session_inner(request))
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        Box::pin(self.resume_session_inner(request.to_value()))
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.start_turn_inner(request))
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        Box::pin(async move {
+            TurnStarted::from_value(&self.start_turn_inner(request.to_value()).await?)
+        })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
         self.0.pi.interrupt_turn(request)
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
@@ -479,13 +487,13 @@ impl AgentRuntimeAdapter for PuppyOneAgentAdapter {
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {
         Box::pin(self.bootstrap_session_inner(request))
     }
-    fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.steer_turn_inner(request))
+    fn steer_turn(&self, request: TurnSteer) -> AdapterFuture<'_, ()> {
+        Box::pin(async move { self.steer_turn_inner(request.to_value()).await.map(|_| ()) })
     }
-    fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_approval(&self, request: ApprovalResolution) -> AdapterFuture<'_, ()> {
         self.0.pi.resolve_approval(request)
     }
-    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_question(&self, request: QuestionResolution) -> AdapterFuture<'_, ()> {
         self.0.pi.resolve_question(request)
     }
     fn compact_session(&self) -> AdapterFuture<'_, Value> {

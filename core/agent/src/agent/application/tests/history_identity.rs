@@ -1,5 +1,8 @@
 //! Exact-open acceptance over the actual durable catalog and process-local
 //! repository, with an isolated scripted native runtime.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::harness::{CODEX_MANIFEST, RecordingLogger, create_sender, run, settle};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::Pending;
@@ -55,7 +58,7 @@ impl AgentRuntimeAdapter for Adapter {
             )
         })
     }
-    fn create_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
         self.creates.set(self.creates.get() + 1);
         let hook = self.hooks.create.borrow().clone();
         let options = self.options.clone();
@@ -66,18 +69,25 @@ impl AgentRuntimeAdapter for Adapter {
             Ok(metadata("native-1"))
         })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        let request = request.to_value();
         let id = request["threadId"].as_str().unwrap().to_string();
         self.resumes.borrow_mut().push(id.clone());
         *self.native_id.borrow_mut() = id.clone();
         Box::pin(async move { Ok(metadata(&id)) })
     }
-    fn start_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
-        (self.options.on_event)(event("turn.started", &self.native_id.borrow(), json!({})));
-        Box::pin(async { Ok(json!({"turnId":"turn-1"})) })
+    fn start_turn(&self, _: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let raw: AdapterFuture<'_, Value> = {
+            (self.options.on_event)(event("turn.started", &self.native_id.borrow(), json!({})));
+            Box::pin(async { Ok(json!({"turnId":"turn-1"})) })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    fn interrupt_turn(&self, _: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async { Ok(Value::Null) })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         self.disposed.set(true);

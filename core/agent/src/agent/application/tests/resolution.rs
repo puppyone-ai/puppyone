@@ -1,4 +1,7 @@
 //! Authoritative runtime resolution through the public AgentService boundary.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::harness::{FakePersistence, create_sender};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::tests_support::run_local;
@@ -48,10 +51,10 @@ impl AgentRuntimeAdapter for Adapter {
         self.inspected.set(self.inspected.get() + 1);
         Box::pin(async { Ok(inspection()) })
     }
-    fn create_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
         panic!("bootstrap must own inspection and creation")
     }
-    fn resume_session(&self, _: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, _: SessionResume) -> AdapterFuture<'_, Value> {
         panic!("bootstrap must own inspection and resume")
     }
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {
@@ -68,11 +71,17 @@ impl AgentRuntimeAdapter for Adapter {
             )
         })
     }
-    fn start_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async { Ok(json!({ "turnId": "turn-active" })) })
+    fn start_turn(&self, _: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async { Ok(json!({ "turnId": "turn-active" })) })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, _: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async { Ok(Value::Null) })
+    fn interrupt_turn(&self, _: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async { Ok(Value::Null) })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         self.disposed.set(self.disposed.get() + 1);

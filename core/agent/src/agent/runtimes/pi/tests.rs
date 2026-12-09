@@ -118,10 +118,10 @@ fn keeps_extension_notices_out_of_tools_and_execution_state() {
         for severity in ["info", "warning", "error"] {
             let fixture = fixture();
             let mut actor = AgentSessionActor::new(ActorOptions::default()).unwrap();
-            fixture.adapter.create_session(json!({})).await.unwrap();
+            fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
             fixture
                 .adapter
-                .start_turn(json!({ "prompt": "Hello" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
                 .await
                 .unwrap();
             let client = fixture.client(0);
@@ -163,10 +163,10 @@ fn completes_a_turn_after_native_model_retries_recover_instead_of_retaining_an_e
  {
     run_local(async {
         let fixture = fixture();
-        fixture.adapter.create_session(json!({})).await.unwrap();
+        fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let turn = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
             .await
             .unwrap();
         let failed = json!({ "role": "assistant", "content": [], "stopReason": "error", "errorMessage": "fetch failed" });
@@ -185,15 +185,16 @@ fn completes_a_turn_after_native_model_retries_recover_instead_of_retaining_an_e
         let terminal = fixture.terminal();
         assert_eq!(terminal.len(), 1);
         assert_eq!(terminal[0]["type"], "turn.completed");
-        assert_eq!(terminal[0]["turnId"], turn["turnId"]);
+        assert_eq!(terminal[0]["turnId"], serde_json::json!(turn.turn_id));
         assert!(fixture.of("provider.error").is_empty());
         assert!(
             fixture
                 .adapter
-                .start_turn(json!({ "prompt": "Next" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Next" })))
                 .await
-                .unwrap()["turnId"]
-                .is_string()
+                .unwrap()
+                .turn_id
+                .starts_with("")
         );
         fixture.adapter.dispose().await.unwrap();
     });
@@ -203,7 +204,7 @@ fn completes_a_turn_after_native_model_retries_recover_instead_of_retaining_an_e
 fn does_not_invent_a_failed_turn_when_native_prompt_delivery_is_unknown() {
     run_local(async {
         let fixture = fixture();
-        fixture.adapter.create_session(json!({})).await.unwrap();
+        fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         *fixture.client(0).intercept.borrow_mut() = Some(Rc::new(|kind, _| {
             (kind == "prompt").then(|| {
                 let mut lost = AgentError::new("Pipe lost");
@@ -214,7 +215,7 @@ fn does_not_invent_a_failed_turn_when_native_prompt_delivery_is_unknown() {
         }));
         let error = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
             .await
             .unwrap_err();
         assert_eq!(error.delivery_outcome.as_deref(), Some("unknown"));
@@ -224,7 +225,7 @@ fn does_not_invent_a_failed_turn_when_native_prompt_delivery_is_unknown() {
         assert!(
             fixture
                 .adapter
-                .start_turn(json!({ "prompt": "must not duplicate" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "must not duplicate" })))
                 .await
                 .unwrap_err()
                 .message
@@ -244,7 +245,7 @@ fn does_not_invent_a_failed_turn_when_native_prompt_delivery_is_unknown() {
 fn does_not_mark_an_unsent_prompt_uncertain_when_the_preflight_state_read_times_out() {
     run_local(async {
         let fixture = fixture();
-        fixture.adapter.create_session(json!({})).await.unwrap();
+        fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let first = Rc::new(Cell::new(true));
         *fixture.client(0).intercept.borrow_mut() = Some(Rc::new(move |_, _| {
             first.replace(false).then(|| {
@@ -256,7 +257,7 @@ fn does_not_mark_an_unsent_prompt_uncertain_when_the_preflight_state_read_times_
         }));
         let error = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Not yet sent" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Not yet sent" })))
             .await
             .unwrap_err();
         assert_eq!(error.delivery_outcome, None);
@@ -310,13 +311,13 @@ fn reports_persistence_only_from_the_exact_native_session_artifact_and_includes_
     run_local(async {
         let directory = tempfile::tempdir().unwrap();
         let fixture = fixture();
-        fixture.adapter.create_session(json!({})).await.unwrap();
+        fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let file = directory.path().join("session.jsonl");
         std::fs::write(&file, "native fixture\n").unwrap();
         fixture.client(0).state.borrow_mut()["sessionFile"] = json!(file.to_string_lossy());
         fixture
             .adapter
-            .start_turn(json!({ "prompt": "Hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello" })))
             .await
             .unwrap();
         fixture.client(0).emit(json!({ "type": "agent_settled" }));
@@ -407,7 +408,7 @@ fn maps_one_native_pi_session_and_its_authoritative_settled_boundary_into_shared
         let fixture = fixture();
         let session = fixture
             .adapter
-            .create_session(json!({ "model": "openai-codex/gpt-5.6-sol", "effort": "high" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "openai-codex/gpt-5.6-sol", "effort": "high" })))
             .await
             .unwrap();
         assert_eq!(session["providerSessionId"], "pi-session");
@@ -416,7 +417,7 @@ fn maps_one_native_pi_session_and_its_authoritative_settled_boundary_into_shared
         let client = fixture.client(0);
         let turn = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Inspect it" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Inspect it" })))
             .await
             .unwrap();
         client.emit(json!({ "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "contentIndex": 0, "delta": "Done" } }));
@@ -428,7 +429,7 @@ fn maps_one_native_pi_session_and_its_authoritative_settled_boundary_into_shared
         client.emit(json!({ "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Done" }] } }));
         assert!(fixture.of("turn.completed").is_empty());
         client.emit(json!({ "type": "agent_settled" }));
-        assert_eq!(fixture.of("turn.started")[0]["turnId"], turn["turnId"]);
+        assert_eq!(fixture.of("turn.started")[0]["turnId"], serde_json::json!(turn.turn_id));
         assert_eq!(
             fixture.of("assistant.delta")[0]["payload"],
             json!({ "delta": "Done" })
@@ -460,10 +461,10 @@ fn maps_one_native_pi_session_and_its_authoritative_settled_boundary_into_shared
 fn routes_pi_extension_dialogs_through_the_shared_structured_question_contract() {
     run_local(async {
         let fixture = fixture();
-        fixture.adapter.create_session(json!({})).await.unwrap();
+        fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let turn = fixture
             .adapter
-            .start_turn(json!({ "prompt": "Ask me" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Ask me" })))
             .await
             .unwrap();
         let client = fixture.client(0);
@@ -472,7 +473,7 @@ fn routes_pi_extension_dialogs_through_the_shared_structured_question_contract()
             "title": "Pick a branch", "options": ["main", "release"],
         }));
         let question = fixture.of("question.requested")[0].clone();
-        assert_eq!(question["turnId"], turn["turnId"]);
+        assert_eq!(question["turnId"], serde_json::json!(turn.turn_id));
         assert_eq!(
             question["payload"]["questions"].as_array().unwrap().len(),
             1

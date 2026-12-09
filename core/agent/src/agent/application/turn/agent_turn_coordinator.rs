@@ -1,5 +1,8 @@
 //! `application/turn/agent-turn-coordinator.mjs`: user-driven turn and
 //! blocking-interaction commands for live sessions.
+use crate::agent::runtime::adapter_commands::{
+    ApprovalResolution, QuestionResolution, TurnInterrupt, TurnSteer,
+};
 use super::super::agent_input_policy::{
     normalize_approval_decision, normalize_optional_string, normalize_question_answers,
     normalize_required_id, normalize_sequence, require_matching_workspace,
@@ -248,7 +251,11 @@ impl AgentTurnCoordinator {
             .dispatch(json!({ "type": "command.dispatching", "commandId": command_id, "operationId": operation_id }))?;
         begin_agent_steer_references(&session, request, &identity, &prepared);
         let steered = adapter
-            .steer_turn(json!({ "turnId": turn_id, "message": prepared.prompt, "references": prepared.references }))
+            .steer_turn(TurnSteer {
+                turn_id: turn_id.clone(),
+                message: prepared.prompt.clone(),
+                references: prepared.references.clone(),
+            })
             .await;
         match steered {
             Ok(_) => {
@@ -340,7 +347,7 @@ impl AgentTurnCoordinator {
         let adapter = session
             .adapter()
             .ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
-        if let Err(error) = adapter.interrupt_turn(json!({ "turnId": turn_id })).await {
+        if let Err(error) = adapter.interrupt_turn(TurnInterrupt { turn_id: turn_id.clone() }).await {
             let message = redact_secret_text(&error.message);
             if is_agent_delivery_outcome_unknown(&error) {
                 session.actor.dispatch(json!({
@@ -458,9 +465,12 @@ impl AgentTurnCoordinator {
             .actor
             .dispatch(json!({ "type": "command.dispatching", "commandId": command_id, "operationId": operation_id }))?;
         let delivered = adapter
-            .resolve_question(json!({
-                "requestId": request_id, "answers": answers.unwrap_or_default(), "rejected": rejected, "turnId": turn_id,
-            }))
+            .resolve_question(QuestionResolution {
+                request_id: request_id.clone(),
+                answers: answers.unwrap_or_default(),
+                rejected,
+                turn_id: turn_id.clone(),
+            })
             .await;
         match delivered {
             Ok(_) => {
@@ -560,9 +570,12 @@ impl AgentTurnCoordinator {
             .adapter()
             .ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
         let delivered = adapter
-            .resolve_approval(json!({
-                "requestId": request_id, "decision": decision, "threadId": session.provider_session_id(), "turnId": turn_id,
-            }))
+            .resolve_approval(ApprovalResolution {
+                request_id: request_id.clone(),
+                decision: decision.clone(),
+                thread_id: session.provider_session_id(),
+                turn_id: turn_id.clone(),
+            })
             .await;
         if let Err(error) = delivered {
             let message = redact_secret_text(&error.message);

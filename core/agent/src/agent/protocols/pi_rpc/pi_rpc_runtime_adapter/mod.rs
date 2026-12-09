@@ -5,6 +5,10 @@ mod protocol;
 mod turns;
 
 pub use protocol::normalize_pi_models;
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
+    TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
+};
 use protocol::{
     dialog_method, normalize_pi_commands, normalize_pi_providers, parse_model,
     pi_account_state, pi_capabilities_for_runtime, provider_session, qualified_model,
@@ -441,17 +445,27 @@ impl AgentRuntimeAdapter for PiRpcRuntimeAdapter {
     fn inspect(&self) -> AdapterFuture<'_, Value> {
         Box::pin(self.inspect_now())
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
+        let selection = selection.to_value();
         Box::pin(self.create_session_inner(selection))
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        let request = request.to_value();
         Box::pin(self.resume_session_inner(request))
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.start_turn_inner(request))
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.start_turn_inner(request))
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.interrupt_turn_inner(request))
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.interrupt_turn_inner(request))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         Box::pin(self.dispose_with(None))
@@ -471,16 +485,28 @@ impl AgentRuntimeAdapter for PiRpcRuntimeAdapter {
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {
         Box::pin(self.bootstrap_session_inner(request))
     }
-    fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.steer_turn_inner(request))
+    fn steer_turn(&self, request: TurnSteer) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.steer_turn_inner(request))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
-    fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let result = self.resolve_approval_now(&request).map(|()| Value::Null);
-        Box::pin(async move { result })
+    fn resolve_approval(&self, request: ApprovalResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let result = self.resolve_approval_now(&request).map(|()| Value::Null);
+            Box::pin(async move { result })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
-    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let result = self.resolve_question_now(&request).map(|()| Value::Null);
-        Box::pin(async move { result })
+    fn resolve_question(&self, request: QuestionResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let result = self.resolve_question_now(&request).map(|()| Value::Null);
+            Box::pin(async move { result })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn compact_session(&self) -> AdapterFuture<'_, Value> {
         Box::pin(self.compact_session_inner())

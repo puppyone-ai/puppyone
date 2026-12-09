@@ -2,6 +2,7 @@
 //! one live Harness adapter and projects its callbacks into the
 //! provider-neutral session model. It does not decide which persisted
 //! session to open or which user command to execute.
+use crate::agent::runtime::adapter_commands::{SessionResume, SessionSelection};
 use super::super::agent_event_journal::AgentEventJournal;
 use super::super::agent_input_policy::{assert_authenticated, normalize_runtime_id};
 use super::super::agent_reference_policy::{
@@ -317,11 +318,11 @@ impl AgentSessionRuntime {
                 state.selected_mode.clone(),
             )
         };
-        let selection = Obj::new()
-            .set("model", selected_model.clone())
-            .opt("effort", selected_effort.clone())
-            .opt("mode", selected_mode.clone())
-            .build();
+        let selection = SessionSelection {
+            model: selected_model.clone(),
+            effort: selected_effort.clone(),
+            mode: selected_mode.clone(),
+        };
         let runtime_id = session.runtime_id();
         let bootstrap_kind = BootstrapKind::parse(kind).unwrap_or(BootstrapKind::Create);
         let (inspection, mut provider_session) = if adapter.supports(AdapterCapability::BootstrapSession) {
@@ -371,10 +372,10 @@ impl AgentSessionRuntime {
         }
         if provider_session.is_none() {
             provider_session = Some(if kind == "resume" {
-                let request = Obj::new()
-                    .set("threadId", thread_id.clone())
-                    .spread(&selection)
-                    .build();
+                let request = SessionResume {
+                    thread_id: thread_id.clone(),
+                    selection: selection.clone(),
+                };
                 self.run_runtime_start(session, || adapter.resume_session(request))
                     .await?
             } else {

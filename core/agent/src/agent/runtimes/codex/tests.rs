@@ -1,5 +1,6 @@
 //! `tests/unit/agent/runtimes/codex/electron.codex-agent-adapter.test.mjs`
 //! and `electron.codex-history-reader.test.mjs`.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::codex_app_server_adapter::{
     CODEX_CAPABILITIES, CodexAdapterOptions, CodexAppServerAdapter,
 };
@@ -227,16 +228,16 @@ mod integration_tests {
         );
             connection.result("turn/start", json!({ "turn": { "id": "turn-1" } }));
             let adapter = adapter(&connection);
-            adapter.create_session(json!({})).await.unwrap();
+            adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
             adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Review these",
                 "references": [
                     { "kind": "workspace-entry", "entryType": "file", "path": "/workspace/notes.md", "mime": "text/markdown" },
                     { "kind": "workspace-entry", "entryType": "directory", "path": "/workspace/src" },
                     { "kind": "staged-attachment", "path": "/private/staging/screenshot.webp", "mime": "image/webp" },
                 ],
-            }))
+            })))
             .await
             .unwrap();
             assert_eq!(
@@ -538,15 +539,15 @@ mod integration_tests {
                 &json!({ "model": "gpt-5.5", "variants": ["low", "xhigh"], "defaultVariant": "xhigh" }),
             );
             adapter
-                .create_session(json!({ "model": "gpt-5.5" }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "gpt-5.5" })))
                 .await
                 .unwrap();
             adapter
-                .start_turn(json!({ "prompt": "hello", "model": "gpt-5.5", "effort": "low" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello", "model": "gpt-5.5", "effort": "low" })))
                 .await
                 .unwrap();
             adapter
-                .start_turn(json!({ "prompt": "follow up", "model": "gpt-5.5", "effort": "xhigh" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "follow up", "model": "gpt-5.5", "effort": "xhigh" })))
                 .await
                 .unwrap();
             let starts = connection.requests_of("turn/start");
@@ -578,11 +579,11 @@ mod integration_tests {
             connection.failure("turn/start", jsonl_rpc_request_timeout_error("turn/start"));
             let adapter = adapter(&connection);
             adapter
-                .create_session(json!({ "model": "gpt-5" }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "gpt-5" })))
                 .await
                 .unwrap();
             let failure = adapter
-                .start_turn(json!({ "prompt": "hello", "model": "gpt-5" }))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello", "model": "gpt-5" })))
                 .await
                 .unwrap_err();
             assert_eq!(failure.code.as_deref(), Some("JSONL_RPC_TIMEOUT"));
@@ -592,7 +593,7 @@ mod integration_tests {
             assert!(!connection.closed.get());
             assert!(
                 adapter
-                    .start_turn(json!({ "prompt": "do not resend" }))
+                    .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "do not resend" })))
                     .await
                     .unwrap_err()
                     .message
@@ -616,14 +617,14 @@ mod integration_tests {
             connection.pending("turn/start");
             let adapter = adapter(&connection);
             adapter
-                .create_session(json!({ "model": "gpt-5" }))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "gpt-5" })))
                 .await
                 .unwrap();
             let start = {
                 let adapter = adapter.clone();
                 tokio::task::spawn_local(async move {
                     adapter
-                    .start_turn(json!({ "prompt": "hello", "clientUserMessageId": "message-1", "model": "gpt-5" }))
+                    .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello", "clientUserMessageId": "message-1", "model": "gpt-5" })))
                     .await
                 })
             };
@@ -633,7 +634,7 @@ mod integration_tests {
             "params": { "threadId": "thread-1", "turn": { "id": "turn-native", "status": "inProgress" } },
         })));
             assert_eq!(
-                start.await.unwrap().unwrap(),
+                start.await.unwrap().unwrap().to_value(),
                 json!({ "turnId": "turn-native", "clientUserMessageId": "message-1" })
             );
             adapter.dispose().await.unwrap();
@@ -650,7 +651,7 @@ mod integration_tests {
             );
             let adapter = adapter(&connection);
             let error = adapter
-                .resume_session(json!({ "threadId": "thread-stale", "model": "gpt-5" }))
+                .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "thread-stale", "model": "gpt-5" })))
                 .await
                 .unwrap_err();
             assert!(is_agent_provider_session_unavailable_error(&error));
@@ -719,7 +720,7 @@ mod integration_tests {
         );
             let adapter = adapter(&connection);
             adapter
-                .resume_session(json!({ "threadId": "thread-history", "model": "gpt-5" }))
+                .resume_session(crate::agent::runtime::adapter_commands::command(json!({ "threadId": "thread-history", "model": "gpt-5" })))
                 .await
                 .unwrap();
             let events = adapter.read_history().await.unwrap();
@@ -892,7 +893,7 @@ mod integration_tests {
             adapter.set_active_turn_id(Some("turn-1"));
             adapter
                 .steer_turn(
-                    json!({ "turnId": "turn-1", "message": "Focus on tests", "references": [] }),
+                    crate::agent::runtime::adapter_commands::command(json!({ "turnId": "turn-1", "message": "Focus on tests", "references": [] })),
                 )
                 .await
                 .unwrap();
@@ -957,10 +958,10 @@ mod integration_tests {
             }
             assert_eq!(
                 adapter
-                    .steer_turn(json!({ "turnId": "B", "message": "continue", "references": [] }))
+                    .steer_turn(crate::agent::runtime::adapter_commands::command(json!({ "turnId": "B", "message": "continue", "references": [] })))
                     .await
                     .unwrap(),
-                Value::Null
+                ()
             );
             assert_eq!(
                 connection.requests_of("turn/steer").last().unwrap()["expectedTurnId"],
@@ -984,7 +985,7 @@ mod integration_tests {
             "params": { "threadId": "thread-1", "turnId": "turn-1", "itemId": "item-1", "startedAtMs": 1 },
         })));
             adapter
-                .interrupt_turn(json!({ "turnId": "turn-1" }))
+                .interrupt_turn(crate::agent::runtime::adapter_commands::command(json!({ "turnId": "turn-1" })))
                 .await
                 .unwrap();
             assert!(
@@ -1004,7 +1005,7 @@ mod integration_tests {
             );
             assert!(
                 adapter
-                    .interrupt_turn(json!({ "turnId": "turn-2" }))
+                    .interrupt_turn(crate::agent::runtime::adapter_commands::command(json!({ "turnId": "turn-2" })))
                     .await
                     .unwrap_err()
                     .message
@@ -1427,7 +1428,7 @@ mod integration_tests {
             adapter.set_thread_id(Some("thread-1"));
             let target = adapter.clone();
             let interrupt = tokio::task::spawn_local(async move {
-                target.interrupt_turn(json!({"turnId": "A"})).await
+                target.interrupt_turn(crate::agent::runtime::adapter_commands::command(json!({"turnId": "A"}))).await
             });
             crate::agent::application::tests::harness::settle().await;
             assert_eq!(
@@ -1445,7 +1446,7 @@ mod integration_tests {
             // Resolve B through the public adapter so a silently dropped blocker
             // cannot satisfy the no-early-response assertion above.
             adapter
-            .resolve_approval(json!({"requestId": "codex:88", "decision": "accept", "threadId": "thread-1", "turnId": "B"}))
+            .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({"requestId": "codex:88", "decision": "accept", "threadId": "thread-1", "turnId": "B"})))
             .await
             .unwrap();
             assert_eq!(connection.responses.borrow().len(), 1);

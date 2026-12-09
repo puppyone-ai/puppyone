@@ -1,5 +1,9 @@
 //! `runtime/agent-runtime-registry.mjs`: the registered runtimes, their
 //! discovery and the adapters they create.
+use crate::agent::runtime::adapter_commands::{
+    ApprovalResolution, QuestionResolution, SessionResume, SessionSelection, TurnInterrupt,
+    TurnStart, TurnStarted, TurnSteer,
+};
 use super::agent_runtime_manifest::{
     define_agent_runtime_manifest, runtime_descriptor_from_manifest,
 };
@@ -363,16 +367,16 @@ impl AgentRuntimeAdapter for TrackedAdapter {
     fn inspect(&self) -> AdapterFuture<'_, Value> {
         self.inner.inspect()
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
         self.inner.create_session(selection)
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
         self.inner.resume_session(request)
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         self.inner.start_turn(request)
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
         self.inner.interrupt_turn(request)
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
@@ -410,13 +414,13 @@ impl AgentRuntimeAdapter for TrackedAdapter {
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {
         self.inner.bootstrap_session(request)
     }
-    fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn steer_turn(&self, request: TurnSteer) -> AdapterFuture<'_, ()> {
         self.inner.steer_turn(request)
     }
-    fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_approval(&self, request: ApprovalResolution) -> AdapterFuture<'_, ()> {
         self.inner.resolve_approval(request)
     }
-    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resolve_question(&self, request: QuestionResolution) -> AdapterFuture<'_, ()> {
         self.inner.resolve_question(request)
     }
     fn fork_session(&self, request: Value) -> AdapterFuture<'_, Value> {

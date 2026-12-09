@@ -191,7 +191,7 @@ fn the_registry_product_completes_one_turn_through_the_generic_acp_adapter() {
             .await
             .unwrap();
         adapter
-            .start_turn(json!({ "prompt": "hello" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello" })))
             .await
             .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(20);

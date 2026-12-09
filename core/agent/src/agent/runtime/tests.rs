@@ -1,4 +1,7 @@
 //! Runtime registry acceptance from the pinned TypeScript discovery suites.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::agent_runtime_manifest::{
     define_agent_runtime_manifest, runtime_descriptor_from_manifest,
 };
@@ -69,17 +72,27 @@ impl AgentRuntimeAdapter for Adapter {
             )
         })
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
+        let selection = selection.to_value();
         Box::pin(async move { Ok(selection) })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        let request = request.to_value();
         Box::pin(async move { Ok(request) })
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(request) })
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(request) })
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         self.disposals.set(self.disposals.get() + 1);
@@ -595,10 +608,13 @@ fn registry_cleanup_attempts_every_backend_and_disposes_tracked_adapters_once() 
                 AdapterOptions::detached(ready("first"), "/workspace"),
             )
             .unwrap();
-        let payload = json!({ "marker": "provider-neutral" });
+        let selection = SessionSelection {
+            model: Some("provider-neutral".into()),
+            ..Default::default()
+        };
         assert_eq!(
-            tracked.create_session(payload.clone()).await.unwrap(),
-            payload
+            tracked.create_session(selection.clone()).await.unwrap(),
+            selection.to_value()
         );
         tracked.dispose().await.unwrap();
         assert!(

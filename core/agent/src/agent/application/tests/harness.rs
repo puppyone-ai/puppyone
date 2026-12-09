@@ -1,5 +1,9 @@
 //! `tests/support/agent/agentServiceHarness.mjs`: an AgentService over the
 //! Codex manifest with a scripted adapter and in-memory persistence.
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
+    TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
+};
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::ports::{
     AttachmentStore, ChatRecords, Guard, HistoryCatalog, Logger, Pending, SessionCache,
@@ -183,12 +187,14 @@ impl AgentRuntimeAdapter for FakeAdapter {
             }))
         })
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
+        let selection = selection.to_value();
         self.call("createSession", selection, || {
             Ok(json!({ "providerSessionId": "thread-1", "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
         })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+        let request = request.to_value();
         let thread = request["threadId"].clone();
         let error = self.resume_error.clone();
         let events = self.resume_events.clone();
@@ -203,15 +209,23 @@ impl AgentRuntimeAdapter for FakeAdapter {
             Ok(json!({ "providerSessionId": thread, "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
         })
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let emit = self.emitter();
-        self.call("startTurn", request, move || {
-            emit(json!({ "type": "turn.started", "providerSessionId": "thread-1", "turnId": "turn-1", "payload": { "status": "running" } }));
-            Ok(json!({ "turnId": "turn-1" }))
-        })
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let emit = self.emitter();
+            self.call("startTurn", request, move || {
+                emit(json!({ "type": "turn.started", "providerSessionId": "thread-1", "turnId": "turn-1", "payload": { "status": "running" } }));
+                Ok(json!({ "turnId": "turn-1" }))
+            })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        self.call("interruptTurn", request, || Ok(Value::Null))
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            self.call("interruptTurn", request, || Ok(Value::Null))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         let pending = self.call("dispose", Value::Null, || Ok(Value::Null));
@@ -231,14 +245,26 @@ impl AgentRuntimeAdapter for FakeAdapter {
                 | "getSessionHistoryPort"
         )
     }
-    fn steer_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        self.call("steerTurn", request, || Ok(Value::Null))
+    fn steer_turn(&self, request: TurnSteer) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            self.call("steerTurn", request, || Ok(Value::Null))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
-    fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
-        self.call("resolveApproval", request, || Ok(Value::Null))
+    fn resolve_approval(&self, request: ApprovalResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            self.call("resolveApproval", request, || Ok(Value::Null))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
-    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
-        self.call("resolveQuestion", request, || Ok(Value::Null))
+    fn resolve_question(&self, request: QuestionResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            self.call("resolveQuestion", request, || Ok(Value::Null))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn reference_mention_delivery(&self, _reference: &Value) -> Option<&'static str> {
         Some("path")

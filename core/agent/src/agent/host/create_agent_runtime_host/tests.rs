@@ -107,11 +107,19 @@ fn registers_independent_native_backends_and_never_silently_replaces_an_explicit
         ))
         .unwrap();
         let catalog = host.discover(false, None).await;
-        let ids: Vec<String> = host
+        let all: Vec<String> = host
             .descriptors()
             .iter()
             .map(|d| d["id"].as_str().unwrap().to_string())
             .collect();
+        // Every built-in data-defined ACP product joins; the products with
+        // code keep their order around them.
+        let data: Vec<&str> = po_contracts::acp_agents::builtin_acp_agents()
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert!(data.iter().all(|id| all.iter().any(|seen| seen == id)));
+        let ids: Vec<&String> = all.iter().filter(|id| !data.contains(&id.as_str())).collect();
         assert_eq!(
             ids,
             [
@@ -139,6 +147,7 @@ fn registers_independent_native_backends_and_never_silently_replaces_an_explicit
         let manifests: Vec<Value> = host
             .manifests()
             .iter()
+            .filter(|m| !data.contains(&m["id"].as_str().unwrap_or_default()))
             .map(|m| {
                 json!([
                     m["id"],

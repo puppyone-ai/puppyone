@@ -227,12 +227,12 @@ fn adapter_with(
 fn maps_only_the_private_worker_confirm_into_a_correlated_shared_approval() {
     run_local(async {
         let (adapter, clients, events) = adapter_with(None);
-        adapter.create_session(json!({})).await.unwrap();
+        adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
         let turn = adapter
-            .start_turn(json!({ "prompt": "Change it" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Change it" })))
             .await
             .unwrap();
-        let turn_id = turn["turnId"].clone();
+        let turn_id = serde_json::json!(turn.turn_id).clone();
         let client = clients.borrow().last().unwrap().clone();
         client.emit(json!({
             "type": "extension_ui_request",
@@ -262,11 +262,11 @@ fn maps_only_the_private_worker_confirm_into_a_correlated_shared_approval() {
         assert_eq!(approval["payload"]["kind"], "command");
         assert_eq!(approval["payload"]["command"], "npm test");
         adapter
-            .resolve_approval(json!({
+            .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
                 "requestId": approval["payload"]["requestId"],
                 "decision": "acceptForSession",
                 "turnId": turn_id,
-            }))
+            })))
             .await
             .unwrap();
         assert!(client.extension_responses.borrow().contains(&json!({
@@ -275,11 +275,11 @@ fn maps_only_the_private_worker_confirm_into_a_correlated_shared_approval() {
             "confirmed": true,
         })));
         let repeated = adapter
-            .resolve_approval(json!({
+            .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
                 "requestId": approval["payload"]["requestId"],
                 "decision": "accept",
                 "turnId": turn_id,
-            }))
+            })))
             .await
             .unwrap_err();
         assert!(repeated.message.contains("correlation"));
@@ -522,7 +522,7 @@ fn binds_one_connection_per_session_and_rejects_a_different_connection_or_image_
         let (spawner, launched, child) = scripted_worker();
         let (adapter, _, events) = adapter_with_spawner(Some(Rc::new(fake_port())), spawner);
         let created = adapter
-            .create_session(json!({ "model": route }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route })))
             .await
             .unwrap();
         assert_eq!(created["modelBindingRevision"], format!("{CONNECTION}:3"));
@@ -538,11 +538,11 @@ fn binds_one_connection_per_session_and_rejects_a_different_connection_or_image_
         assert_eq!(env["PI_OFFLINE"], "1");
         assert!(!env.contains_key("OPENAI_API_KEY"));
         let image = adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Look",
                 "model": route,
                 "references": [{ "kind": "staged-attachment", "path": "/tmp/a.png", "mime": "image/png" }],
-            }))
+            })))
             .await
             .unwrap_err();
         assert!(image.is("MODEL_IMAGE_UNSUPPORTED"));

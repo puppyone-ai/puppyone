@@ -451,7 +451,7 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
         }
 
         let session = adapter
-            .create_session(json!({ "model": "openai/gpt-5", "effort": "low", "mode": "build" }))
+            .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "openai/gpt-5", "effort": "low", "mode": "build" })))
             .await
             .unwrap();
         for (key, value) in [
@@ -469,13 +469,13 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
             "timeoutMs": 30_000,
         })));
         let turn = adapter
-            .start_turn(json!({
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({
                 "prompt": "Fix it",
                 "model": "openai/gpt-5",
                 "effort": "low",
                 "mode": "build",
                 "contextReferences": [{ "path": "/workspace/src/app.ts", "name": "app.ts" }],
-            }))
+            })))
             .await
             .unwrap();
         wait_until(|| !runtime.requests_of("session/prompt").is_empty()).await;
@@ -532,13 +532,13 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
             .find(|e| e["type"] == "approval.requested")
             .cloned()
             .unwrap();
-        assert_eq!(approval["turnId"], turn["turnId"]);
+        assert_eq!(approval["turnId"], serde_json::json!(turn.turn_id));
         assert_eq!(approval["payload"]["command"], "npm test");
         adapter
             .resolve_approval_now(&json!({
                 "requestId": approval["payload"]["requestId"],
                 "decision": "acceptForSession",
-                "turnId": turn["turnId"],
+                "turnId": serde_json::json!(turn.turn_id),
             }))
             .unwrap();
         wait_until(|| runtime.responses.borrow().iter().any(|r| r["id"] == 10)).await;
@@ -558,7 +558,7 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
             events
                 .borrow()
                 .iter()
-                .any(|e| e["type"] == "turn.completed" && e["turnId"] == turn["turnId"])
+                .any(|e| e["type"] == "turn.completed" && e["turnId"] == serde_json::json!(turn.turn_id))
         })
         .await;
         let kinds: Vec<String> = events
@@ -578,7 +578,7 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
         }
 
         adapter
-            .start_turn(json!({ "prompt": "Follow up", "model": "openai/gpt-5", "effort": "low", "mode": "build" }))
+            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Follow up", "model": "openai/gpt-5", "effort": "low", "mode": "build" })))
             .await
             .unwrap();
         wait_until(|| launches.borrow()[1].prompt.borrow().is_some()).await;
