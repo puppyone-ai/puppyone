@@ -1,8 +1,19 @@
-//! PuppyOne Session: one chat's logic without any UI — the chat domain
-//! (policy, timeline, presentation models), the session controller that
-//! drives a port, and the session ports for the Cloud's hosted Agent, the
-//! user's own CLI on a cloud computer (BYO), a remote host and memory.
-//! Desktop renders it with GPUI; a phone app can drive the same code.
+//! PuppyOne Session: UI-free chat, session, cloud-store, and settings logic
+//! shared between the desktop app and the mobile bridge:
+//! - `features::chat_session::{domain, session}`: chat policy, timeline,
+//!   GFM Markdown AST and reference classifier, turn rows, tool-step folding,
+//!   presentation models, and the unified session controller.
+//! - `features::session_ports::{cloud_hosted, cloud_byo, local, remote_host, memory}`
+//!   and `features::session_transport`: all five session ports, including
+//!   `cloud_byo::agent_compute` (`PersonalAgents` sans-IO CLI lifecycle state
+//!   machine, device-code / loopback sign-in, and BYO turn starter).
+//! - `features::hosts::agent_executor`: remote-host agent executor bridging
+//!   `po-workspace`'s `HostAgentExecutor` to `po-agent`.
+//! - `features::cloud`: compute `wake_policy` and six sans-IO cloud stores
+//!   (`machines_store`, `home_details_store`, `billing_store`,
+//!   `appearance_outbox`, `workspace_agents_store`, `chat_apps_store`).
+//! - `features::settings` and `features::create_new`: persisted `Preferences`,
+//!   `workspace_config`, `AgentRoutePreference`, and create-menu settings/drafts.
 //!
 //! The folders keep the module paths the app has always used
 //! (`crate::features::chat_session::domain`, `…::session_ports::cloud_hosted`),
