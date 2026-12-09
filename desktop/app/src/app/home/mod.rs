@@ -108,10 +108,6 @@ pub(in crate::app) enum HomeEvent {
         runtime_id: String,
         prompt: String,
     },
-    PublishToSpace {
-        path: PathBuf,
-        space: String,
-    },
     ShareFolder {
         path: PathBuf,
     },

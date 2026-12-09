@@ -7,7 +7,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            Button, ButtonVariant, ComputerBanner, ComputerMark, Icon, ProductIcon,
+            Button, ButtonVariant, ComputerBanner, ComputerMark, Icon,
         },
         livery::LiverySurface,
     },
@@ -101,7 +101,9 @@ impl ContextDrawer {
             .identity
             .resolved_banner(&computer.key, computer.hosted);
 
-        let primary_action = if computer.hosted {
+        // A local computer has no Cloud action: files reach a Cloud
+        // computer only by uploading them there.
+        let cloud_action = computer.hosted.then(|| {
             Button::new("inspector-settings-cloud")
                 .variant(ButtonVariant::Outline)
                 .icon(Icon::new("monitor").with_size(px(13.5)))
@@ -109,15 +111,7 @@ impl ContextDrawer {
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(ContextDrawerEvent::OpenCloudComputerSettings);
                 }))
-        } else {
-            Button::new("inspector-settings-publish")
-                .variant(ButtonVariant::Outline)
-                .icon(Icon::product(ProductIcon::Cloud).with_size(px(13.5)))
-                .label(tr("puppytwo.inspector.publishToCloud"))
-                .on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(ContextDrawerEvent::BackUpToCloud);
-                }))
-        };
+        });
 
         let project_action = Button::new("inspector-settings-project")
             .variant(ButtonVariant::Outline)
@@ -383,7 +377,7 @@ impl ContextDrawer {
                 .px(px(10.))
                 .gap(px(8.))
                 .flex_wrap()
-                .child(primary_action)
+                .children(cloud_action)
                 .child(project_action),
         );
 

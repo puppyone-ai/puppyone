@@ -45,11 +45,10 @@ impl GroupId {
     }
 }
 
-/// What letting go of a dragged folder over a group does.
+/// What letting go of a dragged folder over a group does. A space takes
+/// no drop: files reach a Cloud computer only by uploading them there.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum DropAction {
-    /// Copy it to this space (the confirmed first publication).
-    Publish { space: String },
     /// Open it to my other computers (the confirmed Host sharing).
     ShareDevices,
 }
@@ -121,8 +120,6 @@ pub(in crate::app) struct Inputs<'a> {
     /// The local folder being dragged in the page, by its absolute path.
     pub dragging_path: Option<&'a str>,
     pub busy: bool,
-    /// Publishing to a space is offered (signed in, Cloud on).
-    pub can_publish: bool,
     /// Each space's heading opens its members and plan.
     pub can_manage: bool,
     /// Folders this computer already offers its other computers.
@@ -161,18 +158,12 @@ pub(in crate::app) fn groups(inputs: Inputs) -> Vec<Group> {
         groups.push(group);
     }
     // `useCloudProjectGroups`: one group per space, always shown.
-    let source = dragging.filter(|path| {
-        local.iter().any(|item| {
-            item.local_path.as_deref().map(str::trim) == Some(*path) && item.linked.is_none()
-        })
-    });
     for space in inputs.spaces {
         let items: Vec<Item> = cloud
             .iter()
             .filter(|item| item.cloud_organization.as_deref() == Some(space.id.as_str()))
             .cloned()
             .collect();
-        let writable = space.can_create_projects && !inputs.busy && inputs.can_publish;
         let mut group = Group::new(
             GroupId::Space(space.id.clone()),
             crate::features::cloud::machine_name(space),
@@ -189,13 +180,6 @@ pub(in crate::app) fn groups(inputs: Inputs) -> Vec<Group> {
         });
         group.items = items;
         group.keep_empty = true;
-        group.drop = dragging.map(|_| DropTarget {
-            enabled: writable && source.is_some(),
-            hint: tr("onboarding.drop.team").to_owned(),
-            action: DropAction::Publish {
-                space: space.id.clone(),
-            },
-        });
         group.plan = space.plan_id.clone();
         group.owner = !space.is_default && space.role.as_deref() == Some("owner");
         group.manage = inputs.can_manage.then(|| space.id.clone());
@@ -331,7 +315,6 @@ mod unit_tests {
             items,
             dragging_path: dragging,
             busy: false,
-            can_publish: true,
             can_manage: false,
             shared: &|_| false,
             local_share: false,
@@ -373,8 +356,8 @@ mod unit_tests {
         assert!(computers.create);
         assert_eq!(computers.items.len(), 1);
         assert_eq!(groups[5].items[0].id, "local");
-        // The plain folder being dragged still publishes to a space.
-        assert!(groups[1].drop.as_ref().is_some_and(|d| d.enabled));
+        // The plain folder being dragged is never published to a space.
+        assert!(groups[1].drop.is_none());
         // No computers yet: the line says so, under its New computer.
         let none = |_: &Item| false;
         let mut input = inputs(&spaces, items(), None);
@@ -447,41 +430,17 @@ mod unit_tests {
         assert_eq!(groups[1].manage.as_deref(), Some("team"));
     }
 
-    /// A trusted local drag takes the exact space; a read-only space, a
-    /// folder that already has a Cloud copy and a foreign path do not.
+    /// A dragged folder is never copied to a space: no space group offers
+    /// a drop, whether it can create projects or not.
     #[test]
-    fn a_dragged_folder_publishes_to_the_writable_space_it_is_dropped_on() {
+    fn a_dragged_folder_is_never_published_to_a_space() {
         let spaces = spaces();
         let groups = groups(inputs(&spaces, items(), Some("/fixture/draft")));
-        let drop = |key: &str| {
+        assert!(
             groups
                 .iter()
-                .find(|g| g.id.key() == key)
-                .and_then(|g| g.drop.clone())
-                .unwrap()
-        };
-        assert!(drop("space:team").enabled);
-        assert_eq!(
-            drop("space:team").action,
-            DropAction::Publish {
-                space: "team".into()
-            }
-        );
-        assert!(drop("space:personal").enabled);
-        assert!(!drop("space:read").enabled);
-        let linked = super::groups(inputs(&spaces, items(), Some("/fixture/linked")));
-        assert!(
-            linked
-                .iter()
-                .filter_map(|g| g.drop.as_ref())
-                .all(|d| !d.enabled)
-        );
-        let foreign = super::groups(inputs(&spaces, items(), Some("/forged/path")));
-        assert!(
-            foreign
-                .iter()
-                .filter_map(|g| g.drop.as_ref())
-                .all(|d| !d.enabled)
+                .filter(|g| g.id.key().starts_with("space:"))
+                .all(|g| g.drop.is_none())
         );
     }
 

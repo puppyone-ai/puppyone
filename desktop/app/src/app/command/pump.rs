@@ -349,7 +349,7 @@ impl Shell {
                 .docs
                 .update(cx, |d, _| d.begin(Intent::OpenSingleFile(path)));
         }
-        let (docs, editor, prefs, agent_bench, agent_launcher, sidebar, panes, cloud) = (
+        let (docs, editor, prefs, agent_bench, agent_launcher, sidebar, panes) = (
             self.session.docs.clone(),
             self.editor.clone(),
             self.prefs.store.clone(),
@@ -357,7 +357,6 @@ impl Shell {
             self.agent.launcher.clone(),
             self.sidebar.clone(),
             self.panes.clone(),
-            self.cloud.clone(),
         );
         let file = cx.new(|cx| {
             file_mode::FileWindow::new(
@@ -369,7 +368,6 @@ impl Shell {
                 agent_launcher,
                 sidebar,
                 panes,
-                cloud,
                 window,
                 cx,
             )

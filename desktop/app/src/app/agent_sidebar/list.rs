@@ -1930,7 +1930,7 @@ impl AgentSidebar {
         let query_owned = self.query(cx);
         let query = query_owned.as_deref();
         let searching = query.is_some();
-        let animate = !cx.reduce_motion() && mode == LeftSidebarLayout::Default;
+        let animate = !cx.reduce_motion() && mode == LeftSidebarLayout::Tree;
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);

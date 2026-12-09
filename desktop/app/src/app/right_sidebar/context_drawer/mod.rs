@@ -46,7 +46,6 @@ pub(super) enum ContextDrawerEvent {
     OpenCloudComputerSettings,
     OpenPlanSettings,
     OpenProjectSettings,
-    BackUpToCloud,
     DeleteCloudComputer { project_id: String, name: String },
     Collapse,
 }

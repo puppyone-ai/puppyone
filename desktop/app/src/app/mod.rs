@@ -20,7 +20,6 @@ mod cloud_agents_ui;
 mod cloud_authority;
 mod cloud_computer_ui;
 mod cloud_members_ui;
-mod cloud_publish;
 pub(crate) mod coachmarks;
 mod command;
 mod context;

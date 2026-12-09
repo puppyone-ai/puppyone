@@ -3,8 +3,10 @@
 //! Each experimental [`LeftSidebarLayout`] strategy compiles the shared
 //! [`MachineDescriptor`] view model and [`Sessions`] store into the same flat
 //! virtualized [`SidebarLayout`] consumed by `gpui::list`:
-//! - [`LeftSidebarLayout::Default`]: existing computer tree with vertical
-//!   indent guides, Spaces, and 220ms disclosure animations.
+//! - [`LeftSidebarLayout::ComputerGrid`] (default): Scheme I — 2-column computer
+//!   tile grid on top + selected computer's chat list below.
+//! - [`LeftSidebarLayout::Tree`]: computer tree with vertical indent guides,
+//!   Spaces, and 220ms disclosure animations.
 //! - [`LeftSidebarLayout::ComputerRail`]: Scheme H — minimal vertical computer
 //!   logo rail on the left + selected computer's chat list on the right.
 //! - [`LeftSidebarLayout::MachineSections`]: Scheme E — clean computer sections
@@ -36,7 +38,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> SidebarLayout {
         match mode {
-            LeftSidebarLayout::Default => self.build_default_tree_layout(
+            LeftSidebarLayout::Tree => self.build_default_tree_layout(
                 s,
                 machines,
                 active_hosted,
@@ -175,7 +177,7 @@ impl AgentSidebar {
         heading_height: f32,
         cx: &Context<Self>,
     ) -> SidebarLayout {
-        let mut builder = LayoutBuilder::new(LeftSidebarLayout::Default, row_stride, heading_height)
+        let mut builder = LayoutBuilder::new(LeftSidebarLayout::Tree, row_stride, heading_height)
             .with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
         let mut has_prev_block = false;

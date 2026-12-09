@@ -19,6 +19,31 @@ fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestC
 }
 
 #[gpui::test]
+fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
+    use crate::features::settings::LeftSidebarLayout;
+    let (view, cx) = setup_agent_view(cx);
+    // What a fresh install, or one that kept the old default, opens on.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::default(),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
+            LeftSidebarLayout::ComputerGrid
+        );
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
+}
+
+#[gpui::test]
 fn agent_view_mounts_agent_sidebar_main_workbench_and_closed_inspector(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -4696,7 +4721,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
 /// `TwoLine` (two-line view with icon-only provider logos) while keeping all
 /// existing logos, marks, and card selection intact.
 #[gpui::test]
-fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_experimental_flag(
+fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_experimental_flag(
     cx: &mut TestAppContext,
 ) {
     use crate::features::settings::{LeftSidebarLayout, Page};
@@ -4740,11 +4765,11 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
         draw(cx);
     };
 
-    // 1. Default mode: existing computer tree with vertical guide line.
+    // 1. Tree: the computer tree with vertical guide line.
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
-            LeftSidebarLayout::Default
+            LeftSidebarLayout::Tree
         );
     });
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
@@ -5011,12 +5036,12 @@ fn left_sidebar_layout_routes_between_default_rail_sections_and_two_line_via_exp
         "ComputerGrid supports Two-line row style sub-option"
     );
 
-    // 5. Switch back to Default: vertical tree guides return live.
-    switch_layout(&view, cx, "experimental-left-sidebar-layout-default");
+    // 5. Switch back to Tree: vertical tree guides return live.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-tree");
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.prefs.store.read(cx).state.experimental.left_sidebar_layout,
-            LeftSidebarLayout::Default
+            LeftSidebarLayout::Tree
         );
     });
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
@@ -5480,7 +5505,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
-                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::Default,
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::Tree,
                 cx,
             )
         });

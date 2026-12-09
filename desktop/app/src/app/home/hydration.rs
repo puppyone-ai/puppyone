@@ -345,7 +345,6 @@ impl Homepage {
                 .as_deref()
                 .filter(|_| cx.has_active_drag()),
             busy: self.session.busy,
-            can_publish: cloud,
             can_manage: cloud,
             shared: &|item: &Item| {
                 item.host_folder
@@ -386,15 +385,11 @@ impl Homepage {
         cx: &App,
     ) -> Option<super::super::audience::ProjectAudience> {
         use super::super::audience::{
-            AudienceAction as A, CloudCopy, Devices, ProjectAudience, SpaceTarget, Team,
+            AudienceAction as A, CloudCopy, Devices, ProjectAudience, Team,
         };
         let items = self.visible_projects(cx);
         let item = items.iter().find(|i| i.id == id)?;
         let path = PathBuf::from(item.local_path.clone()?);
-        let cloud = crate::features::flags::cloud_enabled(&self.preferences, cx)
-            && crate::features::cloud::account::has_account(cx);
-        let spaces = self.spaces.read(cx);
-        let spaces = if cloud { spaces.machines() } else { &[] };
         let shared = item
             .host_folder
             .as_ref()
@@ -404,24 +399,6 @@ impl Homepage {
             open: Some(A::OpenCloud(l.id.clone())),
             ..Default::default()
         });
-        let move_targets: Vec<SpaceTarget> = if linked.is_none() && cloud {
-            spaces
-                .iter()
-                .filter(|s| s.can_create_projects)
-                .map(|space| SpaceTarget {
-                    id: space.id.clone(),
-                    name: crate::features::cloud::machine_name(space),
-                    tone: crate::workspace::cloud::machines::mark_tone(&space.id) as usize,
-                    action: A::CopyToTeam {
-                        path: path.clone(),
-                        space: space.id.clone(),
-                    },
-                })
-                .collect()
-        } else {
-            vec![]
-        };
-        let first_space = spaces.iter().find(|s| s.can_create_projects);
         let devices = (self.local_share || (shared && item.host_folder.is_some())).then(|| {
             let folder = item.host_folder.clone().unwrap_or_default();
             Devices {
@@ -441,17 +418,8 @@ impl Homepage {
                 }),
             }
         });
-        let team = (first_space.is_some() || copy.is_some()).then(|| Team {
-            copy: copy.clone(),
-            on_copy: first_space
-                .filter(|_| linked.is_none() && cloud)
-                .map(|space| A::CopyToTeam {
-                    path: path.clone(),
-                    space: space.id.clone(),
-                }),
-        });
+        let team = copy.map(|copy| Team { copy: Some(copy) });
         Some(ProjectAudience {
-            spaces: move_targets,
             devices,
             devices_copy: None,
             team,

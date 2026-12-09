@@ -182,13 +182,16 @@ impl SetupSuggestions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftSidebarLayout {
-    /// Existing default: computer tree with vertical indent guides and Spaces.
+    /// Scheme I, the first thing the ADE View shows: top 2-column computer
+    /// tile grid + selected computer's chat list below. A stored `"default"`
+    /// (every install that kept the old default) opens on it too.
     #[default]
-    Default,
+    #[serde(alias = "default")]
+    ComputerGrid,
+    /// The computer tree with vertical indent guides and Spaces.
+    Tree,
     /// Scheme H: vertical computer rail on the left + flat chat list on the right.
     ComputerRail,
-    /// Scheme I: top 2-column computer tile grid + selected computer's chat list below.
-    ComputerGrid,
     /// Scheme E: clean computer sections without vertical guides, showing up to
     /// 3 chats per section with an inline "More" toggle.
     MachineSections,
@@ -243,7 +246,7 @@ pub struct Experimental {
     /// Native only: experimental Home Space switching style (Classic / Arc / Tabs).
     pub home_space_layout: HomeSpaceLayout,
     /// Native only: experimental ADE View left-sidebar layout routing
-    /// (`Default` tree, `ComputerRail`, `ComputerGrid`, `MachineSections`, or `TwoLine`).
+    /// (`ComputerGrid` default, `Tree`, `ComputerRail`, `MachineSections`, or `TwoLine`).
     pub left_sidebar_layout: LeftSidebarLayout,
     /// Native only: hide computer logos on computer headings in
     /// `MachineSections` and `TwoLine` layouts for a quieter sidebar.
@@ -291,7 +294,7 @@ impl Default for Experimental {
             editor_tabs_in_header: false,
             hidden_header: true,
             home_space_layout: HomeSpaceLayout::Arc,
-            left_sidebar_layout: LeftSidebarLayout::Default,
+            left_sidebar_layout: LeftSidebarLayout::ComputerGrid,
             left_sidebar_hide_computer_logo: false,
             left_sidebar_section_preview_cap: true,
             left_sidebar_rail_two_line: false,

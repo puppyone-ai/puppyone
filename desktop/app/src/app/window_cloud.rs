@@ -1,6 +1,6 @@
 //! The window's Cloud (`useCloudWorkspace*`, `useWorkspaceAgents`,
-//! `useProjectCloudContext`, the publish flow): the account's catalog, the
-//! open checkout's association and first publication, who is in a hosted
+//! `useProjectCloudContext`): the account's catalog, the open checkout's
+//! association, who is in a hosted
 //! Project, ending a folder's Cloud link and the notices the person put
 //! away.
 //!
@@ -22,7 +22,6 @@ use super::{
 };
 use crate::features::cloud::CloudCatalog;
 use crate::features::cloud::CloudPresence;
-use crate::features::cloud::CloudPublish;
 use crate::features::cloud::CloudScreen;
 use crate::features::cloud::CloudScreenEvent;
 use crate::features::cloud::RepositoryCloud;
@@ -41,7 +40,6 @@ pub(super) mod sign_in;
 
 /// What the Cloud asks of the window.
 pub(super) enum CloudEvent {
-    OpenProject(PathBuf),
     OpenCloud(String),
     OpenSettings(Page),
     /// A Header card opened or closed.
@@ -70,10 +68,6 @@ pub(super) struct WindowCloud {
     pub(super) weak: WeakEntity<Self>,
     /// The shared Cloud account catalog (Homepage / Header rows).
     pub catalog: Entity<CloudCatalog>,
-    /// The first publication of this window's checkout.
-    pub publish: Entity<CloudPublish>,
-    /// The published Project the association was last refreshed for.
-    publish_reported: Option<String>,
     /// The open checkout's Cloud association (Header location).
     pub repository: Entity<RepositoryCloud>,
     /// Who is in the hosted Project (`useWorkspaceAgents`).
@@ -123,12 +117,6 @@ pub(super) struct WindowCloud {
     pub(super) cloud_remote: Option<(PathBuf, String)>,
     /// The window's Git status: commits here the Cloud copy has not had.
     pub(super) source_control: Entity<SourceControl>,
-    /// `useCloudSpacePublishIntent`: a publication to a space asked for
-    /// before its folder was open (path, space, the spaces' authority). It
-    /// is consumed only once that exact folder opened under the same
-    /// authority; anything else drops it, so it can never fire on a later
-    /// visit to the folder.
-    pending_publish: Option<(PathBuf, String, String)>,
     /// A Cloud opening that failed: the Project and why, while its
     /// recovery shows.
     pub recovery: Option<(String, Failure)>,
@@ -167,19 +155,6 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let publish = cx.new(|_| CloudPublish::default());
-        cx.observe(&publish, |s, publish, cx| {
-            // A finished publication resolves the association again; a
-            // waiting Header switch then continues to the new Project.
-            let published = publish.read(cx).published.clone();
-            if published.is_some() && s.publish_reported != published {
-                s.publish_reported = published;
-                s.repository.update(cx, |r, cx| r.retry(cx));
-            }
-            s.sync_backup_card(cx);
-            cx.notify()
-        })
-        .detach();
         let repository = cx.new(|_| RepositoryCloud::new());
         cx.observe(&repository, |s, _, cx| s.refresh(cx)).detach();
         // A hidden window defers its association's retries until it shows.
@@ -252,8 +227,6 @@ impl WindowCloud {
             window_focus,
             weak: cx.weak_entity(),
             catalog,
-            publish,
-            publish_reported: None,
             repository,
             agents,
             presence,
@@ -279,7 +252,6 @@ impl WindowCloud {
             host_sharing: None,
             cloud_remote: None,
             source_control,
-            pending_publish: None,
             recovery: None,
             recovery_copied: false,
             create_space: None,
@@ -292,28 +264,8 @@ impl WindowCloud {
     pub fn set_session(&mut self, session: SessionView, cx: &mut Context<Self>) {
         if self.session != session {
             self.session = session;
-            self.settle_pending_publish(cx);
             self.refresh(cx);
         }
-    }
-    /// The spaces' authority now (account, deployment, generation).
-    fn spaces_authority(&self, cx: &App) -> Option<String> {
-        crate::features::cloud::global_machines_read(cx)
-            .and_then(|s| s.authority().map(str::to_owned))
-    }
-    /// A drop on a team's group, or Copy to a team from a folder's menu:
-    /// open that exact folder, then its publication to `space`.
-    pub fn request_publish(&mut self, path: PathBuf, space: String, cx: &mut Context<Self>) {
-        let Some(authority) = self.spaces_authority(cx) else {
-            return;
-        };
-        if self.root().as_ref() == Some(&path) {
-            self.pending_publish = None;
-            self.publish_to(space, cx);
-            return;
-        }
-        self.pending_publish = Some((path.clone(), space, authority));
-        cx.emit(CloudEvent::OpenProject(path));
     }
     /// A folder's "Who can open it": open that exact folder to my other
     /// computers, after the owner's confirmation (the other computers'
@@ -364,39 +316,6 @@ impl WindowCloud {
             cx,
         );
     }
-    /// The intent meets the folder it named, or is dropped.
-    fn settle_pending_publish(&mut self, cx: &mut Context<Self>) {
-        let Some((path, space, authority)) = self.pending_publish.clone() else {
-            return;
-        };
-        let root = self.root();
-        if root.as_ref() == Some(&path) {
-            self.pending_publish = None;
-            if self.spaces_authority(cx).as_ref() == Some(&authority) {
-                self.publish_to(space, cx);
-            }
-        } else if root.is_some() && !self.session.opening && !self.session.busy {
-            // Another folder opened instead: the intent is not carried over.
-            self.pending_publish = None;
-        }
-    }
-    /// The first publication of the open folder to `space`, confirmed on
-    /// its page; a run already under way keeps its own space.
-    fn publish_to(&mut self, space: String, cx: &mut Context<Self>) {
-        // The publication follows the folder first, so that following it
-        // later does not drop the space.
-        self.sync_cloud_publish(cx);
-        let pending = self.publish.read(cx).header_status().is_some();
-        if !pending {
-            self.publish
-                .update(cx, |p, cx| p.set_target(Some(space), cx));
-        }
-        self.show_popover(None, cx);
-        if !self.dialog_open(DialogKey::CloudPublish, cx) {
-            self.open_dialog(DialogKey::CloudPublish, cx);
-        }
-        self.refresh(cx);
-    }
     /// The Header card the window shows changed.
     pub fn set_popover(&mut self, popover: Option<Popover>, cx: &mut Context<Self>) {
         if self.popover != popover {
@@ -410,13 +329,12 @@ impl WindowCloud {
         cx.emit(CloudEvent::Popover(popover));
         cx.notify();
     }
-    /// The association, the publication and the Agents follow the window,
-    /// the account and the preferences.
+    /// The association and the Agents follow the window, the account and
+    /// the preferences.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.sync_sign_in(cx);
         self.sync_repository_cloud(cx);
         self.sync_cloud_remote(cx);
-        self.sync_cloud_publish(cx);
         self.sync_cloud_agents(cx);
         self.sync_cloud_presence(cx);
         cx.notify();
@@ -590,24 +508,6 @@ impl WindowCloud {
         crate::features::cloud::global_machines(cx)
             .update(cx, |m, cx| m.ensure(enabled, true, retry, cx));
     }
-    /// Opens the Cloud publish activation dialog from a standalone HTML File
-    /// Mode window's `Share` card, targeting the file's parent directory.
-    pub(super) fn open_file_mode_publish(
-        &mut self,
-        root: PathBuf,
-        name: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.session.root = Some(root);
-        self.session.workspace = true;
-        self.session.name = name;
-        self.sync_cloud_publish(cx);
-        if !self.dialog_open(DialogKey::CloudPublish, cx) {
-            self.open_dialog(DialogKey::CloudPublish, cx);
-        }
-        self.refresh(cx);
-    }
-
     /// A returning window may probe the Cloud association once.
     pub fn probe(&mut self, cx: &mut Context<Self>) {
         self.repository.update(cx, |r, cx| r.probe(cx));
@@ -665,14 +565,8 @@ impl WindowCloud {
         let _ = self.dialogs.update(cx, |d, cx| {
             d.open_for(key, owner, Self::render_dialog, Self::dismiss_dialog, cx)
         });
-        if key == DialogKey::CloudPublish {
-            self.publish.update(cx, |p, cx| p.set_watching(true, cx));
-        }
     }
     pub(super) fn close_dialog(&mut self, key: DialogKey, cx: &mut Context<Self>) -> bool {
-        if key == DialogKey::CloudPublish {
-            self.publish.update(cx, |p, cx| p.set_watching(false, cx));
-        }
         if key == DialogKey::Agents {
             self.agents_project_override = None;
         }
@@ -692,10 +586,6 @@ impl WindowCloud {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match key {
-            DialogKey::CloudPublish => Some(self.cloud_publish_dialog(cx).into_any_element()),
-            DialogKey::ConfirmPublish => {
-                Some(self.publish_confirmation_dialog(cx).into_any_element())
-            }
             DialogKey::CloudDisconnect => self
                 .disconnect
                 .as_ref()
@@ -724,9 +614,6 @@ impl WindowCloud {
     /// Escape on one of the Cloud's dialogs, each with its own cancel.
     fn dismiss_dialog(&mut self, key: DialogKey, window: &mut Window, cx: &mut Context<Self>) {
         match key {
-            DialogKey::CloudPublish | DialogKey::ConfirmPublish => {
-                self.close_dialog(key, cx);
-            }
             // Ending a link on its way cannot be dismissed.
             DialogKey::CloudDisconnect => {
                 if !self.disconnect.as_ref().is_some_and(|d| d.busy) {

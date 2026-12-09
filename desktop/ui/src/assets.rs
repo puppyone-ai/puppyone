@@ -218,6 +218,7 @@ embedded! {
     "icons" / "type.svg",
     "icons" / "undo-2.svg",
     "icons" / "unlink.svg",
+    "icons" / "upload.svg",
     "icons" / "user-plus.svg",
     "icons" / "user-round.svg",
     "icons" / "users.svg",

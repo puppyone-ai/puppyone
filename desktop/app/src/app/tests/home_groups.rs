@@ -97,8 +97,10 @@ fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppCon
     assert!(local.contains(&cx.debug_bounds(notes).unwrap().center()));
 }
 
+/// A local folder is never copied to a team: dragged over a team's space,
+/// the space does not take it, and letting go opens nothing.
 #[gpui::test]
-fn a_folder_dropped_on_a_team_opens_its_publication_to_that_team(cx: &mut TestAppContext) {
+fn a_folder_dragged_over_a_team_is_not_taken(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
@@ -115,28 +117,16 @@ fn a_folder_dropped_on_a_team_opens_its_publication_to_that_team(cx: &mut TestAp
         Modifiers::default(),
     );
     draw(cx);
-    // While it is dragged, the space takes it and says what letting go does.
     let team = cx.debug_bounds("home-group:space:team-1").unwrap();
     let over = point(team.center().x, team.origin.y + px(6.));
     cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::default());
     draw(cx);
-    view.read_with(cx, |s, cx| {
-        assert_eq!(
-            s.home.read(cx).drop_over,
-            Some(super::home::groups::GroupId::Space("team-1".into()))
-        )
-    });
+    view.read_with(cx, |s, cx| assert_eq!(s.home.read(cx).drop_over, None));
     cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::default());
-    // The exact folder opens, then its publication, to that team only.
-    settle_cloud(&view, cx, "the publication", &|s, cx| {
-        s.workspace_root(cx).as_deref() == Some(folder.as_path())
-            && s.has_dialog("CloudPublish", cx)
-    });
+    draw(cx);
     view.read_with(cx, |s, cx| {
-        assert_eq!(
-            s.cloud.read(cx).publish.read(cx).target.as_deref(),
-            Some("team-1")
-        );
+        assert!(s.dialogs.read(cx).is_empty());
+        assert_ne!(s.workspace_root(cx).as_deref(), Some(folder.as_path()));
     });
 }
 
@@ -717,10 +707,10 @@ fn signed_out_home_shows_arc_dock_with_sign_in_guidance(cx: &mut TestAppContext)
     });
 }
 
-/// On Home with Spaces, a local project's `⋯` menu replaces "Who can open it"
-/// with a `Move to ▸` submenu listing every writable Cloud Space.
+/// On Home with Spaces, a local project's `⋯` menu offers no Cloud Space
+/// to copy it to: files reach a Cloud computer only by uploading them there.
 #[gpui::test]
-fn a_local_projects_menu_offers_move_to_space_submenu(cx: &mut TestAppContext) {
+fn a_local_projects_menu_never_offers_a_space(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
@@ -733,19 +723,9 @@ fn a_local_projects_menu_offers_move_to_space_submenu(cx: &mut TestAppContext) {
             .into_iter()
             .find(|i| i.local_path.is_some())
             .expect("the local project");
-        (item.id.clone(), home.audience_of_id(&item.id, cx).unwrap())
+        (item.id.clone(), home.audience_of_id(&item.id, cx))
     });
-    assert_eq!(
-        audience
-            .1
-            .spaces
-            .iter()
-            .map(|s| s.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["me", "team-1"]
-    );
-    // Open the project's `⋯` menu directly and confirm `Move to ▸` appears
-    // without the legacy "Who can open it" items.
+    assert!(audience.1.as_ref().is_none_or(|a| a.team.is_none()));
     view.update_in(cx, |s, w, cx| {
         let viewport = w.viewport_size();
         let target = super::project_actions::Target::Local {
@@ -763,18 +743,10 @@ fn a_local_projects_menu_offers_move_to_space_submenu(cx: &mut TestAppContext) {
                 w,
                 cx,
             );
-            a.set_audience(Some(audience.1.clone()), cx);
+            a.set_audience(audience.1.clone(), cx);
         });
     });
     draw(cx);
-    let only_this: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("shell.projectAudience.onlyThisComputer")
-        )
-        .into_boxed_str(),
-    );
-    assert!(cx.debug_bounds(only_this).is_none());
     let move_to: &'static str = Box::leak(
         format!(
             "menu-item:{}",
@@ -782,26 +754,14 @@ fn a_local_projects_menu_offers_move_to_space_submenu(cx: &mut TestAppContext) {
         )
         .into_boxed_str(),
     );
-    let move_bounds = cx.debug_bounds(move_to).expect("Move to submenu row");
-    // Hover / right-arrow into `Move to ▸` to reveal both Spaces.
-    cx.simulate_mouse_move(move_bounds.center(), None, Modifiers::default());
-    draw(cx);
-    draw(cx);
-    let design: &'static str = Box::leak("menu-item:Design".to_owned().into_boxed_str());
-    let design_bounds = cx
-        .debug_bounds(design)
-        .expect("Design Space inside Move to submenu");
-    cx.simulate_click(design_bounds.center(), Modifiers::default());
-    settle_cloud(&view, cx, "the publication to Design", &|s, cx| {
-        s.workspace_root(cx).as_deref() == Some(folder.as_path())
-            && s.has_dialog("CloudPublish", cx)
-    });
-    view.read_with(cx, |s, cx| {
-        assert_eq!(
-            s.cloud.read(cx).publish.read(cx).target.as_deref(),
-            Some("team-1")
-        );
-    });
+    if let Some(move_bounds) = cx.debug_bounds(move_to) {
+        cx.simulate_mouse_move(move_bounds.center(), None, Modifiers::default());
+        draw(cx);
+        draw(cx);
+    }
+    for space in ["menu-item:Design", "menu-item:Alex"] {
+        assert!(cx.debug_bounds(space).is_none(), "{space}");
+    }
 }
 
 /// Every Cloud project folder on the Homepage (both Personal and Team spaces)

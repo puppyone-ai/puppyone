@@ -1,9 +1,10 @@
 //! `components/project-audience`: who can open a project, in the
 //! Homepage's three audiences — this computer, all my devices, and a team.
 //! The Cloud is not a fourth audience but one way to reach one: a folder is
-//! opened to my other computers directly, and reaches a team only as a copy
-//! in the Cloud, which is its own project (puppy-issues ADR-001) and gets
-//! this folder's changes only when they are sent.
+//! opened to my other computers directly. A folder is never copied to a
+//! team from here: files reach a Cloud computer only by uploading them
+//! there. A copy made earlier is its own project (puppy-issues ADR-001) and
+//! still shows.
 //!
 //! The Homepage's project menu draws it ([`rows`]), the same shape the
 //! place menu once read; v0.4.4's place menu only navigates. The rows only
@@ -30,8 +31,6 @@ pub(in crate::app) enum AudienceAction {
         name: String,
         path: PathBuf,
     },
-    /// Copy this folder to a team's Cloud space (the first publication).
-    CopyToTeam { path: PathBuf, space: String },
     /// Open the Cloud copy.
     OpenCloud(String),
 }
@@ -62,28 +61,15 @@ pub(in crate::app) struct CloudCopy {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct Team {
     pub copy: Option<CloudCopy>,
-    /// Copies this folder to a team's Cloud space; absent where it cannot be
-    /// offered.
-    pub on_copy: Option<AudienceAction>,
-}
-/// One destination Space offered under `Move to ▸`.
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::app) struct SpaceTarget {
-    pub id: String,
-    pub name: String,
-    pub tone: usize,
-    pub action: AudienceAction,
 }
 /// `ProjectAudience`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct ProjectAudience {
-    /// Writable Cloud Spaces this folder can move to (`Move to ▸`).
-    pub spaces: Vec<SpaceTarget>,
     /// Absent where opening folders to my other computers is not available.
     pub devices: Option<Devices>,
     /// A copy of this folder in my own Cloud space.
     pub devices_copy: Option<CloudCopy>,
-    /// Absent where no team can take a project.
+    /// The folder's existing copy in a team's Cloud space.
     pub team: Option<Team>,
 }
 impl ProjectAudience {
@@ -96,8 +82,7 @@ impl ProjectAudience {
     }
     /// `hasProjectAudience`: there is something to say beyond this computer.
     pub fn any(&self) -> bool {
-        !self.spaces.is_empty()
-            || self.devices.is_some()
+        self.devices.is_some()
             || self.devices_copy.is_some()
             || self.team.is_some()
     }
@@ -207,46 +192,19 @@ pub(in crate::app) fn rows(
         .filter(|d| !d.on)
         .and_then(|d| d.turn_on.clone());
 
-    if !audience.spaces.is_empty() || turn_on_devices.is_some() {
-        let spaces = audience.spaces.clone();
-        let turn_on = turn_on_devices.clone();
+    if let Some(turn_on) = turn_on_devices {
         let run_sub = run.clone();
-        let dark = t.dark;
         items.push(
             MenuItem::new(tr("home.project.moveTo"))
                 .id("project-move-to")
                 .icon("folder-input")
                 .submenu(move |_, _| {
-                    let mut sub = Menu::new("project-move-to-menu")
+                    let run = run_sub.clone();
+                    let action = turn_on.clone();
+                    Menu::new("project-move-to-menu")
                         .variant(crate::ui::components::MenuVariant::SidebarAction)
-                        .min_w(px(176.));
-                    let space_items: Vec<MenuItem> = spaces
-                        .iter()
-                        .map(|space| {
-                            let run = run_sub.clone();
-                            let action = space.action.clone();
-                            let dot = div()
-                                .flex_none()
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(crate::theme::space_dot(space.tone, dark))
-                                .into_any_element();
-                            MenuItem::new(space.name.clone())
-                                .id(SharedString::from(format!("move-to-space:{}", space.id)))
-                                .icon_element(dot)
-                                .on_click(move |w, cx| run(action.clone(), w, cx))
-                        })
-                        .collect();
-                    let has_spaces = !space_items.is_empty();
-                    if has_spaces {
-                        sub = sub.items(space_items);
-                    }
-                    if let Some(action) = turn_on.clone() {
-                        if has_spaces {
-                            sub = sub.separator();
-                        }
-                        let run = run_sub.clone();
-                        sub = sub.item(
+                        .min_w(px(176.))
+                        .item(
                             MenuItem::new(tr("shell.projectAudience.devices"))
                                 .id("move-to-devices")
                                 .icon_element(
@@ -256,9 +214,7 @@ pub(in crate::app) fn rows(
                                         .into_any_element(),
                                 )
                                 .on_click(move |w, cx| run(action.clone(), w, cx)),
-                        );
-                    }
-                    sub
+                        )
                 }),
         );
     }
@@ -306,25 +262,16 @@ mod unit_tests {
 
     #[test]
     fn a_folder_reaches_beyond_this_computer_only_through_devices_or_a_copy() {
-        let mut audience = ProjectAudience {
-            team: Some(Team {
-                copy: None,
-                on_copy: Some(AudienceAction::CopyToTeam {
-                    path: "/x".into(),
-                    space: "t".into(),
-                }),
-            }),
-            ..Default::default()
-        };
-        assert!(audience.any());
+        let mut audience = ProjectAudience::default();
+        assert!(!audience.any());
         assert!(audience.only_this_computer());
         audience.team = Some(Team {
             copy: Some(CloudCopy {
                 open: Some(AudienceAction::OpenCloud("p".into())),
                 ..Default::default()
             }),
-            on_copy: None,
         });
+        assert!(audience.any());
         assert!(!audience.only_this_computer());
         let devices = ProjectAudience {
             devices: Some(Devices {

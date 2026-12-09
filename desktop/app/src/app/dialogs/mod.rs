@@ -65,10 +65,6 @@ pub(super) enum DialogKey {
     RenameProject,
     /// `ProjectRowConfirmDialog`: unlink a folder or delete a Cloud project.
     ConfirmProject,
-    /// Putting the open folder in the Cloud (the first publication).
-    CloudPublish,
-    /// `CloudPublishConfirmationDialog` before the first publication.
-    ConfirmPublish,
     /// `CloudLinkDisconnectDialog`: end the open folder's Cloud link.
     CloudDisconnect,
     /// `CloudWorkspaceRecovery` for a Cloud opening that failed.

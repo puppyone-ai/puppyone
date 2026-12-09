@@ -159,16 +159,16 @@ impl SettingsWorkspaceSurface {
     pub(super) fn ade_sidebar(&self, state: &Preferences) -> SettingsSubsection {
         let current_layout = state.experimental.left_sidebar_layout;
         let layout_segments = [
-            (LeftSidebarLayout::Default, "default", "default"),
-            (
-                LeftSidebarLayout::ComputerRail,
-                "computerRail",
-                "computer-rail",
-            ),
             (
                 LeftSidebarLayout::ComputerGrid,
                 "computerGrid",
                 "computer-grid",
+            ),
+            (LeftSidebarLayout::Tree, "tree", "tree"),
+            (
+                LeftSidebarLayout::ComputerRail,
+                "computerRail",
+                "computer-rail",
             ),
             (
                 LeftSidebarLayout::MachineSections,
@@ -326,7 +326,7 @@ impl SettingsWorkspaceSurface {
                         ),
                 );
             }
-            LeftSidebarLayout::Default => {}
+            LeftSidebarLayout::Tree => {}
         }
 
         let current_mark = state.experimental.left_sidebar_card_mark;

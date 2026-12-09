@@ -163,7 +163,7 @@ mod unit_tests {
         assert!(prefs.experimental.hide_home_view_controls);
         assert_eq!(
             prefs.experimental.left_sidebar_layout,
-            crate::features::settings::LeftSidebarLayout::Default
+            crate::features::settings::LeftSidebarLayout::ComputerGrid
         );
         assert!(!prefs.experimental.left_sidebar_hide_computer_logo);
         assert!(prefs.experimental.left_sidebar_section_preview_cap);
@@ -174,12 +174,21 @@ mod unit_tests {
             crate::features::settings::LeftSidebarCardMark::Minimap
         );
         let serialized = serde_json::to_value(&prefs).unwrap();
-        assert_eq!(serialized["experimental"]["left_sidebar_layout"], "default");
+        assert_eq!(
+            serialized["experimental"]["left_sidebar_layout"],
+            "computer_grid"
+        );
         assert_eq!(
             serialized["experimental"]["left_sidebar_card_mark"],
             "minimap"
         );
         for (raw, expected) in [
+            // Installs that kept the old default open on the grid.
+            (
+                "default",
+                crate::features::settings::LeftSidebarLayout::ComputerGrid,
+            ),
+            ("tree", crate::features::settings::LeftSidebarLayout::Tree),
             (
                 "computer_rail",
                 crate::features::settings::LeftSidebarLayout::ComputerRail,

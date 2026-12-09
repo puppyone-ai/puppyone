@@ -126,8 +126,6 @@ pub(in crate::app) enum ExplorerEvent {
     },
     /// Cloud Explorer "Copy Link": the hosted resource URL of `path`.
     CopyLink { path: PathBuf, folder: bool },
-    /// Open the Cloud Agents invite / chat-app connection dialog.
-    ConnectAgents,
     /// A notice.
     Error(String),
 }
@@ -264,12 +262,6 @@ impl Explorer {
     ) {
         self.menu = None;
         cx.emit(ExplorerEvent::Create { entry, parent });
-        cx.notify();
-    }
-    /// Requests opening the Cloud Agents invite dialog.
-    pub(in crate::app) fn emit_connect_agents(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
-        cx.emit(ExplorerEvent::ConnectAgents);
         cx.notify();
     }
     /// `true` when the active workspace root is listed, idle, error-free, and

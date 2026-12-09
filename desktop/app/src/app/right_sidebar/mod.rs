@@ -93,8 +93,6 @@ pub(super) enum SidebarEvent {
     OpenSettings(Page),
     /// A Changes operation failed, or its failure was dismissed.
     GitFailure,
-    /// The backup card's Publish (`cloudBackup.start`).
-    BackUpToCloud,
     /// Permanent delete confirmation requested from a Cloud Computer's inline Settings.
     DeleteCloudComputer { project_id: String, name: String },
     /// Drawer or History closed itself: the window takes the focus back.
@@ -202,7 +200,6 @@ impl RightSidebar {
             ContextDrawerEvent::OpenProjectSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::Project))
             }
-            ContextDrawerEvent::BackUpToCloud => cx.emit(SidebarEvent::BackUpToCloud),
             ContextDrawerEvent::DeleteCloudComputer { project_id, name } => {
                 cx.emit(SidebarEvent::DeleteCloudComputer {
                     project_id: project_id.clone(),
@@ -222,7 +219,6 @@ impl RightSidebar {
             }
             SourceControlEvent::Surface => s.store(cx),
             SourceControlEvent::Failure => cx.emit(SidebarEvent::GitFailure),
-            SourceControlEvent::BackUpToCloud => cx.emit(SidebarEvent::BackUpToCloud),
         })
         .detach();
         // History's Close and Back leave the sidebar closed.

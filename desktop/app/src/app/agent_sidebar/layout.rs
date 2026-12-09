@@ -435,7 +435,7 @@ mod unit_tests {
 
     fn sample_layout() -> SidebarLayout {
         const TEST_HEADING_HEIGHT: f32 = 28.;
-        let mut b = LayoutBuilder::new(LeftSidebarLayout::Default, 30., TEST_HEADING_HEIGHT);
+        let mut b = LayoutBuilder::new(LeftSidebarLayout::Tree, 30., TEST_HEADING_HEIGHT);
         let m0 = b.push_machine(MachineMeta::Local {
             identity: ComputerIdentity::local_default(),
             folded: None,

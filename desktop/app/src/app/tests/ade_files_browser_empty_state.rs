@@ -84,7 +84,7 @@ fn ade_files_browser_empty_state_is_unified_across_icons_list_and_tree_and_creat
         );
         assert!(
             cx.debug_bounds("ade-files-empty-connect-agents").is_none(),
-            "{label}: local workspace omits Cloud Connect Agent row"
+            "{label}: no Connect Agent row"
         );
     };
 
@@ -437,25 +437,9 @@ fn ade_files_browser_cloud_empty_state_shows_instant_spinner_creates_in_one_rtt_
     draw(cx);
     draw(cx);
 
-    // Cloud root shows Connect Agent row and opens the Cloud Agents dialog.
-    let connect_btn = cx
-        .debug_bounds("ade-files-empty-connect-agents")
-        .expect("Cloud root renders Connect Agent row")
-        .center();
-    cx.simulate_click(connect_btn, Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    assert_eq!(
-        view.read_with(cx, |s, cx| s.top_dialog(cx)),
-        Some("Agents".to_owned()),
-        "clicking Connect Agent in empty Cloud folder opens Agents dialog"
-    );
-    view.update_in(cx, |s, w, cx| {
-        s.dialogs.update(cx, |d, cx| d.dismiss_top(w, cx));
-        s.receive(w, cx);
-    });
-    cx.run_until_parked();
-    draw(cx);
+    // A Cloud root offers Upload files and no Connect Agent row.
+    assert!(cx.debug_bounds("ade-files-empty-upload").is_some());
+    assert!(cx.debug_bounds("ade-files-empty-connect-agents").is_none());
 
     // Gate PUT /file so we can verify frame-0 immediate spinner feedback and 0 pre-list RTTs.
     let lists_before = list_calls.load(Ordering::SeqCst);

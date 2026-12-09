@@ -231,9 +231,6 @@ impl Shell {
     ) {
         use window_cloud::CloudEvent;
         match event {
-            CloudEvent::OpenProject(path) => {
-                return self.open_project(path.clone(), window, cx);
-            }
             CloudEvent::OpenCloud(project) => {
                 self.open_cloud_entry(project.clone(), window, cx);
             }
@@ -393,11 +390,6 @@ impl Shell {
             home::HomeEvent::OpenSettings(page) => {
                 return self.open_settings(*page, window, cx);
             }
-            home::HomeEvent::PublishToSpace { path, space } => {
-                let (path, space) = (path.clone(), space.clone());
-                self.cloud
-                    .update(cx, |c, cx| c.request_publish(path, space, cx));
-            }
             home::HomeEvent::ShareFolder { path } => {
                 let path = path.clone();
                 self.cloud
@@ -420,8 +412,8 @@ impl Shell {
         self.receive(window, cx);
         cx.notify();
     }
-    /// A row of a Homepage project's "Who can open it": copy it to a team
-    /// (opening it first), open its Cloud copy, or open it to my devices.
+    /// A row of a Homepage project's "Who can open it": open its Cloud copy,
+    /// or open it to my devices.
     pub(in crate::app) fn home_audience_action(
         &mut self,
         action: audience::AudienceAction,
@@ -430,9 +422,6 @@ impl Shell {
     ) {
         use audience::AudienceAction as A;
         match action {
-            A::CopyToTeam { path, space } => self
-                .cloud
-                .update(cx, |c, cx| c.request_publish(path, space, cx)),
             A::OpenCloud(project) => {
                 self.set_popover(None, cx);
                 self.open_cloud_entry(project, window, cx);
@@ -1908,11 +1897,6 @@ impl Shell {
             SidebarEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),
             SidebarEvent::GitFailure => return self.git_failure(cx),
-            // `handleStartCloudInitialization`: the first publication's
-            // page, which asks for the organization before it uploads.
-            SidebarEvent::BackUpToCloud => {
-                return self.cloud.update(cx, |c, cx| c.put_in_cloud(window, cx));
-            }
             SidebarEvent::DeleteCloudComputer { project_id, name } => {
                 return self.confirm_delete_cloud_computer(
                     project_id.clone(),
@@ -2584,9 +2568,6 @@ impl Shell {
             ExplorerEvent::CopyLink { path, folder } => self
                 .cloud
                 .update(cx, |c, cx| c.copy_link(path, *folder, cx)),
-            ExplorerEvent::ConnectAgents => self
-                .cloud
-                .update(cx, |c, cx| c.open_agents_add(None, window, cx)),
         }
         self.receive(window, cx);
         cx.notify();

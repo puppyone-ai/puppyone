@@ -5,9 +5,10 @@
 //! Markdown and CSV keep a focused reading/editing Header (`Edit`, `Source`).
 //! A standalone HTML page (`*.html` / `*.htm`) keeps the same quiet Header:
 //! the file's name, and at the end only what a page is for:
-//! - `Edit` (visual editing), `Chat` (the Agent on this Mac, `⌘L`), `Share`
-//!   (put it in Cloud for a link) and `⋯` (reload, source, presentation,
-//!   full-page screenshot, the file's place on disk)
+//! - `Edit` (visual editing), `Chat` (the Agent on this Mac, `⌘L`) and `⋯`
+//!   (reload, source, presentation, full-page screenshot, the file's place
+//!   on disk). A local page is never put in the Cloud from here: files reach
+//!   a Cloud computer only by uploading them there.
 //! - while Chat is open, the tools that point the Agent at the page: pick an
 //!   element, annotate, screenshot
 //! - a script error pill, only while the page has thrown
@@ -18,7 +19,6 @@ use super::{
     panes::PaneLayout,
     right_sidebar::{RightSidebar, Surface as SidebarSurface},
     session::DocumentSession,
-    window_cloud::WindowCloud,
     windows,
 };
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
         },
         workbench::pane::{Action, Item, ItemKind},
     },
-    features::{cloud::account as cloud_account, settings::PreferencesStore},
+    features::settings::PreferencesStore,
     geometry::Rect,
     localization::{t as tr, tf},
     platform::desktop,
@@ -42,14 +42,13 @@ use crate::{
         components::{
             Button, ButtonVariant, FileIcon, FloatingNotice, Icon, Menu, MenuItem, MenuVariant,
             NoticeAction, NoticePlacement, NoticeStack, NoticeTone, PopoverMenu, ProductIcon,
-            SurfaceFrame,
         },
         loading::{LoaderSize, LoadingMark, Tone},
     },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
-    base::{Selectable as _, h_flex, v_flex},
+    base::{Selectable as _, h_flex},
     component::Sizable as _,
 };
 use std::path::{Path, PathBuf};
@@ -153,7 +152,6 @@ const TOAST_LIFETIME: std::time::Duration = std::time::Duration::from_secs(6);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FileMenu {
     View,
-    Share,
     Settings,
 }
 
@@ -169,12 +167,10 @@ pub struct FileWindow {
     agent_launcher: Entity<super::agent_bench::AgentBenchLauncher>,
     sidebar: Entity<RightSidebar>,
     panes: Entity<PaneLayout>,
-    cloud: Entity<WindowCloud>,
     focus: FocusHandle,
     weak: WeakEntity<Self>,
     observed_host: Option<(EntityId, Subscription)>,
     toast: Option<ScreenshotToast>,
-    share_copied: bool,
 }
 
 impl FileWindow {
@@ -188,7 +184,6 @@ impl FileWindow {
         agent_launcher: Entity<super::agent_bench::AgentBenchLauncher>,
         sidebar: Entity<RightSidebar>,
         panes: Entity<PaneLayout>,
-        cloud: Entity<WindowCloud>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -200,7 +195,6 @@ impl FileWindow {
         cx.observe(&prefs, |_, _, cx| cx.notify()).detach();
         cx.observe(&panes, |_, _, cx| cx.notify()).detach();
         cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
-        cx.observe(&cloud, |_, _, cx| cx.notify()).detach();
         cx.observe_in(&docs, window, |this, _, window, cx| {
             this.ensure_host_observed(window, cx);
             cx.notify();
@@ -216,12 +210,10 @@ impl FileWindow {
             agent_launcher,
             sidebar,
             panes,
-            cloud,
             focus: cx.focus_handle(),
             weak: cx.weak_entity(),
             observed_host: None,
             toast: None,
-            share_copied: false,
         };
         this.ensure_host_observed(window, cx);
         this
@@ -233,7 +225,6 @@ impl FileWindow {
 
     pub(super) fn dismiss_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.menu.take().is_some() {
-            self.share_copied = false;
             cx.notify();
             return true;
         }
@@ -621,7 +612,6 @@ impl FileWindow {
         let host = self.weak.clone();
         PopoverMenu::new(match menu {
             FileMenu::View => "file-view-menu",
-            FileMenu::Share => "file-share-menu",
             FileMenu::Settings => "file-settings-menu",
         })
         .anchor(anchor)
@@ -631,9 +621,6 @@ impl FileWindow {
             let _ = host.update(cx, |s, cx| {
                 if *opened != (s.menu == Some(menu)) {
                     s.menu = opened.then_some(menu);
-                    if !*opened {
-                        s.share_copied = false;
-                    }
                     cx.notify();
                 }
             });
@@ -642,168 +629,6 @@ impl FileWindow {
         .menu(move |surface, _, _| {
             build(surface.variant(MenuVariant::Default).keyboard_navigation())
         })
-    }
-
-    fn share_popover(&self, trigger: Button, cx: &App) -> PopoverMenu {
-        let open = self.menu == Some(FileMenu::Share);
-        let host = self.weak.clone();
-        let host_body = self.weak.clone();
-        let cloud_entity = self.cloud.clone();
-        let file_root = self.target.root.clone();
-        let file_name = self.target.name.clone();
-        let copied_now = self.share_copied;
-
-        let signed_in = cloud_account::snapshot(cx)
-            .as_ref()
-            .and_then(|s| s.account.as_ref())
-            .map(|a| a.email.clone());
-        let web_origin = cloud_account::environment(cx)
-            .map(|e| e.web().to_owned())
-            .unwrap_or_else(|| "https://www.puppyone.ai".into());
-        let published_id = self.cloud.read(cx).publish.read(cx).published.clone();
-        let live_url =
-            published_id.map(|id| format!("{}/projects/{}", web_origin.trim_end_matches('/'), id));
-
-        PopoverMenu::new("file-share-popover")
-            .anchor(Anchor::TopRight)
-            .offset(px(6.))
-            .open(open)
-            .on_open_change(move |opened, _, cx| {
-                let _ = host.update(cx, |s, cx| {
-                    if *opened != (s.menu == Some(FileMenu::Share)) {
-                        s.menu = opened.then_some(FileMenu::Share);
-                        if !*opened {
-                            s.share_copied = false;
-                        }
-                        cx.notify();
-                    }
-                });
-            })
-            .trigger(trigger.open(open).aria_expanded(open))
-            .content(move |dismiss, _, cx| {
-                let t = cx.palette();
-                let ty = theme::ty().ui;
-                let card = SurfaceFrame::popover_card("html-share-card")
-                    .stroke(t.border)
-                    .w(px(300.))
-                    .p(px(14.))
-                    .gap(px(12.))
-                    .child(
-                        v_flex()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .text_size(px(ty.body))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text)
-                                    .child(tr("fileMode.html.shareTitle")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(ty.meta))
-                                    .text_color(t.muted)
-                                    .child(tr("fileMode.html.shareSubtitle")),
-                            ),
-                    );
-                let cloud_cta = |id: &'static str, label: &str| {
-                    Button::new(id)
-                        .w_full()
-                        .variant(ButtonVariant::FilledPrimary)
-                        .icon(
-                            Icon::product(ProductIcon::Cloud)
-                                .with_size(px(14.))
-                                .stroke(1.9),
-                        )
-                        .label(tr(label))
-                };
-                if let Some(url) = live_url.clone() {
-                    let copy_url = url.clone();
-                    let host_copy = host_body.clone();
-                    return card.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px(px(8.))
-                                    .py(px(5.))
-                                    .rounded(px(6.))
-                                    .bg(t.inset)
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .truncate()
-                                    .text_size(px(ty.meta))
-                                    .text_color(t.text)
-                                    .child(url.clone()),
-                            )
-                            .child(
-                                Button::new("html-share-copy-link")
-                                    .small()
-                                    .variant(ButtonVariant::Outline)
-                                    .icon(if copied_now { "check" } else { "copy" })
-                                    .label(tr(if copied_now {
-                                        "fileMode.html.shareCopied"
-                                    } else {
-                                        "fileMode.html.shareCopyLink"
-                                    }))
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_url.clone(),
-                                        ));
-                                        let _ = host_copy.update(cx, |s, cx| {
-                                            s.share_copied = true;
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("html-share-open-link")
-                                    .small()
-                                    .variant(ButtonVariant::Outline)
-                                    .icon("external-link")
-                                    .accessibility_label(tr("fileMode.html.openInBrowser"))
-                                    .tooltip(tr("fileMode.html.openInBrowser"))
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
-                            ),
-                    );
-                }
-                let dismiss_click = dismiss.clone();
-                if let Some(email) = signed_in.clone() {
-                    let cloud = cloud_entity.clone();
-                    let root = file_root.clone();
-                    let name = file_name.clone();
-                    card.child(
-                        div()
-                            .text_size(px(ty.meta))
-                            .text_color(t.subtle)
-                            .truncate()
-                            .child(email),
-                    )
-                    .child(
-                        cloud_cta("html-share-publish-cta", "fileMode.html.sharePublishCta")
-                            .on_click(move |_, w, cx| {
-                                dismiss_click(w, cx);
-                                cloud.update(cx, |c, cx| {
-                                    c.open_file_mode_publish(root.clone(), name.clone(), cx);
-                                });
-                            }),
-                    )
-                } else {
-                    card.child(
-                        cloud_cta("html-share-signin-cta", "fileMode.html.shareSignInCta")
-                            .on_click(move |_, w, cx| {
-                                dismiss_click(w, cx);
-                                if cloud_account::available(cx) {
-                                    cloud_account::sign_in(cx);
-                                } else {
-                                    cx.open_url("https://www.puppyone.ai");
-                                }
-                            }),
-                    )
-                }
-            })
     }
 
     /// The file's icon and name at the Header's start.
@@ -834,7 +659,7 @@ impl FileWindow {
 
     /// An HTML page's Header: its name (and a pill while the page has
     /// thrown), then `Edit`, the Agent's page tools while Chat is open,
-    /// `Chat`, `Share` and `⋯`.
+    /// `Chat` and `⋯`.
     fn html_file_header(
         &self,
         editor: Entity<DocumentEditor>,
@@ -990,14 +815,6 @@ impl FileWindow {
             );
         }
 
-        {
-            let share_tip: SharedString = tr("fileMode.html.shareTooltip").into();
-            let share = Button::new("html-tool-share")
-                .variant(ButtonVariant::Titlebar)
-                .label(tr("fileMode.html.share"))
-                .accessibility_label(share_tip);
-            bar = bar.action(self.share_popover(share, cx));
-        }
 
         let more_label: SharedString = tf(
             "editor.panes.actionsFor",

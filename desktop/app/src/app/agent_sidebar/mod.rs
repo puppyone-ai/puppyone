@@ -1824,7 +1824,7 @@ impl Render for AgentSidebar {
                 .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
                 .child(scroll_frame)
                 .into_any_element(),
-            LeftSidebarLayout::Default
+            LeftSidebarLayout::Tree
             | LeftSidebarLayout::MachineSections
             | LeftSidebarLayout::TwoLine => v_flex()
                 .flex_1()

@@ -520,10 +520,6 @@ impl Homepage {
                     s.drop_over = None;
                     s.dragging_path = None;
                     match &action {
-                        DropAction::Publish { space } => cx.emit(HomeEvent::PublishToSpace {
-                            path: PathBuf::from(&drag.path),
-                            space: space.clone(),
-                        }),
                         DropAction::ShareDevices => cx.emit(HomeEvent::ShareFolder {
                             path: PathBuf::from(&drag.path),
                         }),

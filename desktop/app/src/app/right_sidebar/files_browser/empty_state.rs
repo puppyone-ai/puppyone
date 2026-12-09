@@ -4,17 +4,15 @@
 //!
 //! Uses the restrained menu-row grammar of IDE View's `editor_start.rs`:
 //! one heading ("This folder is empty"), crisp `FileIcon` create rows, a 1px
-//! hairline divider, Upload/Import and (on Cloud roots) Connect Agent rows
-//! with every label locked to the same vertical baseline, plus full-pane
-//! Finder `ExternalPaths` drag-and-drop.
+//! hairline divider and an Upload/Import row (its arrow points up: files go
+//! into this folder) with every label locked to the same vertical baseline,
+//! plus full-pane Finder `ExternalPaths` drag-and-drop.
 use super::FilesBrowser;
 use crate::{
-    app::cloud_agents_ui::your_agents,
     features::create_new::Entry,
     localization::t as tr,
     theme::{self, Theme, metric},
     ui::{
-        agent_brands::{self, Brand},
         appearance::ActiveAppearance as _,
         components::{FileIcon, Icon, Spinner},
     },
@@ -28,11 +26,6 @@ use std::path::PathBuf;
 
 /// Narrow centered menu column width matching our finalized ADE Files empty layout.
 const LIST_WIDTH: f32 = 268.;
-/// Mini stacked brand discs on the right side of the Cloud "Connect an agent" row.
-const MINI_FACES_MAX: usize = 3;
-const MINI_FACE_SIZE: f32 = 16.;
-const MINI_FACE_STEP: f32 = 9.;
-
 fn kind_selector(entry: Entry) -> &'static str {
     match entry {
         Entry::Markdown => "md",
@@ -89,76 +82,6 @@ fn icon_slot(icon: impl IntoElement) -> Div {
         .child(icon)
 }
 
-fn mini_brand_disc(brand: &Brand, ground: Rgba) -> Div {
-    let disc = div()
-        .size(px(MINI_FACE_SIZE))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .overflow_hidden()
-        .rounded_full()
-        .bg(theme::brand_disc_surface())
-        .border(px(1.5))
-        .border_color(ground);
-    let inner = MINI_FACE_SIZE - 3.;
-    if agent_brands::tile(brand) {
-        return disc.child(agent_brands::artwork(brand, false, inner).rounded_full());
-    }
-    match agent_brands::disc_mark(brand) {
-        Some(mark) => disc.child(
-            svg()
-                .path(SharedString::from(mark.to_owned()))
-                .size(px(inner * 0.64))
-                .text_color(theme::brand_disc_ink()),
-        ),
-        None => disc.child(agent_brands::artwork(
-            brand,
-            false,
-            inner * 0.68 * brand.scale,
-        )),
-    }
-}
-
-fn trailing_agent_faces(ground: Rgba, t: Theme, cx: &App) -> Div {
-    let (ids, _) = your_agents(cx);
-    let brands: Vec<Brand> = ids
-        .iter()
-        .filter_map(|id| agent_brands::get(id))
-        .take(MINI_FACES_MAX)
-        .collect();
-    let count = brands.len();
-    let stack_width = if count == 0 {
-        0.
-    } else {
-        MINI_FACE_SIZE + MINI_FACE_STEP * (count - 1) as f32
-    };
-    let stack = div()
-        .relative()
-        .flex_none()
-        .w(px(stack_width))
-        .h(px(MINI_FACE_SIZE))
-        .children(brands.into_iter().enumerate().map(|(i, brand)| {
-            div()
-                .absolute()
-                .top_0()
-                .left(px(i as f32 * MINI_FACE_STEP))
-                .child(mini_brand_disc(&brand, ground))
-        }));
-    h_flex()
-        .flex_none()
-        .ml(px(8.))
-        .gap(px(6.))
-        .items_center()
-        .when(count > 0, |d| d.child(stack))
-        .child(
-            Icon::new("chevron-right")
-                .with_size(px(13.))
-                .stroke(1.6)
-                .color(t.subtle),
-        )
-}
-
 impl FilesBrowser {
     /// Enabled file kinds from the user's `+ New` settings, followed by Folder.
     fn empty_create_entries(&self, cx: &App) -> Vec<Entry> {
@@ -212,7 +135,6 @@ impl FilesBrowser {
         let t = cx.palette();
         let m = theme::ty();
         let ty = m.ui;
-        let is_root = parent.as_os_str().is_empty();
         let hosted = self.host.read(cx).project.is_some();
         let caps = self.session.read(cx).capabilities();
         let can_create = caps.create;
@@ -261,9 +183,7 @@ impl FilesBrowser {
             .filter(|(p, _)| *p == parent.as_path())
             .map(|(_, entry)| entry);
         let any_creating = creating_entry.is_some();
-        let show_connect_agents = hosted && is_root && can_create;
         let has_create_rows = !create_entries.is_empty();
-        let has_secondary_rows = takes_files || show_connect_agents;
 
         let create_rows: Vec<AnyElement> = create_entries
             .into_iter()
@@ -331,36 +251,12 @@ impl FilesBrowser {
                 t,
             )
             .child(icon_slot(
-                Icon::new("download").small().stroke(1.6).color(t.muted),
+                Icon::new("upload").small().stroke(1.6).color(t.muted),
             ))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 s.prompt_import_files(target.clone(), cx);
-            }))
-            .into_any_element()
-        });
-
-        let connect_agents_row = show_connect_agents.then(|| {
-            empty_menu_row(
-                "ade-files-empty-connect-agents",
-                "ade-files-empty-connect-agents".to_owned(),
-                t,
-            )
-            .child(icon_slot(
-                Icon::new("agent-entry").small().stroke(1.6).color(t.muted),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(tr("ade.files.connectAgent")),
-            )
-            .child(trailing_agent_faces(t.canvas, t, cx))
-            .on_click(cx.listener(|s, _, _, cx| {
-                cx.stop_propagation();
-                s.explorer.update(cx, |e, cx| e.emit_connect_agents(cx));
             }))
             .into_any_element()
         });
@@ -383,7 +279,7 @@ impl FilesBrowser {
                     .child(tr("ade.files.emptyFolder")),
             )
             .children(create_rows)
-            .when(has_create_rows && has_secondary_rows, |d| {
+            .when(has_create_rows && takes_files, |d| {
                 d.child(
                     div()
                         .mx(px(metric::MENU_ITEM_PADDING_INLINE))
@@ -393,7 +289,6 @@ impl FilesBrowser {
                 )
             })
             .children(upload_row)
-            .children(connect_agents_row)
             .when(takes_files, |d| {
                 d.child(
                     div()

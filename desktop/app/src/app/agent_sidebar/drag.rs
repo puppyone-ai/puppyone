@@ -708,7 +708,7 @@ mod unit_tests {
     use core::prelude::v1::test;
 
     fn sample_layout() -> SidebarLayout {
-        let mut b = LayoutBuilder::new(LeftSidebarLayout::Default, 30., 28.);
+        let mut b = LayoutBuilder::new(LeftSidebarLayout::Tree, 30., 28.);
         let loose = Place::loose(Machine::Local);
         for (idx, id) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
             b.push_row(

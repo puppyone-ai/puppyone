@@ -8,7 +8,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
+            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu,
         },
     },
 };
@@ -384,21 +384,6 @@ impl ContextDrawer {
                         MenuItem::new(tr("puppytwo.inspector.cloudComputerSettings"))
                             .icon("monitor")
                             .on_click(open_cloud),
-                    );
-                } else {
-                    let publish = {
-                        let host = host.clone();
-                        move |_: &mut Window, cx: &mut App| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.actions_menu_open = false;
-                                cx.emit(ContextDrawerEvent::BackUpToCloud);
-                            });
-                        }
-                    };
-                    menu = menu.item(
-                        MenuItem::new(tr("puppytwo.inspector.publishToCloud"))
-                            .product_icon(ProductIcon::Cloud)
-                            .on_click(publish),
                     );
                 }
                 let open_project_settings = {

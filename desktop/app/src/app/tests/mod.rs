@@ -18,7 +18,6 @@ mod close_lifecycle;
 mod cloud_import;
 mod cloud_link;
 mod cloud_opening;
-mod cloud_publish_dialog;
 mod cloud_screen;
 mod cloud_share;
 mod computer_mode;
@@ -65,8 +64,14 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
     let view = content.unwrap();
     // Pin test shells to deterministic English regardless of the developer's
     // host OS language (tests verifying non-English copy switch explicitly).
+    // The ADE sidebar tests were written against the tree layout; the
+    // computer grid the app opens on has its own tests.
     view.update_in(cx, |s, w, cx| {
-        s.prefs.store.update(cx, |p, _| p.state.locale = "en".into());
+        s.prefs.store.update(cx, |p, _| {
+            p.state.locale = "en".into();
+            p.state.experimental.left_sidebar_layout =
+                crate::features::settings::LeftSidebarLayout::Tree;
+        });
         s.apply_appearance(w, cx);
     });
     cx.update(|w, cx| {

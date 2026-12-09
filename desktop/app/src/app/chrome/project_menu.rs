@@ -121,11 +121,6 @@ impl WindowChrome {
                         .flex_shrink(1.)
                         .min_w(px(PROJECT_MIN_WIDTH)),
                 )
-                .children(
-                    cloud
-                        .publish_header_mark(cx)
-                        .map(|mark| div().ml(px(2.)).flex_none().child(mark)),
-                )
             })
     }
     /// The Homepage's Header names the product; with places or an account

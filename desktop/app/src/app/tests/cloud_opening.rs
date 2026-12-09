@@ -99,50 +99,6 @@ fn a_linked_folder_opens_its_cloud_project_in_the_same_window(cx: &mut TestAppCo
     assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
 }
 
-/// Signed out, Put in the Cloud asks to sign in first, and Escape closes it.
-#[gpui::test]
-fn put_in_the_cloud_signed_out_asks_to_sign_in_and_escape_closes_it(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    std::fs::write(root.join("a.md"), "# A\n").unwrap();
-    let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::account_fixture();
-    view.update(cx, |s, cx| {
-        s.prefs
-            .store
-            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
-    });
-    cx.update(|_, cx| {
-        let account = crate::features::cloud::account::install_fixture(broker, browser, cx);
-        account.update(cx, |a, _| a.sign_out());
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while cx.update(|_, cx| crate::features::cloud::account::has_account(cx)) {
-        cx.run_until_parked();
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    view.update(cx, |s, cx| {
-        s.session
-            .docs
-            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())))
-    });
-    settle_cloud(&view, cx, "the local project", &|s, cx| {
-        s.workspace_root(cx).as_deref() == Some(root.as_path())
-    });
-    view.update_in(cx, |s, w, cx| {
-        s.cloud.update(cx, |c, cx| c.put_in_cloud(w, cx))
-    });
-    draw(cx);
-    view.read_with(cx, |s, cx| {
-        assert!(s.has_dialog("CloudPublish", cx));
-        // The folder stays the open project.
-        assert_eq!(s.workspace_root(cx).as_deref(), Some(root.as_path()));
-    });
-    command(&view, cx, Command::Escape);
-    view.read_with(cx, |s, cx| assert!(s.dialogs.read(cx).is_empty()));
-}
-
 #[gpui::test]
 fn signing_out_revokes_the_hosted_selection_and_returns_home(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
@@ -599,96 +555,6 @@ fn a_failed_opening_offers_its_recovery_and_retry_repeats_that_opening(cx: &mut 
 }
 
 #[gpui::test]
-fn an_unlinked_folder_puts_itself_in_the_cloud_from_the_place_menu(cx: &mut TestAppContext) {
-    use crate::cloud::publication::fixtures::{Fake, coordinator};
-    let (temp, fake) = Fake::new();
-    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    std::fs::write(root.join("a.md"), "# A\n").unwrap();
-    std::process::Command::new("git")
-        .args(["init", "-q", "-b", "main"])
-        .current_dir(&root)
-        .status()
-        .unwrap();
-    let (view, cx) = setup(cx);
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(|request| {
-        if request.path.ends_with("/organizations/") {
-            return Ok(serde_json::json!({"code": 0, "data": [{"id": "org-1", "name": "Mine"}]}));
-        }
-        cloud_project_responder()(request)
-    });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
-    view.update(cx, |s, cx| {
-        s.prefs
-            .store
-            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
-    });
-    cx.update(|_, cx| {
-        crate::features::cloud::account::install_fixture(broker, browser, cx);
-        let fake = fake.clone();
-        crate::features::cloud::install_factory(
-            std::sync::Arc::new(move |_, _| coordinator(&fake).0),
-            cx,
-        );
-    });
-    settle_cloud(&view, cx, "sign-in", &|_, cx| {
-        crate::features::cloud::account::has_account(cx)
-    });
-    view.update(cx, |s, cx| {
-        s.session
-            .docs
-            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())))
-    });
-    settle_cloud(&view, cx, "the local project", &|s, cx| {
-        s.workspace_root(cx).as_deref() == Some(root.as_path())
-    });
-    // No Cloud remote: the folder's activation entry opens its publication.
-    view.update_in(cx, |s, w, cx| {
-        s.cloud.update(cx, |c, cx| c.put_in_cloud(w, cx))
-    });
-    settle_cloud(&view, cx, "the organization", &|s, cx| {
-        s.has_dialog("CloudPublish", cx)
-            && s.cloud.read(cx).publish.read(cx).selected.as_deref() == Some("org-1")
-    });
-    // Upload to Cloud runs the publication; the dialog can go to the
-    // background while the Header states the run.
-    view.update(cx, |s, cx| {
-        s.cloud.read(cx).publish.clone().update(cx, |p, cx| {
-            p.start(crate::cloud::publication::Action::Initialize, cx)
-        })
-    });
-    // Escape puts the dialog away without cancelling the publication.
-    command(&view, cx, Command::Escape);
-    view.read_with(cx, |s, cx| assert!(!s.has_dialog("CloudPublish", cx)));
-    settle_cloud(&view, cx, "the publication", &|s, cx| {
-        let p = s.cloud.read(cx).publish.read(cx);
-        if let Some(error) = p.outcome.as_ref().and_then(|o| o.error.as_ref()) {
-            panic!("{error:?}");
-        }
-        p.published.as_deref() == Some("project-a")
-    });
-    view.read_with(cx, |s, cx| {
-        assert_eq!(
-            s.cloud.read(cx).publish.read(cx).header_status(),
-            Some(crate::features::cloud::HeaderStatus::Completed)
-        );
-        // Finished while its dialog was put away: the Header announces it.
-        assert_eq!(
-            s.cloud.read(cx).publish.read(cx).header_mark(),
-            Some(crate::features::cloud::HeaderStatus::Completed)
-        );
-        // The folder stays open: its Cloud project is another project.
-        assert_eq!(s.workspace_root(cx).as_deref(), Some(root.as_path()));
-        assert!(s.hosted_project(cx).is_none());
-        assert!(
-            crate::cloud::publication::journal::Journal::in_git_dir(&fake.git_dir)
-                .read()
-                .unwrap()
-                .is_none()
-        );
-    });
-}
-
-#[gpui::test]
 fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -1004,7 +870,6 @@ fn signing_out_after_a_link_gates_the_header_and_signing_in_finds_the_same_proje
             s.cloud.read(cx).repository.read(cx).context,
             Context::LocalOnly | Context::NotFound { .. }
         ));
-        assert!(s.cloud.read(cx).publish.read(cx).outcome.is_none());
     });
 }
 
@@ -1426,7 +1291,7 @@ fn opening_a_cloud_project_waits_for_the_restoring_session(cx: &mut TestAppConte
 /// Project.
 #[gpui::test]
 fn a_scope_checkout_is_linked_to_its_project_but_never_opens_it(cx: &mut TestAppContext) {
-    use super::machine_place::{LinkedEntry, Notice, linked_entry, notice_act};
+    use super::machine_place::{Notice, notice_act};
     use std::sync::{Arc, Mutex};
     let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
     let base = cloud_project_responder();
@@ -1482,6 +1347,4 @@ fn a_scope_checkout_is_linked_to_its_project_but_never_opens_it(cx: &mut TestApp
         assert!(s.hosted_project(cx).is_none());
         assert!(s.files(cx).cloud_opening().is_none());
     });
-    assert_eq!(linked_entry(false, false), LinkedEntry::Explain);
-    assert_eq!(linked_entry(false, true), LinkedEntry::Publish);
 }

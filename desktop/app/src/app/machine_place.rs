@@ -71,28 +71,6 @@ pub(super) fn notice_of(context: &Association) -> Option<Notice> {
         }
     })
 }
-/// What opening a linked folder's Cloud project does
-/// (`resolveLocalFolderCloudEntry`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LinkedEntry {
-    /// Opens the Cloud project as its own project.
-    Open,
-    /// Continues the first publication that is still running or saved,
-    /// instead of opening the Cloud project it is creating.
-    Publish,
-    /// A Scope checkout: the notice explains the link instead of opening
-    /// the whole Project.
-    Explain,
-}
-pub(super) fn linked_entry(openable: bool, publication_pending: bool) -> LinkedEntry {
-    if publication_pending {
-        LinkedEntry::Publish
-    } else if !openable {
-        LinkedEntry::Explain
-    } else {
-        LinkedEntry::Open
-    }
-}
 /// The one action a notice offers (`LocalFolderCloudNotice`): open the
 /// Cloud project (never from a scoped checkout), sign in, end a link this
 /// app can end, or retry; an ambiguous link is only explained.
@@ -511,7 +489,6 @@ impl WindowCloud {
         use super::audience::AudienceAction as A;
         self.show_popover(None, cx);
         match action {
-            A::CopyToTeam { path, space } => self.request_publish(path, space, cx),
             A::OpenCloud(project) => cx.emit(CloudEvent::OpenCloud(project)),
             A::TurnOnDevices { path } => self.request_device_sharing(path, window, cx),
             A::StopDevices { folder, path } => {
@@ -532,31 +509,6 @@ impl WindowCloud {
         } else {
             crate::features::cloud::account::sign_in(cx);
         }
-    }
-    /// `openCloudDialogAt("initialize")`: the first publication of this
-    /// folder, which creates its own Cloud project.
-    pub(super) fn put_in_cloud(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.root().is_none() {
-            return;
-        }
-        self.show_popover(None, cx);
-        // The page's own choice of organization, unless a run already
-        // carries its space.
-        if self.publish.read(cx).header_status().is_none() {
-            self.publish.update(cx, |p, cx| p.set_target(None, cx));
-        }
-        if !self.dialog_open(DialogKey::CloudPublish, cx) {
-            self.open_dialog(DialogKey::CloudPublish, cx);
-            // The activation page asks for the owning organization.
-            self.refresh(cx);
-        }
-        self.dialog_focus.focus(window, cx);
-        cx.notify();
-    }
-    /// A first publication of this folder is running or saved.
-    pub(super) fn publication_pending(&self, cx: &App) -> bool {
-        let publish = self.publish.read(cx);
-        publish.running.is_some() || publish.outcome.as_ref().is_some_and(|o| o.record.is_some())
     }
     /// `LocalFolderCloudNotice`: the folder stays usable; this only says
     /// what its Cloud project means and offers the one action that helps.
@@ -636,15 +588,9 @@ impl WindowCloud {
                 NoticeAction::new(
                     "local-folder-notice-open",
                     tr("cloud.localFolderNotice.openProject"),
-                    move |w, cx| {
-                        let _ = host.update(cx, |s, cx| {
-                            match linked_entry(true, s.publication_pending(cx)) {
-                                LinkedEntry::Publish => s.put_in_cloud(w, cx),
-                                LinkedEntry::Open => {
-                                    cx.emit(CloudEvent::OpenCloud(project.clone()))
-                                }
-                                LinkedEntry::Explain => {}
-                            }
+                    move |_, cx| {
+                        let _ = host.update(cx, |_, cx| {
+                            cx.emit(CloudEvent::OpenCloud(project.clone()))
                         });
                     },
                 )
@@ -681,103 +627,14 @@ impl WindowCloud {
         }
         Some(notice)
     }
-    /// `CloudPublishConfirmationDialog`: the new Cloud project is another
-    /// project; it is said before it exists.
-    pub(super) fn publish_confirmation_dialog(&self, cx: &mut Context<Self>) -> Dialog {
-        let t = cx.palette();
-        let name = self.project_display_name(cx);
-        let host = self.weak.clone();
-        // What a confirmed publication to a chosen space includes and who
-        // sees it (`CloudGitPrerequisite` details).
-        let publish = self.publish.read(cx);
-        let destination = publish.destination().flatten().map(|org| {
-            tf(
-                "cloud.initialize.destinationNote",
-                &[("name", crate::localization::bidi_isolate(&org.name).into())],
-            )
-        });
-        let details: Vec<String> = destination
-            .into_iter()
-            .chain([
-                tr(if publish.has_head {
-                    "cloud.initialize.committedScopeNote"
-                } else {
-                    "cloud.initialize.initialScopeNote"
-                })
-                .to_owned(),
-                tr("cloud.initialize.spaceVisibilityNote").to_owned(),
-            ])
-            .collect();
-        Dialog::new("cloud-publish-confirmation")
-            .width(400.)
-            .title(tr("cloud.initialize.title"))
-            .leading(
-                Icon::product(ProductIcon::CloudUpload)
-                    .with_size(px(17.))
-                    .stroke(1.8),
-                t.brand_blue,
-            )
-            .on_close(move |_, cx| {
-                let _ = host.update(cx, |s, cx| {
-                    s.close_dialog(DialogKey::ConfirmPublish, cx);
-                    cx.notify();
-                });
-            })
-            .child(
-                div()
-                    .text_size(px(theme::ty().ui.body))
-                    .line_height(relative(1.5))
-                    .text_color(t.muted)
-                    .child(if name.trim().is_empty() {
-                        tr("cloud.initialize.gitIgnoreNote").to_owned()
-                    } else {
-                        tf(
-                            "cloud.initialize.separateProjectNote",
-                            &[("name", name.into())],
-                        )
-                    }),
-            )
-            .children(details.into_iter().map(|detail| {
-                div()
-                    .pt(px(8.))
-                    .text_size(px(theme::ty().ui.body))
-                    .line_height(relative(1.5))
-                    .text_color(t.muted)
-                    .child(detail)
-            }))
-            .footer(
-                Button::new("cloud-publish-confirm-cancel")
-                    .variant(ButtonVariant::Secondary)
-                    .label(tr("cloud.common.cancel"))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.close_dialog(DialogKey::ConfirmPublish, cx);
-                        cx.notify();
-                    })),
-            )
-            .footer(
-                Button::new("cloud-publish-confirm")
-                    .variant(ButtonVariant::Solid)
-                    .label(tr("cloud.common.confirm"))
-                    .track_focus(&self.dialog_focus.clone())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.close_dialog(DialogKey::ConfirmPublish, cx);
-                        s.publish.update(cx, |p, cx| {
-                            p.start(crate::cloud::publication::Action::Initialize, cx)
-                        });
-                        cx.notify();
-                    })),
-            )
-    }
     /// `canDisconnectCloudLink`: the folder's link can be ended from here —
-    /// exactly one `puppyone` remote — whatever state it is in, except while
-    /// a first publication owns it.
+    /// exactly one `puppyone` remote — whatever state it is in.
     pub(super) fn disconnectable(&self, cx: &App) -> bool {
         self.local_folder_notice(cx).is_some()
             && self
                 .cloud_remote
                 .as_ref()
                 .is_some_and(|(root, _)| Some(root) == self.root().as_ref())
-            && self.publish.read(cx).header_status().is_none()
     }
     /// Opens `CloudLinkDisconnectDialog` on the remote as it was reviewed.
     pub(super) fn open_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1086,7 +943,7 @@ mod unit_tests {
     /// linked folder opens its Cloud project unless a first publication is
     /// pending, and the dismissal key follows the folder and the meaning.
     #[test]
-    fn every_association_has_its_notice_and_a_pending_publication_continues() {
+    fn every_association_has_its_notice() {
         let resolved = Association::Resolved {
             project: "p1".into(),
             name: " Vault ".into(),
@@ -1139,8 +996,6 @@ mod unit_tests {
                 "{unreachable:?}"
             );
         }
-        assert_eq!(linked_entry(true, false), LinkedEntry::Open);
-        assert_eq!(linked_entry(true, true), LinkedEntry::Publish);
         let linked = notice_of(&resolved).unwrap();
         let other = Notice::OtherEnvironment { origin: None };
         let (a, b) = (std::path::Path::new("/a"), std::path::Path::new("/b"));
