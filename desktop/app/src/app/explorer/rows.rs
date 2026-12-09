@@ -169,7 +169,7 @@ impl Explorer {
         let cut = matches!(self.session.read(cx).clipboard(), Some(FileClipboard::Cut(p)) if p.contains(&item.path));
         let mut row = SidebarRow::new(id)
             .dimmed(cut)
-            .indent((item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.)));
+            .indent(row_indent(item, self.host.frame.w));
         let show_file_icons = self.preferences.read(cx).state.show_file_icons;
         // `TreeDisclosureMarker` (12px, opacity .82), turning with the
         // disclosure for folders (arrow replaces folder glyph in Tree view),
@@ -452,52 +452,35 @@ impl Explorer {
         } else {
             item.name.clone().into()
         };
-        let drop_target = if item.folder {
-            item.path.clone()
-        } else {
-            parent_of(&item.path)
-        };
-        let import_target = drop_target.clone();
-        // `onImportFiles`: files from outside are offered only where they
-        // can come in.
-        let drop_files = self.takes_files(cx).then(|| {
-            cx.listener(move |s, paths: &ExternalPaths, _, cx| {
-                s.drop_external(paths.paths(), &import_target, cx)
-            })
-        });
-        row.on_click(
-            cx.listener(move |s, e: &ClickEvent, w, cx| s.click_row(index, e.modifiers(), w, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                s.open_node_menu(index, MenuAt::Pointer(e.position), cx)
-            }),
-        )
-        .on_drag(
-            DragNodes {
-                single_file,
-                paths: drag_paths,
-                label: drag_label,
-                workspace,
-                native: Default::default(),
-            },
-            |drag, _, _, cx| cx.new(|_| drag.clone()),
-        )
-        .drag_over::<DragNodes>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.18)))
-        .on_drop(cx.listener(move |s, drag: &DragNodes, _, cx| {
-            s.session.update(cx, |session, cx| {
-                if drag.belongs_to(&session.workspace().cloned()) {
-                    session.move_into(&drag.paths, &drop_target, cx)
-                }
-            })
-        }))
-        .when_some(drop_files, |d, drop_files| {
-            d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.18)))
-                .on_drop(drop_files)
-        })
-        .into_any_element()
+        // `.tree-row.drop-target`, `.drop-parent-target`, `.dragging`.
+        let (fill, line, dragged) = self.drop_feedback(&item.path, cx);
+        let indent = row_indent(&item, self.host.frame.w);
+        row.when(fill, |row| row.bg(theme::alpha(t.accent, 0.18)))
+            .when(line, |row| row.child(Self::insertion_line(indent, t)))
+            .when(dragged, |row| row.opacity(0.46))
+            .on_click(
+                cx.listener(move |s, e: &ClickEvent, w, cx| {
+                    s.click_row(index, e.modifiers(), w, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_node_menu(index, MenuAt::Pointer(e.position), cx)
+                }),
+            )
+            .on_drag(
+                DragNodes {
+                    single_file,
+                    paths: drag_paths,
+                    label: drag_label,
+                    workspace,
+                    native: Default::default(),
+                },
+                |drag, _, _, cx| cx.new(|_| drag.clone()),
+            )
+            .into_any_element()
     }
     /// The quiet "New" row after the last item; it opens the create menu for
     /// the workspace root, end aligned under the row.
@@ -541,4 +524,10 @@ impl Explorer {
             self.open_row(index, cx);
         }
     }
+}
+
+/// A row's content indent: one step per depth, leaving the row 64px.
+fn row_indent(item: &crate::model::Row, frame: f32) -> f32 {
+    let width = frame - 2. * metric::SIDEBAR_ROW_LEFT_GAP;
+    (item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.))
 }

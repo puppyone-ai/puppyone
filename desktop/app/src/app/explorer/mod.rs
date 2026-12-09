@@ -29,6 +29,7 @@ use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
 pub(super) mod clipboard_notice;
+mod drop;
 mod keyboard;
 mod menus;
 mod motion;
@@ -163,6 +164,13 @@ pub(in crate::app) struct Explorer {
     /// A deletion from the keyboard is running: the cursor's path and row,
     /// for the row the cursor moves to once it is done.
     delete_focus: Option<(PathBuf, usize)>,
+    /// Where the drag over the tree would drop, and the entries it carries.
+    drop_target: Option<drop::DropTarget>,
+    dragging: Vec<PathBuf>,
+    /// The collapsed folder held under a drag, opening after a moment.
+    hover_expand: Option<(PathBuf, Task<()>)>,
+    /// The virtual list's top padding, where its first row starts.
+    list_top: f32,
     #[cfg(test)]
     pub painted_rows: usize,
     /// Times the Explorer rendered (it is a cached view in the shell).
@@ -255,6 +263,10 @@ impl Explorer {
             keyboard_cursor: false,
             focus_watch: Vec::new(),
             delete_focus: None,
+            drop_target: None,
+            dragging: Vec::new(),
+            hover_expand: None,
+            list_top: 0.,
             #[cfg(test)]
             painted_rows: 0,
             #[cfg(test)]
@@ -477,6 +489,16 @@ impl Explorer {
     pub fn keyboard_cursor(&self) -> bool {
         self.keyboard_cursor
     }
+    /// Where a drag would drop: `(row, folder, beside, valid)`.
+    pub fn drop_target(&self) -> Option<(Option<PathBuf>, PathBuf, bool, bool)> {
+        self.drop_target
+            .as_ref()
+            .map(|t| (t.row.clone(), t.folder.clone(), t.beside, t.valid))
+    }
+    /// The entries a drag over the tree carries.
+    pub fn dragging(&self) -> &[PathBuf] {
+        &self.dragging
+    }
     pub fn painted_ground(&self, cx: &App) -> Rgba {
         self.surface_bg(cx.palette())
     }
@@ -517,11 +539,16 @@ impl Render for Explorer {
         let show_status = (loading || empty) && operation_error.is_none() && !folded;
         // Under pins or the empty/loading note, the tree starts below the top bar already.
         let top_fade = !pinned && !show_status && hidden_header;
-        let drop_files = self.takes_files(cx).then(|| {
-            cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                s.drop_external(paths.paths(), Path::new(""), cx)
-            })
-        });
+        let takes_files = self.takes_files(cx);
+        self.list_top = if show_status {
+            4.
+        } else if pinned {
+            2.
+        } else if hidden_header {
+            theme::HEADER + 12.
+        } else {
+            12.
+        };
         let tree = div()
             .id("explorer-tree")
             .flex_1()
@@ -535,21 +562,18 @@ impl Render for Explorer {
                     s.open_create_menu(PathBuf::new(), MenuAt::Pointer(e.position), cx)
                 }),
             )
-            .drag_over::<rows::DragNodes>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.05)))
-            .on_drop(cx.listener(|s, drag: &rows::DragNodes, _, cx| {
-                s.session.update(cx, |session, cx| {
-                    if drag.belongs_to(&session.workspace().cloned()) {
-                        session.move_into(&drag.paths, Path::new(""), cx)
-                    }
-                })
-            }))
-            .when_some(drop_files, |d, drop_files| {
-                d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.05)))
-                    .on_drop(drop_files)
+            .on_drop(cx.listener(|s, drag: &rows::DragNodes, _, cx| s.drop_entries(drag, cx)))
+            .when(takes_files, |d| {
+                d.on_drag_move::<ExternalPaths>(cx.listener(
+                    |s, event: &DragMoveEvent<ExternalPaths>, _, cx| s.drag_files_over(event, cx),
+                ))
+                .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| s.drop_files(paths, cx)))
             })
-            // Entries dragged past the window's edge leave as files.
+            // Where the entries would drop; past the window's edge they
+            // leave as files.
             .on_drag_move::<rows::DragNodes>(cx.listener(
                 |s, event: &DragMoveEvent<rows::DragNodes>, window, cx| {
+                    s.drag_entries_over(event, cx);
                     let size = window.viewport_size();
                     let at = event.event.position;
                     let outside =
@@ -581,20 +605,14 @@ impl Render for Explorer {
                 // The fold line already separates the pins from the first file;
                 // when the empty/loading note sits above, `+ New` follows right
                 // underneath it instead of repeating top header padding.
-                .pt(px(if show_status {
-                    4.
-                } else if pinned {
-                    2.
-                } else if hidden_header {
-                    theme::HEADER + 12.
-                } else {
-                    12.
-                }))
+                .pt(px(self.list_top))
                 .pb(px(6.))
                 .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
                 .track_scroll(&scroll),
             )
-            .when(top_fade, |d| d.child(self.tree_top_fade(t)));
+            .when(top_fade, |d| d.child(self.tree_top_fade(t)))
+            .children(self.import_overlay(t, cx))
+            .children(self.drag_end_watch());
         div()
             .size_full()
             .flex()

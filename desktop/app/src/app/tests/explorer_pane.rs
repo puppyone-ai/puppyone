@@ -1072,3 +1072,126 @@ fn the_delete_key_deletes_the_selection_and_the_cursor_moves_on(cx: &mut TestApp
         assert_eq!(s.tree().selected_roots(), vec![PathBuf::from("c.md")]);
     });
 }
+
+/// `ExplorerTree.tsx` drag controller: a folder row takes the drop above its
+/// lower third, beside it its parent does; a collapsed folder held under the
+/// drag opens after 620ms; where the entries already are is no target.
+#[gpui::test]
+fn dragged_entries_show_where_they_drop_and_open_a_held_folder(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/in.md"), "in").unwrap();
+    for name in ["a.md", "b.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let target = |cx: &mut VisualTestContext| explorer.read_with(cx, |e, _| e.drop_target());
+    let row = cx.debug_bounds("tree-row-name:a.md").unwrap();
+    cx.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::default());
+    let docs = cx.debug_bounds("tree-row-name:docs").unwrap();
+    let stride = px(crate::theme::sidebar_stride());
+    let over = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        draw(cx);
+    };
+    // The drag starts once the pointer moves.
+    over(point(row.center().x + px(8.), row.center().y), cx);
+    // Into the folder from its upper part; the dragged row fades.
+    over(point(docs.center().x, docs.center().y - stride * 0.25), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs".into()), "docs".into(), false, true))
+    );
+    explorer.read_with(cx, |e, _| assert_eq!(e.dragging(), [PathBuf::from("a.md")]));
+    // Beside it, a.md would stay where it is: no target.
+    over(point(docs.center().x, docs.center().y + stride * 0.3), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs".into()), "".into(), true, false))
+    );
+    let b = cx.debug_bounds("tree-row-name:b.md").unwrap();
+    over(b.center(), cx);
+    assert_eq!(target(cx).map(|t| t.3), Some(false));
+    // Held over the closed folder, it opens.
+    over(point(docs.center().x, docs.center().y - stride * 0.25), cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    settle_cloud(&view, cx, "the held folder opens", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .index_of(Path::new("docs/in.md"))
+            .is_some()
+    });
+    // Beside a file in it: into the folder, with the line.
+    let inner = cx.debug_bounds("tree-row-name:docs/in.md").unwrap();
+    over(inner.center(), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs/in.md".into()), "docs".into(), true, true))
+    );
+    cx.simulate_mouse_up(inner.center(), MouseButton::Left, Modifiers::default());
+    settle_cloud(&view, cx, "the move", &|s, cx| {
+        let session = s.explorer.session.read(cx);
+        !session.busy() && session.tree().index_of(Path::new("docs/a.md")).is_some()
+    });
+    assert!(root.join("docs/a.md").exists());
+    explorer.read_with(cx, |e, _| {
+        assert!(e.drop_target().is_none());
+        assert!(e.dragging().is_empty());
+    });
+    let _ = session;
+}
+
+/// `.explorer-tree-drop-feedback`: files from outside over the tree show a
+/// dashed outline with "Drop to add files", and come in where it said.
+#[gpui::test]
+fn files_from_outside_show_where_they_come_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("a.md"), "a").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("new.md");
+    std::fs::write(&file, "new").unwrap();
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let docs = cx.debug_bounds("tree-row-name:docs").unwrap();
+    let at = point(docs.center().x, docs.top() + px(4.));
+    cx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(vec![file.clone()].into()),
+    });
+    cx.simulate_event(FileDropEvent::Pending { position: at });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_some());
+    explorer.read_with(cx, |e, _| {
+        assert_eq!(
+            e.drop_target(),
+            Some((Some("docs".into()), "docs".into(), false, true))
+        )
+    });
+    // Taken back out of the window: nothing stays.
+    cx.simulate_event(FileDropEvent::Exited);
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_none());
+    cx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(vec![file.clone()].into()),
+    });
+    cx.simulate_event(FileDropEvent::Pending { position: at });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_some());
+    cx.simulate_event(FileDropEvent::Submit { position: at });
+    settle_cloud(&view, cx, "the import", &|_, _| {
+        root.join("docs/new.md").exists()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_none());
+}
