@@ -53,6 +53,7 @@ mod component_tests {
     mod reference_refresh_acceptance;
     mod render_budget_acceptance;
     mod scale_and_resize_acceptance;
+    mod shortcut_acceptance;
     mod style_contracts;
     mod table_inline_acceptance;
     mod table_interaction_acceptance;
