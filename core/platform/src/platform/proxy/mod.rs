@@ -1,24 +1,24 @@
 //! System proxy resolution for `reqwest` clients across macOS, Windows, and Linux.
 //!
-//! - macOS: CFNetwork PAC / WPAD evaluation (`macos.rs`)
+//! - macOS and iOS: CFNetwork PAC / WPAD evaluation (`macos.rs`)
 //! - Windows: WinHTTP WPAD / PAC / WinINET proxy configuration (`windows.rs`)
 //! - Linux: standard proxy environment variables + GNOME `gsettings` manual proxy (`linux.rs`)
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as imp;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use macos as imp;
 #[cfg(target_os = "windows")]
 use windows as imp;
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 mod imp {
     use super::Answer;
     pub(super) fn uses_custom_proxy() -> bool {
@@ -32,7 +32,7 @@ mod imp {
 /// How long a URL's answer is reused (by scheme, host and port).
 const CACHE_FOR: Duration = Duration::from_secs(60);
 /// The longest one PAC evaluation may take; past it, the request goes direct.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) const PAC_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What a resolution says: a proxy's URL, or direct.

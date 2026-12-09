@@ -369,26 +369,6 @@ impl PartialEq for DefaultIdentities {
 
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
-fn first_unused<T: Copy + Eq + std::hash::Hash>(
-    palette: &[T],
-    preferred: T,
-    used: &mut HashSet<T>,
-) -> T {
-    if palette.iter().all(|item| used.contains(item)) {
-        used.retain(|item| !palette.contains(item));
-    }
-    let start = palette
-        .iter()
-        .position(|item| *item == preferred)
-        .unwrap_or(0);
-    let pick = (0..palette.len())
-        .map(|step| palette[(start + step) % palette.len()])
-        .find(|item| !used.contains(item))
-        .unwrap_or(preferred);
-    used.insert(pick);
-    pick
-}
-
 impl Library {
     pub fn set_computer_identity(&mut self, key: String, mut identity: ComputerIdentity) {
         identity.name = identity
@@ -437,33 +417,10 @@ impl Library {
     /// oldest first (ids sort by creation), so a new machine never repaints the
     /// existing ones. Colors repeat only once all of them are in use.
     fn choose_default_identities(&mut self, entries: &[CloudEntry]) -> bool {
-        use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
-        let mut ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut colors = HashSet::new();
-        let mut shapes = HashSet::new();
-        for identity in ids
-            .iter()
-            .filter_map(|id| self.computer_identities.get(*id))
-        {
-            colors.insert(identity.color);
-            shapes.insert(identity.shape);
-        }
-        let mut defaults = HashMap::new();
-        for id in ids {
-            if self.computer_identities.contains_key(id) {
-                continue;
-            }
-            let mut identity = ComputerIdentity::cloud_deterministic(id);
-            identity.color = first_unused(&COMPUTER_COLORS[1..], identity.color, &mut colors);
-            identity.shape = first_unused(
-                &ComputerShape::CLOUD_PICKER_ORDER,
-                identity.shape,
-                &mut shapes,
-            );
-            defaults.insert(id.to_owned(), identity);
-        }
+        let defaults = crate::workspace::computer_identity::cloud_defaults(
+            entries.iter().map(|e| e.id.as_str()),
+            &self.computer_identities,
+        );
         if defaults == self.default_identities.0 {
             return false;
         }

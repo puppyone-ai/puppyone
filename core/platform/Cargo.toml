@@ -53,6 +53,12 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 # CFNetwork proxy resolution (`platform::proxy`): the release already in the lockfile.
 core-foundation-sys = "=0.8.7"
 
+# iOS keeps credentials in the same Keychain API as macOS, and resolves
+# proxies with the same CFNetwork calls.
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3.7"
+core-foundation-sys = "=0.8.7"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-lite = "2.6"
 oo7 = { version = "=0.6.0", default-features = false, features = ["async-std", "native_crypto"] }

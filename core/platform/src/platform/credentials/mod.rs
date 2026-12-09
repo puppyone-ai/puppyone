@@ -95,12 +95,41 @@ pub(crate) fn validate_secret(secret: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Returns the active operating system's credential store implementation.
+/// A store the embedding app supplies where the OS has none this crate can
+/// reach (Android: the app's Keystore-backed storage, handed over at launch).
+static INSTALLED: std::sync::OnceLock<std::sync::Arc<dyn CredentialStore>> = std::sync::OnceLock::new();
+
+/// Installs the app's credential store; the first one wins.
+pub fn install(store: std::sync::Arc<dyn CredentialStore>) -> bool {
+    INSTALLED.set(store).is_ok()
+}
+
+struct Installed(std::sync::Arc<dyn CredentialStore>);
+impl CredentialStore for Installed {
+    fn get(&self, ns: Namespace, account: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.0.get(ns, account)
+    }
+    fn set(&self, ns: Namespace, account: &str, secret: &[u8]) -> Result<(), Error> {
+        self.0.set(ns, account, secret)
+    }
+    fn delete(&self, ns: Namespace, account: &str) -> Result<(), Error> {
+        self.0.delete(ns, account)
+    }
+    fn availability(&self) -> Availability {
+        self.0.availability()
+    }
+}
+
+/// Returns the active operating system's credential store implementation
+/// (or the one the app installed).
 pub fn system() -> Box<dyn CredentialStore> {
+    if let Some(store) = INSTALLED.get() {
+        return Box::new(Installed(store.clone()));
+    }
     Box::new(imp::Store::new())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[path = "macos.rs"]
 mod imp;
 #[cfg(target_os = "windows")]
@@ -109,7 +138,7 @@ mod imp;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod imp;
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 #[path = "unsupported.rs"]
 mod imp;
 

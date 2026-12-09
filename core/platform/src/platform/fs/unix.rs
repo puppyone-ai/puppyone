@@ -190,17 +190,17 @@ fn copy_unix_xattrs(src_fd: RawFd, dst_fd: RawFd) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 unsafe fn xattr_list(fd: libc::c_int, buf: *mut libc::c_char, size: libc::size_t) -> libc::ssize_t {
     unsafe { libc::flistxattr(fd, buf, size, 0) }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 unsafe fn xattr_list(fd: libc::c_int, buf: *mut libc::c_char, size: libc::size_t) -> libc::ssize_t {
     unsafe { libc::flistxattr(fd, buf, size) }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 unsafe fn xattr_get(
     fd: libc::c_int,
     name: *const libc::c_char,
@@ -210,7 +210,7 @@ unsafe fn xattr_get(
     unsafe { libc::fgetxattr(fd, name, value, size, 0, 0) }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 unsafe fn xattr_get(
     fd: libc::c_int,
     name: *const libc::c_char,
@@ -220,7 +220,7 @@ unsafe fn xattr_get(
     unsafe { libc::fgetxattr(fd, name, value, size) }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 unsafe fn xattr_set(
     fd: libc::c_int,
     name: *const libc::c_char,
@@ -230,7 +230,7 @@ unsafe fn xattr_set(
     unsafe { libc::fsetxattr(fd, name, value, size, 0, 0) }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 unsafe fn xattr_set(
     fd: libc::c_int,
     name: *const libc::c_char,
