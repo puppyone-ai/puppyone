@@ -410,6 +410,17 @@ class WindowsTargetTest(unittest.TestCase):
             )
             rendered = script.read_text(encoding='utf-8')
             self.assertIn('!define URL_SCHEME "puppyone"', rendered)
+            # makensis runs from the script's folder: relative paths must not leak in.
+            relative = windows_target.render_nsis(
+                root / 'relative.nsi',
+                release=release,
+                policy=policy,
+                stage_dir=Path('release/stage'),
+                out_installer=Path('release/puppyone-setup.exe'),
+            ).read_text(encoding='utf-8')
+            stage_define = windows_target._nsis_escape(Path('release/stage').resolve())
+            self.assertIn(f'!define STAGE_DIR "{stage_define}"', relative)
+            self.assertNotIn('!define OUT_FILE "release', relative)
             self.assertIn('Software\\Classes\\${URL_SCHEME}', rendered)
             self.assertIn('Section "Uninstall"', rendered)
 

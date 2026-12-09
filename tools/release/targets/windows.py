@@ -137,7 +137,13 @@ def _nsis_escape(value):
 
 
 def render_nsis(out_script, *, release, policy, stage_dir, out_installer, template=NSIS_TEMPLATE):
-    """Write a concrete NSIS script combining release defines with `installer.nsi`."""
+    """Write a concrete NSIS script combining release defines with `installer.nsi`.
+
+    makensis runs from the script's own folder, so the stage and installer
+    paths are written absolute: `release\\stage` would mean
+    `release\\release\\stage` there."""
+    stage_dir = Path(stage_dir).resolve()
+    out_installer = Path(out_installer).resolve()
     header = '\n'.join([
         f'!define PRODUCT_NAME "{_nsis_escape(policy["name"])}"',
         f'!define PRODUCT_ID "{_nsis_escape(policy["id"])}"',
