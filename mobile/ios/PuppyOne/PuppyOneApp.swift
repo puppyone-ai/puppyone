@@ -8,6 +8,9 @@ struct PuppyOneApp: App {
     @Environment(\.scenePhase) private var phase
     private let store: Store = {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return Store.sample()
+        }
         if let mode = ByoDemoLaunch.mode {
             return Store.byoDemo(mode: mode)
         }
@@ -20,8 +23,9 @@ struct PuppyOneApp: App {
     }()
 
     init() {
+        let appStore = store
         ApprovalBridge.handle = { chatId, decision in
-            Store.shared.decide(chatId, decision == "deny" ? .deny : .once)
+            appStore.decide(chatId, decision == "deny" ? .deny : .once)
         }
     }
 

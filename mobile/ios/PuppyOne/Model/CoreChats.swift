@@ -4,14 +4,97 @@ import Foundation
 /// chat on screen and turns what it shows into the chat model the views draw.
 final class ChatListener: ChatEvents, @unchecked Sendable {
     let chatId: String
-    init(_ chatId: String) { self.chatId = chatId }
+    @MainActor weak var store: Store?
+    init(_ chatId: String, store: Store) {
+        self.chatId = chatId
+        self.store = store
+    }
     func changed() {
         let id = chatId
-        Task { @MainActor in Store.shared.refreshChat(id) }
+        Task { @MainActor [weak self] in self?.store?.scheduleRefreshChat(id) }
+    }
+}
+
+/// Reuses converted `Turn` values across refreshes whenever a `TurnInfo` is unchanged,
+/// and assigns a stable id to the in-flight `pendingPrompt` turn so SwiftUI does not rebuild it.
+struct TurnCache {
+    private var infoById: [String: TurnInfo] = [:]
+    private var turnById: [String: Turn] = [:]
+    private var pendingTurnId: String?
+    private var pendingStartedAt: Date?
+    private var lastPendingPrompt: String?
+
+    mutating func merge(
+        turns rawTurns: [TurnInfo],
+        pendingPrompt: String?,
+        approval: ApprovalInfo?,
+        now: () -> Date = { .now },
+        convert: (TurnInfo) -> Turn = { Turn(core: $0) }
+    ) -> [Turn] {
+        var result: [Turn] = []
+        result.reserveCapacity(rawTurns.count + 1)
+        var nextInfo: [String: TurnInfo] = [:]
+        var nextTurn: [String: Turn] = [:]
+
+        for raw in rawTurns {
+            let converted: Turn
+            if infoById[raw.id] == raw, let cached = turnById[raw.id] {
+                converted = cached
+            } else {
+                converted = convert(raw)
+            }
+            nextInfo[raw.id] = raw
+            nextTurn[raw.id] = converted
+            result.append(converted)
+        }
+        infoById = nextInfo
+        turnById = nextTurn
+
+        if let pending = pendingPrompt, !result.contains(where: { $0.u == pending && $0.live != nil }) {
+            if lastPendingPrompt != pending || pendingTurnId == nil {
+                pendingTurnId = "pending-\(UUID().uuidString)"
+                pendingStartedAt = now()
+                lastPendingPrompt = pending
+            }
+            var t = Turn(u: pending, startedAt: pendingStartedAt ?? now())
+            t.id = pendingTurnId!
+            result.append(t)
+        } else {
+            pendingTurnId = nil
+            pendingStartedAt = nil
+            lastPendingPrompt = nil
+        }
+
+        if let a = approval, !result.isEmpty {
+            result[result.count - 1].ask = Ask(
+                cmd: a.command ?? a.title,
+                d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title
+            )
+        }
+        return result
+    }
+}
+
+private struct ActivityDigest: Equatable {
+    var state: ChatState
+    var title: String
+    var lastStep: String?
+    var approvalCmd: String?
+
+    init(_ ch: Chat) {
+        state = ch.st
+        title = ch.t
+        lastStep = ch.turns.last?.steps.last.map { "\($0.v) \($0.o)" }
+        approvalCmd = ch.st == .approval ? ch.turns.last?.ask?.cmd : nil
     }
 }
 
 extension Store {
+    /// Schedules a coalesced refresh (50ms window) for `id`.
+    func scheduleRefreshChat(_ id: String) {
+        chatCoalescer.schedule(id)
+    }
+
     /// The chat came on screen: follow it (its history, then live).
     func openChat(_ id: String) {
         guard let core, open[id] == nil, let ch = chat(id) else { return }
@@ -24,7 +107,7 @@ extension Store {
                 cliId: cliId,
                 model: ch.model,
                 effort: ch.effort,
-                events: ChatListener(id)
+                events: ChatListener(id, store: self)
             )
             refreshChat(id)
         } catch {
@@ -37,22 +120,20 @@ extension Store {
         guard let live = open[id] else { return }
         let st = chat(id)?.st
         guard st != .working && st != .approval else { return }
+        chatCoalescer.cancel(id)
         live.leave()
         open[id] = nil
+        turnCaches[id] = nil
     }
 
     func refreshChat(_ id: String) {
         guard let live = open[id], let i = chats.firstIndex(where: { $0.id == id }) else { return }
         let info = live.info()
+        let beforeDigest = ActivityDigest(chats[i])
         var ch = chats[i]
-        var turns = info.turns.map { Turn(core: $0) }
-        if let pending = info.pendingPrompt, !turns.contains(where: { $0.u == pending && $0.live != nil }) {
-            turns.append(Turn(u: pending, startedAt: .now))
-        }
-        if let a = info.approval, !turns.isEmpty {
-            turns[turns.count - 1].ask = Ask(cmd: a.command ?? a.title, d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title)
-        }
-        ch.turns = turns
+        var cache = turnCaches[id] ?? TurnCache()
+        ch.turns = cache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
+        turnCaches[id] = cache
         ch.approvalId = info.approval?.requestId
         ch.canAllowAlways = info.approval?.canAllowAlways ?? true
         ch.st = info.approval != nil ? .approval : (info.running || info.submitting || info.pendingPrompt != nil) ? .working : .done
@@ -64,7 +145,9 @@ extension Store {
         chats[i] = ch
         if was == .working && ch.st == .done { notifyDone(ch) }
         if was != .approval && ch.st == .approval { notifyNeedsYou(ch) }
-        LiveActivities.sync(self)
+        if beforeDigest != ActivityDigest(ch) {
+            LiveActivities.sync(self)
+        }
     }
 
     /// Sends through the core; a chat started on this phone gets its session with its first message.

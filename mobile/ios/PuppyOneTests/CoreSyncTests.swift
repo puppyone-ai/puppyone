@@ -1,0 +1,148 @@
+import XCTest
+@testable import PuppyOne
+
+@MainActor
+final class CoreSyncTests: XCTestCase {
+    // MARK: - Coalescer
+
+    func testCoalescerMergesMultipleTriggersWithinWindowIntoOne() async {
+        var fired: [String] = []
+        let coalescer = Coalescer<String>(window: .milliseconds(50)) { key in
+            fired.append(key)
+        }
+
+        for _ in 0..<10 {
+            coalescer.schedule("chat-1")
+            try? await Task.sleep(for: .milliseconds(3))
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(fired, ["chat-1"])
+    }
+
+    func testCoalescerKeepsDifferentKeysIndependent() async {
+        var fired: [String] = []
+        let coalescer = Coalescer<String>(window: .milliseconds(40)) { key in
+            fired.append(key)
+        }
+
+        coalescer.schedule("chat-a")
+        coalescer.schedule("chat-b")
+        coalescer.schedule("chat-a")
+        coalescer.schedule("chat-b")
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(Set(fired), ["chat-a", "chat-b"])
+        XCTAssertEqual(fired.count, 2)
+    }
+
+    func testCoalescerCancelPreventsScheduledExecution() async {
+        var fired: [String] = []
+        let coalescer = Coalescer<String>(window: .milliseconds(50)) { key in
+            fired.append(key)
+        }
+
+        coalescer.schedule("chat-1")
+        coalescer.cancel("chat-1")
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertTrue(fired.isEmpty)
+    }
+
+    // MARK: - TurnCache
+
+    private func makeTurnInfo(id: String, prompt: String, answer: String, running: Bool = false) -> TurnInfo {
+        TurnInfo(
+            id: id,
+            prompt: prompt,
+            sender: nil,
+            steps: [],
+            answer: answer,
+            answerBlocks: [],
+            running: running,
+            status: running ? "running" : "completed",
+            startedAtMs: 1_700_000_000_000,
+            durationMs: running ? nil : 1_200
+        )
+    }
+
+    func testTurnCacheReusesUnchangedTurnWithoutReconverting() {
+        var cache = TurnCache()
+        var convertedIds: [String] = []
+        let t0 = makeTurnInfo(id: "t0", prompt: "First", answer: "Done")
+
+        let first = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil) { info in
+            convertedIds.append(info.id)
+            return Turn(core: info)
+        }
+        let second = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil) { info in
+            convertedIds.append(info.id)
+            return Turn(core: info)
+        }
+
+        XCTAssertEqual(convertedIds, ["t0"])
+        XCTAssertEqual(first, second)
+    }
+
+    func testTurnCacheReconvertsOnlyChangedTurn() {
+        var cache = TurnCache()
+        var convertedIds: [String] = []
+        let t0 = makeTurnInfo(id: "t0", prompt: "First", answer: "Done")
+        let t1a = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hel", running: true)
+        let t1b = makeTurnInfo(id: "t1", prompt: "Second", answer: "Hello", running: true)
+
+        let first = cache.merge(turns: [t0, t1a], pendingPrompt: nil, approval: nil) { info in
+            convertedIds.append(info.id)
+            return Turn(core: info)
+        }
+        convertedIds.removeAll()
+
+        let second = cache.merge(turns: [t0, t1b], pendingPrompt: nil, approval: nil) { info in
+            convertedIds.append(info.id)
+            return Turn(core: info)
+        }
+
+        XCTAssertEqual(convertedIds, ["t1"])
+        XCTAssertEqual(first[0], second[0])
+        XCTAssertEqual(second.count, 2)
+    }
+
+    func testTurnCacheKeepsPendingPromptIdStableAcrossRefreshes() {
+        var cache = TurnCache()
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let first = cache.merge(turns: [], pendingPrompt: "Run tests", approval: nil, now: { fixedNow })
+        let second = cache.merge(
+            turns: [],
+            pendingPrompt: "Run tests",
+            approval: nil,
+            now: { fixedNow.addingTimeInterval(5) }
+        )
+
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(second.count, 1)
+        XCTAssertEqual(first[0].id, second[0].id)
+        XCTAssertEqual(first[0].startedAt, fixedNow)
+        XCTAssertEqual(second[0].startedAt, fixedNow)
+    }
+
+    func testTurnCacheAttachesAndClearsApprovalWithoutStaleState() {
+        var cache = TurnCache()
+        let t0 = makeTurnInfo(id: "t0", prompt: "Push branch", answer: "", running: true)
+        let approval = ApprovalInfo(
+            requestId: "req-1",
+            title: "Run command",
+            command: "git push",
+            cwd: nil,
+            reason: "Publish branch",
+            canAllowAlways: true,
+            resolving: false
+        )
+
+        let withApproval = cache.merge(turns: [t0], pendingPrompt: nil, approval: approval)
+        XCTAssertEqual(withApproval.last?.ask?.cmd, "git push")
+
+        let cleared = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil)
+        XCTAssertNil(cleared.last?.ask)
+    }
+}

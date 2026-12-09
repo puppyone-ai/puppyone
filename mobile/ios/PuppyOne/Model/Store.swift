@@ -70,6 +70,12 @@ final class Store {
     var startError: String?
     /// Chats the core is following now, by chat id.
     @ObservationIgnored var open: [String: LiveChat] = [:]
+    /// Per-chat turn conversion cache so unchanged turns are reused across refreshes.
+    @ObservationIgnored var turnCaches: [String: TurnCache] = [:]
+    /// Coalesces high-frequency chat refresh events (50ms window per chat).
+    @ObservationIgnored lazy var chatCoalescer = Coalescer<String>(window: .milliseconds(50)) { [weak self] id in
+        self?.refreshChat(id)
+    }
     /// Each computer's files: closed, opening (with desktop's stage line), open or failed.
     var filesState: [String: FilesState] = [:]
     /// Each computer's live screen while a view shows it.
@@ -205,8 +211,10 @@ final class Store {
             signedIn = a.state == .signedIn || a.state == .offline
             if let email = a.email { user = UserInfo(name: Self.displayName(email), email: email) }
             if !signedIn && wasIn && a.state != .restoring {
+                chatCoalescer.cancelAll()
                 for chat in open.values { chat.leave() }
                 open = [:]
+                turnCaches = [:]
                 path = []; computers = []; chats = []; spaces = []; filesState = [:]
                 for f in screens.values { f.close() }
                 screens = [:]
@@ -228,9 +236,11 @@ final class Store {
             for c in next where !known.contains(c.id) { core.loadSessions(computerId: c.id) }
         case .sessions(let cid):
             // Chats started here stay under their own id once their session exists; open chats keep their turns.
+            let rows = core.sessions(computerId: cid)
+            let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let local = chats.filter { $0.c == cid && ($0.sessionId != nil || $0.id.hasPrefix("new-")) }
             let claimed = Set(local.compactMap(\.sessionId))
-            var fresh = core.sessions(computerId: cid).filter { !claimed.contains($0.id) }.map(Chat.init)
+            var fresh = rows.filter { !claimed.contains($0.id) }.map(Chat.init)
             for i in fresh.indices {
                 if let old = chats.first(where: { $0.id == fresh[i].id }), open[old.id] != nil {
                     let title = fresh[i].t, updated = fresh[i].updated, tm = fresh[i].tm
@@ -240,7 +250,7 @@ final class Store {
             }
             var kept = local
             for i in kept.indices {
-                if let sid = kept[i].sessionId, let row = core.sessions(computerId: cid).first(where: { $0.id == sid }) {
+                if let sid = kept[i].sessionId, let row = byId[sid] {
                     kept[i].updated = Chat.parseDate(row.updatedAt); kept[i].tm = kept[i].updated.map(Chat.compactTime) ?? kept[i].tm
                 }
             }
