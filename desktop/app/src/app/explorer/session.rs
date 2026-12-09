@@ -160,6 +160,8 @@ pub(in crate::app) struct ExplorerSession {
     creating: Option<(PathBuf, crate::features::create_new::Entry)>,
     /// The document a reveal is opening folders for, while one is read.
     revealing: Option<PathBuf>,
+    /// Folders whose listing is being read.
+    loading: std::collections::BTreeSet<PathBuf>,
 }
 impl EventEmitter<SessionEvent> for ExplorerSession {}
 
@@ -214,6 +216,7 @@ impl ExplorerSession {
             clipboard_op: None,
             creating: None,
             revealing: None,
+            loading: Default::default(),
         };
         let files = preferences.read(cx).state.files.clone();
         session.apply_visibility(&files, cx);
@@ -321,14 +324,24 @@ impl ExplorerSession {
             return true;
         }
         if self.tree.find(path).is_some_and(|n| n.folder) {
-            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+            self.read_folder(path.to_path_buf(), cx);
         }
         false
+    }
+    /// Asks the shell for `folder`'s listing; the folder's row shows it is
+    /// loading until it comes back (`loadingPaths`).
+    fn read_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.loading.insert(folder.clone());
+        cx.emit(SessionEvent::LoadChildren(folder));
+    }
+    /// `folder`'s listing is being read.
+    pub fn is_loading(&self, folder: &Path) -> bool {
+        self.loading.contains(folder)
     }
     /// Retries a failed folder listing for `path`.
     pub fn retry_folder_load(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.tree.retry_folder(path) {
-            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+            self.read_folder(path.to_path_buf(), cx);
             cx.notify();
         }
     }
@@ -436,6 +449,7 @@ impl ExplorerSession {
     ///   view-matched skeleton for `target` instead of freezing on stale files.
     pub fn begin_switch(&mut self, target: SwitchingTarget, cx: &mut Context<Self>) -> bool {
         self.switching_error = None;
+        self.loading.clear();
         if let Some(ws) = &self.workspace
             && Self::workspace_matches_target(ws, &target)
             && self.tree_owner.as_deref() == Some(Self::workspace_key(ws).as_str())
@@ -572,6 +586,7 @@ impl ExplorerSession {
         // The banner belongs to the project whose operation failed.
         self.operation_error = None;
         self.revealing = None;
+        self.loading.clear();
         self.op_inline = false;
         let empty = Retained {
             tree: Tree {
@@ -736,6 +751,7 @@ impl ExplorerSession {
         children: crate::workspace::Result<Vec<Node>>,
         cx: &mut Context<Self>,
     ) {
+        self.loading.remove(path);
         match children {
             // The root reread of `retry_root`.
             Ok(nodes) if path.as_os_str().is_empty() => self.tree.refresh_children(path, nodes),
@@ -793,7 +809,7 @@ impl ExplorerSession {
         self.revealing = None;
         if let Some(folder) = self.tree.reveal(path) {
             self.revealing = Some(path.to_path_buf());
-            cx.emit(SessionEvent::LoadChildren(folder));
+            self.read_folder(folder, cx);
         }
         if let Some(index) = self.tree.index_of(path) {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -817,7 +833,7 @@ impl ExplorerSession {
         cx.notify();
         if item.folder {
             if self.tree.toggle(&item.path) {
-                cx.emit(SessionEvent::LoadChildren(item.path));
+                self.read_folder(item.path, cx);
             }
             Some(Activation::Folder)
         } else {
@@ -832,14 +848,14 @@ impl ExplorerSession {
     /// Expands or collapses `path`, reading it first if it never was.
     pub fn set_expanded(&mut self, path: &Path, expanded: bool, cx: &mut Context<Self>) {
         if self.tree.set_expanded(path, expanded) {
-            cx.emit(SessionEvent::LoadChildren(path.to_owned()));
+            self.read_folder(path.to_owned(), cx);
         }
         cx.notify();
     }
     /// `onRetryFolder`: read a failed folder again.
     pub fn retry_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.tree.retry_folder(path) {
-            cx.emit(SessionEvent::LoadChildren(path.to_owned()));
+            self.read_folder(path.to_owned(), cx);
         }
         cx.notify();
     }

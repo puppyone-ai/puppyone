@@ -150,7 +150,8 @@ impl SidebarRow {
         self.focused = focused;
         self
     }
-    /// Cut to the clipboard: the glyph and label fade.
+    /// Cut to the clipboard: the glyph and label fade, lifting a little
+    /// while hovered or focused.
     pub fn dimmed(mut self, dimmed: bool) -> Self {
         self.dimmed = dimmed;
         self
@@ -166,6 +167,10 @@ impl SidebarRow {
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
+    }
+    /// The hover group of the row, for content that answers its hover.
+    pub fn hover_group(&self) -> SharedString {
+        format!("sidebar-row-{}", self.id).into()
     }
     /// A click on the leading slot (`.tree-icon-slot`, a folder's disclosure)
     /// goes here instead of to the row.
@@ -219,7 +224,7 @@ impl StatefulInteractiveElement for SidebarRow {}
 impl RenderOnce for SidebarRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = self.palette.unwrap_or_else(|| cx.palette());
-        let group = SharedString::from(format!("sidebar-row-{}", self.id));
+        let group = self.hover_group();
         let (selected, open, disabled) = (self.selected, self.open, self.disabled);
         let lit = selected || open;
         let tint = theme::alpha(t.hover, 0.86);
@@ -362,7 +367,10 @@ impl RenderOnce for SidebarRow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(dimmed, |d| d.opacity(0.48))
+                    .when(dimmed, |d| {
+                        d.opacity(if focused { 0.64 } else { 0.48 })
+                            .group_hover(group.clone(), |s| s.opacity(0.64))
+                    })
                     .child(leading)
             }))
             .children(self.label.map(|label| {
@@ -370,7 +378,10 @@ impl RenderOnce for SidebarRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(dimmed, |d| d.opacity(0.48))
+                    .when(dimmed, |d| {
+                        d.opacity(if focused { 0.64 } else { 0.48 })
+                            .group_hover(group.clone(), |s| s.opacity(0.64))
+                    })
                     .child(label)
             }))
             .children(self.children);

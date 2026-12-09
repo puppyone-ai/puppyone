@@ -166,7 +166,7 @@ impl Explorer {
         let t = cx.palette();
         let icon_theme = self.preferences.read(cx).state.file_icon_theme.clone();
         let width = self.host.frame.w - 2. * metric::SIDEBAR_ROW_LEFT_GAP;
-        let cut = matches!(self.session.read(cx).clipboard(), Some(FileClipboard::Cut(p)) if p.contains(&item.path));
+        let cut = is_cut(self.session.read(cx).clipboard(), &item.path);
         let mut row = SidebarRow::new(id)
             .dimmed(cut)
             .indent(row_indent(item, self.host.frame.w));
@@ -210,6 +210,8 @@ impl Explorer {
                 .w(px(1.))
                 .bg(t.guide)
         }));
+        let group = row.hover_group();
+        let focused = self.cursor_ring(&item.path, cx);
         row.child(
             div()
                 .debug_selector(|| format!("tree-row-name:{}", item.path.display()))
@@ -218,7 +220,10 @@ impl Explorer {
                 .min_w_0()
                 .items_baseline()
                 .gap(px(5.))
-                .when(cut, |d| d.opacity(0.48))
+                .when(cut, |d| {
+                    d.opacity(if focused { 0.64 } else { 0.48 })
+                        .group_hover(group, |s| s.opacity(0.64))
+                })
                 .child(
                     div()
                         .min_w_0()
@@ -227,15 +232,22 @@ impl Explorer {
                         .child(item.display.clone()),
                 )
                 .children(item.extension.clone().map(|ext| {
-                    // `.tree-label-extension` with its `· ` prefix.
+                    // `.tree-label-extension` with its `· ` prefix: the
+                    // name's size and weight, only lighter ink.
                     div()
                         .flex_shrink_0()
-                        .text_size(px(theme::ty().left.meta))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.subtle)
                         .child(format!("· {ext}"))
                 })),
         )
+    }
+    /// `.tree-loading-indicator`: the folder's listing is being read.
+    fn loading_mark(&self, index: usize, item: &crate::model::Row, cx: &App) -> Option<AnyElement> {
+        (item.folder && !item.expanded && self.session.read(cx).is_loading(&item.path)).then(|| {
+            crate::ui::loading::LoadingMark::new(("tree-row-loading", index))
+                .silent()
+                .into_any_element()
+        })
     }
     /// `ExplorerTreeMetaRow` with a retry path: the failed folder's line,
     /// indented one step past its children (`--depth` + one indent), the
@@ -375,8 +387,10 @@ impl Explorer {
             .and_then(|menu| menu.row_trigger(&item.path));
         let turn = self.motion.disclosure(index);
         let changed = self.agent_changed(&item, cx);
+        let loading = self.loading_mark(index, &item, cx);
         let mut row = self
             .row_body(("tree-row", index), &item, turn, changed && !selected, cx)
+            .children(loading)
             .selected(selected)
             .changed(changed)
             .focused(self.cursor_ring(&item.path, cx))
@@ -530,4 +544,29 @@ impl Explorer {
 fn row_indent(item: &crate::model::Row, frame: f32) -> f32 {
     let width = frame - 2. * metric::SIDEBAR_ROW_LEFT_GAP;
     (item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.))
+}
+
+/// `isPathInSetOrDescendant`: a cut entry, or anything in a cut folder.
+fn is_cut(clipboard: Option<&FileClipboard>, path: &Path) -> bool {
+    matches!(clipboard, Some(FileClipboard::Cut(paths)) if paths.iter().any(|p| path.starts_with(p)))
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+    /// `explorerRowInteraction.ts`: a cut folder dims what it holds; a copy
+    /// dims nothing.
+    #[test]
+    fn a_cut_folder_dims_what_it_holds() {
+        let cut = FileClipboard::Cut(vec!["docs".into()]);
+        assert!(is_cut(Some(&cut), Path::new("docs")));
+        assert!(is_cut(Some(&cut), Path::new("docs/a/b.md")));
+        assert!(!is_cut(Some(&cut), Path::new("docs-old/a.md")));
+        assert!(!is_cut(
+            Some(&FileClipboard::Copy(vec!["docs".into()])),
+            Path::new("docs")
+        ));
+        assert!(!is_cut(None, Path::new("docs")));
+    }
 }

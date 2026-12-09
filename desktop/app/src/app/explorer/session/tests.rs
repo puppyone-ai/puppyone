@@ -366,3 +366,21 @@ fn revealing_a_document_reads_the_folders_it_sits_in(cx: &mut TestAppContext) {
         assert!(e.revealing.is_none());
     });
 }
+/// `loadingPaths`: a folder read for the first time says so until its
+/// listing comes back.
+#[gpui::test]
+fn a_folder_being_read_shows_it_is_loading(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("docs")).unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    let preferences = cx.new(|_| PreferencesStore::memory());
+    let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
+        e.set_expanded(Path::new("docs"), true, cx);
+        assert!(e.is_loading(Path::new("docs")));
+        e.children_loaded(Path::new("docs"), ws.list(Path::new("docs")), cx);
+        assert!(!e.is_loading(Path::new("docs")));
+    });
+}
