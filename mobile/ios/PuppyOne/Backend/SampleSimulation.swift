@@ -187,7 +187,7 @@ final class SampleChatHandle: ChatHandle {
         title = chat.t; timeLabel = chat.tm; state = chat.st; turns = chat.turns; alwaysAllow = chat.alwaysAllow
     }
 
-    func snapshot() -> ChatSnapshot {
+    func snapshot() async -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
             approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: nil

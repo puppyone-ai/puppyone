@@ -28,7 +28,7 @@ enum Route: Hashable {
 
 enum ComputerTab: String, CaseIterable { case files = "Files", screen = "Screen", history = "History", settings = "Settings" }
 enum Appearance: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
-enum Decision { case once, always, deny }
+enum Decision: Sendable { case once, always, deny }
 
 /// Where a new chat will work: a computer and, optionally, one of its folders.
 struct Place: Hashable { var cid: String; var folder: String? }

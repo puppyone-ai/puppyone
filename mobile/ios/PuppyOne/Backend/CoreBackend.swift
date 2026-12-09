@@ -18,15 +18,6 @@ private final class CoreEvents: MobileEvents, @unchecked Sendable {
     }
 }
 
-private final class ChatListener: ChatEvents, @unchecked Sendable {
-    private let onChange: @MainActor () -> Void
-    init(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
-    func changed() {
-        let cb = onChange
-        Task { @MainActor in cb() }
-    }
-}
-
 private final class CoreAgentsListener: AgentsEvents, @unchecked Sendable {
     private weak var backend: CoreBackend?
     private let openUrls: Bool
@@ -55,48 +46,6 @@ private final class CoreAgentsListener: AgentsEvents, @unchecked Sendable {
             }
         }
     }
-}
-
-@MainActor
-private final class CoreChatHandle: ChatHandle {
-    private let live: LiveChat
-    private var turnCache = TurnCache()
-
-    init(live: LiveChat) { self.live = live }
-
-    func snapshot() -> ChatSnapshot {
-        let info = live.info()
-        let turns = turnCache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
-        let state: ChatState = info.approval != nil
-            ? .approval
-            : (info.running || info.submitting || info.pendingPrompt != nil) ? .working : .done
-        return ChatSnapshot(
-            turns: turns,
-            state: state,
-            sessionId: info.sessionId,
-            title: info.title,
-            timeLabel: nil,
-            approvalId: info.approval?.requestId,
-            canAllowAlways: info.approval?.canAllowAlways ?? true,
-            teammate: info.teammate,
-            error: info.error
-        )
-    }
-
-    func send(text: String, attachments: [String]) throws {
-        try live.send(text: text)
-    }
-
-    func stop() { live.stop() }
-
-    func approve(requestId: String, decision: Decision) {
-        live.approve(
-            requestId: requestId,
-            decision: decision == .once ? .once : decision == .always ? .always : .deny
-        )
-    }
-
-    func leave() { live.leave() }
 }
 
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).

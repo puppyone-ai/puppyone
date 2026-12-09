@@ -1,8 +1,8 @@
 import Foundation
 
-enum StepKind: String, Codable { case explore, run, edit, think }
+enum StepKind: String, Codable, Sendable { case explore, run, edit, think }
 
-struct Step: Codable, Hashable, Identifiable {
+struct Step: Codable, Hashable, Identifiable, Sendable {
     var id = UUID().uuidString
     var k: StepKind
     var v: String              // verb: Read, Ran, Edited…
@@ -17,18 +17,18 @@ struct Step: Codable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey { case k, v, o, m, list, out, failed, live, diff }
 }
 
-struct Block: Codable, Hashable {
+struct Block: Codable, Hashable, Sendable {
     var t: String              // p, code, h, note, li
     var text: String
 }
 
-struct Ask: Codable, Hashable {
+struct Ask: Codable, Hashable, Sendable {
     var cmd: String
     var d: String
 }
 
 /// [kind, start, end, label, flag]
-struct Span: Decodable, Hashable {
+struct Span: Decodable, Hashable, Sendable {
     var kind: String
     var start: Double
     var end: Double
@@ -47,7 +47,7 @@ struct Span: Decodable, Hashable {
     }
 }
 
-struct Turn: Decodable, Hashable, Identifiable {
+struct Turn: Decodable, Hashable, Identifiable, Sendable {
     var id = UUID().uuidString
     var u: String
     var worked: Double?
@@ -69,7 +69,7 @@ struct Turn: Decodable, Hashable, Identifiable {
     }
 }
 
-enum ChatState: String, Codable { case done, working, approval, queued, draft }
+enum ChatState: String, Codable, Sendable { case done, working, approval, queued, draft }
 
 struct Chat: Decodable, Identifiable, Hashable {
     var id: String

@@ -52,16 +52,18 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(chat.turns, turnsBefore)
     }
 
-    func testSampleApprovalAllowsAndDeniesWithRealApprovalId() {
+    func testSampleApprovalAllowsAndDeniesWithRealApprovalId() async {
         let storeAllow = AppStore.sample()
         XCTAssertNotNil(storeAllow.chat("c3")?.approvalId)
         storeAllow.decide("c3", .once)
+        await storeAllow.refreshChatAsync("c3")
         XCTAssertEqual(storeAllow.chat("c3")?.st, .working)
         XCTAssertNil(storeAllow.chat("c3")?.turns.last?.ask)
 
         let storeDeny = AppStore.sample()
         XCTAssertNotNil(storeDeny.chat("c3")?.approvalId)
         storeDeny.decide("c3", .deny)
+        await storeDeny.refreshChatAsync("c3")
         XCTAssertEqual(storeDeny.chat("c3")?.st, .done)
         XCTAssertNil(storeDeny.chat("c3")?.turns.last?.ask)
     }
@@ -174,5 +176,87 @@ final class ArchitectureTests: XCTestCase {
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
         XCTAssertFalse(invalidated.withLock { $0 })
         XCTAssertTrue(store.chat("sess-a") === chatA)
+    }
+
+    // MARK: - Out-of-Order Async Snapshots (B2)
+
+    func testOutOfOrderSnapshotsDiscardStaleResult() async {
+        final class ControlledChatHandle: ChatHandle {
+            private var continuations: [CheckedContinuation<ChatSnapshot, Never>] = []
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+
+            func snapshot() async -> ChatSnapshot {
+                await withCheckedContinuation { cont in
+                    continuations.append(cont)
+                    if !waiters.isEmpty {
+                        waiters.removeFirst().resume()
+                    }
+                }
+            }
+
+            func waitUntilPending(_ target: Int) async {
+                while continuations.count < target {
+                    await withCheckedContinuation { cont in
+                        waiters.append(cont)
+                    }
+                }
+            }
+
+            func resolve(at index: Int, snapshot: ChatSnapshot) {
+                continuations[index].resume(returning: snapshot)
+            }
+
+            func send(text: String, attachments: [String]) throws {}
+            func stop() {}
+            func approve(requestId: String, decision: Decision) {}
+            func leave() {}
+        }
+
+        let store = AppStore.sample()
+        let handle = ControlledChatHandle()
+        // Use idle chat "c1" so SampleBackend.startSampleWork() never races with this test.
+        store.open["c1"] = handle
+
+        let staleTask = Task { await store.refreshChatAsync("c1") }
+        await handle.waitUntilPending(1)
+
+        let newerTask = Task { await store.refreshChatAsync("c1") }
+        await handle.waitUntilPending(2)
+
+        let newerSnap = ChatSnapshot(
+            turns: [Turn(u: "Prompt", steps: [], a: [Block(t: "p", text: "Newer answer")], tl: [], startedAt: nil)],
+            state: .done,
+            sessionId: nil,
+            title: "Newer Title",
+            timeLabel: "Now",
+            approvalId: nil,
+            canAllowAlways: true,
+            teammate: false,
+            error: nil
+        )
+        let staleSnap = ChatSnapshot(
+            turns: [Turn(u: "Prompt", steps: [], a: [Block(t: "p", text: "Stale answer")], tl: [], startedAt: nil)],
+            state: .working,
+            sessionId: nil,
+            title: "Stale Title",
+            timeLabel: "Old",
+            approvalId: nil,
+            canAllowAlways: true,
+            teammate: false,
+            error: nil
+        )
+
+        // Newer snapshot completes BEFORE stale snapshot.
+        handle.resolve(at: 1, snapshot: newerSnap)
+        await newerTask.value
+        XCTAssertEqual(store.chat("c1")?.t, "Newer Title")
+        XCTAssertEqual(store.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
+
+        // Stale snapshot completes AFTER newer snapshot and MUST be discarded.
+        handle.resolve(at: 0, snapshot: staleSnap)
+        await staleTask.value
+        XCTAssertEqual(store.chat("c1")?.t, "Newer Title")
+        XCTAssertEqual(store.chat("c1")?.st, .done)
+        XCTAssertEqual(store.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
     }
 }

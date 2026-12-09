@@ -43,10 +43,35 @@ struct ChatSnapshot: Sendable {
     var error: String?
 }
 
+/// Tracks monotonic refresh generations per chat so out-of-order async snapshots never overwrite newer state.
+struct SnapshotGate {
+    private var latest: [String: UInt64] = [:]
+    private var nextValue: UInt64 = 0
+
+    mutating func begin(for chatId: String) -> UInt64 {
+        nextValue &+= 1
+        latest[chatId] = nextValue
+        return nextValue
+    }
+
+    func isCurrent(_ generation: UInt64, for chatId: String) -> Bool {
+        latest[chatId] == generation
+    }
+
+    mutating func invalidate(for chatId: String) {
+        nextValue &+= 1
+        latest[chatId] = nextValue
+    }
+
+    mutating func invalidateAll() {
+        latest.removeAll()
+    }
+}
+
 /// Live handle to one chat (core session client or sample simulator).
 @MainActor
 protocol ChatHandle: AnyObject {
-    func snapshot() -> ChatSnapshot
+    func snapshot() async -> ChatSnapshot
     func send(text: String, attachments: [String]) throws
     func stop()
     func approve(requestId: String, decision: Decision)

@@ -149,7 +149,7 @@ final class CoreSyncTests: XCTestCase {
 
     // MARK: - Presence Cache
 
-    func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() {
+    func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() async {
         let store = AppStore.sample()
         XCTAssertEqual(store.presence["todo"]?.tone, .live)
         XCTAssertEqual(store.presence["mac"]?.tone, .need)
@@ -159,6 +159,7 @@ final class CoreSyncTests: XCTestCase {
         // Working chat takes precedence over asleep unless computer is waking/restarting/creating,
         // while stopping the working chat exposes asleep.
         store.stop("c2")
+        await store.refreshChatAsync("c2")
         XCTAssertEqual(store.presence["todo"]?.tone, .asleep)
         XCTAssertFalse(store.isBusy("todo"))
     }

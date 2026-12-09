@@ -25,6 +25,9 @@ BACKEND_PROTOCOL_EXT_RE = re.compile(
     r"FileBrowser|ScreenService|PersonalAgents|ComputerAdmin|LocalContent|SampleContent)\b"
 )
 EMPTY_FUNC_RE = re.compile(r"\bfunc\b[^{}]*\{\s*\}")
+LIVE_INFO_RE = re.compile(r"\blive\.info\(\)")
+ACTOR_DECL_RE = re.compile(r"^\s*(?:private\s+|internal\s+|public\s+)?actor\s+\w+")
+TYPE_DECL_RE = re.compile(r"^\s*(?:(?:private|internal|public|final)\s+)*(?:class|struct|enum|actor)\s+\w+")
 
 
 def is_generated(path: Path) -> bool:
@@ -34,6 +37,37 @@ def is_generated(path: Path) -> bool:
 def strip_comments(line: str) -> str:
     idx = line.find("//")
     return line if idx == -1 else line[:idx]
+
+
+def check_live_info_off_main(swift_file: Path, rel_ios: Path) -> list[str]:
+    """Ensure `live.info()` is only invoked inside a non-@MainActor `actor`."""
+    violations: list[str] = []
+    lines = swift_file.read_text(encoding="utf-8").splitlines()
+    in_non_main_actor = False
+    actor_depth = 0
+    saw_main_actor_attr = False
+
+    for lineno, raw in enumerate(lines, start=1):
+        code = strip_comments(raw)
+        if "@MainActor" in code and not in_non_main_actor:
+            saw_main_actor_attr = True
+        if not in_non_main_actor and ACTOR_DECL_RE.match(code):
+            if not saw_main_actor_attr:
+                in_non_main_actor = True
+                actor_depth = code.count("{") - code.count("}")
+            saw_main_actor_attr = False
+        elif not in_non_main_actor and TYPE_DECL_RE.match(code):
+            saw_main_actor_attr = False
+        elif in_non_main_actor:
+            actor_depth += code.count("{") - code.count("}")
+            if actor_depth <= 0:
+                in_non_main_actor = False
+
+        if LIVE_INFO_RE.search(code) and not in_non_main_actor:
+            violations.append(
+                f"{rel_ios}:{lineno}: live.info() must run inside a non-@MainActor actor: {raw.strip()}"
+            )
+    return violations
 
 
 def check_backend_protocol_extensions(swift_file: Path, rel_ios: Path) -> list[str]:
@@ -97,6 +131,7 @@ def check_repo() -> list[str]:
                 violations.append(f"{rel_ios}:{lineno}: .shared singleton reference outside App/: {raw.strip()}")
 
         violations.extend(check_backend_protocol_extensions(swift_file, rel_ios))
+        violations.extend(check_live_info_off_main(swift_file, rel_ios))
 
     return violations
 

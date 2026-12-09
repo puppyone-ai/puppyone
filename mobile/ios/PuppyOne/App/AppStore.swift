@@ -12,6 +12,7 @@ final class AppStore: BackendSink {
 
     @ObservationIgnored let backend: any Backend
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
+    @ObservationIgnored var snapshotGate = SnapshotGate()
     @ObservationIgnored lazy var chatCoalescer = Coalescer<String>(window: .milliseconds(50)) { [weak self] id in
         self?.refreshChat(id)
     }
@@ -123,15 +124,27 @@ final class AppStore: BackendSink {
         let st = chat(id)?.st
         guard st != .working && st != .approval else { return }
         chatCoalescer.cancel(id)
+        snapshotGate.invalidate(for: id)
         live.leave()
         open[id] = nil
     }
 
     func refreshChat(_ id: String) {
-        guard let live = open[id] ?? backend.chats.existingChatHandle(id), let ch = chat(id) else { return }
+        Task { [weak self] in await self?.refreshChatAsync(id) }
+    }
+
+    func refreshChatAsync(_ id: String) async {
+        guard let live = open[id] ?? backend.chats.existingChatHandle(id) else { return }
+        let gen = snapshotGate.begin(for: id)
+        let snap = await live.snapshot()
+        applySnapshot(snap, for: id, generation: gen)
+    }
+
+    func applySnapshot(_ snap: ChatSnapshot, for id: String, generation: UInt64) {
+        guard snapshotGate.isCurrent(generation, for: id), let ch = chat(id) else { return }
         let before = ch.activityDigest
         let was = ch.st
-        ch.apply(live.snapshot(), computerName: computer(ch.c)?.name)
+        ch.apply(snap, computerName: computer(ch.c)?.name)
         if was == .working && ch.st == .done { Notifications.notifyDone(ch, enabled: notifyFinish) }
         if was != .approval && ch.st == .approval { Notifications.notifyNeedsYou(ch, enabled: notifyNeedsMe) }
         if before != ch.activityDigest { recomputePresence(); LiveActivities.sync(self) }
@@ -218,6 +231,7 @@ final class AppStore: BackendSink {
         }
         guard !signedIn && wasIn && a.state != .restoring else { return }
         chatCoalescer.cancelAll()
+        snapshotGate.invalidateAll()
         open.values.forEach { $0.leave() }; open = [:]
         screens.values.forEach { $0.close() }; screens = [:]
         path = []; computers = []; chatsById = [:]; chatOrder = []; spaces = []
