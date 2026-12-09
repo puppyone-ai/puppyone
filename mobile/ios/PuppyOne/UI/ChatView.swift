@@ -114,7 +114,8 @@ struct ChatView: View {
             Button { newName = ch.t; renaming = true } label: { Label("Rename", systemImage: "pencil") }
             Button { store.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
             Button {
-                store.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computer(c.id))
+                if ch.f == nil { store.computerTab[c.id] = .files }
+                store.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computerDetails(c.id))
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }

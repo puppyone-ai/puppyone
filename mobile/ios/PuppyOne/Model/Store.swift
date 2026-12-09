@@ -7,7 +7,10 @@ import UserNotifications
 /// Where the phone can go. The stack lives in the store so actions (send a new chat, open a file) can navigate.
 enum Route: Hashable {
     case chat(String)
+    /// A computer's page: its chats, and the row of all computers in the bar.
     case computer(String)
+    /// What's on it: files, screen, history, settings.
+    case computerDetails(String)
     case folder(String, [String])
     case file(String, [String])
     case commit(String, String)
@@ -222,7 +225,10 @@ final class Store {
     }
 
     /// Signed in with the computers loaded (sample: always).
-    var askForNotifications: Bool { isSample || (account?.state == .signedIn && loadState == .ready) }
+    var askForNotifications: Bool {
+        if isSample { return !ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData") }
+        return account?.state == .signedIn && loadState == .ready
+    }
 
     /// Pull to refresh: the computers, then each one's sessions.
     func reload() {
@@ -518,7 +524,7 @@ final class Store {
         chats.removeAll { $0.c == cid }
         path.removeAll { r in
             switch r {
-            case .computer(let c), .folder(let c, _), .file(let c, _), .commit(let c, _), .diff(let c, _, _), .terminal(let c, _): c == cid
+            case .computer(let c), .computerDetails(let c), .folder(let c, _), .file(let c, _), .commit(let c, _), .diff(let c, _, _), .terminal(let c, _): c == cid
             default: false
             }
         }

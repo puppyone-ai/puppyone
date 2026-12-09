@@ -29,12 +29,13 @@ struct ComputerMark: View {
 }
 
 private struct BusyLight: View {
+    @Environment(Store.self) private var store
     var shape: String
     var color: String
     var size: CGFloat
     var body: some View {
         let k = size / 24
-        let info = Store.shared.shape(shape)
+        let info = store.shape(shape)
         TimelineView(.periodic(from: .now, by: 0.55)) { ctx in
             let on = Int(ctx.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
             Group {

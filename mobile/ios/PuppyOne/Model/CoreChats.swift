@@ -75,6 +75,11 @@ extension Store {
         refreshChat(chatId)
     }
 
+    /// Whether an approval can be answered without opening its chat (the core is following that chat now).
+    func canDecide(_ chatId: String) -> Bool {
+        isSample || (open[chatId] != nil && chat(chatId)?.approvalId != nil)
+    }
+
     func coreDecide(_ chatId: String, _ d: Decision) {
         guard let live = open[chatId], let ch = chat(chatId), let request = ch.approvalId else { return }
         live.approve(requestId: request, decision: d == .once ? .once : d == .always ? .always : .deny)

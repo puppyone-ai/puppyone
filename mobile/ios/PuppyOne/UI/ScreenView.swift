@@ -36,7 +36,11 @@ struct IslandScreen: View {
             .frame(width: w, height: h, alignment: .top)
             .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
             .shadow(color: .black.opacity(0.25 * p), radius: 20, y: 10)
-            .contentShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+            // The island sits in the status bar, where a pull down belongs to Notification Center: collapsed,
+            // the ears also catch a pull that starts just below them.
+            .padding(.horizontal, expanded ? 0 : 12)
+            .padding(.bottom, expanded ? 0 : 30)
+            .contentShape(expanded ? AnyShape(RoundedRectangle(cornerRadius: r, style: .continuous)) : AnyShape(Rectangle()))
             .onTapGesture { if !expanded { open() } }
             .gesture(
                 DragGesture(minimumDistance: 4)
@@ -51,6 +55,8 @@ struct IslandScreen: View {
             )
             .padding(.top, Island.top)
             .ignoresSafeArea()
+            // While the screen hangs on the island, the first pull from the top opens it, not Notification Center.
+            .defersSystemGestures(on: .top)
             .fullScreenCover(item: Binding(get: { fullScreen.map { IdentifiedString(id: $0) } }, set: { fullScreen = $0?.id })) { s in
                 FullScreenView(cid: s.id)
             }
