@@ -47,7 +47,7 @@ pub(crate) use cloud_hosted::{
 };
 #[allow(unused_imports)]
 pub use cloud_hosted::{
-    CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, HostedHistory, Hub,
+    CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, HostedHistory, Hub, HubPool,
     INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
     project_cloud_agent_runs_with_context, storage_dir as hosted_storage_dir,
 };

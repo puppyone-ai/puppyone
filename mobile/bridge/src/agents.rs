@@ -412,12 +412,6 @@ fn client_for_binding(
     }))
 }
 
-/// Builds a [`agent_compute_api::Client`] for the signed-in account.
-pub(crate) fn personal_agent_client(shared: &Shared) -> Option<agent_compute_api::Client> {
-    let binding = shared.broker.signed_in_binding()?;
-    Some(client_for_binding(shared, binding))
-}
-
 /// Captures [`Access`] for [`PersonalAgents`] jobs from `shared`.
 pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
     let binding = shared.broker.signed_in_binding()?;

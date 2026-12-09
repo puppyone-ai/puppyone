@@ -32,9 +32,8 @@ use po_session::features::chat_session::session::UnifiedSessionController;
 use po_session::features::session_ports::cloud_byo::{
     self as byo_store, CloudByoSessionPort, reasoning_effort_from_str,
 };
-use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub, storage_dir};
-use po_workspace::cloud::auth::Cancellation;
-use po_workspace::workspace::cloud::{agent, agent_compute_api, services};
+use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub};
+use po_workspace::workspace::cloud::{agent, agent_compute_api};
 
 use crate::markdown::{self, MdBlockInfo};
 use crate::{MobileError, Shared};
@@ -181,10 +180,8 @@ pub(crate) fn open(
             );
             (byo_port.clone(), Some((shared.clone(), computer_id, byo_port)))
         } else {
-            let saved = session_id.as_ref().and_then(|id| {
-                let places = shared.places.lock().unwrap();
-                places.sessions.get(&computer_id)?.iter().find(|s| &s.id == id).cloned()
-            });
+            let saved =
+                session_id.as_ref().and_then(|id| hub.history().sessions.into_iter().find(|s| &s.id == id));
             let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
             // Receipts of messages on their way out persist per chat, as desktop's tabs do.
             let key = format!("mobile:{}", session_id.clone().unwrap_or_else(uuid_like));
@@ -208,40 +205,36 @@ pub(crate) fn open(
     Ok(Arc::new(LiveChat { controller, byo, closed }))
 }
 
-/// The computer's Hub for this sign-in (`HostedChats::register` on desktop).
-fn hub(shared: &Arc<Shared>, target: &agent::AgentTarget) -> Arc<Hub> {
-    let identity = format!("{}#{}#{}", target.storage, target.binding.instance, target.binding.epoch);
-    let mut hubs = shared.hubs.lock().unwrap();
-    hubs.entry(identity)
-        .or_insert_with(|| {
-            let transport = Arc::new(agent::BrokerTransport {
-                broker: target.broker.clone(),
-                binding: target.binding.clone(),
-                cancel: Cancellation::default(),
-                wait: agent::BATCH_WAIT,
-            });
-            let s = Arc::downgrade(shared);
-            let project = target.project.clone();
-            let hub = Hub::new_with_user(
-                agent::Client::new_optional(transport, target.project.clone(), None),
-                target.storage.clone(),
-                storage_dir(),
-                Some(target.binding.user.clone()),
-                // The computer's chats changed (a new one, a new title): reload its list.
-                Box::new(move || {
-                    if let Some(s) = s.upgrade() {
-                        crate::places::load_sessions(&s, project.clone());
-                    }
-                }),
-            );
-            hub.set_personal_agent_client(agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
-                broker: target.broker.clone(),
-                binding: target.binding.clone(),
-                cancel: Cancellation::default(),
-            })));
-            hub
-        })
-        .clone()
+/// The computer's Hub for this sign-in, from core's `HubPool` (desktop's
+/// `HostedChats::register` uses the same pool). A Hub built here is watched:
+/// whenever its chat list changes the app hears `Change::Sessions`.
+pub(crate) fn hub(shared: &Arc<Shared>, target: &agent::AgentTarget) -> Arc<Hub> {
+    let s = Arc::downgrade(shared);
+    let project = target.project.clone();
+    // The computer's chats changed (a new one, a new title): read its list again.
+    let published: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+        if let Some(s) = s.upgrade() {
+            crate::places::load_sessions(&s, project.clone());
+        }
+    });
+    let (hub, built) = {
+        let mut pool = shared.hubs.lock().unwrap();
+        let built = !pool.is_warm(target);
+        (pool.register(target, published), built)
+    };
+    if built {
+        let (wake, changes) = Wake::channel();
+        hub.watch_history(wake);
+        let s = Arc::downgrade(shared);
+        let computer_id = target.project.clone();
+        std::thread::spawn(move || {
+            while changes.recv_blocking().is_ok() {
+                let Some(s) = s.upgrade() else { break };
+                s.events.changed(crate::Change::Sessions { computer_id: computer_id.clone() });
+            }
+        });
+    }
+    hub
 }
 
 fn uuid_like() -> String {

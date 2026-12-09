@@ -5,16 +5,12 @@
 //! Machine or a Team Machine) — and the hosted Agent sessions on each, read
 //! over the Control Plane without waking any compute.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use po_platform::platform;
 use po_session::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_session::features::session_ports::cloud_byo::{
-    self as byo_store, ByoSessionSummary,
-};
-use po_session::features::session_ports::cloud_hosted::storage_dir;
-use po_workspace::cloud::auth::Cancellation;
+use po_session::features::session_ports::cloud_byo::ByoSessionSummary;
+use po_session::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{agent, catalog, machines, services};
 use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};
@@ -83,10 +79,6 @@ pub(crate) struct State {
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
     pub computers: Vec<ComputerInfo>,
-    /// The sessions on each computer, as the Control Plane lists them.
-    pub sessions: HashMap<String, Vec<agent::Session>>,
-    /// Personal BYO sessions on each computer (synced + local index).
-    pub byo_sessions: HashMap<String, Vec<ByoSessionSummary>>,
     /// Shared core Cloud Machines state machine + disk cache (`cloud-spaces.v1.json`).
     machines: CloudMachinesCore,
     generation: u64,
@@ -98,8 +90,6 @@ impl Default for State {
             load: LoadState::default(),
             spaces: Vec::new(),
             computers: Vec::new(),
-            sessions: HashMap::new(),
-            byo_sessions: HashMap::new(),
             machines: CloudMachinesCore::new(Some(platform::data_dir().join("cloud"))),
             generation: 0,
         }
@@ -128,8 +118,6 @@ pub(crate) fn clear(shared: &Shared) {
     p.load = LoadState::Idle;
     p.spaces.clear();
     p.computers.clear();
-    p.sessions.clear();
-    p.byo_sessions.clear();
     p.generation = generation;
     drop(p);
     shared.events.changed(Change::Computers);
@@ -232,63 +220,29 @@ fn build_computers(
     computers
 }
 
+/// Reads the computer's chat list again through its Hub: core's
+/// `Hub::refresh_history`, the same read desktop's History makes (hosted
+/// chats, and the own CLIs' chats synced from the account). The app hears
+/// `Change::Sessions` as it starts and lands.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     let Some(binding) = binding(shared) else { return };
-    let s = shared.clone();
-    crate::runtime::get().spawn_blocking(move || {
-        let storage = agent::AgentTarget::control_plane(s.broker.clone(), binding.clone(), computer_id.clone())
-            .map(|t| t.storage);
-        let transport = Arc::new(agent::BrokerTransport {
-            broker: s.broker.clone(),
-            binding: binding.clone(),
-            cancel: Cancellation::default(),
-            wait: std::time::Duration::from_secs(20),
-        });
-        let client = agent::Client::new_optional(transport, computer_id.clone(), None);
-        let hosted = client.project_sessions().ok();
-        let byo = storage.as_deref().map(|storage| {
-            let dir = storage_dir();
-            if let Some(pa_client) = crate::agents::personal_agent_client(&s)
-                && let Ok(listed) = pa_client.list_sessions(&computer_id, 100)
-            {
-                let summaries: Vec<ByoSessionSummary> = listed
-                    .sessions
-                    .into_iter()
-                    .filter_map(ByoSessionSummary::from_wire)
-                    .collect();
-                byo_store::merge_remote_summaries(&dir, storage, &summaries, &listed.deleted_session_ids);
-            }
-            byo_store::list(&dir, storage)
-        });
-        if hosted.is_none() && byo.is_none() {
-            return;
-        }
-        {
-            let mut places = s.places.lock().unwrap();
-            if let Some(mut rows) = hosted {
-                rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-                places.sessions.insert(computer_id.clone(), rows);
-            }
-            if let Some(rows) = byo {
-                places.byo_sessions.insert(computer_id.clone(), rows);
-            }
-        }
-        s.events.changed(Change::Sessions { computer_id });
-    });
+    let Some(target) = agent::AgentTarget::control_plane(shared.broker.clone(), binding, computer_id) else {
+        return;
+    };
+    crate::chat::hub(shared, &target).refresh_history();
 }
 
+/// The computer's chat list as core's `computer_chats` merges it: one row per
+/// chat, newest first.
 pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    let places = shared.places.lock().unwrap();
-    let mut all: Vec<SessionInfo> = places
-        .sessions
-        .get(computer_id)
-        .map(|rows| rows.iter().map(|r| session_info(computer_id, r)).collect())
-        .unwrap_or_default();
-    if let Some(byo) = places.byo_sessions.get(computer_id) {
-        all.extend(byo.iter().map(|r| byo_session_info(computer_id, r)));
-    }
-    all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    all
+    let Some(hub) = shared.hubs.lock().unwrap().hub_for(computer_id) else { return Vec::new() };
+    computer_chats(&hub)
+        .iter()
+        .map(|chat| match chat {
+            ComputerChat::Hosted(r) => session_info(computer_id, r),
+            ComputerChat::Byo(r) => byo_session_info(computer_id, r),
+        })
+        .collect()
 }
 
 pub(crate) fn byo_session_info(computer_id: &str, r: &ByoSessionSummary) -> SessionInfo {

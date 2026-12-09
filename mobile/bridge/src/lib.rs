@@ -88,8 +88,8 @@ pub(crate) struct Shared {
     pub broker: Arc<Broker>,
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
-    /// One warm hosted-Agent Hub per computer and sign-in, shared by its chats.
-    pub hubs: Mutex<std::collections::HashMap<String, Arc<po_session::features::session_ports::cloud_hosted::Hub>>>,
+    /// Core's warm Hubs: one per computer and sign-in, shared by its chats and its chat list.
+    pub hubs: Mutex<po_session::features::session_ports::cloud_hosted::HubPool>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
     /// Personal BYO CLIs (Claude Code, Codex, Copilot, …) on each cloud computer.
