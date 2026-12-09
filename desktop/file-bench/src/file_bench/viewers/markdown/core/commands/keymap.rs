@@ -3,7 +3,7 @@
 //!   `Delete`, `Enter`, `CharLeft`, `LineStart`, `Tab`, `BackTab`).
 //! - `run_format`: handles Markdown formatting commands (`TA-10`, owned by
 //!   `file_bench::viewers::markdown` rather than `file_bench::engines::view`).
-use super::{block, change, edit, handled, inline};
+use super::{block, change, edit, handled, inline, insert};
 use crate::file_bench::{
     viewers::markdown::core::{plans::Plan, state::PreviewState, syntax::Syntax},
     engines::text::{
@@ -26,6 +26,15 @@ pub enum FormatCommand {
     OrderedList,
     TaskList,
     Quote,
+    /// Remove the selected inline formats (`clearMarkdownFormatting`).
+    ClearFormatting,
+    /// A pipe table of the default shape.
+    Table,
+    CodeBlock,
+    MathBlock,
+    HorizontalRule,
+    Footnote,
+    ReferenceLink,
 }
 
 pub struct Cx<'a> {
@@ -93,6 +102,17 @@ pub fn run_format(cmd: FormatCommand, cx: &Cx) -> Option<Transaction> {
         FormatCommand::Code => inline::toggle(cx.state, cx.syntax, inline::Spec::CODE),
         FormatCommand::Underline => inline::toggle(cx.state, cx.syntax, inline::Spec::UNDERLINE),
         FormatCommand::Link => inline::wrap_link(cx.state),
+        FormatCommand::ClearFormatting => insert::clear_formatting(cx),
+        FormatCommand::Table => insert::table(
+            cx,
+            insert::DEFAULT_TABLE_ROWS,
+            insert::DEFAULT_TABLE_COLUMNS,
+        ),
+        FormatCommand::CodeBlock => insert::code_block(cx),
+        FormatCommand::MathBlock => insert::math_block(cx),
+        FormatCommand::HorizontalRule => insert::rule(cx),
+        FormatCommand::Footnote => insert::footnote(cx),
+        FormatCommand::ReferenceLink => insert::reference_link(cx),
     }
 }
 

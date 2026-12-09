@@ -4,6 +4,7 @@
 mod block;
 pub mod block_move;
 mod inline;
+pub mod insert;
 mod keymap;
 #[cfg(test)]
 #[path = "tests.rs"]
