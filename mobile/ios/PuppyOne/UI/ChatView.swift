@@ -20,6 +20,9 @@ struct ChatView: View {
     enum ChatSheet: String, Identifiable { case agent, attach, timeline; var id: String { rawValue } }
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("ChatView")
+        #endif
         if let ch = store.chat(id), let c = store.computer(ch.c) {
             let expanded = store.islandExpanded && c.isCloud
             ScrollView {
@@ -184,6 +187,9 @@ private struct TurnView: View {
     var showTimeline: () -> Void
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("TurnView#\(index)")
+        #endif
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer(minLength: 60)

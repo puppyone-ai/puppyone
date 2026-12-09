@@ -117,6 +117,9 @@ struct HomeView: View {
     @State private var query = ""
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("HomeView")
+        #endif
         Group {
             if !query.isEmpty {
                 List { SearchResults(query: query) }.listStyle(.insetGrouped)
@@ -199,6 +202,9 @@ private struct ComputerTile: View {
     var c: Computer
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("ComputerTile")
+        #endif
         NavigationLink(value: Route.computer(c.id)) {
             VStack(spacing: 2) {
                 BigComputer(c, size: 92)

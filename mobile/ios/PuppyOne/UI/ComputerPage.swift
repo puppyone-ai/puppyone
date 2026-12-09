@@ -68,6 +68,9 @@ private struct ComputerChats: View {
     var c: Computer
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("ComputerChats")
+        #endif
         let chats = store.chats(on: c.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {

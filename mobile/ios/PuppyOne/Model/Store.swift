@@ -106,6 +106,12 @@ final class Store {
             user = d.user; plan = d.plan
             computers = d.computers; fs = d.fs; chats = d.chats; commits = d.commits; changes = d.changes
             diffs = d.diffs; bodies = d.bodies
+            #if DEBUG
+            if StressFeed.targetChatId != nil {
+                StressFeed.start(on: self)
+                return
+            }
+            #endif
             startSampleWork()
             return
         }

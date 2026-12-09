@@ -122,6 +122,9 @@ struct BigComputer: View {
                                           "nextcube": 22, "macpro13": 22.1, "spectrum": 17.5, "cray1": 22.4]
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("BigComputer")
+        #endif
         let k = size / 24
         let s = store.shape(c.shape)?.screen
         // Computers without a screen of their own (Cube, Mac Pro, Spectrum, Cray) are drawn just as they are.
@@ -313,6 +316,9 @@ struct ComputersCarousel: View {
     static let width: CGFloat = 232
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("ComputersCarousel")
+        #endif
         let list = store.computers
         ZStack {
             Capsule().fill(.clear)
