@@ -1,46 +1,12 @@
-//! Saving each Cloud Machine's look (shape, color, banner) in the cloud.
-//!
-//! A look chosen here shows at once and is queued in the [`Library`]'s
-//! unsynced set, which is kept across launches. The queue is sent whenever the
-//! Cloud list changes and when a retry comes due, until the cloud accepts each
-//! look or refuses it for good (the machine is gone, the account may not manage
-//! it, or the look is invalid). Every failed save is written to `main.log`.
-//!
-//! [`Library`]: super::Library
+//! GPUI shell for saving each Cloud Machine's look (shape, color, banner) in
+//! the cloud, delegating outbox tracking, backoff, and refusal policy to
+//! `po_session::features::cloud::appearance_outbox::AppearanceOutbox`.
 use super::Sessions;
-use crate::workspace::cloud::services::{Error, Project, ProjectAppearance, ProjectUpdate};
 use gpui::*;
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
+pub(super) use po_session::features::cloud::appearance_outbox::{
+    AppearanceOutbox, AppearanceSaveDone,
 };
-
-/// The saves on their way and the retry clock (not saved; the queue itself is).
-#[derive(Default)]
-pub(super) struct AppearanceOutbox {
-    /// Machines whose save is on its way.
-    in_flight: HashSet<String>,
-    /// Failed saves in a row, per machine.
-    failures: HashMap<String, u32>,
-    /// A retry is already scheduled.
-    retry_scheduled: bool,
-}
-
-/// How long to wait before trying again after `failures` failed saves in a row.
-fn retry_delay(failures: u32) -> Duration {
-    Duration::from_secs(match failures {
-        0 | 1 => 5,
-        2 => 30,
-        3 => 120,
-        4 => 600,
-        _ => 1800,
-    })
-}
-
-/// The cloud will never take this look, so it stays on this computer only.
-fn refused_for_good(error: &Error) -> bool {
-    matches!(error.status_code(), Some(403 | 404 | 422))
-}
+use std::time::Duration;
 
 impl Sessions {
     /// Queues the look chosen here for `project_id` and sends it.
@@ -57,7 +23,6 @@ impl Sessions {
         let waiting: Vec<String> = self
             .library
             .unsynced_appearances()
-            .filter(|id| !self.appearance_outbox.in_flight.contains(*id))
             .map(str::to_owned)
             .collect();
         if waiting.is_empty() {
@@ -67,44 +32,28 @@ impl Sessions {
             return;
         };
         let catalog = crate::features::cloud::global_catalog(cx);
+        let projects = catalog.read(cx).projects();
+        let identities = &self.library.computer_identities;
+        let plan = self.appearance_outbox.plan_saves(
+            waiting.iter().map(String::as_str),
+            &client,
+            |id| identities.get(id),
+            |id| {
+                projects
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .map(|entry| entry.appearance.as_ref())
+            },
+        );
         let mut forgotten = false;
-        for project_id in waiting {
-            let Some(identity) = self.library.computer_identities.get(&project_id) else {
-                forgotten |= self.library.mark_appearance_synced(&project_id);
-                continue;
-            };
-            let Some(entry) = catalog
-                .read(cx)
-                .projects()
-                .iter()
-                .find(|entry| entry.id == project_id)
-            else {
-                continue;
-            };
-            let mut appearance = identity.to_cloud_appearance();
-            if let Some(saved) = &entry.appearance {
-                appearance.extra = saved.extra.clone();
-            }
-            self.appearance_outbox.in_flight.insert(project_id.clone());
-            let request = {
-                let client = client.clone();
-                let project_id = project_id.clone();
-                let appearance = appearance.clone();
-                cx.background_executor().spawn(async move {
-                    client.update_project(
-                        &project_id,
-                        ProjectUpdate {
-                            appearance: Some(appearance),
-                            ..Default::default()
-                        },
-                    )
-                })
-            };
+        for id in plan.forgotten {
+            forgotten |= self.library.mark_appearance_synced(&id);
+        }
+        for job in plan.jobs {
+            let request = cx.background_executor().spawn(async move { job.run() });
             cx.spawn(async move |this, cx| {
-                let result = request.await;
-                let _ = this.update(cx, |s, cx| {
-                    s.appearance_save_finished(project_id, appearance, result, cx)
-                });
+                let done = request.await;
+                let _ = this.update(cx, |s, cx| s.appearance_save_finished(done, cx));
             })
             .detach();
         }
@@ -113,75 +62,44 @@ impl Sessions {
         }
     }
 
-    fn appearance_save_finished(
-        &mut self,
-        project_id: String,
-        sent: ProjectAppearance,
-        result: Result<Project, Error>,
-        cx: &mut Context<Self>,
-    ) {
-        self.appearance_outbox.in_flight.remove(&project_id);
-        let attempts = self
-            .appearance_outbox
-            .failures
-            .get(&project_id)
-            .copied()
-            .unwrap_or(0)
-            + 1;
-        match result {
-            Ok(project) => {
-                self.appearance_outbox.failures.remove(&project_id);
-                crate::features::cloud::log_appearance_saved(&project_id, attempts);
-                // Chosen again while this save was on its way: the newer look
-                // stays queued and goes next.
-                let still_chosen = self
-                    .library
-                    .computer_identities
-                    .get(&project_id)
-                    .is_some_and(|identity| {
-                        let mut now = identity.to_cloud_appearance();
-                        now.extra = sent.extra.clone();
-                        now == sent
-                    });
-                if still_chosen && self.library.mark_appearance_synced(&project_id) {
-                    self.persist();
-                }
-                let saved = project.appearance.unwrap_or(sent);
-                crate::features::cloud::global_catalog(cx)
-                    .update(cx, |c, cx| c.apply_appearance(&project_id, saved, cx));
-                if !still_chosen {
-                    self.flush_appearances(cx);
-                }
+    fn appearance_save_finished(&mut self, done: AppearanceSaveDone, cx: &mut Context<Self>) {
+        let current = self.library.computer_identities.get(&done.project_id);
+        let outcome = self.appearance_outbox.finish(done, current);
+        if let Some(saved) = outcome.saved_appearance {
+            crate::features::cloud::log_appearance_saved(&outcome.project_id, outcome.attempts);
+            if outcome.mark_synced && self.library.mark_appearance_synced(&outcome.project_id) {
+                self.persist();
             }
-            Err(error) => {
-                let for_good = refused_for_good(&error);
-                crate::features::cloud::log_appearance_save_failed(
-                    &project_id,
-                    &error,
-                    attempts,
-                    !for_good,
-                );
-                if for_good {
-                    self.appearance_outbox.failures.remove(&project_id);
-                    if self.library.mark_appearance_synced(&project_id) {
-                        self.persist();
-                    }
-                    return;
-                }
-                self.appearance_outbox.failures.insert(project_id, attempts);
-                self.schedule_appearance_retry(retry_delay(attempts), cx);
+            crate::features::cloud::global_catalog(cx).update(cx, |c, cx| {
+                c.apply_appearance(&outcome.project_id, saved, cx)
+            });
+            if outcome.flush_again {
+                self.flush_appearances(cx);
+            }
+        } else if let Some((error, for_good)) = outcome.failure {
+            crate::features::cloud::log_appearance_save_failed(
+                &outcome.project_id,
+                &error,
+                outcome.attempts,
+                !for_good,
+            );
+            if outcome.mark_synced && self.library.mark_appearance_synced(&outcome.project_id) {
+                self.persist();
+            }
+            if let Some(delay) = outcome.retry_after {
+                self.schedule_appearance_retry(delay, cx);
             }
         }
     }
 
     fn schedule_appearance_retry(&mut self, delay: Duration, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.appearance_outbox.retry_scheduled, true) {
+        if !self.appearance_outbox.claim_retry_timer() {
             return;
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |s, cx| {
-                s.appearance_outbox.retry_scheduled = false;
+                s.appearance_outbox.retry_timer_fired();
                 s.flush_appearances(cx);
             });
         })

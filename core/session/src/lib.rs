@@ -31,9 +31,15 @@ pub mod features {
     }
 
     /// `crate::features::cloud` (`src/features/cloud`): Cloud-plane policies
-    /// and state machines shared with mobile.
+    /// and sans-IO state machines shared with mobile.
     pub mod cloud {
+        pub mod appearance_outbox;
+        pub mod billing_store;
+        pub mod chat_apps_store;
+        pub mod home_details_store;
+        pub mod machines_store;
         pub mod wake_policy;
+        pub mod workspace_agents_store;
 
         pub use wake_policy::{
             ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,

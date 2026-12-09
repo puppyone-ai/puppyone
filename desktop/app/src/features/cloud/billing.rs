@@ -1,144 +1,27 @@
-//! `billingReadCache.ts` and `useAccountPlan.ts`: a space's billing
-//! readings (catalog, summary, usage, the reader's access). Memory only and
-//! shared by every window: one session namespace at a time, fresh for 30 s,
-//! and an expired reading may paint while a fresh request runs; it never
-//! proves a charge. A failed read keeps what was last read and says so;
-//! hosted subscriptions switched off is a state, not a failure.
-use crate::cloud::auth::model::Binding;
-use crate::workspace::cloud::{
-    billing::{self, Access, Catalog, Summary, Usage},
-    cache::{Cache, TTL},
-    services::Error,
-};
+//! GPUI global shell for a space's billing read cache, delegating all cache,
+//! fetch, and settlement rules to
+//! `po_session::features::cloud::billing_store::BillingReads`.
 use gpui::{App, Global};
+#[allow(unused_imports)]
+pub use po_session::features::cloud::billing_store::{
+    BillingReads, Cached, Loaded, PlanSnapshot, fetch, namespace,
+};
 use std::time::Instant;
 
-/// The readings' bound per kind.
-const ENTRIES: usize = 64;
-/// The catalog belongs to the account, not to a space.
-const ACCOUNT: &str = "account";
-
-/// `AccountPlanSnapshot`: one space's readings as the page shows them.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PlanSnapshot {
-    pub catalog: Option<Catalog>,
-    pub summary: Option<Summary>,
-    pub usage: Option<Usage>,
-    pub organization: Option<String>,
-    /// Whether this person may change the plan; only a space's owner can.
-    pub can_manage_billing: Option<bool>,
-    pub loading: bool,
-    pub error: bool,
-    /// Hosted subscriptions are switched off: readings stay, nothing sells.
-    pub catalog_unavailable: bool,
-}
-
-struct Reads {
-    catalog: Cache<Catalog>,
-    summary: Cache<Summary>,
-    usage: Cache<Usage>,
-    access: Cache<Access>,
-}
+struct Reads(BillingReads);
 impl Global for Reads {}
-impl Reads {
-    fn activate(&mut self, namespace: &str) {
-        self.catalog.activate(namespace);
-        self.summary.activate(namespace);
-        self.usage.activate(namespace);
-        self.access.activate(namespace);
-    }
-}
-fn reads(cx: &mut App) -> &mut Reads {
+
+fn reads(cx: &mut App) -> &mut BillingReads {
     if !cx.has_global::<Reads>() {
-        cx.set_global(Reads {
-            catalog: Cache::new(ENTRIES, TTL),
-            summary: Cache::new(ENTRIES, TTL),
-            usage: Cache::new(ENTRIES, TTL),
-            access: Cache::new(ENTRIES, TTL),
-        });
+        cx.set_global(Reads(BillingReads::new()));
     }
-    cx.global_mut::<Reads>()
+    &mut cx.global_mut::<Reads>().0
 }
 
-/// `createCloudBillingContextKey`: the session the readings belong to.
-pub fn namespace(binding: &Binding) -> String {
-    serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string()
-}
-
-/// What the cache holds for `org`, and which of it is still fresh.
-#[derive(Clone, Default)]
-pub struct Cached {
-    pub catalog: Option<(Catalog, bool)>,
-    pub summary: Option<(Summary, bool)>,
-    pub usage: Option<(Usage, bool)>,
-    pub access: Option<(Access, bool)>,
-}
-impl Cached {
-    /// `cachedSnapshot`: the last readings, painted while a load runs.
-    pub fn snapshot(&self, org: &str) -> PlanSnapshot {
-        PlanSnapshot {
-            catalog: self.catalog.clone().map(|c| c.0),
-            summary: self.summary.clone().map(|c| c.0),
-            usage: self.usage.clone().map(|c| c.0),
-            organization: Some(org.to_owned()),
-            can_manage_billing: self.access.as_ref().map(|a| a.0.can_manage_billing),
-            loading: true,
-            error: false,
-            catalog_unavailable: false,
-        }
-    }
-}
 pub fn cached(namespace: &str, org: &str, cx: &mut App) -> Cached {
-    let now = Instant::now();
-    let reads = reads(cx);
-    reads.activate(namespace);
-    Cached {
-        catalog: reads.catalog.read(ACCOUNT, now),
-        summary: reads.summary.read(org, now),
-        usage: reads.usage.read(org, now),
-        access: reads.access.read(org, now),
-    }
+    reads(cx).cached(namespace, org, Instant::now())
 }
 
-/// One read's answer: fetched, or the reason it was not.
-pub type Fetched<T> = Option<Result<T, Error>>;
-/// What a load fetched; `None` where the cache was fresh enough.
-#[derive(Default)]
-pub struct Loaded {
-    pub catalog: Fetched<Catalog>,
-    pub summary: Fetched<Summary>,
-    pub usage: Fetched<Usage>,
-    pub access: Fetched<Access>,
-}
-/// The reads one load makes, off the main thread: whatever is not fresh,
-/// or everything when `force`. Each is held to `org`.
-pub fn fetch(client: &billing::Client, org: &str, cached: &Cached, force: bool) -> Loaded {
-    let stale = |fresh: Option<bool>| force || fresh != Some(true);
-    let access = stale(cached.access.as_ref().map(|c| c.1)).then(|| client.access(org));
-    let can_manage = match &access {
-        Some(Ok(value)) => Some(value.can_manage_billing),
-        Some(Err(_)) | None => cached.access.as_ref().map(|c| c.0.can_manage_billing),
-    };
-    let owner_reads_allowed = can_manage != Some(false);
-    Loaded {
-        catalog: stale(cached.catalog.as_ref().map(|c| c.1)).then(|| client.catalog()),
-        summary: (owner_reads_allowed && stale(cached.summary.as_ref().map(|c| c.1)))
-            .then(|| client.summary(org)),
-        usage: (owner_reads_allowed && stale(cached.usage.as_ref().map(|c| c.1))).then(|| {
-            client.usage(org).and_then(|usage| {
-                if usage.runtime.org_id == org {
-                    Ok(usage)
-                } else {
-                    Err(Error::Invalid(billing::MISMATCH))
-                }
-            })
-        }),
-        access,
-    }
-}
-/// Keeps what arrived and makes the snapshot: an answer, else the reading
-/// last held. A failed read marks the snapshot failed, and a page without
-/// the space's summary is a failed one.
 pub fn settle(
     namespace: &str,
     org: &str,
@@ -146,67 +29,20 @@ pub fn settle(
     loaded: Loaded,
     cx: &mut App,
 ) -> PlanSnapshot {
-    let now = Instant::now();
-    let reads = reads(cx);
-    reads.activate(namespace);
-    let mut failed = false;
-    let mut catalog_unavailable = false;
-    let catalog = match loaded.catalog {
-        Some(Ok(catalog)) => {
-            reads.catalog.store(ACCOUNT.into(), catalog.clone(), now);
-            Some(catalog)
-        }
-        Some(Err(Error::BillingDisabled)) => {
-            catalog_unavailable = true;
-            None
-        }
-        Some(Err(_)) => {
-            failed = true;
-            cached.catalog.map(|c| c.0)
-        }
-        None => cached.catalog.map(|c| c.0),
-    };
-    macro_rules! settle_one {
-        ($field:ident) => {
-            match loaded.$field {
-                Some(Ok(value)) => {
-                    reads.$field.store(org.into(), value.clone(), now);
-                    Some(value)
-                }
-                Some(Err(_)) => {
-                    failed = true;
-                    cached.$field.map(|c| c.0)
-                }
-                None => cached.$field.map(|c| c.0),
-            }
-        };
-    }
-    let summary = settle_one!(summary);
-    let usage = settle_one!(usage);
-    let access = settle_one!(access);
-    let can_manage_billing = access.map(|a| a.can_manage_billing);
-    PlanSnapshot {
-        error: failed || (summary.is_none() && can_manage_billing != Some(false)),
-        catalog,
-        summary,
-        usage,
-        organization: Some(org.to_owned()),
-        can_manage_billing,
-        loading: false,
-        catalog_unavailable,
-    }
+    reads(cx).settle(namespace, org, cached, loaded, Instant::now())
 }
 
 #[cfg(test)]
 mod component_tests {
     use super::*;
     use crate::cloud::auth::model::ApiRequest;
+    use crate::workspace::cloud::{billing, services::Error};
     use core::prelude::v1::test;
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
 
     type Answer = Arc<dyn Fn(&str) -> Result<Value, Error> + Send + Sync>;
-    /// Answers by path, and counts what it was asked.
+
     struct Server(Mutex<Vec<String>>, Answer);
     impl crate::workspace::cloud::services::Transport for Server {
         fn request(&self, request: ApiRequest) -> Result<Value, Error> {
@@ -214,6 +50,7 @@ mod component_tests {
             (self.1)(&request.path)
         }
     }
+
     fn answers(path: &str) -> Result<Value, Error> {
         Ok(match path {
             "/billing/catalog" => {
@@ -231,6 +68,7 @@ mod component_tests {
             _ => Value::Null,
         })
     }
+
     fn client(
         f: impl Fn(&str) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> (billing::Client, Arc<Server>) {
@@ -238,8 +76,6 @@ mod component_tests {
         (billing::Client::new(server.clone()), server)
     }
 
-    /// `useAccountPlan`: fresh readings are not asked again; a forced load
-    /// asks for everything.
     #[gpui::test]
     fn fresh_readings_are_reused_until_forced(cx: &mut gpui::TestAppContext) {
         let (client, server) = client(answers);
@@ -255,13 +91,10 @@ mod component_tests {
             assert_eq!(server.0.lock().unwrap().len(), 4);
             fetch(&client, "o1", &again, true);
             assert_eq!(server.0.lock().unwrap().len(), 8);
-            // Another session reads nothing of this one.
             assert!(cached("other", "o1", cx).summary.is_none());
         });
     }
 
-    /// A failed read keeps the reading last held and says the load failed;
-    /// switched-off billing is not a failure.
     #[gpui::test]
     fn a_failed_read_keeps_the_last_reading_and_switched_off_billing_is_a_state(
         cx: &mut gpui::TestAppContext,
@@ -285,7 +118,6 @@ mod component_tests {
         });
     }
 
-    /// Usage another space's answer is refused, never shown under this one.
     #[gpui::test]
     fn usage_for_another_space_is_refused(cx: &mut gpui::TestAppContext) {
         let (client, _) = client(|path| match path {
@@ -303,8 +135,6 @@ mod component_tests {
         });
     }
 
-    /// A non-owner team member reads access + catalog without hitting owner-only
-    /// summary/usage endpoints or entering a load-error retry loop.
     #[gpui::test]
     fn non_owner_member_skips_owner_reads_and_has_no_error(cx: &mut gpui::TestAppContext) {
         let (client, server) = client(|path| match path {

@@ -1,155 +1,28 @@
-//! `useWorkspaceAgents` and the state behind `CloudWorkspaceAgentsDialog`,
-//! `CloudWorkspaceAgentInvite`, `CloudWorkspaceAgentRequestCard` and
-//! `useAgentRequestAnswer`: who is in a hosted workspace, kept current for
-//! a Header that never closes. Only the owner may read the list, so a 403
-//! ends the asking for good; a bad network keeps what is known instead of
-//! emptying the Header.
+//! GPUI shell for workspace Cloud Agents (`CloudAgents`), delegating all state
+//! transitions, invite flow, and job descriptions to
+//! `po_session::features::cloud::workspace_agents_store::CloudAgentsCore`.
+#[cfg(test)]
+use crate::workspace::cloud::{agents, services::Error};
 use crate::{
     features::{cloud::account, source_control::relative_time},
     localization::{t as tr, tf},
     workspace::cloud::{
-        agents::{self, Admission, AgentRequest, Client, Inventory, WorkspaceAgent},
-        services::{self, Error},
+        agents::{Client, WorkspaceAgent},
+        services,
     },
 };
 use gpui::*;
+#[allow(unused_imports)]
+pub use po_session::features::cloud::workspace_agents_store::{
+    AgentsEffects, AgentsScope, CONNECT_WAIT, COPIED_FLASH, CloudAgentsCore, CopyStatus,
+    DONE_SHOWN, INVITE_WAIT, Invite, InvitePhase, Opener, REFRESH, WAITING_REFRESH, connected,
+    scope_key,
+};
 use std::{
-    collections::{HashMap, HashSet},
+    ops::{Deref, DerefMut},
     sync::Arc,
     time::Duration,
 };
-
-/// Soon enough after an Agent is allowed, gentle enough for the Header.
-const REFRESH: Duration = Duration::from_secs(10);
-/// While someone waits on an Agent, a request appears about as it is made.
-const WAITING_REFRESH: Duration = Duration::from_secs(3);
-/// A sign-in request lasts ten minutes, so an invite unanswered by then is
-/// not awaited.
-const INVITE_WAIT: Duration = Duration::from_secs(10 * 60);
-/// How long Copy says "Copied" before it offers to copy again.
-const COPIED_FLASH: Duration = Duration::from_millis(1600);
-/// An Agent's first connection waits for its machine, up to seven minutes;
-/// past this, one let in that has not connected is said not to have.
-const CONNECT_WAIT: Duration = Duration::from_secs(10 * 60);
-/// How long the Header says an Agent is done after it is seen to stop.
-const DONE_SHOWN: Duration = Duration::from_secs(60);
-
-/// What opened the Agents dialog: the roster (captures), or the invite
-/// (the Header list's `Invite`, or the Agents entry while nobody is here).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Opener {
-    More,
-    Invite,
-}
-/// Where the invite stands. Copying is not the end of it: the message is
-/// out until an Agent comes in, or it lapses.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Invite {
-    /// Nothing copied yet, or starting over.
-    #[default]
-    Give,
-    /// The message is out, since this moment (ms); the person pastes it.
-    Out(i64),
-    /// Nobody came before the message lapsed.
-    Lapsed,
-    /// The Agent let in, by id, and since when (ms); `reached` once it has
-    /// connected, which then stands even when its sessions age out of the list.
-    Joined {
-        id: String,
-        since: i64,
-        reached: bool,
-    },
-}
-/// What the invite shows now: [`Invite`] with an Agent asking to join
-/// answered where it asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InvitePhase {
-    Give,
-    Waiting,
-    Knocking,
-    Lapsed,
-    /// Let in, but not connected yet: allowing is not being in.
-    Connecting,
-    Joined,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CopyStatus {
-    #[default]
-    Idle,
-    Copying,
-    Copied,
-    Failed,
-    NotOwner,
-}
-struct Scope {
-    /// A fixture outlives the account (tests, captures).
-    fixture: bool,
-    key: String,
-    project: String,
-    project_name: String,
-    /// The API the invite links point under (`linkPreview`).
-    api: String,
-    client: Client,
-}
-
-pub struct CloudAgents {
-    scope: Option<Scope>,
-    pub agents: Vec<WorkspaceAgent>,
-    pub requests: Vec<AgentRequest>,
-    /// Only someone the server lets read the list may manage it.
-    pub manageable: bool,
-    /// The server has said whether this person may manage the Agents.
-    pub known: bool,
-    denied: bool,
-    latest: u64,
-    visible: bool,
-    dialog_open: bool,
-    poll: Option<Task<()>>,
-    /// The Agents already here when the last invite was copied.
-    invite: Option<HashSet<String>>,
-    invite_timer: Option<Task<()>>,
-    pub opener: Opener,
-    /// The dialog shows the invite rather than the roster.
-    pub invite_open: bool,
-    /// Where the invite stands.
-    pub invite_flow: Invite,
-    /// The Agents here when the message went out, so a newcomer is known.
-    baseline: HashSet<String>,
-    /// The Agent the owner just turned away, by name.
-    pub turned_away: Option<String>,
-    /// Copy has just copied (`Copied`, then `Copy again`).
-    pub fresh_copy: bool,
-    fresh_timer: Option<Task<()>>,
-    /// Redraws the countdown while the message is out and on screen.
-    ticker: Option<Task<()>>,
-    pub copy: CopyStatus,
-    /// The invite last copied, its secret masked past its start.
-    pub made: Option<String>,
-    /// Requests being answered; each stays, disabled, until the list that
-    /// no longer holds it arrives.
-    pub deciding: HashSet<String>,
-    pub decision_failed: bool,
-    /// The tile asking once whether to remove its Agent, and the one being
-    /// removed.
-    pub confirming: Option<String>,
-    pub removing: Option<String>,
-    pub change_failed: bool,
-    /// Agents seen to stop working, by id, and since when (ms).
-    done: HashMap<String, i64>,
-    /// Ends "done" on time, even between reads.
-    done_timer: Option<Task<()>>,
-}
-
-/// Whether an Agent has reached the workspace: any session of its grant. A
-/// list of sessions that could not be read says nothing, so it counts as in.
-fn connected(agent: &WorkspaceAgent) -> bool {
-    !agent.activity_known || agent.active || agent.last_active_at.is_some()
-}
-
-/// Seen to stop at `since` (ms), it is still said to be done at `now`.
-fn still_done(since: i64, now: i64) -> bool {
-    now - since < DONE_SHOWN.as_millis() as i64
-}
 
 /// `workspaceAgentStatus`: the server lists recent sessions only, so an
 /// empty history means "nothing recent", never "never".
@@ -176,46 +49,145 @@ pub fn status(agent: &WorkspaceAgent, now_secs: i64) -> Option<String> {
     })
 }
 
-/// `CloudWorkspaceHeaderTools`' scope: the API host, the account, its
-/// sign-in generation and the Project.
-fn scope_key(api: &str, user: &str, epoch: u64, project: &str) -> String {
-    format!("{api}\n{user}\n{epoch}\n{project}")
+pub struct CloudAgents {
+    core: CloudAgentsCore,
+    poll: Option<Task<()>>,
+    invite_timer: Option<Task<()>>,
+    fresh_timer: Option<Task<()>>,
+    ticker: Option<Task<()>>,
+    done_timer: Option<Task<()>>,
+}
+
+impl Deref for CloudAgents {
+    type Target = CloudAgentsCore;
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+
+impl DerefMut for CloudAgents {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.core
+    }
 }
 
 impl CloudAgents {
     pub fn new() -> Self {
         Self {
-            scope: None,
-            agents: vec![],
-            requests: vec![],
-            manageable: false,
-            known: false,
-            denied: false,
-            latest: 0,
-            visible: true,
-            dialog_open: false,
+            core: CloudAgentsCore::new(),
             poll: None,
-            invite: None,
             invite_timer: None,
-            opener: Opener::More,
-            invite_open: false,
-            invite_flow: Invite::Give,
-            baseline: HashSet::new(),
-            turned_away: None,
-            fresh_copy: false,
             fresh_timer: None,
             ticker: None,
-            copy: CopyStatus::Idle,
-            made: None,
-            deciding: HashSet::new(),
-            decision_failed: false,
-            confirming: None,
-            removing: None,
-            change_failed: false,
-            done: HashMap::new(),
             done_timer: None,
         }
     }
+
+    fn drive(&mut self, fx: AgentsEffects, cx: &mut Context<Self>) {
+        if let Some(text) = fx.clipboard {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if let Some(poll) = fx.poll {
+            self.apply_poll(poll, cx);
+        }
+        if let Some(fresh) = fx.fresh_timer {
+            self.fresh_timer = fresh.map(|delay| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        let fx = s.core.on_fresh_timer();
+                        s.drive(fx, cx);
+                    });
+                })
+            });
+        }
+        if let Some(invite) = fx.invite_timer {
+            self.invite_timer = invite.map(|delay| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        let fx = s.core.on_invite_timer();
+                        s.drive(fx, cx);
+                    });
+                })
+            });
+        }
+        if fx.sync_ticker {
+            self.sync_ticker(cx);
+        }
+        if fx.sync_done_timer {
+            self.sync_done_timer(cx);
+        }
+        for job in fx.jobs {
+            let task = cx.background_spawn(async move { job.run() });
+            cx.spawn(async move |this, cx| {
+                let done = task.await;
+                let _ = this.update(cx, |s, cx| {
+                    let fx = s.core.finish(done, crate::clock::now_ms());
+                    s.drive(fx, cx);
+                });
+            })
+            .detach();
+        }
+        if fx.notify {
+            cx.notify();
+        }
+    }
+
+    fn apply_poll(&mut self, interval: Option<Duration>, cx: &mut Context<Self>) {
+        let Some(interval) = interval else {
+            self.poll = None;
+            return;
+        };
+        self.poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(interval).await;
+                if this
+                    .update(cx, |s, cx| {
+                        if s.core.is_visible() {
+                            s.refresh(cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn sync_ticker(&mut self, cx: &mut Context<Self>) {
+        if !self.core.needs_ticker() {
+            self.ticker = None;
+            return;
+        }
+        if self.ticker.is_some() {
+            return;
+        }
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn sync_done_timer(&mut self, cx: &mut Context<Self>) {
+        let Some(left) = self.core.next_done_delay(crate::clock::now_ms()) else {
+            self.done_timer = None;
+            return;
+        };
+        self.done_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            let _ = this.update(cx, |s, cx| {
+                let fx = s.core.on_done_timer(crate::clock::now_ms());
+                s.drive(fx, cx);
+            });
+        }));
+    }
+
     /// The hosted Project at its root for the signed-in account
     /// (`agentTarget`); a scope change forgets everything.
     pub fn sync(
@@ -234,13 +206,13 @@ impl CloudAgents {
             );
             Some((key, project, name, broker, binding))
         });
-        if self.scope.as_ref().is_some_and(|s| s.fixture) {
+        if self.core.is_fixture() {
             self.set_dialog_open(dialog_open, cx);
             return;
         }
         let key = target.as_ref().map(|t| t.0.clone());
-        if key.as_deref() != self.scope.as_ref().map(|s| s.key.as_str()) {
-            let scope = target.map(|(key, project, name, broker, binding)| Scope {
+        if key.as_deref() != self.core.scope_key() {
+            let scope = target.map(|(key, project, name, broker, binding)| AgentsScope {
                 fixture: false,
                 key,
                 project: project.to_owned(),
@@ -252,12 +224,14 @@ impl CloudAgents {
                     cancel: Default::default(),
                 })),
             });
-            self.attach(scope, cx);
-        } else if let (Some(scope), Some((_, name))) = (&mut self.scope, project) {
-            scope.project_name = name.to_owned();
+            let fx = self.core.attach(scope);
+            self.drive(fx, cx);
+        } else if let Some((_, name)) = project {
+            self.core.set_project_name(name);
         }
         self.set_dialog_open(dialog_open, cx);
     }
+
     /// Tests and captures: a Project read through `client`.
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn attach_client(
@@ -267,611 +241,101 @@ impl CloudAgents {
         client: Client,
         cx: &mut Context<Self>,
     ) {
-        self.attach(
-            Some(Scope {
-                fixture: true,
-                key: format!("fixture\n{project}"),
-                project: project.into(),
-                project_name: name.into(),
-                api: "https://api.puppyone.ai/api/v1".into(),
-                client,
-            }),
-            cx,
-        );
+        let fx = self.core.attach(Some(AgentsScope {
+            fixture: true,
+            key: format!("fixture\n{project}"),
+            project: project.into(),
+            project_name: name.into(),
+            api: "https://api.puppyone.ai/api/v1".into(),
+            client,
+        }));
+        self.drive(fx, cx);
     }
-    fn attach(&mut self, scope: Option<Scope>, cx: &mut Context<Self>) {
-        let dialog_open = self.dialog_open;
-        let visible = self.visible;
-        *self = Self::new();
-        self.dialog_open = dialog_open;
-        self.visible = visible;
-        self.scope = scope;
-        if self.scope.is_some() {
-            self.refresh(cx);
-            self.schedule(cx);
-        }
-        cx.notify();
+
+    fn attach(&mut self, scope: Option<AgentsScope>, cx: &mut Context<Self>) {
+        let fx = self.core.attach(scope);
+        self.drive(fx, cx);
     }
-    /// The Project and identity everything here belongs to; anything open
-    /// for one ends when it changes.
-    pub fn scope_key(&self) -> Option<&str> {
-        self.scope.as_ref().map(|s| s.key.as_str())
-    }
-    pub fn project_name(&self) -> Option<&str> {
-        self.scope.as_ref().map(|s| s.project_name.as_str())
-    }
-    /// The Agents dialog is open, so a request should appear about as soon
-    /// as it is made.
+
     fn set_dialog_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.dialog_open != open {
-            let waiting = self.fast();
-            self.dialog_open = open;
-            // The dialog's own state goes with it.
-            if !open {
-                self.decision_failed = false;
-                self.confirming = None;
-                self.change_failed = false;
-                self.close_invite(cx);
-            }
-            if self.fast() != waiting {
-                self.refresh(cx);
-                self.schedule(cx);
-            }
-            self.tick(cx);
-        }
+        let fx = self.core.set_dialog_open(open);
+        self.drive(fx, cx);
     }
-    /// The window was hidden or came back; a returning window catches up.
+
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.visible != visible {
-            self.visible = visible;
-            if visible {
-                self.refresh(cx);
-            }
-        }
+        let fx = self.core.set_visible(visible);
+        self.drive(fx, cx);
     }
-    /// An invite is out and no Agent has answered it yet.
-    pub fn waiting(&self) -> bool {
-        self.invite.is_some()
-    }
-    /// The Project is known and the server has not yet said whether this
-    /// person may manage its Agents (`loading`).
-    pub fn checking(&self) -> bool {
-        self.scope.is_some() && !self.known
-    }
-    fn fast(&self) -> bool {
-        self.dialog_open || self.waiting()
-    }
-    fn schedule(&mut self, cx: &mut Context<Self>) {
-        if self.scope.is_none() {
-            self.poll = None;
-            return;
-        }
-        let interval = if self.fast() {
-            WAITING_REFRESH
-        } else {
-            REFRESH
-        };
-        self.poll = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(interval).await;
-                if this
-                    .update(cx, |s, cx| {
-                        if s.visible {
-                            s.refresh(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
-    }
-    /// Reads the list and the sessions now, without waiting for the poll.
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = &self.scope else {
-            return;
-        };
-        if self.denied {
-            return;
-        }
-        self.latest += 1;
-        let request = self.latest;
-        let (client, project) = (scope.client.clone(), scope.project.clone());
-        let task =
-            cx.background_spawn(
-                async move { (client.links(&project), client.sessions(&project).ok()) },
-            );
-        cx.spawn(async move |this, cx| {
-            let (inventory, sessions) = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if request == s.latest {
-                    s.receive(inventory, sessions, cx);
-                }
-            });
-        })
-        .detach();
+        let fx = self.core.refresh();
+        self.drive(fx, cx);
     }
-    fn receive(
-        &mut self,
-        inventory: services::Result<Inventory>,
-        sessions: Option<Vec<agents::Session>>,
-        cx: &mut Context<Self>,
-    ) {
-        let inventory = match inventory {
-            Ok(inventory) => inventory,
-            Err(Error::Status(403)) => {
-                self.denied = true;
-                self.agents.clear();
-                self.requests.clear();
-                self.manageable = false;
-                self.known = true;
-                self.poll = None;
-                cx.notify();
-                return;
-            }
-            Err(_) => return,
-        };
-        self.manageable = true;
-        self.known = true;
-        self.requests = inventory.pending;
-        let was_active: HashSet<String> = self
-            .agents
-            .iter()
-            .filter(|a| a.active)
-            .map(|a| a.agent.id.clone())
-            .collect();
-        let now = crate::clock::now_ms();
-        self.agents = agents::resolve(&inventory.connections, sessions.as_deref(), now);
-        self.note_done(&was_active, now, cx);
-        let pending: HashSet<&str> = self.requests.iter().map(|r| r.id.as_str()).collect();
-        self.deciding.retain(|id| pending.contains(id.as_str()));
-        // A removed Agent's tile leaves with the list that no longer holds it.
-        if self
-            .removing
-            .as_ref()
-            .is_some_and(|id| !self.agents.iter().any(|a| &a.agent.id == id))
-        {
-            self.removing = None;
-            self.confirming = None;
-        }
-        // The Agent the message brought in: the invite ends on it while it
-        // is on screen; otherwise the Header shows it and the invite starts
-        // over.
-        if matches!(self.invite_flow, Invite::Out(_)) {
-            let newcomer = self
-                .agents
-                .iter()
-                .find(|a| !self.baseline.contains(&a.agent.id))
-                .map(|a| a.agent.id.clone());
-            if let Some(id) = newcomer {
-                if self.dialog_open && self.invite_open {
-                    self.invite_flow = Invite::Joined {
-                        id,
-                        since: crate::clock::now_ms(),
-                        reached: false,
-                    };
-                    self.ticker = None;
-                } else {
-                    self.reset_invite(cx);
-                }
-            }
-        }
-        // Once the Agent the invite ended on has connected, it is in for good.
-        let connected_now = self.joined().is_some_and(connected);
-        if let Invite::Joined { reached, .. } = &mut self.invite_flow
-            && connected_now
-        {
-            *reached = true;
-        }
-        // A newcomer, or one asking to join, ends the wait.
-        let answered = self.invite.as_ref().is_some_and(|known| {
-            !self.requests.is_empty() || self.agents.iter().any(|a| !known.contains(&a.agent.id))
-        });
-        if answered {
-            self.end_wait(cx);
-        }
-        cx.notify();
-    }
-    /// An Agent seen to stop working is done for a while; one at work
-    /// again, or gone, is not. Sessions that could not be read say nothing,
-    /// so they end no work.
-    fn note_done(&mut self, was_active: &HashSet<String>, now: i64, cx: &mut Context<Self>) {
-        for agent in &self.agents {
-            if agent.active {
-                self.done.remove(&agent.agent.id);
-            } else if agent.activity_known && was_active.contains(&agent.agent.id) {
-                self.done.insert(agent.agent.id.clone(), now);
-            }
-        }
-        let here: HashSet<&str> = self.agents.iter().map(|a| a.agent.id.as_str()).collect();
-        self.done
-            .retain(|id, since| here.contains(id.as_str()) && still_done(*since, now));
-        self.schedule_done(cx);
-    }
-    fn schedule_done(&mut self, cx: &mut Context<Self>) {
-        let Some(&first) = self.done.values().min() else {
-            self.done_timer = None;
-            return;
-        };
-        let left = first + DONE_SHOWN.as_millis() as i64 - crate::clock::now_ms();
-        let left = Duration::from_millis(left.max(0) as u64);
-        self.done_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(left).await;
-            let _ = this.update(cx, |s, cx| {
-                let now = crate::clock::now_ms();
-                s.done.retain(|_, since| still_done(*since, now));
-                s.schedule_done(cx);
-                cx.notify();
-            });
-        }));
-    }
-    /// The Agent that last stopped working, while the Header says it is done.
-    pub fn done(&self) -> Option<&WorkspaceAgent> {
-        self.done_at(crate::clock::now_ms())
-    }
-    fn done_at(&self, now: i64) -> Option<&WorkspaceAgent> {
-        self.done
-            .iter()
-            .filter(|(_, since)| still_done(**since, now))
-            .max_by_key(|(_, since)| **since)
-            .and_then(|(id, _)| self.agents.iter().find(|a| &a.agent.id == id && !a.active))
-    }
-    /// Captures: the Agent with this id has just stopped working.
+
     #[cfg(feature = "dev-capture")]
     pub fn capture_done(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.done.insert(id.to_owned(), crate::clock::now_ms());
-        self.schedule_done(cx);
-        cx.notify();
+        let fx = self.core.capture_done(id, crate::clock::now_ms());
+        self.drive(fx, cx);
     }
-    fn end_wait(&mut self, cx: &mut Context<Self>) {
-        let fast = self.fast();
-        self.invite = None;
-        self.invite_timer = None;
-        if self.fast() != fast {
-            self.schedule(cx);
-        }
-    }
-    /// A mark, the stack or the seat opens the dialog; with nobody here
-    /// yet, or from the seat, it opens on the invite (`openFirst`).
+
     pub fn open(&mut self, opener: Opener, cx: &mut Context<Self>) {
-        let invite = matches!(opener, Opener::Invite)
-            || (self.agents.is_empty() && self.requests.is_empty());
-        self.open_on(opener, invite, cx);
+        let fx = self.core.open(opener);
+        self.drive(fx, cx);
     }
-    /// The seat when the project can also go into a chat: the roster, where
-    /// "Invite agent" and "Add to chat" sit side by side.
+
     pub fn open_roster(&mut self, cx: &mut Context<Self>) {
-        self.open_on(Opener::More, false, cx);
+        let fx = self.core.open_roster();
+        self.drive(fx, cx);
     }
-    fn open_on(&mut self, opener: Opener, invite: bool, cx: &mut Context<Self>) {
-        self.opener = opener;
-        self.confirming = None;
-        self.change_failed = false;
-        self.decision_failed = false;
-        self.invite_open = invite;
-        self.tick(cx);
-        cx.notify();
-    }
-    /// The roster's seat: the dialog turns to the invite, where it stands.
+
     pub fn start_invite(&mut self, cx: &mut Context<Self>) {
-        self.confirming = None;
-        self.invite_open = true;
-        if matches!(self.invite_flow, Invite::Joined { .. } | Invite::Lapsed) {
-            self.reset_invite(cx);
-        }
-        self.tick(cx);
-        cx.notify();
+        let fx = self.core.start_invite();
+        self.drive(fx, cx);
     }
-    /// The dialog closed: a message still out keeps waiting (the Header
-    /// says so); anything else starts over next time.
+
     pub fn close_invite(&mut self, cx: &mut Context<Self>) {
-        self.invite_open = false;
-        if !matches!(self.invite_flow, Invite::Out(_)) {
-            self.reset_invite(cx);
-        }
-        cx.notify();
+        let fx = self.core.close_invite();
+        self.drive(fx, cx);
     }
-    /// From what to copy again (`Add another agent`).
+
     pub fn reset_invite(&mut self, cx: &mut Context<Self>) {
-        self.invite_flow = Invite::Give;
-        self.baseline.clear();
-        self.turned_away = None;
-        self.fresh_copy = false;
-        self.fresh_timer = None;
-        self.ticker = None;
-        if self.copy != CopyStatus::Copying {
-            self.copy = CopyStatus::Idle;
-        }
-        self.made = None;
-        cx.notify();
+        let fx = self.core.reset_invite();
+        self.drive(fx, cx);
     }
-    /// What the invite shows: an Agent asking to join is answered in the
-    /// invite, whatever brought it; a message out past its ten minutes has
-    /// lapsed.
-    pub fn invite_phase(&self) -> InvitePhase {
-        if let Some(agent) = self.joined() {
-            let reached = matches!(self.invite_flow, Invite::Joined { reached: true, .. });
-            return if reached || connected(agent) {
-                InvitePhase::Joined
-            } else {
-                InvitePhase::Connecting
-            };
-        }
-        if !self.requests.is_empty() {
-            return InvitePhase::Knocking;
-        }
-        match self.invite_flow {
-            Invite::Out(_) if self.remaining_secs() > 0 => InvitePhase::Waiting,
-            Invite::Out(_) | Invite::Lapsed => InvitePhase::Lapsed,
-            _ => InvitePhase::Give,
-        }
-    }
-    /// Captures: the message out long enough to have lapsed.
+
     #[cfg(feature = "dev-capture")]
     pub fn capture_lapse(&mut self, cx: &mut Context<Self>) {
-        self.invite_flow = Invite::Lapsed;
-        self.ticker = None;
-        cx.notify();
+        let fx = self.core.capture_lapse();
+        self.drive(fx, cx);
     }
-    /// Captures: the Agent let in long enough ago to be overdue.
+
     #[cfg(feature = "dev-capture")]
     pub fn capture_overdue(&mut self, cx: &mut Context<Self>) {
-        if let Invite::Joined { since, .. } = &mut self.invite_flow {
-            *since -= CONNECT_WAIT.as_millis() as i64;
-        }
-        cx.notify();
-    }
-    /// Whole seconds left before the message lapses.
-    pub fn remaining_secs(&self) -> u64 {
-        let Invite::Out(since) = self.invite_flow else {
-            return 0;
-        };
-        let left = INVITE_WAIT.as_millis() as i64 - (crate::clock::now_ms() - since);
-        (left.max(0) as u64).div_ceil(1000)
-    }
-    /// The Agent the invite ended on.
-    pub fn joined(&self) -> Option<&WorkspaceAgent> {
-        match &self.invite_flow {
-            Invite::Joined { id, .. } => self.agents.iter().find(|a| &a.agent.id == id),
-            _ => None,
-        }
-    }
-    /// Let in long enough ago that it should have connected by now.
-    pub fn connect_overdue(&self) -> bool {
-        matches!(self.invite_flow, Invite::Joined { since, reached: false, .. }
-            if crate::clock::now_ms() - since >= CONNECT_WAIT.as_millis() as i64)
-    }
-    /// The countdown moves once a second while the message is out and the
-    /// invite is on screen.
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        let showing = self.dialog_open && self.invite_open;
-        if !(showing && matches!(self.invite_flow, Invite::Out(_))) {
-            self.ticker = None;
-            return;
-        }
-        if self.ticker.is_some() {
-            return;
-        }
-        self.ticker = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        }));
-    }
-    /// The prompt as shown: the link not made yet, then the one made, its
-    /// secret masked past its start.
-    pub fn prompt(&self) -> Option<String> {
-        let scope = self.scope.as_ref()?;
-        let link = self
-            .made
-            .clone()
-            .unwrap_or_else(|| format!("{}{}", agents::link_preview(&scope.api), agents::UNMADE));
-        Some(agents::connect_message(&scope.project_name, &link))
-    }
-    /// The prompt as the invite shows it, in two parts so the link stands
-    /// apart: `Connect to my puppyone project "…" by following `, then the
-    /// link without its scheme and with what is not shown as an ellipsis,
-    /// so it wraps as one address and reads as one.
-    pub fn prompt_parts(&self) -> Option<(String, String)> {
-        let prompt = self.prompt()?;
-        let link = self.made.clone().unwrap_or_else(|| {
-            let api = self
-                .scope
-                .as_ref()
-                .map(|s| s.api.as_str())
-                .unwrap_or_default();
-            format!("{}{}", agents::link_preview(api), agents::UNMADE)
-        });
-        let lead = prompt.strip_suffix(&link).unwrap_or(&prompt).to_owned();
-        let shown = link
-            .split_once("://")
-            .map_or(link.as_str(), |(_, rest)| rest)
-            .replace(agents::UNMADE, "…");
-        Some((lead, shown))
+        let fx = self.core.capture_overdue();
+        self.drive(fx, cx);
     }
 
-    /// `copy`: nothing is made until Copy is pressed, and every press makes
-    /// a new invite, each letting one Agent in after the owner allows it.
     pub fn copy_invite(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = &self.scope else {
-            return;
-        };
-        if self.copy == CopyStatus::Copying {
-            return;
-        }
-        self.copy = CopyStatus::Copying;
-        let admission = Admission::SignIn;
-        let (client, project, name) = (
-            scope.client.clone(),
-            scope.project.clone(),
-            scope.project_name.clone(),
-        );
-        let key = scope.key.clone();
-        let task = cx.background_spawn(async move { client.create_link(&project, admission) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if s.scope.as_ref().map(|s| &s.key) != Some(&key) {
-                    return;
-                }
-                match result {
-                    Ok(url) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(agents::connect_message(
-                            &name, &url,
-                        )));
-                        s.made = Some(agents::mask_secret(&url));
-                        s.copy = CopyStatus::Copied;
-                        s.invited(cx);
-                    }
-                    Err(Error::Status(403)) => s.copy = CopyStatus::NotOwner,
-                    Err(_) => s.copy = CopyStatus::Failed,
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-    /// `onInvited`: the message is out, so the invite and the Header wait
-    /// for the answer.
-    fn invited(&mut self, cx: &mut Context<Self>) {
-        let here: HashSet<String> = self.agents.iter().map(|a| a.agent.id.clone()).collect();
-        self.baseline = here.clone();
-        self.invite = Some(here);
-        self.invite_flow = Invite::Out(crate::clock::now_ms());
-        self.turned_away = None;
-        self.fresh_copy = true;
-        self.fresh_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FLASH).await;
-            let _ = this.update(cx, |s, cx| {
-                s.fresh_copy = false;
-                cx.notify();
-            });
-        }));
-        self.invite_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(INVITE_WAIT).await;
-            let _ = this.update(cx, |s, cx| {
-                s.end_wait(cx);
-                // Nobody came: the message has lapsed.
-                if matches!(s.invite_flow, Invite::Out(_)) && s.requests.is_empty() {
-                    s.invite_flow = Invite::Lapsed;
-                    s.ticker = None;
-                }
-                cx.notify();
-            });
-        }));
-        self.tick(cx);
-        self.refresh(cx);
-        self.schedule(cx);
-    }
-    /// `useAgentRequestAnswer`: the owner's answer to a waiting Agent. While
-    /// it is on its way it cannot be given twice; if it fails it can be
-    /// given again; a late answer for another project changes nothing.
-    pub fn decide(&mut self, request: &str, allow: bool, cx: &mut Context<Self>) {
-        let Some(scope) = &self.scope else {
-            return;
-        };
-        if !self.deciding.insert(request.to_owned()) {
-            return;
-        }
-        self.decision_failed = false;
-        let client = scope.client.clone();
-        let key = scope.key.clone();
-        let id = request.to_owned();
-        let name = self
-            .requests
-            .iter()
-            .find(|r| r.id == request)
-            .map(|r| r.name.clone());
-        let task = cx.background_spawn({
-            let id = id.clone();
-            async move { client.decide(&id, allow) }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if s.scope.as_ref().map(|s| &s.key) != Some(&key) {
-                    return;
-                }
-                match result {
-                    // Turned away: the invite starts over, saying so.
-                    Ok(()) if !allow && s.invite_open => {
-                        s.reset_invite(cx);
-                        s.turned_away = name;
-                        s.refresh(cx);
-                    }
-                    Ok(()) => s.refresh(cx),
-                    Err(_) => {
-                        s.deciding.remove(&id);
-                        s.decision_failed = true;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        let fx = self.core.copy_invite();
+        self.drive(fx, cx);
     }
 
-    /// Removing asks once, on the tile itself, so a slip never takes an
-    /// Agent out.
-    pub fn confirm_remove(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
-        if self.removing.is_none() {
-            self.confirming = agent;
-            self.change_failed = false;
-            cx.notify();
-        }
+    pub fn decide(&mut self, request: &str, allow: bool, cx: &mut Context<Self>) {
+        let fx = self.core.decide(request, allow);
+        self.drive(fx, cx);
     }
-    /// `removeConnectedAgent`: its grant is revoked, then the Header's
-    /// Agents are read again so the row and the Header follow at once.
+
+    pub fn confirm_remove(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
+        let fx = self.core.confirm_remove(agent);
+        self.drive(fx, cx);
+    }
+
     pub fn remove(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let Some(scope) = &self.scope else {
-            return;
-        };
-        let Some(grant) = self
-            .agents
-            .iter()
-            .find(|a| a.agent.id == agent)
-            .map(|a| a.agent.grant_id.clone())
-        else {
-            return;
-        };
-        if self.removing.is_some() {
-            return;
-        }
-        self.removing = Some(agent.to_owned());
-        self.change_failed = false;
-        let (client, project, key) = (
-            scope.client.clone(),
-            scope.project.clone(),
-            scope.key.clone(),
-        );
-        let task = cx.background_spawn(async move { client.remove(&project, &grant) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if s.scope.as_ref().map(|s| &s.key) != Some(&key) {
-                    return;
-                }
-                match result {
-                    Ok(()) => s.refresh(cx),
-                    Err(_) => {
-                        s.removing = None;
-                        s.confirming = None;
-                        s.change_failed = true;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        let fx = self.core.remove(agent);
+        self.drive(fx, cx);
     }
 }
+
 /// Captures: a project with Agents at work, at rest and one asking to join;
 /// `roster`, nobody asking; `thinking`, the same with Claude Code between
 /// commands; `done`, with it just stopped; `empty`, nobody yet; `invite`, nobody yet until

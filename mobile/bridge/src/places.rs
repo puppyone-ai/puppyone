@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use po_platform::platform;
+use po_session::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
 use po_session::features::session_ports::cloud_byo::{
     self as byo_store, ByoSessionSummary,
 };
@@ -77,7 +79,6 @@ pub enum LoadState {
     Failed { message: String },
 }
 
-#[derive(Default)]
 pub(crate) struct State {
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
@@ -86,7 +87,34 @@ pub(crate) struct State {
     pub sessions: HashMap<String, Vec<agent::Session>>,
     /// Personal BYO sessions on each computer (synced + local index).
     pub byo_sessions: HashMap<String, Vec<ByoSessionSummary>>,
+    /// Shared core Cloud Machines state machine + disk cache (`cloud-spaces.v1.json`).
+    machines: CloudMachinesCore,
     generation: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            load: LoadState::default(),
+            spaces: Vec::new(),
+            computers: Vec::new(),
+            sessions: HashMap::new(),
+            byo_sessions: HashMap::new(),
+            machines: CloudMachinesCore::new(Some(platform::data_dir().join("cloud"))),
+            generation: 0,
+        }
+    }
+}
+
+fn spaces_from_machines(list: &[machines::CloudMachine]) -> Vec<SpaceInfo> {
+    list.iter()
+        .map(|m| SpaceInfo {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            is_default: m.is_default,
+            can_create_projects: m.can_create_projects,
+        })
+        .collect()
 }
 
 fn binding(shared: &Shared) -> Option<Binding> {
@@ -95,58 +123,86 @@ fn binding(shared: &Shared) -> Option<Binding> {
 
 pub(crate) fn clear(shared: &Shared) {
     let mut p = shared.places.lock().unwrap();
-    *p = State { generation: p.generation + 1, ..State::default() };
+    p.machines.ensure_for_binding(true, false, false, true, None);
+    let generation = p.generation + 1;
+    p.load = LoadState::Idle;
+    p.spaces.clear();
+    p.computers.clear();
+    p.sessions.clear();
+    p.byo_sessions.clear();
+    p.generation = generation;
     drop(p);
     shared.events.changed(Change::Computers);
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
     let Some(binding) = binding(shared) else { return };
-    let generation = {
+    let (generation, machines_job) = {
         let mut p = shared.places.lock().unwrap();
         p.generation += 1;
         p.load = LoadState::Loading;
-        p.generation
+        let step = p.machines.ensure_for_binding(
+            true,
+            true,
+            true,
+            false,
+            Some((shared.broker.clone(), binding.clone())),
+        );
+        // Hydrate cached Spaces immediately from disk cache if available.
+        let cached = p.machines.machines();
+        if !cached.is_empty() {
+            p.spaces = spaces_from_machines(cached);
+        }
+        (p.generation, step.job)
     };
     shared.events.changed(Change::Computers);
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || {
-        let result = read_places(&s, &binding);
+        let machines_done = machines_job.map(|job| job.run());
+        let projects_res = s
+            .broker
+            .request(&binding, &catalog::projects_request())
+            .map(|listing| catalog::parse_projects(&listing))
+            .map_err(|e| format!("{e:?}"));
         let mut p = s.places.lock().unwrap();
         if p.generation != generation {
             return;
         }
-        match result {
-            Ok((spaces, computers)) => {
+        if let Some(done) = machines_done {
+            p.machines.finish(done);
+        }
+        let known_machines: Vec<machines::CloudMachine> = p.machines.machines().to_vec();
+        let spaces = spaces_from_machines(&known_machines);
+        let machines_failed =
+            p.machines.status() == MachinesStatus::Error && known_machines.is_empty();
+        match projects_res {
+            Ok(projects) if !machines_failed => {
+                let computers = build_computers(projects, &known_machines);
                 p.spaces = spaces;
                 p.computers = computers;
                 p.load = LoadState::Ready;
             }
-            Err(message) => p.load = LoadState::Failed { message },
+            Ok(_) => {
+                p.load = LoadState::Failed {
+                    message: "Unable to load Cloud Machines".into(),
+                };
+            }
+            Err(message) => {
+                if !spaces.is_empty() {
+                    p.spaces = spaces;
+                }
+                p.load = LoadState::Failed { message };
+            }
         }
         drop(p);
         s.events.changed(Change::Computers);
     });
 }
 
-fn read_places(shared: &Shared, binding: &Binding) -> Result<(Vec<SpaceInfo>, Vec<ComputerInfo>), String> {
-    let client = services::Client::new(Arc::new(services::BrokerTransport {
-        broker: shared.broker.clone(),
-        binding: binding.clone(),
-        cancel: Cancellation::default(),
-    }));
-    let machines = machines::discover(&client).map_err(|e| format!("{e:?}"))?;
-    let listing = shared.broker.request(binding, &catalog::projects_request()).map_err(|e| format!("{e:?}"))?;
-    let projects = catalog::parse_projects(&listing);
-    let spaces: Vec<SpaceInfo> = machines
-        .iter()
-        .map(|m| SpaceInfo {
-            id: m.id.clone(),
-            name: m.name.clone(),
-            is_default: m.is_default,
-            can_create_projects: m.can_create_projects,
-        })
-        .collect();
+fn build_computers(
+    projects: Vec<catalog::CloudEntry>,
+    machines: &[machines::CloudMachine],
+) -> Vec<ComputerInfo> {
     // The look each computer saved, then desktop's defaults for the rest.
     let own: HashMap<String, ComputerIdentity> = projects
         .iter()
@@ -181,7 +237,7 @@ fn read_places(shared: &Shared, binding: &Binding) -> Result<(Vec<SpaceInfo>, Ve
         .collect();
     // Latest first, as desktop's catalog lists them.
     computers.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then_with(|| a.name.cmp(&b.name)));
-    Ok((spaces, computers))
+    computers
 }
 
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
