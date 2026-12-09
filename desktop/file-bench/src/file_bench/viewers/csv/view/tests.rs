@@ -591,13 +591,24 @@ fn reference_cells_show_labels_and_open_from_their_label(cx: &mut TestAppContext
         });
         v.set_reference_resolver(Some(resolver), cx);
         let at = press_point(v, v.column_x(1) + 12., v.row_y(2) + 10.);
-        let command = gpui::Modifiers {
-            platform: true,
-            ..Default::default()
-        };
-        v.press(at, command, w, cx);
+        // The platform's primary modifier: ⌘ on macOS, Ctrl elsewhere.
+        v.press(at, gpui::Modifiers::secondary_key(), w, cx);
     });
     assert_eq!(*opened.borrow(), vec![vec!["plans/Roadmap.md".to_string()]]);
+    // `CsvCellEditor`'s ⌘Enter opens the link in the cell being edited; a
+    // cell without one keeps editing.
+    view.update_in(cx, |v, w, cx| v.activate(2, 1, None, w, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-enter");
+    assert_eq!(opened.borrow().len(), 2);
+    view.update_in(cx, |v, w, cx| v.activate(1, 0, None, w, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-enter");
+    assert_eq!(opened.borrow().len(), 2);
+    assert_eq!(
+        text(&view, cx),
+        "name,link\ndocs,[Docs](https://example.com/docs)\nnote,[[Roadmap]]\nplain,see https://x.y\n"
+    );
 }
 
 #[gpui::test]

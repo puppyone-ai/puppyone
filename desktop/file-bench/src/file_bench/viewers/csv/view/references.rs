@@ -185,12 +185,30 @@ impl CsvEditor {
             }
             _ => false,
         };
-        let command = modifiers.platform && !modifiers.alt && !modifiers.shift;
+        // `metaKey || ctrlKey` in the product: the platform's primary
+        // modifier (⌘ on macOS, where ⌃-click is the context menu).
+        let command = modifiers.secondary() && !modifiers.alt && !modifiers.shift;
         if (on_label || command) && navigation::can_open(&reference) {
             self.open_reference(&reference, cx);
             return true;
         }
         false
+    }
+
+    /// `CsvCellEditor`'s ⌘Enter: the active cell's value, as typed so far,
+    /// opens when it is a link that can open. Returns whether it did.
+    pub(super) fn open_cell_link(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((row, column)) = self.cell.as_ref().map(|c| (c.row, c.column)) else {
+            return false;
+        };
+        self.flush_cell(cx);
+        match self.reference(row, column) {
+            Some(reference) if navigation::can_open(&reference) => {
+                self.open_reference(&reference, cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn open_reference(&mut self, reference: &Reference, cx: &mut Context<Self>) {
