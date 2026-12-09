@@ -148,7 +148,9 @@ fun CameraScreen(store: Store) {
             ComputerMark(c, 18.dp, store.isBusy(c.id), store.shapes)
             Spacer(Modifier.weight(1f))
             if (store.isSample) RemoteScreen(c.id, off = !c.status.isUp, modifier = Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)))
-            else LiveScreenView(store, c.id, Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)), compact = true)
+            // Live only while its Agent works (the computer is awake then); a glance never wakes it.
+            else if (ch.st == ai.puppyone.mobile.model.ChatState.WORKING) LiveScreenView(store, c.id, Modifier.width(40.dp).clip(RoundedCornerShape(6.dp)), compact = true)
+            else Sym(R.drawable.ms_desktop_windows, 18.dp, tint = Color.White.copy(alpha = 0.7f))
         }
         if (k > 0.2f) Column(
             Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(panelW, panelH).alpha(((k - 0.2f) * 2).coerceIn(0f, 1f))

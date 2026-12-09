@@ -73,7 +73,9 @@ private struct IslandEars: View {
             Spacer()
             Group {
                 if store.isSample { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
-                else { LiveScreenView(cid: computer.id, compact: true) }
+                // Live only while its Agent works (the computer is awake then); a glance never wakes it.
+                else if chat.st == .working { LiveScreenView(cid: computer.id, compact: true) }
+                else { Image(systemName: "display").font(.system(size: 15)).foregroundStyle(.white.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
                 .frame(width: 44, height: 27.5)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
