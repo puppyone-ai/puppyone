@@ -587,8 +587,13 @@ jobs:
           if ($env:WINDOWS_SIGNING_MODE -eq "unsigned" -and $signature.Status -ne "NotSigned") {
             throw "Installed puppy-one-rust.exe must remain explicitly unsigned."
           }
-          $identityJson = & $installedApplication --puppyone-build-identity
-          if ($LASTEXITCODE -ne 0) { throw "Installed puppy-one-rust.exe --puppyone-build-identity failed." }
+          # A windows-subsystem app: the call operator neither waits for it nor
+          # sets $LASTEXITCODE, so wait for it and read its stdout from a file.
+          $identityFile = Join-Path $env:RUNNER_TEMP "stable-installed-identity.json"
+          $probe = Start-Process -FilePath $installedApplication -ArgumentList "--puppyone-build-identity" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $identityFile
+          $identityJson = Get-Content -Raw -LiteralPath $identityFile
+          Write-Host "Installed build identity: $identityJson"
+          if ($probe.ExitCode -ne 0) { throw "Installed puppy-one-rust.exe --puppyone-build-identity exited with $($probe.ExitCode)." }
           $identity = $identityJson | ConvertFrom-Json
           if ($identity.runtime -ne "gpui") { throw "Expected gpui runtime, received $($identity.runtime)." }
           if ($identity.channel -ne "stable") { throw "Expected stable channel, received $($identity.channel)." }

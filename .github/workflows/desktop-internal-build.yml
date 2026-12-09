@@ -478,8 +478,13 @@ jobs:
           $installedPdfium = Join-Path $installDirectory "pdfium.dll"
           if (-not (Test-Path $installedApp)) { throw "Installed puppy-one-rust.exe was not found." }
           if (-not (Test-Path $installedPdfium)) { throw "Installed pdfium.dll was not found." }
-          $identityJson = & $installedApp --puppyone-build-identity
-          if ($LASTEXITCODE -ne 0) { throw "Installed puppy-one-rust.exe --puppyone-build-identity failed." }
+          # A windows-subsystem app: the call operator neither waits for it nor
+          # sets $LASTEXITCODE, so wait for it and read its stdout from a file.
+          $identityFile = Join-Path $env:RUNNER_TEMP "internal-installed-identity.json"
+          $probe = Start-Process -FilePath $installedApp -ArgumentList "--puppyone-build-identity" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $identityFile
+          $identityJson = Get-Content -Raw -LiteralPath $identityFile
+          Write-Host "Installed build identity: $identityJson"
+          if ($probe.ExitCode -ne 0) { throw "Installed puppy-one-rust.exe --puppyone-build-identity exited with $($probe.ExitCode)." }
           $identity = $identityJson | ConvertFrom-Json
           if ($identity.runtime -ne "gpui") { throw "Expected gpui runtime, received $($identity.runtime)." }
           if ($identity.channel -ne "internal") { throw "Expected internal channel, received $($identity.channel)." }
