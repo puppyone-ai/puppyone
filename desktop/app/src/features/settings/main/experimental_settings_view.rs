@@ -58,10 +58,10 @@ fn groups(
     vec![
         (
             "markdown",
-            vec![setting!(
-                "markdownBlockDrag",
-                experimental.markdown_block_drag
-            )],
+            vec![
+                setting!("markdownBlockDrag", experimental.markdown_block_drag),
+                setting!("markdownHeadingOutline", experimental.markdown_heading_rail),
+            ],
         ),
         (
             "imports",
@@ -215,7 +215,10 @@ mod unit_tests {
             parsed.experimental.left_sidebar_card_mark,
             crate::features::settings::LeftSidebarCardMark::Badge
         );
-        assert_eq!(keys_in("markdown", true, true), ["markdownBlockDrag"]);
+        assert_eq!(
+            keys_in("markdown", true, true),
+            ["markdownBlockDrag", "markdownHeadingOutline"]
+        );
         assert_eq!(
             keys_in("imports", true, true),
             ["otherAppImports", "startWithAgent"]

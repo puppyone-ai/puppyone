@@ -210,6 +210,14 @@ fn page<'a>(
         let interact = Interact::new(&request, source, Rc::new(Cell::new(0.)), window, cx);
         interact.set_events(Rc::new(move |event, _| match event {
             SurfaceEvent::OpenPaths(paths) => opened.borrow_mut().push(paths),
+            // A heading travels with its document (`#fragment` appended
+            // here so the assertions read like the clicked link).
+            SurfaceEvent::OpenPathsAt { paths, fragment } => opened.borrow_mut().push(
+                paths
+                    .into_iter()
+                    .map(|p| format!("{p}#{fragment}"))
+                    .collect(),
+            ),
             SurfaceEvent::Redraw => redraws.set(redraws.get() + 1),
             _ => {}
         }));
@@ -252,11 +260,18 @@ fn links_use_the_hosts_external_and_workspace_routes(cx: &mut TestAppContext) {
     let (interact, host, _dir, cx) = page(cx, PAGE);
     click(&interact, cx, "https://example.test/docs");
     click(&interact, cx, "note.md");
+    click(&interact, cx, "note.md#Next%20Steps");
     assert_eq!(
         *host.external.lock().unwrap(),
         ["https://example.test/docs"]
     );
-    assert_eq!(*host.opened.borrow(), [vec!["pages/note.md".to_string()]]);
+    assert_eq!(
+        *host.opened.borrow(),
+        [
+            vec!["pages/note.md".to_string()],
+            vec!["pages/note.md#Next Steps".to_string()]
+        ]
+    );
     assert_eq!(notice(&interact), None);
 }
 

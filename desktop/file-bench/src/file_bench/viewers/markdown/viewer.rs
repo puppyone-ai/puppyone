@@ -312,6 +312,13 @@ impl ViewerSurface for TextSurface {
                     cx,
                 ),
                 EditorEvent::OpenPaths(paths) => events(SurfaceEvent::OpenPaths(paths.clone()), cx),
+                EditorEvent::OpenPathsAt { paths, fragment } => events(
+                    SurfaceEvent::OpenPathsAt {
+                        paths: paths.clone(),
+                        fragment: fragment.clone(),
+                    },
+                    cx,
+                ),
             },
         ))
     }
@@ -421,6 +428,25 @@ impl ViewerSurface for TextSurface {
         if let Some(source) = &self.source {
             source.restore_view_state(state, window, cx);
         }
+    }
+
+    /// A link opened this document at a heading (or an element id): scroll it
+    /// to the top as the heading outline jumps (`scrollMarkdownViewToHeading`).
+    fn reveal_fragment(&self, fragment: &str, _: &mut Window, cx: &mut App) -> bool {
+        self.editor.update(cx, |e, cx| {
+            let position = e
+                .extension::<MarkdownExtension>()
+                .and_then(|m| m.heading_position(e.state(), fragment));
+            let Some(position) = position else {
+                return false;
+            };
+            e.scroll_to_top_of(
+                position,
+                super::core::interaction::outline::rail::JUMP_MARGIN,
+                cx,
+            );
+            true
+        })
     }
 
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {

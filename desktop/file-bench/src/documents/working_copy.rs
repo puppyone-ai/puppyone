@@ -1198,6 +1198,37 @@ impl WorkingCopy {
         }
     }
 
+    /// `openWorkspaceCandidates` / `openWorkspaceCandidateAt`: open the
+    /// first path a document referenced, then reveal `fragment` in it once
+    /// it is shown.
+    fn open_reference<F>(
+        &mut self,
+        paths: &[String],
+        fragment: Option<String>,
+        ctx: &Wake,
+        open_folder: F,
+    ) where
+        F: FnOnce(&mut Self, Intent, &Wake),
+    {
+        let (Some(path), Some(_)) = (paths.first(), &self.workspace) else {
+            return;
+        };
+        let path = Path::new(path.trim_start_matches('/'));
+        if !path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return;
+        }
+        self.begin_with(Intent::OpenFile(path.to_path_buf()), ctx, open_folder);
+        if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
+            self.outgoing.push(HostMessage::Reveal {
+                name: path.to_string_lossy().into_owned(),
+                fragment,
+            });
+        }
+    }
+
     pub(super) fn client_with<F>(&mut self, message: ClientMessage, ctx: &Wake, open_folder: F)
     where
         F: FnOnce(&mut Self, Intent, &Wake),
@@ -1354,15 +1385,10 @@ impl WorkingCopy {
                 }
             }
             ClientMessage::OpenPaths { paths } => {
-                if let (Some(path), Some(_)) = (paths.first(), &self.workspace) {
-                    let path = Path::new(path.trim_start_matches('/'));
-                    if path
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)))
-                    {
-                        self.begin_with(Intent::OpenFile(path.to_path_buf()), ctx, open_folder);
-                    }
-                }
+                self.open_reference(&paths, None, ctx, open_folder);
+            }
+            ClientMessage::OpenPathsAt { paths, fragment } => {
+                self.open_reference(&paths, Some(fragment), ctx, open_folder);
             }
             ClientMessage::Fault { message } => {
                 let message = crate::localization::tf(

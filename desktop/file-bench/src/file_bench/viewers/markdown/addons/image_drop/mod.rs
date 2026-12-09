@@ -391,7 +391,12 @@ impl ViewPlugin for ImageDropAddon {
         }
     }
 
-    fn overlay(&self, view: &EditorView, _cx: &mut Context<EditorView>) -> Vec<AnyElement> {
+    fn overlay(
+        &self,
+        view: &EditorView,
+        _window: &mut Window,
+        _cx: &mut Context<EditorView>,
+    ) -> Vec<AnyElement> {
         let Some((revision, Some(anchor))) = self.painted else {
             return Vec::new();
         };

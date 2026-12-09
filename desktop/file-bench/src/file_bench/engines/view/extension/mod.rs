@@ -91,6 +91,11 @@ pub enum EditIntent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkAction {
     Workspace(Vec<String>),
+    /// A workspace document opened at a heading (`path#fragment`).
+    WorkspaceAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
     External(String),
     Position(usize),
 }

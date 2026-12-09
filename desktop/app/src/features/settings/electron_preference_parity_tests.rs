@@ -220,6 +220,7 @@ fn supported_experiments_remain_off_until_opted_in_and_retired_keys_cannot_resto
         "enableAlwaysShowOnboardingCoachmarks",
         "enableProjectSwitcherRail",
         "enableMarkdownBlockDrag",
+        "enableMarkdownHeadingOutline",
     ] {
         for value in [
             json!(true),
@@ -238,6 +239,10 @@ fn supported_experiments_remain_off_until_opted_in_and_retired_keys_cannot_resto
                     expected.always_show_onboarding_coachmarks = enabled
                 }
                 "enableMarkdownBlockDrag" => expected.markdown_block_drag = enabled,
+                // The rail is opt-out: only an explicit `false` turns it off.
+                "enableMarkdownHeadingOutline" => {
+                    expected.markdown_heading_rail = value != json!(false)
+                }
                 _ => {}
             }
             assert_eq!(p.experimental, expected);

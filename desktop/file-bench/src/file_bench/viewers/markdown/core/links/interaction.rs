@@ -101,14 +101,26 @@ pub fn resolve_link_action(
         if !resolved.exists {
             return None;
         }
-        if !wiki
-            && resolved.path.as_deref() == Some(&context.source)
-            && let Some((_, fragment)) = navigation::markdown_target(&href)?.split_once('#')
-            && !fragment.is_empty()
-        {
-            LinkAction::Position(heading_position(fragment)?)
+        // The heading a link names (`note.md#Intro`, `[[Note#Intro]]`).
+        let target = if wiki {
+            href.clone()
         } else {
-            LinkAction::Workspace(resolved.candidates)
+            navigation::markdown_target(&href)?
+        };
+        let fragment = target
+            .split_once('#')
+            .map(|(_, f)| f.trim())
+            .filter(|f| !f.is_empty());
+        match fragment {
+            Some(fragment) if !wiki && resolved.path.as_deref() == Some(&context.source) => {
+                LinkAction::Position(heading_position(fragment)?)
+            }
+            // `openWorkspaceCandidateAt`: the document opens, then reveals it.
+            Some(fragment) => LinkAction::WorkspaceAt {
+                paths: resolved.candidates,
+                fragment: fragment.to_owned(),
+            },
+            None => LinkAction::Workspace(resolved.candidates),
         }
     };
     Some(action)
@@ -208,6 +220,29 @@ mod unit_tests {
         assert_eq!(
             action("https://example.com", false),
             Some(LinkAction::External("https://example.com/".into()))
+        );
+        // `openWorkspaceCandidateAt`: another document opens at the heading
+        // its fragment names; this document's own fragment stays a jump.
+        for (target, wiki) in [
+            ("target.md#Next%20Steps", false),
+            ("target#Next Steps", true),
+        ] {
+            assert_eq!(
+                action(target, wiki),
+                Some(LinkAction::WorkspaceAt {
+                    paths: vec!["notes/target.md".into()],
+                    fragment: "Next Steps".into()
+                }),
+                "{target}"
+            );
+        }
+        assert_eq!(
+            action("target.md#", false),
+            Some(LinkAction::Workspace(vec!["notes/target.md".into()]))
+        );
+        assert_eq!(
+            action("current.md#current", false),
+            Some(LinkAction::Position(2))
         );
         for (target, wiki) in [
             ("#missing", false),

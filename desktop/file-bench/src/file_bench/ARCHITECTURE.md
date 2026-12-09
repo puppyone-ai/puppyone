@@ -288,6 +288,8 @@ markdown/
     decorations/   plans → line boxes, widgets, marks (builder, lines, inline, marks)
     presentation.rs, state.rs, classes.rs, content_language.rs, localization.rs,
     links.rs, commands/
+    interaction/outline/  the heading outline (from `Syntax`, cached per revision
+                   by the pipeline) and the heading rail's geometry (pure)
   style/           one typed style per element type + the line cascade + marks
     surface.rs body.rs heading.rs inline.rs blockquote.rs list.rs block.rs
     cascade.rs     the product's line CSS in cascade order
@@ -311,7 +313,8 @@ markdown/
     ring.rs        hover/focus/selected block rings
     source_toggle.rs clamped top-right "show source" toolbar button
   addons/          optional workflow add-ons installed only by markdown/mod.rs
-                   (e.g. ai_review/, block_drag/, image_drop/), isolated to explicit
+                   (e.g. ai_review/, block_drag/, image_drop/, heading_outline/ — the
+                   heading rail and its centred heading list), isolated to explicit
                    core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`)
   features/        12 independent vertical slices (zero cross-feature imports)
     front_matter/  YAML front matter property table + source reveal while focused

@@ -74,6 +74,11 @@ pub enum EditorEvent {
         total: usize,
     },
     OpenPaths(Vec<String>),
+    /// Open a workspace document, then reveal `fragment` (a heading) in it.
+    OpenPathsAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
 }
 
 /// Cache key of the Document Layer (`TA-11`): depends ONLY on revision, theme,
@@ -142,6 +147,10 @@ pub(in crate::file_bench::engines::view) struct PointerState {
     pub reveal_caret: bool,
     /// Scroll the caret row to the middle (`scrollIntoView(..., { y: "center" })`).
     pub reveal_centered: bool,
+    /// Scroll the block holding this offset to the viewport top, this far
+    /// below it (`scrollIntoView(pos, { y: "start", yMargin })`), exactly once
+    /// it is laid out.
+    pub reveal_top: Option<(usize, f32)>,
 }
 
 /// Grouped IME marked-text composition state (`TODO-31`).
@@ -524,11 +533,34 @@ impl EditorView {
     pub fn set_scroll_top(&mut self, y: f32, cx: &mut Context<Self>) {
         let clamped = y.max(0.);
         self.pointer.reveal_caret = false;
+        self.pointer.reveal_top = None;
         self.held_anchor = None;
         if self.scroll_y != clamped {
             self.scroll_y = clamped;
             cx.notify();
         }
+    }
+
+    /// Scroll so the block holding `offset` starts `margin` below the
+    /// viewport top, without moving the selection or focus. The jump uses
+    /// the height plan at once and settles on the laid-out block.
+    pub fn scroll_to_top_of(&mut self, offset: usize, margin: f32, cx: &mut Context<Self>) {
+        let offset = self.state.doc.clamp(offset);
+        self.pointer.reveal_caret = false;
+        self.held_anchor = None;
+        self.pointer.reveal_top = Some((offset, margin));
+        if let Some((top, _)) = self.estimated_block_of(offset) {
+            self.scroll_y = (top - margin).clamp(0., self.max_scroll().max(0.));
+        }
+        cx.notify();
+    }
+
+    /// The document top of the block holding `offset`, as the last frame's
+    /// height plan has it (laid out or estimated); `None` before a frame.
+    /// `O(log n)` in the number of blocks.
+    pub fn block_top_of(&self, offset: usize) -> Option<f32> {
+        self.estimated_block_of(self.state.doc.clamp(offset))
+            .map(|(top, _)| top)
     }
 
     pub fn dark(&self) -> bool {

@@ -537,6 +537,34 @@ impl EditorElement {
                     v.scroll_y = bottom + SCROLL_MARGIN - height;
                 }
             }
+            if let Some((offset, margin)) = v.pointer.reveal_top
+                && settled
+            {
+                let doc = &v.state.doc;
+                let offset = doc.clamp(offset);
+                let exact = layout.covers(offset).then(|| {
+                    let line = doc.line_index(offset);
+                    let block = layout
+                        .blocks
+                        .iter()
+                        .find(|b| b.source.start <= offset && offset <= b.source.end)
+                        .filter(|b| doc.line_index(b.source.start) == line);
+                    let top = block
+                        .map_or_else(|| layout.caret(offset, false).row_top, |b| b.bounds.top());
+                    f32::from(top - bounds.top()) + frame.scroll
+                });
+                let top = exact.or_else(|| v.estimated_block_of(offset).map(|(top, _)| top));
+                match top {
+                    Some(top) => {
+                        let target = (top - margin).clamp(0., layout.max_scroll());
+                        if exact.is_some() || (target - v.scroll_y).abs() < 0.5 {
+                            v.pointer.reveal_top = None;
+                        }
+                        v.scroll_y = target;
+                    }
+                    None => v.pointer.reveal_top = None,
+                }
+            }
             // A caret reveal moved away from the anchor: the next frame
             // chooses again.
             let revealed = v.scroll_y != held;

@@ -227,6 +227,12 @@ pub struct DocumentEditor {
     opening_failure: Option<SharedString>,
     /// The pane's file is being read.
     loading: bool,
+    /// A link's fragment waiting for its document (`name`, `fragment`):
+    /// revealed when that document opens here.
+    pending_reveal: Option<(String, String)>,
+    /// The fragment revealed by the `Open` just received: the fresh open's
+    /// restored view state must not scroll it away.
+    revealed_on_open: Option<String>,
     #[cfg(test)]
     custom_factory: Option<SurfaceFactory>,
 }
@@ -299,6 +305,8 @@ impl DocumentEditor {
             external_history: None,
             suppress_surface_change: false,
             html_events: Vec::new(),
+            pending_reveal: None,
+            revealed_on_open: None,
             #[cfg(test)]
             custom_factory: None,
         }
@@ -423,7 +431,36 @@ impl DocumentEditor {
         if let Some(msg) = panicked {
             self.degrade_to_faulted("restore_view_state", msg, cx);
             cx.notify();
+            return;
         }
+        // A link opened this document at a heading: the heading wins over
+        // where the document was last left.
+        if let Some(fragment) = self.revealed_on_open.take() {
+            self.reveal(&fragment, window, cx);
+        }
+    }
+
+    /// Reveal a link's fragment in the shown document.
+    fn reveal(&mut self, fragment: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_faulted() {
+            return false;
+        }
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        catch_unwind(AssertUnwindSafe(|| {
+            surface.reveal_fragment(fragment, window, cx)
+        }))
+        .unwrap_or(false)
+    }
+
+    /// Whether the shown document is `name` (a workspace path).
+    fn shows(&self, name: &str) -> bool {
+        self.surface.is_some()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.raw_path.trim_start_matches('/') == name.trim_start_matches('/'))
     }
 
     fn context_for(&self, id: &str, name: &str) -> DocumentContext {
@@ -695,6 +732,9 @@ impl DocumentEditor {
                             SurfaceEvent::OpenPaths(paths) => {
                                 cx.emit(ClientMessage::OpenPaths { paths })
                             }
+                            SurfaceEvent::OpenPathsAt { paths, fragment } => {
+                                cx.emit(ClientMessage::OpenPathsAt { paths, fragment })
+                            }
                             SurfaceEvent::HtmlTool(ev) => {
                                 s.html_events.push(ev);
                                 cx.notify();
@@ -874,7 +914,16 @@ impl DocumentEditor {
         cx: &mut Context<Self>,
     ) -> Vec<ClientMessage> {
         let mut replies = Vec::new();
+        self.revealed_on_open = None;
         match message {
+            HostMessage::Reveal { name, fragment } => {
+                if self.shows(name) {
+                    self.pending_reveal = None;
+                    self.reveal(fragment, window, cx);
+                } else {
+                    self.pending_reveal = Some((name.clone(), fragment.clone()));
+                }
+            }
             HostMessage::Context { id, context } => {
                 self.active_context = Some((id.clone(), context.clone()));
             }
@@ -996,6 +1045,12 @@ impl DocumentEditor {
                 });
                 if let Some(msg) = factory_panic {
                     self.install_faulted_surface("open_surface", msg, cx);
+                }
+                if let Some((_, fragment)) = self.pending_reveal.take_if(|(target, _)| {
+                    target.trim_start_matches('/') == name.trim_start_matches('/')
+                }) && self.reveal(&fragment, window, cx)
+                {
+                    self.revealed_on_open = Some(fragment);
                 }
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }

@@ -2,7 +2,10 @@
 //! and quit-barrier handling for `workbench::runtime::Runtime`.
 use super::{ClientMessage, Documents, HostMessage, Intent, Runtime, Slot, SlotId, resource_key};
 use crate::wake::Wake;
-use std::{ops::DerefMut, path::PathBuf};
+use std::{
+    ops::DerefMut,
+    path::{Path, PathBuf},
+};
 
 impl Runtime {
     pub fn begin(&mut self, mut intent: Intent, wake: &Wake) {
@@ -282,20 +285,46 @@ impl Runtime {
         }
         // Hidden slots may acknowledge snapshots and save, but cannot navigate;
         // a file window's lone file has no neighbours to open.
-        if let ClientMessage::OpenPaths { paths } = message {
-            if slot == self.active_slot()
-                && !self.file_window
-                && let Some(path) = paths.first()
-            {
-                self.begin(
-                    Intent::OpenFile(PathBuf::from(path.trim_start_matches('/'))),
-                    wake,
-                );
+        let (paths, fragment) = match message {
+            ClientMessage::OpenPaths { paths } => (paths, None),
+            ClientMessage::OpenPathsAt { paths, fragment } => (paths, Some(fragment)),
+            message => {
+                if let Some(files) = self.slot_mut(slot) {
+                    files.client(message, wake);
+                }
+                return;
             }
-            return;
+        };
+        if slot == self.active_slot()
+            && !self.file_window
+            && let Some(path) = paths.first()
+        {
+            let path = PathBuf::from(path.trim_start_matches('/'));
+            self.begin(Intent::OpenFile(path.clone()), wake);
+            if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
+                self.reveal(&path, fragment);
+            }
         }
-        if let Some(files) = self.slot_mut(slot) {
-            files.client(message, wake);
+    }
+    /// `requestDocumentAnchorReveal`: the slot showing `path` reveals
+    /// `fragment` once its document is shown (at once when it already is).
+    fn reveal(&mut self, path: &Path, fragment: String) {
+        let message = HostMessage::Reveal {
+            name: path.to_string_lossy().into_owned(),
+            fragment,
+        };
+        let key = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.resource_id(path).ok())
+            .map(|id| resource_key(&id));
+        let slot = key.and_then(|key| {
+            let host = self.active.as_ref().and_then(|id| self.hosts.get_mut(id))?;
+            host.slots.values_mut().find(|s| s.key == key)
+        });
+        match slot {
+            Some(slot) => slot.files.outgoing.push(message),
+            None => self.scratch.outgoing.push(message),
         }
     }
     pub fn take_outgoing(&mut self) -> Vec<(SlotId, HostMessage)> {

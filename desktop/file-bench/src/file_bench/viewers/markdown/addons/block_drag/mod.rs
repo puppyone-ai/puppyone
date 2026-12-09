@@ -148,7 +148,12 @@ impl ViewPlugin for BlockDragAddon {
         self.controller.on_mouse_up(event, ctx)
     }
 
-    fn overlay(&self, view: &EditorView, cx: &mut Context<EditorView>) -> Vec<AnyElement> {
+    fn overlay(
+        &self,
+        view: &EditorView,
+        _window: &mut Window,
+        cx: &mut Context<EditorView>,
+    ) -> Vec<AnyElement> {
         overlay::build_overlay(
             self.controller.hover.as_ref(),
             self.controller.dragging.as_ref(),

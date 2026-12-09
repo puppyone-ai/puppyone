@@ -117,6 +117,12 @@ impl CodeView {
             EditorEvent::OpenPaths(paths) => {
                 cx.emit(SurfaceEvent::OpenPaths(paths.clone()));
             }
+            EditorEvent::OpenPathsAt { paths, fragment } => {
+                cx.emit(SurfaceEvent::OpenPathsAt {
+                    paths: paths.clone(),
+                    fragment: fragment.clone(),
+                });
+            }
         });
         Self {
             editor,

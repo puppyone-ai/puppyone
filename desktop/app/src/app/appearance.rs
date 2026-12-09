@@ -41,6 +41,8 @@ pub(super) struct WindowPreferences {
     pub store: Entity<PreferencesStore>,
     appearance: Slice<AppearanceInputs>,
     panes: Slice<StoredPanes>,
+    /// The Markdown heading rail switch the window last drew with.
+    heading_rail: Slice<bool>,
     /// The window shows its dark appearance.
     pub dark: bool,
     /// The catalog the window's text is in.
@@ -53,6 +55,7 @@ impl WindowPreferences {
             store,
             appearance: Slice::default(),
             panes: Slice::default(),
+            heading_rail: Slice::default(),
             dark: std::env::var("PUPPYONE_THEME").as_deref() != Ok("light"),
             locale: Locale::default(),
         }
@@ -66,6 +69,12 @@ impl WindowPreferences {
         // The built-in Agent offers PuppyOne compute only while Payments is on.
         crate::features::model_connections::set_payments(p.experimental.payments, cx);
         crate::file_bench::viewers::markdown::set_block_drag_enabled(p.experimental.markdown_block_drag);
+        let rail = p.experimental.markdown_heading_rail;
+        crate::file_bench::viewers::markdown::set_heading_outline_enabled(rail);
+        if self.heading_rail.changed(rail).is_some() {
+            // This window's Markdown editors show or hide their rails now.
+            window.refresh();
+        }
         let appearance = self.appearance.changed(AppearanceInputs::of(&p)).is_some();
         if appearance {
             self.apply(window, cx);

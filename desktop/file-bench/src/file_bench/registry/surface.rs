@@ -75,6 +75,12 @@ pub enum SurfaceEvent {
     FindResult { current: usize, total: usize },
     /// Open workspace paths the document referenced.
     OpenPaths(Vec<String>),
+    /// Open a workspace document, then reveal `fragment` (a heading) in it
+    /// (product `openWorkspaceCandidateAt`).
+    OpenPathsAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
     /// Standalone HTML File Mode interactive tool event.
     HtmlTool(HtmlToolEvent),
 }
@@ -271,6 +277,12 @@ pub trait ViewerSurface {
     }
     /// Restores cursor/scroll/mode/zoom/fold state, clamping to current bounds (`WB-10`, `WB-11`).
     fn restore_view_state(&self, _state: &SurfaceViewState, _window: &mut Window, _cx: &mut App) {}
+    /// Scrolls `fragment` (a heading or element id a link named) to the top
+    /// (`requestDocumentAnchorReveal`); `false` when the document has no
+    /// such target or the viewer cannot reveal positions.
+    fn reveal_fragment(&self, _fragment: &str, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
     /// Dispatches a typed host command (`RG-21`).
     fn command(&self, _command: HostCommand, _window: &mut Window, _cx: &mut App) {}
     /// Where keyboard focus goes when the document is focused.

@@ -292,19 +292,19 @@ fn keyboard_moves_history_fences_renumbering_readonly_scroll_and_toggle_off(
     off_visual.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
-    off_view.update(off_visual, |v, cx| {
+    off_view.update_in(off_visual, |v, window, cx| {
         assert!(crate::file_bench::viewers::markdown::begin_block_drag_for_tests(v, 0, 2));
         let addon = v.plugin::<BlockDragAddon>().unwrap();
         assert!(
-            !addon.overlay(v, cx).is_empty(),
+            !addon.overlay(v, window, cx).is_empty(),
             "overlay renders while enabled"
         );
     });
     block_move::set_enabled(false);
-    off_view.update_in(off_visual, |v, _, cx| {
+    off_view.update_in(off_visual, |v, window, cx| {
         let addon = v.plugin::<BlockDragAddon>().unwrap();
         assert!(
-            addon.overlay(v, cx).is_empty(),
+            addon.overlay(v, window, cx).is_empty(),
             "overlay clears when disabled"
         );
         v.set_selection(Selection::cursor(0), cx);
