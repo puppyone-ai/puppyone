@@ -970,5 +970,6 @@
   "settings.space.livery.family.topo": "등고선",
   "settings.space.livery.reroll": "다시 뽑기(같은 패밀리)",
   "settings.space.livery.title": "스페이스 도장",
-  "shell.navigation.projectSettings": "프로젝트 설정"
+  "shell.navigation.projectSettings": "프로젝트 설정",
+  "workspace.drag.imageInsertFailed": "이 이미지를 삽입할 수 없습니다. PNG, JPEG, GIF, WebP 형식만 지원하며 한 장당 20MB까지 가능합니다."
 }

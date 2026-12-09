@@ -6,8 +6,8 @@ use crate::file_bench::workbench::layout::{Direction, Placement};
 pub(super) struct Target {
     pub pane: String,
     pub lifetime: u64,
-    pub direction: Direction,
-    pub placement: Placement,
+    /// `None` shows the document in the pane itself.
+    pub split: Option<(Direction, Placement)>,
 }
 
 /// Observe pane creation/removal at the end of each controller action. A resize
@@ -43,12 +43,12 @@ impl Host {
     }
 }
 impl Runtime {
-    pub fn open_at_edge(
+    /// Open `path` dropped on `pane`: beside it at `split`'s edge, or in it.
+    pub fn open_dropped(
         &mut self,
         path: PathBuf,
         pane: &str,
-        direction: Direction,
-        placement: Placement,
+        split: Option<(Direction, Placement)>,
         wake: &Wake,
     ) {
         if self.quitting || self.mutation_blocks(&path) {
@@ -75,15 +75,14 @@ impl Runtime {
         let target = Target {
             pane: pane.into(),
             lifetime,
-            direction,
-            placement,
+            split,
         };
         if host
             .slots
             .values()
             .any(|slot| slot.admitted && slot.key == key)
         {
-            host.state.open_at_edge(
+            host.state.open_dropped(
                 Input {
                     id: key,
                     label: path
@@ -93,8 +92,7 @@ impl Runtime {
                         .into_owned(),
                 },
                 pane,
-                direction,
-                placement,
+                split,
             );
             host.sync_panes();
             self.generation += 1;

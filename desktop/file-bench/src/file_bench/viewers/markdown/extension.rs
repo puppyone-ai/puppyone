@@ -1,7 +1,7 @@
 //! `MarkdownExtension`: assembles `core`, `composition`, `platform`, and
 //! optional `addons` into an [`EditorExtension`] (product `markdownCodeMirrorExtensions.ts`).
 use super::{
-    addons,
+    addons, boundaries,
     composition::{FEATURES, MDX_FEATURES},
     config::{
         KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences, ToggleLivePreview,
@@ -13,10 +13,7 @@ use super::{
         features::{self as contract, CommandCx, Features},
         plans::Plan,
         state::PreviewState,
-        syntax::{
-            Syntax,
-            block_boundaries::{BlockBoundaries, BoundaryProvider},
-        },
+        syntax::Syntax,
     },
     features,
     pipeline::{PipelineCache, PipelineInput},
@@ -217,24 +214,13 @@ impl EditorExtension for MarkdownExtension {
     }
 
     fn install_plugins(&mut self, plugins: &mut Vec<Box<dyn ViewPlugin>>) {
-        let cache = Rc::downgrade(&self.cache);
-        let live_flag = Rc::clone(&self.live_flag);
-        let features = self.features();
-        let provider: BoundaryProvider = Rc::new(move |doc, revision| {
-            let live = live_flag.get();
-            if let Some(rc) = cache.upgrade()
-                && let Ok(mut borrow) = rc.try_borrow_mut()
-                && let Some(p) = borrow.parsed.as_mut()
-                && p.revision == revision
-                && p.len == doc.len()
-            {
-                p.materialize_tail();
-                return BlockBoundaries::of(&p.syntax, revision, live);
-            }
-            let syntax = Syntax::parse_with(doc, features);
-            BlockBoundaries::of(&syntax, revision, live)
-        });
-        plugins.push(addons::block_drag::BlockDragAddon::install(provider));
+        let (blocks, inserts) = boundaries::providers(
+            Rc::downgrade(&self.cache),
+            self.features(),
+            Rc::clone(&self.live_flag),
+        );
+        plugins.push(addons::block_drag::BlockDragAddon::install(blocks));
+        plugins.push(addons::image_drop::ImageDropAddon::install(inserts));
     }
 
     fn apply_effects(

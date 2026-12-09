@@ -89,14 +89,15 @@ pub struct Workbench {
     pub layout: Layout,
 }
 impl Workbench {
-    /// Explorer drop: focus an existing view, fill an empty pane, otherwise
-    /// split at the requested edge (`openDocumentAtPaneEdge`).
-    pub fn open_at_edge(
+    /// A dropped document (`openDocumentAtPaneEdge`, `onOpenInPane`): an
+    /// existing view takes the focus; an empty pane, or a drop outside every
+    /// split card (`split` is `None`), shows it in `target`; otherwise
+    /// `target` splits at the card's edge.
+    pub fn open_dropped(
         &mut self,
         input: Input,
         target: &str,
-        direction: Direction,
-        placement: Placement,
+        split: Option<(Direction, Placement)>,
     ) {
         let visible = self
             .layout
@@ -122,10 +123,11 @@ impl Workbench {
         let empty = editor.is_none();
         let key = input.id.clone();
         self.catalog.open(input);
-        if empty {
-            self.layout.assign(target, Some(key));
-        } else {
-            self.layout.split(target, direction, placement, Some(key));
+        match split {
+            Some((direction, placement)) if !empty => {
+                self.layout.split(target, direction, placement, Some(key))
+            }
+            _ => self.layout.assign(target, Some(key)),
         }
     }
     pub fn rebind(&mut self, from: &str, input: Input) {
@@ -185,7 +187,7 @@ impl Workbench {
         self.focus(&self.layout.active.clone());
     }
     /// Split the active pane after it (tests build layouts this way; the
-    /// product splits by dropping onto a pane edge).
+    /// product splits by dropping onto a pane's split card).
     #[cfg(any(test, feature = "test-support"))]
     pub fn split(&mut self, direction: Direction) {
         self.layout.split(

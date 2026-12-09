@@ -970,5 +970,6 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Neu mischen (gleiche Familie)",
   "settings.space.livery.title": "Space-Design",
-  "shell.navigation.projectSettings": "Projekteinstellungen"
+  "shell.navigation.projectSettings": "Projekteinstellungen",
+  "workspace.drag.imageInsertFailed": "Dieses Bild kann nicht eingefügt werden. Unterstützt werden PNG, JPEG, GIF und WebP bis 20 MB pro Bild."
 }

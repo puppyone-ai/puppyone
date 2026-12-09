@@ -253,8 +253,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });
@@ -292,6 +291,21 @@ use super::*;
             assert!(s.editor.read(cx).pending_external_drop.is_none());
         });
 
+        // Copying the same file again fails: a dismissible drop notice.
+        view.update_in(cx, |s, w, cx| {
+            let paths = ExternalPaths(vec![ext_a.clone()].into());
+            s.editor.update(cx, |e, cx| {
+                assert!(e.handle_external_paths_drop(&paths, &active_pane, None, cx));
+                e.confirm_external_drop_copy_to_workspace(w, cx);
+            });
+        });
+        view.read_with(cx, |s, cx| {
+            assert_eq!(
+                s.editor.read(cx).drop_failure,
+                Some("workspace.drag.exportFailed")
+            );
+        });
+
         // 2. Drop outside file `external_b.md` -> Choice B: "Open in File Window".
         let initial_windows = cx.read(|app| app.windows().len());
         view.update(cx, |s, cx| {
@@ -300,8 +314,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });

@@ -197,6 +197,15 @@ impl EditorArea {
             self.front = editor.clone();
         }
         self.apply_gate(window, cx);
+        // `canMovePane`: a handle moves its pane only among others.
+        let movable = self
+            .docs
+            .read(cx)
+            .state()
+            .is_some_and(|s| s.layout.root.panes().len() > 1);
+        for editor in self.hosts.values() {
+            editor.update(cx, |e, cx| e.set_pane_movable(movable, cx));
+        }
         self.schedule_saved_refresh(cx);
         if self.gate.home || (active == 0 && self.docs.read(cx).state().is_some()) {
             // The editor gives up the keyboard; a control on screen outside

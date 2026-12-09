@@ -11,7 +11,7 @@
 use super::{
     Command,
     editor_start::StartContext,
-    editor_workbench::{EditorDrop, EditorResize},
+    editor_workbench::{EditorDrop, EditorResize, InsertTarget},
     explorer::ExplorerSession,
     session::DocumentSession,
 };
@@ -70,8 +70,11 @@ pub(super) enum EditorEvent {
 pub(super) struct PendingExternalDrop {
     pub path: std::path::PathBuf,
     pub pane: String,
-    pub direction: crate::file_bench::workbench::layout::Direction,
-    pub placement: crate::file_bench::workbench::layout::Placement,
+    /// The split card it was released on; `None` opens it in the pane.
+    pub split: Option<(
+        crate::file_bench::workbench::layout::Direction,
+        crate::file_bench::workbench::layout::Placement,
+    )>,
 }
 
 pub(super) struct EditorArea {
@@ -99,6 +102,13 @@ pub(super) struct EditorArea {
     pub resize: Option<EditorResize>,
     /// A drop being previewed over a pane.
     pub drop: Option<EditorDrop>,
+    /// The document showing where a dragged image would be inserted, and
+    /// its pane (`insertTargetPaneId`).
+    pub(super) insert_target: Option<InsertTarget>,
+    /// A drop that failed, until dismissed (`dropFailure`): its message key.
+    pub(super) drop_failure: Option<&'static str>,
+    /// The slot whose pane is being moved by its handle (`data-move-source`).
+    pub(super) moving: Option<u64>,
     /// Each tab's own focus handle, by slot id.
     pub tab_focus: BTreeMap<u64, FocusHandle>,
     /// Each split's handle is a tab stop, by split id.
@@ -167,6 +177,8 @@ impl EditorArea {
                 return;
             }
             let _ = area.update(cx, |s, cx| {
+                s.clear_insert(cx);
+                s.moving = None;
                 if s.drop.take().is_some() {
                     cx.stop_active_drag(window);
                     cx.stop_propagation();
@@ -206,6 +218,9 @@ impl EditorArea {
             hosts,
             resize: None,
             drop: None,
+            insert_target: None,
+            drop_failure: None,
+            moving: None,
             tab_focus: Default::default(),
             split_focus: Default::default(),
             dismissed_save_error: None,
@@ -254,6 +269,8 @@ impl EditorArea {
     }
     /// The window left: a drag or a split resize in flight ends.
     pub fn cancel_gestures(&mut self, cx: &mut Context<Self>) {
+        self.clear_insert(cx);
+        self.moving = None;
         if self.drop.take().is_some() {
             cx.notify();
         }
@@ -307,15 +324,13 @@ impl EditorArea {
                     e.entry_created(std::path::Path::new(""), listing, &imported, cx);
                 });
                 self.docs.update(cx, |d, _| {
-                    d.open_at_edge(imported, &drop.pane, drop.direction, drop.placement);
+                    d.open_dropped(imported, &drop.pane, drop.split);
                 });
                 self.sync(window, cx);
                 cx.emit(EditorEvent::Pump);
             }
-            Err(err) => {
-                self.docs.update(cx, |d, _| d.error = Some(err.to_string()));
-                cx.emit(EditorEvent::Pump);
-            }
+            // `workspace.drag.exportFailed`: the drop could not be completed.
+            Err(_) => self.drop_failure = Some("workspace.drag.exportFailed"),
         }
         cx.notify();
     }
@@ -343,10 +358,17 @@ impl EditorArea {
 impl Render for EditorArea {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A drop preview outlives no drag.
-        if self.drop.is_some() && !cx.has_active_drag() {
+        let gesture = self.drop.is_some() || self.insert_target.is_some() || self.moving.is_some();
+        if gesture && !cx.has_active_drag() {
             cx.defer_in(window, |s, _, cx| {
-                if !cx.has_active_drag() && s.drop.take().is_some() {
-                    cx.notify();
+                if !cx.has_active_drag() {
+                    s.clear_insert(cx);
+                    if s.moving.take().is_some() {
+                        cx.notify();
+                    }
+                    if s.drop.take().is_some() {
+                        cx.notify();
+                    }
                 }
             });
         }

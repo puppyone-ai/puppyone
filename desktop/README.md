@@ -144,7 +144,7 @@ Cloud 显式打开的协议切片位于 `workspace/cloud/opening.rs`：Checking 
 - 本地项目切换保留各自文档和布局；准备失败保留当前工作区。后台文档继续保存/观察，显式关闭按所属文档 drain；窗口关闭等待所有保活文档，其他参与者失败时恢复原会话。
 - 原生 profile 的 `editor-workbench/` 只写非正文元数据：200ms 合并、后台原子写入、关闭时等待已接收写入。恢复逐条经过 Provider 文件准入，晚到恢复不能覆盖交互；不信任文件夹、越界路径、外部资源 ID。恢复限 128 文档/12 层树，当前不恢复非 UTF-8 路径；不持久化草稿或凭据。
 - 文件重命名/移动经过工作台保存屏障，成功后给原 Working Copy、标签/MRU、Pane 和观察订阅重新绑定路径，保留原生 Entity 与 Undo；目录操作包含隐藏的子文档，复制先保存源文档，跨目录多选副本逐项处理。保存失败取消文件修改；丢失回执保留屏障，Retry 只核对状态与已保存正文，不重放未知操作。
-- Explorer 按项目保留树展开、选择、滚动与剪贴板，返回时异步重核已加载目录；移动目录保留已加载子树。同工作区单文件拖入 Pane：已显示文档聚焦原 Pane，空 Pane 直接接收，其余在最近边缘分屏；半区预览与目标生命周期检查阻止迟到读取附着到已关闭/重建的 Pane。
+- Explorer 按项目保留树展开、选择、滚动与剪贴板，返回时异步重核已加载目录；移动目录保留已加载子树。同工作区单文件（Explorer 或 Finder）拖到 Pane 上时显示左/右/上/下四张分屏卡片：只有在卡片内松开才在该边分屏（半区预览只在卡片激活时出现），其余位置在该 Pane 打开并聚焦；已显示文档聚焦原 Pane，空 Pane 直接接收。Pane 移动仍按最近边缘；只有多个 Pane 时把手才可拖动（提示改为“拖动以移动”），被移动的 Pane 降到 0.58 不透明度并显示强调色框；分屏中的空 Pane 显示“选择文件”提示与关闭按钮；复制到工作区失败给可关闭的拖放失败提示。图片文件（png/jpg/jpeg/gif/webp/svg/avif/bmp）在卡片外落到可编辑 Markdown 文档上时插入而不打开：Pane 显示强调色描边，2px 指示线标出最近的块边界（含列表子块；拒绝 front matter、未闭合代码围栏与 HTML 尾部，靠近上下边缘自动滚动），松开即按文档相对路径插入 `![名称](路径)`，单步撤销；工作区外的 Finder 图片先以 `image-<uuid>.<ext>` 存到文档旁（仅 PNG/JPEG/GIF/WebP，≤20 MB），失败给可关闭提示。目标生命周期检查阻止迟到读取附着到已关闭/重建的 Pane。
 - TS HEAD 与 **63 个实际输入哈希**见 `fixtures/editor/workbench-reference.json`；`node tools/reference-editor-workbench.mjs --check` 执行真实 TS，600 个含递归结构的 Pane 状态转换由 Rust 对照。GPUI 集成测试实际验证跨标签、分屏、本地项目切换及重命名后，同一原生 Entity 的 Undo 仍可恢复并落盘。
 
 代码与 JSON 使用 `editor/viewers/code` 的 GPUI Kit 原生 Editor：正文、撤销、多光标和折叠由同一编辑状态持有；产品语言规则与 Markdown 代码块共享。平台 IME 代理保留 Kit 的几何和编辑语义，额外报告组字结束，保证冻结快照不会保存 preedit 或在取消后悬挂。语言重绑保留实例、选区和历史。查找按 TS 从选区起点选择最近匹配，并按 NFKD/Unicode 小写比较；编辑后更新计数。参考与回归入口为 `tools/reference-code.mjs --check`、`tools/verify-native-editor.py`。

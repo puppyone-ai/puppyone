@@ -970,5 +970,6 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Trocar variante (mesma família)",
   "settings.space.livery.title": "Pintura do espaço",
-  "shell.navigation.projectSettings": "Configurações do projeto"
+  "shell.navigation.projectSettings": "Configurações do projeto",
+  "workspace.drag.imageInsertFailed": "Não foi possível inserir esta imagem. Formatos aceitos: PNG, JPEG, GIF e WebP, até 20 MB por imagem."
 }
