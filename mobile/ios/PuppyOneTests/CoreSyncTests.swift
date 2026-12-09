@@ -294,4 +294,36 @@ final class CoreSyncTests: XCTestCase {
         XCTAssertEqual(merged[1].turns.count, 1)
         XCTAssertEqual(merged[1].t, "Fetched Title")
     }
+
+    // MARK: - Approvals (B6)
+
+    func testDecideDoesNothingWithoutApprovalId() {
+        let store = AppStore.sample()
+        guard let chat = store.chat("c3") else {
+            return XCTFail("Expected sample approval chat c3")
+        }
+        XCTAssertEqual(chat.st, .approval)
+        XCTAssertNotNil(chat.approvalId)
+
+        chat.approvalId = nil
+        let turnsBefore = chat.turns
+        store.decide("c3", .once)
+
+        XCTAssertEqual(chat.st, .approval)
+        XCTAssertEqual(chat.turns, turnsBefore)
+    }
+
+    func testSampleApprovalAllowsAndDeniesWithRealApprovalId() {
+        let storeAllow = AppStore.sample()
+        XCTAssertNotNil(storeAllow.chat("c3")?.approvalId)
+        storeAllow.decide("c3", .once)
+        XCTAssertEqual(storeAllow.chat("c3")?.st, .working)
+        XCTAssertNil(storeAllow.chat("c3")?.turns.last?.ask)
+
+        let storeDeny = AppStore.sample()
+        XCTAssertNotNil(storeDeny.chat("c3")?.approvalId)
+        storeDeny.decide("c3", .deny)
+        XCTAssertEqual(storeDeny.chat("c3")?.st, .done)
+        XCTAssertNil(storeDeny.chat("c3")?.turns.last?.ask)
+    }
 }

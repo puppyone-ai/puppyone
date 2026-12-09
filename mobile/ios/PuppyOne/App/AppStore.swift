@@ -161,9 +161,10 @@ final class AppStore: BackendSink {
     func stop(_ chatId: String) { (open[chatId] ?? backend.backgroundChatHandle(chatId))?.stop(); refreshChat(chatId) }
     func canDecide(_ chatId: String) -> Bool { chat(chatId).map { backend.canDecideApproval(chat: $0, isOpen: open[chatId] != nil) } ?? false }
     func decide(_ chatId: String, _ d: Decision) {
-        guard let live = open[chatId] ?? backend.backgroundChatHandle(chatId), let ch = chat(chatId),
-              let req = ch.approvalId ?? (canDecide(chatId) ? "sample" : nil) else { return }
-        live.approve(requestId: req, decision: d); refreshChat(chatId)
+        guard let live = open[chatId] ?? backend.backgroundChatHandle(chatId),
+              let req = chat(chatId)?.approvalId else { return }
+        live.approve(requestId: req, decision: d)
+        refreshChat(chatId)
     }
 
     func startNewChat(_ cid: String, folder: String?, text: String = "") {

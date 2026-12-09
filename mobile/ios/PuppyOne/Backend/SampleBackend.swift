@@ -61,7 +61,13 @@ final class SampleBackend: Backend {
         computers = d.computers; initialComputers = d.computers
         fs = d.fs; commits = d.commits; changes = d.changes; diffs = d.diffs; bodies = d.bodies
         let names = Dictionary(uniqueKeysWithValues: d.computers.map { ($0.id, $0.name) })
-        let models = d.chats.map { ChatModel(chat: $0, computerName: names[$0.c]) }
+        let models = d.chats.map { raw -> ChatModel in
+            let model = ChatModel(chat: raw, computerName: names[raw.c])
+            if model.st == .approval && model.approvalId == nil {
+                model.approvalId = "sample-approval-\(model.id)"
+            }
+            return model
+        }
         initialChats = models
         for ch in models {
             handles[ch.id] = SampleChatHandle(chat: ch, backend: self)
@@ -103,7 +109,7 @@ final class SampleBackend: Backend {
 
     func makeNewChatId() -> String { nextId("n") }
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool { chat.turns.isEmpty && chat.sessionId == nil }
-    func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { true }
+    func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { chat.approvalId != nil }
     func registerChat(_ chat: ChatModel) { handles[chat.id] = SampleChatHandle(chat: chat, backend: self) }
 
     func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle {

@@ -190,7 +190,7 @@ final class SampleChatHandle: ChatHandle {
     func snapshot() -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
-            approvalId: state == .approval ? "sample" : nil, canAllowAlways: true, teammate: false, error: nil
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: nil
         )
     }
 
