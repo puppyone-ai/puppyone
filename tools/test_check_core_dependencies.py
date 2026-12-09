@@ -1,5 +1,6 @@
 """Unit tests for tools/check-core-dependencies.py."""
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -113,6 +114,63 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         self.assertEqual(
             found,
             ["core/session/Cargo.toml [dev-dependencies] po-mobile: path ../../mobile/bridge leaves core/vendor"],
+        )
+
+
+class ClientEngineReferenceTests(unittest.TestCase):
+    def check(self, files: dict[str, str], baseline: dict[str, int] | None = None) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            if baseline is not None:
+                (root / "tools").mkdir(exist_ok=True)
+                (root / "tools/client-engine-baseline.json").write_text(json.dumps(baseline))
+            return MOD.engine_problems(root)
+
+    def test_contract_references_and_the_root_alias_are_not_engine_references(self) -> None:
+        found = self.check(
+            {
+                "core/session/src/lib.rs": "pub(crate) use po_agent::agent;\n",
+                "core/session/src/chat.rs": "use crate::agent::contract::protocol::AgentRequest;\n",
+            }
+        )
+        self.assertEqual(found, [])
+
+    def test_a_new_engine_reference_fails(self) -> None:
+        found = self.check(
+            {
+                "core/session/src/chat.rs": (
+                    "use crate::agent::application::agent_service::AgentService;\n"
+                    "use crate::agent::{host, contract};\n"
+                    "fn f() { po_agent::agent::host::start(); }\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/session/src/chat.rs: 3 Agent engine reference(s), baseline 0"
+                " (reach the Agent host through the Host protocol)"
+            ],
+        )
+
+    def test_baselined_references_may_only_shrink(self) -> None:
+        files = {
+            "core/session/src/old.rs": "use crate::agent::host::AgentHostHandle;\nuse crate::agent::host::X;\n",
+            "core/client/src/renamed.rs": "use crate::agent::storage::Store;\n",
+        }
+        self.assertEqual(
+            self.check(files, {"core/session/src/old.rs": 3, "core/client/src/renamed.rs": 1}), []
+        )
+        self.assertEqual(
+            self.check(files, {"core/session/src/old.rs": 1, "core/client/src/renamed.rs": 1}),
+            [
+                "core/session/src/old.rs: 2 Agent engine reference(s), baseline 1"
+                " (reach the Agent host through the Host protocol)"
+            ],
         )
 
 

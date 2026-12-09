@@ -11,6 +11,7 @@ pub mod dto;
 pub mod event_content_update;
 pub mod event_schema;
 pub mod history_schema;
+pub mod host_protocol;
 pub mod js;
 pub mod local_connection_schema;
 pub mod native_session_id;

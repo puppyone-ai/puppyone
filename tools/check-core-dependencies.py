@@ -15,12 +15,23 @@ pulled GPUI in would pass here; CI's phone-targets job reads the resolved
 tree (`cargo tree -p po-mobile --target …`) for that, and builds the core and
 the bridge for Android and the iOS simulator.
 
+It also keeps the client off the Agent engine. The client crate (po-session,
+to become po-client) speaks to the Agent host through the Host protocol; it
+still reaches into po-agent today, and those references are baselined in
+tools/client-engine-baseline.json. A file may only lose engine references:
+a new file that reaches the engine, or more references in a baselined one,
+fails. `crate::agent::contract` is the shared contract, not the engine.
+
 Usage:
   python3 tools/check-core-dependencies.py
+  python3 tools/check-core-dependencies.py --write-baseline   # after removing references
 """
 from __future__ import annotations
 
+from collections import Counter
+import json
 from pathlib import Path
+import re
 import sys
 import tomllib
 
@@ -28,6 +39,14 @@ ROOT = Path(__file__).resolve().parents[1]
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # The layers each guarded tree may reach by path.
 REACH = {"core": ("core", "vendor"), "mobile": ("core", "mobile", "vendor")}
+# The client crate's sources (po-session today, po-client after the rename).
+CLIENT_SOURCES = ("core/session/src", "core/client/src")
+ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
+# `crate::agent::<module>` (po-agent, aliased in the client's lib.rs), a
+# grouped `crate::agent::{…}` import, or `po_agent::` itself.
+ENGINE_REFERENCE = re.compile(r"\bcrate::agent::(\{|[A-Za-z_][A-Za-z0-9_]*)|\bpo_agent::")
+# The client crate's root re-exports po-agent's module tree under `agent`.
+ENGINE_ALIAS = "pub(crate) use po_agent::agent;"
 
 
 def load(path: Path) -> dict:
@@ -98,11 +117,60 @@ def scan(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def engine_references(root: Path = ROOT) -> dict[str, int]:
+    """Per client source file, how many times it reaches the Agent engine."""
+    counts: Counter[str] = Counter()
+    for source in CLIENT_SOURCES:
+        base = root / source
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.rs")):
+            rel = path.relative_to(root).as_posix()
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip() == ENGINE_ALIAS:
+                    continue
+                for match in ENGINE_REFERENCE.finditer(line):
+                    if match.group(1) != "contract":
+                        counts[rel] += 1
+    return dict(sorted(counts.items()))
+
+
+def load_engine_baseline(root: Path = ROOT) -> dict[str, int]:
+    path = root / ENGINE_BASELINE
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def engine_problems(root: Path = ROOT) -> list[str]:
+    baseline = load_engine_baseline(root)
+    problems = []
+    for rel, count in engine_references(root).items():
+        allowed = baseline.get(rel, 0)
+        if count > allowed:
+            problems.append(
+                f"{rel}: {count} Agent engine reference(s), baseline {allowed}"
+                " (reach the Agent host through the Host protocol)"
+            )
+    return problems
+
+
 def main() -> int:
+    if "--write-baseline" in sys.argv[1:]:
+        counts = engine_references(ROOT)
+        (ROOT / ENGINE_BASELINE).write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
+        print(f"client engine baseline: {sum(counts.values())} references in {len(counts)} files")
+        return 0
     problems = scan(ROOT)
     if problems:
         print("core / mobile must not depend on GPUI or the desktop:")
         for problem in problems:
+            print(f"  {problem}")
+        return 1
+    engine = engine_problems(ROOT)
+    if engine:
+        print("the client must not reach further into the Agent engine:")
+        for problem in engine:
             print(f"  {problem}")
         return 1
     count = len(list(ROOT.glob("core/*/Cargo.toml"))) + len(list(ROOT.glob("mobile/*/Cargo.toml")))
