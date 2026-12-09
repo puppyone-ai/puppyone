@@ -35,6 +35,7 @@ mod component_tests {
     mod document_scope_acceptance;
     mod editor_view_acceptance;
     mod embed_runtime_acceptance;
+    mod heading_outline_acceptance;
     mod hosted_asset_acceptance;
     mod html_acceptance;
     mod html_fragment_targets_acceptance;

@@ -5,6 +5,7 @@
 //! `PlanCache`, lazy `Headings`, and optional detached `DeferredTail` so edits
 //! in the document prefix avoid shifting untouched suffix elements/plans.
 use super::super::{
+    interaction::outline::{self, Outline},
     links::Headings,
     plans::{self, Plan, PlanCache},
     state::FeatureStateStore,
@@ -70,6 +71,20 @@ impl Parsed {
         self.syntax.top_blocks.len() >= 6
             && max_old < self.syntax.top_blocks[self.syntax.top_blocks.len() - 2].start
             && max_old < tail.split_byte
+    }
+
+    /// The heading outline of this revision; a deferred tail is read
+    /// shifted, not materialized.
+    pub fn outline(&self, doc: &Buffer) -> Outline {
+        let mut headings = Vec::new();
+        outline::collect(doc, &self.syntax, 0, &mut headings);
+        if let Some(tail) = &self.tail {
+            outline::collect(doc, &tail.syntax, tail.byte_delta, &mut headings);
+        }
+        Outline {
+            revision: self.revision,
+            headings,
+        }
     }
 
     pub fn materialize_tail(&mut self) {

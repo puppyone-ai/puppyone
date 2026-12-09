@@ -3,6 +3,7 @@ use super::{
     core::{
         decorations::{self, DecorateCx},
         features::Features,
+        interaction::outline::Outline,
         links::Headings,
         plans::{self, Plan, PlanCache},
         presentation::block_rhythm,
@@ -66,6 +67,8 @@ pub(super) struct PipelineCache {
     pub(super) reading_language: ReadingLanguage,
     pub(super) pending_async: Option<PendingAsyncParse>,
     pub(super) config_epoch: u64,
+    /// The heading outline of the last parsed revision it was asked for.
+    pub(super) outline: Option<Rc<Outline>>,
 }
 
 pub(super) struct PipelineInput<'a> {
@@ -205,6 +208,20 @@ impl PipelineCache {
             .headings
             .get_or_init(|| Headings::from_syntax(&state.doc, &p.syntax));
         headings.get(key)
+    }
+
+    /// The heading outline of `revision`, read once per revision from the
+    /// cached parse. Never parses: until `revision` is parsed (a large
+    /// document's background parse) the last outline stands in.
+    pub(super) fn outline(&mut self, doc: &Buffer, revision: u64) -> Option<Rc<Outline>> {
+        if let Some(p) = &self.parsed
+            && p.revision == revision
+            && p.len == doc.len()
+            && self.outline.as_ref().is_none_or(|o| o.revision != revision)
+        {
+            self.outline = Some(Rc::new(p.outline(doc)));
+        }
+        self.outline.clone()
     }
 
     pub(super) fn refresh_shifted_plans_if_needed(

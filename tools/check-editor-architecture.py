@@ -67,6 +67,8 @@ FORBIDDEN_EDIT_INTENTS = {
 # `scripts/check-markdown-architecture.mjs`).
 ADDON_CORE_PORTS = (
     ("commands", "block_move"),
+    # The heading outline rail reads the outline model and rail geometry.
+    ("interaction", "outline"),
     ("localization",),
     ("syntax", "block_boundaries"),
 )

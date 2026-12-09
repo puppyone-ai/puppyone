@@ -11,6 +11,7 @@ use super::{
     core::{
         commands,
         features::{self as contract, CommandCx, Features},
+        interaction::outline::OutlineProvider,
         plans::Plan,
         state::PreviewState,
         syntax::{
@@ -235,6 +236,16 @@ impl EditorExtension for MarkdownExtension {
             BlockBoundaries::of(&syntax, revision, live)
         });
         plugins.push(addons::block_drag::BlockDragAddon::install(provider));
+        let cache = Rc::downgrade(&self.cache);
+        let outline: OutlineProvider = Rc::new(move |doc, revision| {
+            let rc = cache.upgrade()?;
+            let mut cache = rc.try_borrow_mut().ok()?;
+            cache.outline(doc, revision)
+        });
+        let live = Rc::clone(&self.live_flag);
+        plugins.push(addons::heading_outline::HeadingOutlineAddon::install(
+            outline, live,
+        ));
     }
 
     fn apply_effects(
@@ -570,30 +581,5 @@ impl EditorExtension for MarkdownExtension {
 impl MarkdownExtension {
     pub(crate) fn config_epoch_for_tests(&self) -> u64 {
         self.cache.borrow().config_epoch
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn begin_block_drag_for_tests(
-    view: &mut EditorView,
-    offset: usize,
-    boundary: usize,
-) -> bool {
-    let state = view.state().clone();
-    let Some(addon) = view.plugin_mut::<addons::block_drag::BlockDragAddon>() else {
-        return false;
-    };
-    addon.begin_drag_for_tests(&state.doc, state.revision, offset, boundary)
-}
-
-#[cfg(test)]
-pub(crate) fn finish_block_drag_for_tests(view: &mut EditorView, cx: &mut Context<EditorView>) {
-    let state = view.state().clone();
-    let read_only = view.read_only();
-    let tx = view
-        .plugin_mut::<addons::block_drag::BlockDragAddon>()
-        .and_then(|addon| addon.finish_drag_for_tests(&state, read_only));
-    if let Some(tr) = tx {
-        view.dispatch(tr, cx);
     }
 }

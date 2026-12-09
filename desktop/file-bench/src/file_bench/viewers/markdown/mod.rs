@@ -38,6 +38,7 @@ pub use self::{
     },
     core::{
         commands::{FormatCommand, block_move::set_enabled as set_block_drag_enabled},
+        interaction::outline::set_enabled as set_heading_outline_enabled,
         links::{find_links, find_wiki_links},
         presentation::{
             content_language::resolve as resolve_content_language,
@@ -49,4 +50,32 @@ pub use self::{
 };
 
 #[cfg(test)]
-pub(crate) use self::extension::{begin_block_drag_for_tests, finish_block_drag_for_tests};
+use crate::file_bench::engines::view::EditorView;
+
+#[cfg(test)]
+pub(crate) fn begin_block_drag_for_tests(
+    view: &mut EditorView,
+    offset: usize,
+    boundary: usize,
+) -> bool {
+    let state = view.state().clone();
+    let Some(addon) = view.plugin_mut::<addons::block_drag::BlockDragAddon>() else {
+        return false;
+    };
+    addon.begin_drag_for_tests(&state.doc, state.revision, offset, boundary)
+}
+
+#[cfg(test)]
+pub(crate) fn finish_block_drag_for_tests(
+    view: &mut EditorView,
+    cx: &mut gpui::Context<EditorView>,
+) {
+    let state = view.state().clone();
+    let read_only = view.read_only();
+    let tx = view
+        .plugin_mut::<addons::block_drag::BlockDragAddon>()
+        .and_then(|addon| addon.finish_drag_for_tests(&state, read_only));
+    if let Some(tr) = tx {
+        view.dispatch(tr, cx);
+    }
+}
