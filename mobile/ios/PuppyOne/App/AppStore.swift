@@ -90,8 +90,13 @@ final class AppStore: BackendSink {
     }
 
     func setChats(_ list: [ChatModel]) {
-        chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
-        chatOrder = list.map(\.id)
+        if !ChatModel.matchesByIdentity(chatsById, list) {
+            chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        }
+        let nextOrder = list.map(\.id)
+        if nextOrder != chatOrder {
+            chatOrder = nextOrder
+        }
     }
     func insertChatAtTop(_ ch: ChatModel) {
         chatsById[ch.id] = ch; chatOrder.removeAll { $0 == ch.id }; chatOrder.insert(ch.id, at: 0)

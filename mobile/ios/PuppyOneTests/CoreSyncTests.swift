@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import PuppyOne
 
@@ -325,5 +326,75 @@ final class CoreSyncTests: XCTestCase {
         storeDeny.decide("c3", .deny)
         XCTAssertEqual(storeDeny.chat("c3")?.st, .done)
         XCTAssertNil(storeDeny.chat("c3")?.turns.last?.ask)
+    }
+
+    // MARK: - In-Place Session Merge (B4)
+
+    func testMergeSessionsReusesExistingChatModelIdentityAndPreservesExpandedSteps() {
+        let rows1 = [
+            SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
+        ]
+
+        let first = ChatModel.mergeSessions(
+            computerId: "c1",
+            rows: rows1,
+            existing: [],
+            byId: [:],
+            openIds: [],
+            computerName: "Box"
+        )
+        XCTAssertEqual(first.map(\.id), ["s2", "s1"])
+        first[1].toggleStep("0:0")
+        first[1].toggleStep("0:2")
+
+        let rows2 = [
+            SessionInfo(id: "s1", computerId: "c1", title: "Updated Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s2", computerId: "c1", title: "Second Chat", agentId: "claude", ownerName: "Alex", updatedAt: "2026-12-10T01:05:00Z", shared: true),
+        ]
+        let byId = Dictionary(uniqueKeysWithValues: first.map { ($0.id, $0) })
+        let second = ChatModel.mergeSessions(
+            computerId: "c1",
+            rows: rows2,
+            existing: first,
+            byId: byId,
+            openIds: [],
+            computerName: "Box"
+        )
+
+        XCTAssertEqual(second.count, 2)
+        XCTAssertTrue(second[0] === first[0])
+        XCTAssertTrue(second[1] === first[1])
+        XCTAssertEqual(second[1].expandedSteps, ["0:0", "0:2"])
+        XCTAssertEqual(second[1].t, "Updated Title")
+    }
+
+    func testRefreshingUnchangedSessionsDoesNotInvalidateStoreObservation() {
+        let store = AppStore.sample()
+        let rows = [
+            SessionInfo(id: "sess-a", computerId: "todo", title: "Stable Chat", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
+        ]
+        store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
+        guard let chatA = store.chat("sess-a") else {
+            return XCTFail("Expected sess-a")
+        }
+
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.computers
+            _ = store.presence
+            _ = store.chatOrder
+            _ = store.chatsById
+            _ = chatA.t
+            _ = chatA.tm
+            _ = chatA.previewText
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+
+        store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
+        XCTAssertFalse(invalidated.withLock { $0 })
+        XCTAssertTrue(store.chat("sess-a") === chatA)
     }
 }

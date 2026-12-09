@@ -193,19 +193,38 @@ final class ChatModel: Identifiable {
 
     /// Applies a refreshed `ChatSnapshot` in place without mutating `AppStore`'s chat collections.
     func apply(_ snap: ChatSnapshot, computerName: String?) {
-        turns = snap.turns
-        approvalId = snap.approvalId
-        canAllowAlways = snap.canAllowAlways
-        st = snap.state
+        if turns != snap.turns { turns = snap.turns }
+        if approvalId != snap.approvalId { approvalId = snap.approvalId }
+        if canAllowAlways != snap.canAllowAlways { canAllowAlways = snap.canAllowAlways }
+        if st != snap.state { st = snap.state }
         if let sid = snap.sessionId, sessionId == nil, id != sid { sessionId = sid }
-        if let title = snap.title, !title.isEmpty { t = title }
-        if let timeLabel = snap.timeLabel, !timeLabel.isEmpty { tm = timeLabel }
-        teammate = snap.teammate
-        error = snap.error
+        if let title = snap.title, !title.isEmpty, t != title { t = title }
+        if let timeLabel = snap.timeLabel, !timeLabel.isEmpty, tm != timeLabel { tm = timeLabel }
+        if teammate != snap.teammate { teammate = snap.teammate }
+        if error != snap.error { error = snap.error }
         recomputePreview(computerName: computerName)
     }
 
-    /// Merges fetched `SessionInfo` rows for one computer with existing local and open chats.
+    /// Updates summary fields from a fetched `SessionInfo` in place, writing only changed properties.
+    func update(fromSession row: SessionInfo, isOpen: Bool, computerName: String?) {
+        let nextUpdated = Chat.parseDate(row.updatedAt)
+        let nextTm = nextUpdated.map(Chat.compactTime) ?? tm
+        if isOpen {
+            if t.isEmpty && !row.title.isEmpty { t = row.title }
+        } else {
+            if t != row.title { t = row.title }
+            let nextAgent = AgentKind(agentId: row.agentId).rawValue
+            if a != nextAgent { a = nextAgent }
+        }
+        if owner != row.ownerName { owner = row.ownerName }
+        if shared != row.shared { shared = row.shared }
+        if updated != nextUpdated { updated = nextUpdated }
+        if tm != nextTm { tm = nextTm }
+        recomputePreview(computerName: computerName)
+    }
+
+    /// Merges fetched `SessionInfo` rows for one computer with existing chats in place,
+    /// preserving object identity and UI state (`expandedSteps`, loaded turns) for known ids.
     static func mergeSessions(
         computerId cid: String,
         rows: [SessionInfo],
@@ -218,25 +237,31 @@ final class ChatModel: Identifiable {
         let local = existing.filter { $0.c == cid && ($0.sessionId != nil || $0.id.hasPrefix("new-")) }
         let claimed = Set(local.compactMap(\.sessionId))
         var fresh: [ChatModel] = []
+        fresh.reserveCapacity(rows.count)
         for row in rows where !claimed.contains(row.id) {
-            if let openChat = existingById[row.id], openIds.contains(openChat.id) {
-                let updated = Chat.parseDate(row.updatedAt)
-                if openChat.t.isEmpty { openChat.t = row.title }
-                openChat.updated = updated
-                openChat.tm = updated.map(Chat.compactTime) ?? openChat.tm
-                fresh.append(openChat)
+            if let reused = existingById[row.id] {
+                reused.update(fromSession: row, isOpen: openIds.contains(reused.id), computerName: computerName)
+                fresh.append(reused)
             } else {
                 fresh.append(ChatModel(session: row, computerName: computerName))
             }
         }
         for ch in local {
             if let sid = ch.sessionId, let row = rowsById[sid] {
-                ch.updated = Chat.parseDate(row.updatedAt)
-                ch.tm = ch.updated.map(Chat.compactTime) ?? ch.tm
+                let nextUpdated = Chat.parseDate(row.updatedAt)
+                let nextTm = nextUpdated.map(Chat.compactTime) ?? ch.tm
+                if ch.updated != nextUpdated { ch.updated = nextUpdated }
+                if ch.tm != nextTm { ch.tm = nextTm }
             }
         }
         let others = existing.filter { $0.c != cid }
         return (others + local + fresh).sorted { ($0.updated ?? .now) > ($1.updated ?? .now) }
+    }
+
+    /// True when `current` already contains the exact same `ChatModel` instances by reference.
+    static func matchesByIdentity(_ current: [String: ChatModel], _ list: [ChatModel]) -> Bool {
+        guard current.count == list.count else { return false }
+        return list.allSatisfy { current[$0.id] === $0 }
     }
 }
 
