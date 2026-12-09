@@ -528,10 +528,12 @@ mod unit_tests {
         assert_eq!(op, 1.);
         assert!(mid_x > 105. && mid_x < 215., "mid_x={mid_x}");
         // Retarget back to track 0 mid-flight: starts smoothly from `mid_x`, no jump.
+        // A jump would land on 100 or 220, tens of pixels away; the real clock
+        // between the two samples has moved the grip 2 px on a busy CI runner.
         motion.retarget(Some((0, 100.)), false);
         let (after_reverse, _) = motion.sample(100., false);
         assert!(
-            (after_reverse - mid_x).abs() < 2.,
+            (after_reverse - mid_x).abs() < 12.,
             "{after_reverse} vs {mid_x}"
         );
         motion.advance(Duration::from_millis(170));
