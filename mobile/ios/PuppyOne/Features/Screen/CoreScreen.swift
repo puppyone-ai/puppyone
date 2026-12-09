@@ -121,7 +121,10 @@ struct LiveScreenView: View {
 
     var body: some View {
         let feed = store.screenFeed(cid)
-        let ratio = (feed?.size ?? .zero) == .zero ? 4.0 / 3.0 : feed!.size.width / feed!.size.height
+        let ratio: CGFloat = {
+            guard let size = feed?.size, size.width > 0, size.height > 0 else { return 4.0 / 3.0 }
+            return size.width / size.height
+        }()
         ZStack {
             Color.black
             if let feed {
