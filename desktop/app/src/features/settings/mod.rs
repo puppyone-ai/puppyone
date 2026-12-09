@@ -4,6 +4,7 @@
 // The routing preferences are chat logic, shared with other front ends (po-session).
 use po_session::features::settings::agent_routing_preferences;
 mod electron_preferences;
+mod keyboard_shortcuts;
 mod main;
 mod preference_types;
 mod preferences_store;

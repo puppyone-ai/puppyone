@@ -132,6 +132,7 @@ embedded! {
     "icons" / "image-plus.svg",
     "icons" / "info.svg",
     "icons" / "key-round.svg",
+    "icons" / "keyboard.svg",
     "icons" / "laptop.svg",
     "icons" / "layers.svg",
     "icons" / "layout-grid.svg",

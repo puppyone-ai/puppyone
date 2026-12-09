@@ -7,6 +7,7 @@ mod create_new_settings_view;
 mod experimental_settings_view;
 mod file_settings_views;
 mod general_settings_view;
+mod keyboard_shortcuts_settings_view;
 mod local_project_settings_view;
 mod machine_livery_view;
 mod machine_settings_view;
@@ -41,6 +42,7 @@ impl SettingsWorkspaceSurface {
             Page::General => self.general(t, cx),
             Page::Appearance => self.appearance(t, cx),
             Page::Typography => self.typography(t, cx),
+            Page::KeyboardShortcuts => self.keyboard_shortcuts(t, window, cx),
             Page::CreateNew => self.create_new(t, cx),
             Page::OtherAppImports => self.other_app_imports(t, cx),
             Page::Privacy => self.privacy(t, cx),

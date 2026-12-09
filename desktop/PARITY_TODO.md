@@ -188,6 +188,11 @@ v0.4.4 收尾（`f677bd014`）：
   - 菜单是 `createApplicationMenuTemplate`：应用、File（New Window / Manage Executions / Close Window）、Edit、View、Theme、Window、Help。产品自己的命令走本地化，Electron 角色项保留 Electron 的英文标签。About 改为系统的 About 面板。View 只保留 Toggle Full Screen，重新加载、开发者工具、页面缩放只对网页有意义。
   - `⌘W` 先关当前编辑器，没有编辑器时关窗口（对话框不拦）；单文件窗口里 `⌘W` 和关窗口一样，有未保存的编辑时先询问。`⌃Tab` / `⌃⇧Tab` 在标签间切换。`⌘/` 和 `⇧⌘M` 切换 Markdown 实时预览与源码。
   - 去掉产品没有的：`⌘B` / `⌘J` / `⌘O`、File → Open Folder / Reload from Disk / Close File、Format 菜单、View → Toggle Markdown Source、Help → Feedback、窗口内的 About 对话框。
+- [x] 快捷键参考与编辑快捷键（herbself `f320719fc`、`keyboardShortcuts.ts`）：
+  - Settings › App › Keyboard shortcuts：按区域分组、可搜索，按键是本平台的（macOS 用 `⌘⌥⇧`，其他平台 `Ctrl` / `Alt` / `Shift`），直接读运行中的 GPUI keymap（启动时 `bind_all_keys` 一次注册全部，含编辑器扩展的 keymap）。每个绑定的 action 要么有一行说明，要么列在 `UNLISTED`，`keyboard_shortcuts` 的组件测试在新绑定两者都不是时失败。没有产品的平台切换（只显示本机的按键）。
+  - 文档编辑器（CodeMirror `defaultKeymap`）：`⌥↑/↓` 移动行、`⌥⇧↑/↓` 复制行、`⇧⌘K` 删除行、`⌘Enter` 插入空行、`⌘]` / `⌘[` 缩进、`⇧⌘\` 跳到配对括号、选中整行（macOS `⌃L`，其他平台 `Alt+L`）；Windows / Linux 上 `Ctrl+Y` 也是重做。代码文件：折叠 / 展开（macOS `⌥⌘[` / `⌥⌘]`，其他平台 `Ctrl+Shift+[` / `]`）、全部折叠 / 展开（`⌃⌥[` / `⌃⌥]`）、`⌘/` 行注释（没有注释语法的语言留给窗口，Markdown 照旧切换源码）、`⌥⇧A` 块注释。
+  - CSV：`⌘Enter` 打开单元格里的链接；点链接用平台的主修饰键（Windows / Linux 是 Ctrl）。
+  - 未做：多光标（`⌘⌥↑/↓`）、`⌘I` 选中语法结构、选区撤销（`⌘U`）、`Ctrl+M` Tab 焦点、`⌘⌥\` 重新缩进；View 菜单缩放（WN-1）仍未做。
 - [x] `a_project_that_cannot_open_reports_why_and_retries` 不再在负载下偶发失败（重试后的状态读取和再次失败存在竞争）。
 
 ### 0.9 2026-11-08 组件拆分与层级结构（`04deab1b2`..）
