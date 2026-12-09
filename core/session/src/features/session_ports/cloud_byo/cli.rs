@@ -1,6 +1,30 @@
 //! The user's own CLIs on a cloud computer, as the picker and the chat name
-//! them: installation ids, labels, brand marks and the effort wire strings.
+//! them: which ones there are, installation ids, labels, brand marks and the
+//! effort wire strings. Names come from po-agent's provider catalog, which
+//! registers itself on first use.
+use crate::agent::contract::provider_catalog;
+use crate::agent::host::provider_registry::ensure_builtin_providers_registered;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
+
+/// The CLIs a member can bring to a cloud computer, in picker order: every
+/// registered cloud-capable provider. Each one is installed on the member's
+/// own computer the first time it is chosen there.
+pub fn default_cloud_byo_agents() -> Vec<CliAgentId> {
+    ensure_builtin_providers_registered();
+    provider_catalog::cloud_providers()
+        .iter()
+        .filter_map(|spec| CliAgentId::parse(spec.id.as_str()))
+        .collect()
+}
+
+/// The CLI a cloud chat falls back to when its record names none: the first
+/// in picker order.
+pub fn default_cloud_byo_agent() -> CliAgentId {
+    default_cloud_byo_agents()
+        .first()
+        .copied()
+        .expect("a cloud-capable provider is registered")
+}
 
 /// Installation id for a Personal BYO CLI inside the Cloud Computer model
 /// picker: PuppyOne's own provider id (no `cloud-byo-` host prefix; the host
@@ -13,21 +37,22 @@ pub const fn cloud_byo_installation_id(cli: CliAgentId) -> &'static str {
 /// alias) into a [`CliAgentId`]. Returns `None` for the Hosted `Puppyone Agent`
 /// installation id.
 pub fn cloud_byo_agent_from_installation_id(id: &str) -> Option<CliAgentId> {
+    ensure_builtin_providers_registered();
     CliAgentId::parse(id)
 }
 
-/// Human-facing label for a Personal BYO CLI, read from the provider catalog
-/// (the app registers it at start); its raw id when nothing is registered.
+/// Human-facing label for a Personal BYO CLI, read from the provider catalog.
 pub fn cli_label(cli: CliAgentId) -> String {
-    po_contracts::agent::contract::provider_catalog::canonical_display_name(cli.as_str())
+    ensure_builtin_providers_registered();
+    provider_catalog::canonical_display_name(cli.as_str())
         .unwrap_or_else(|| cli.as_str().to_owned())
 }
 
 /// Brand mark icon key (the desktop's `ui::agent_brand_mark`), read from the
-/// provider catalog; its raw id when nothing is registered.
+/// provider catalog.
 pub fn cli_icon_key(cli: CliAgentId) -> String {
-    po_contracts::agent::contract::provider_catalog::canonical_icon_key(cli.as_str())
-        .unwrap_or_else(|| cli.as_str().to_owned())
+    ensure_builtin_providers_registered();
+    provider_catalog::canonical_icon_key(cli.as_str()).unwrap_or_else(|| cli.as_str().to_owned())
 }
 
 /// Parses a lowercase effort wire string into [`ReasoningEffort`].

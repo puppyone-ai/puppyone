@@ -1,5 +1,7 @@
 //! A personal cloud computer running the user's own CLI Agent (Codex, Claude
-//! Code, OpenCode, Pi) behind [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort).
+//! Code, OpenCode, Pi) behind [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort),
+//! and everything that gets the CLI there ([`agent_compute`]).
+pub mod agent_compute;
 mod cli;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -10,7 +12,8 @@ mod turn;
 
 pub use cli::{
     cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
-    reasoning_effort_as_str, reasoning_effort_from_str,
+    default_cloud_byo_agent, default_cloud_byo_agents, reasoning_effort_as_str,
+    reasoning_effort_from_str,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use port::apply_byo_stream_update;

@@ -6,8 +6,7 @@
 //!
 //! The folders keep the module paths the app has always used
 //! (`crate::features::chat_session::domain`, `…::session_ports::cloud_hosted`),
-//! so each module path still names one file. The app's local-host port
-//! (`session_ports::local`) stays in desktop: it drives po-agent.
+//! so each module path still names one file.
 
 /// `crate::features::…` (`src/features`).
 pub mod features {
@@ -49,6 +48,8 @@ pub mod features {
 }
 
 // The modules below this crate, under the names the sources use.
-pub(crate) use po_contracts::{agent, clock, text, wake};
+// `agent` is po-agent's: its `contract` is po-contracts' own.
+pub(crate) use po_agent::agent;
+pub(crate) use po_contracts::{clock, text, wake};
 pub(crate) use po_platform::{localization, platform};
 pub(crate) use po_workspace::{cloud, workspace};

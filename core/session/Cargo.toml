@@ -9,6 +9,7 @@ publish = false
 doctest = false
 
 [dependencies]
+po-agent = { path = "../agent" }
 po-contracts = { path = "../contracts" }
 po-platform = { path = "../platform" }
 po-workspace = { path = "../workspace" }
@@ -19,6 +20,7 @@ regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
@@ -29,5 +31,5 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [features]
-dev-capture = ["po-platform/dev-capture", "po-workspace/dev-capture"]
-test-support = ["po-platform/test-support", "po-workspace/test-support"]
+dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-workspace/dev-capture"]
+test-support = ["po-agent/test-support", "po-platform/test-support", "po-workspace/test-support"]

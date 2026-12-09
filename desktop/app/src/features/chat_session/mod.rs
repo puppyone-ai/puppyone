@@ -102,8 +102,8 @@ pub use domain::panel_presentation::present_runtime_readiness;
 pub use domain::prompt_mentions::{agent_prompt_mention_text, is_agent_media_reference};
 pub use domain::seeded::{SeededAttachment, SeededPromptSegment, SeededSubmission};
 pub use domain::session_controls::{
-    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
-    AgentSessionControlSelection, QuestionResolution, derive_agent_session_controls,
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlSelection, QuestionResolution,
+    derive_agent_session_controls,
 };
 #[cfg(test)]
 pub use domain::ui_state::AgentTimelineScrollAnchor;

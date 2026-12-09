@@ -8,7 +8,7 @@
 //! collapse into [`CloudCliReadiness::Preparing`]; signing in is the only step
 //! the person takes.
 
-use super::store::{PersonalVmState, ProjectPersonalAgent};
+use super::state::{PersonalVmState, ProjectPersonalAgent};
 use crate::workspace::cloud::agent_compute_api::{
     CliAgentId, CloudCliAuthMethod, DiscoveredCloudCliAgent,
 };

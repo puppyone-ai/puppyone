@@ -7320,6 +7320,7 @@ dependencies = [
  "async-channel",
  "base64",
  "blake3",
+ "po-agent",
  "po-contracts",
  "po-platform",
  "po-workspace",
@@ -7328,6 +7329,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "url",
  "uuid",
  "zed-reqwest",
 ]

@@ -7,7 +7,7 @@ use crate::workspace::cloud::agent_compute_api::PersonalAgentWorkbench;
 use crate::workspace::cloud::services::Error as ServiceError;
 
 #[derive(Debug)]
-pub(super) enum WakeError {
+pub enum WakeError {
     Api(ServiceError),
     Operation(String),
     TimedOut {
@@ -16,7 +16,7 @@ pub(super) enum WakeError {
     },
 }
 
-pub(super) fn format_wake_error(err: WakeError) -> String {
+pub fn format_wake_error(err: WakeError) -> String {
     match err {
         WakeError::Api(api) => format_api_error(api),
         WakeError::Operation(code) => {
@@ -39,7 +39,7 @@ pub(super) fn format_wake_error(err: WakeError) -> String {
     }
 }
 
-pub(super) fn wb_phase_tag(wb: &PersonalAgentWorkbench) -> String {
+pub fn wb_phase_tag(wb: &PersonalAgentWorkbench) -> String {
     wb.operation
         .as_ref()
         .and_then(|op| op.phase.as_deref())
@@ -48,18 +48,18 @@ pub(super) fn wb_phase_tag(wb: &PersonalAgentWorkbench) -> String {
         .to_owned()
 }
 
-pub(super) fn is_transient_open_error(err: &ServiceError) -> bool {
+pub fn is_transient_open_error(err: &ServiceError) -> bool {
     if err.retryable() == Some(false) {
         return false;
     }
     matches!(err.status_code(), Some(502..=504)) || matches!(err, ServiceError::Unavailable)
 }
 
-pub(super) fn is_not_running_conflict(err: &ServiceError) -> bool {
+pub fn is_not_running_conflict(err: &ServiceError) -> bool {
     err.status_code() == Some(409)
 }
 
-pub(super) fn log_personal_agent_error(event: &str, project_id: &str, err: &ServiceError) {
+pub fn log_personal_agent_error(event: &str, project_id: &str, err: &ServiceError) {
     let status = err
         .status_code()
         .map(|s| s.to_string())
@@ -81,7 +81,7 @@ pub(super) fn log_personal_agent_error(event: &str, project_id: &str, err: &Serv
     );
 }
 
-pub(super) fn should_fallback_to_legacy_http(err: &ServiceError) -> bool {
+pub fn should_fallback_to_legacy_http(err: &ServiceError) -> bool {
     match err.status_code() {
         Some(404 | 405) => true,
         Some(503) => matches!(
@@ -92,7 +92,7 @@ pub(super) fn should_fallback_to_legacy_http(err: &ServiceError) -> bool {
     }
 }
 
-pub(super) fn format_api_error(err: ServiceError) -> String {
+pub fn format_api_error(err: ServiceError) -> String {
     let raw = format!("{err:?}");
     let status_text = err
         .status_code()
@@ -145,7 +145,7 @@ pub(super) fn format_api_error(err: ServiceError) -> String {
     t(key).to_owned()
 }
 
-pub(super) fn format_oauth_error(err: OAuthFlowError) -> String {
+pub fn format_oauth_error(err: OAuthFlowError) -> String {
     match err {
         OAuthFlowError::Api(api) => format_api_error(api),
         other => {

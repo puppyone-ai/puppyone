@@ -1,103 +1,48 @@
-//! Cloud Agent Compute feature modules:
-//! - [`store`]: global store, lazy wake/discovery/install, and turn streaming
-//! - [`login`]: browser PKCE and device-code OAuth login + logout
-//! - [`loopback_relay`]: local `127.0.0.1` OAuth callback listener & device poller
-//! - [`readiness`]: where one CLI stands on one computer (shared by menu and row)
-//! - [`setup_flow`]: one sign-in request that wakes, installs, then signs in
-//! - [`status_row`]: the one status line under the composer
-//! - [`picker_rows`]: Cloud model picker rows, trigger summaries, and the
-//!   first-use sign-in card
-//! - [`errors`]: localized plain-language error copy and diagnostics logging
+//! Cloud Agent Compute in the window: the person's own CLIs on their cloud
+//! computers. What they are and how they get ready lives in core
+//! (`po_session::…::cloud_byo::agent_compute`); here are the window's parts:
+//! - [`store`]: the GPUI entity that drives core's [`PersonalAgents`];
+//! - [`status_row`]: draws the one status line under the composer;
+//! - [`picker_rows`]: the Cloud model picker's rows, trigger summaries and the
+//!   first-use sign-in card.
 
-pub mod errors;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
-pub mod login;
-pub mod loopback_relay;
 pub mod picker_rows;
-pub mod readiness;
-mod setup_flow;
 pub mod status_row;
 pub mod store;
 
-#[allow(unused_imports)]
-pub use login::ActiveOAuthFlow;
-#[allow(unused_imports)]
-pub use loopback_relay::{
-    LoopbackOAuthRelay, LoopbackRelayError, OAuthFlowError, complete_oauth_via_loopback,
-    poll_device_code_auth,
-};
 pub use picker_rows::{
     cloud_active_installation, cloud_pinned_byo_session_menu, cloud_pinned_byo_trigger_summary,
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use readiness::{
-    CloudCliReadiness, cli_account_name, cli_plan_name, cloud_cli_readiness, preferred_auth_method,
+pub use po_session::features::session_ports::cloud_byo::agent_compute::{
+    ActiveOAuthFlow, CloudCliReadiness, CloudStatusRow, LoopbackOAuthRelay, LoopbackRelayError,
+    OAuthFlowError, PersonalAgentSelection, PersonalAgents, PersonalVmState, ProjectPersonalAgent,
+    StatusAction, StatusTone, cli_account_name, cli_plan_name, cloud_cli_readiness,
+    cloud_status_row_for, cloud_status_row_model, complete_oauth_via_loopback,
+    issue_exec_ticket_with_wake, open_and_wait_until_running, poll_device_code_auth,
+    preferred_auth_method, run_personal_byo_turn, spawn_personal_byo_stream_turn, starter,
 };
 #[allow(unused_imports)]
-pub use status_row::{
-    CloudStatusRow, StatusAction, StatusTone, cloud_computer_name, cloud_status_row_model,
-    render_cloud_status_row,
-};
+pub use status_row::{cloud_computer_name, render_cloud_status_row};
 #[allow(unused_imports)]
-pub use store::{
-    PersonalAgentSelection, PersonalAgentStore, PersonalVmState, ProjectPersonalAgent,
-    global_personal_agent, issue_exec_ticket_with_wake, open_and_wait_until_running,
-    run_personal_byo_turn, spawn_personal_byo_stream_turn, try_is_vm_running, try_selected_agent,
-};
+pub use store::{PersonalAgentStore, global_personal_agent, try_is_vm_running, try_selected_agent};
 
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::workspace::cloud::agent_compute_api::CliAgentId;
 use std::path::PathBuf;
 
-// How the chat names the CLIs; the session port (po-session) names them the
-// same way, from the provider catalog.
+// How the chat names the CLIs: core names them from po-agent's provider
+// catalog (the same names the session port records).
 pub use po_session::features::session_ports::cloud_byo::{
-    cloud_byo_installation_id, reasoning_effort_as_str, reasoning_effort_from_str,
+    cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
+    default_cloud_byo_agent, default_cloud_byo_agents, reasoning_effort_as_str,
+    reasoning_effort_from_str,
 };
-
-/// The CLIs a member can bring to a Cloud Computer, in picker order: every
-/// registered cloud-capable provider. Each one is downloaded into the
-/// member's own VM the first time it is chosen there.
-pub fn default_cloud_byo_agents() -> Vec<CliAgentId> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-    crate::agent::contract::provider_catalog::cloud_providers()
-        .iter()
-        .filter_map(|spec| CliAgentId::parse(spec.id.as_str()))
-        .collect()
-}
-/// The CLI a Cloud chat falls back to when its record names none: the first
-/// in picker order.
-pub fn default_cloud_byo_agent() -> CliAgentId {
-    default_cloud_byo_agents()
-        .first()
-        .copied()
-        .expect("a cloud-capable provider is registered")
-}
-
-/// Parses a Cloud Computer picker agent id (canonical or legacy `cloud-byo-*`
-/// alias) into a [`CliAgentId`]. Returns `None` for the Hosted `Puppyone Agent`
-/// installation id.
-pub fn cloud_byo_agent_from_installation_id(id: &str) -> Option<CliAgentId> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-    po_session::features::session_ports::cloud_byo::cloud_byo_agent_from_installation_id(id)
-}
-
-/// Human-facing label for a Personal BYO CLI, read from [`provider_catalog`].
-pub fn cli_label(cli: CliAgentId) -> String {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-    po_session::features::session_ports::cloud_byo::cli_label(cli)
-}
-
-/// Brand mark icon key matching [`crate::ui::agent_brand_mark`], read from
-/// [`provider_catalog`].
-pub fn cli_icon_key(cli: CliAgentId) -> String {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-    po_session::features::session_ports::cloud_byo::cli_icon_key(cli)
-}
 
 /// The provider handle of a Personal BYO CLI.
 pub fn cli_runtime(cli: CliAgentId) -> Runtime {
