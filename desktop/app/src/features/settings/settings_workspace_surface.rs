@@ -46,6 +46,8 @@ pub enum SettingsEvent {
     /// and Settings opens on its Members.
     CreateSpace,
 }
+/// The directory column's width (`504cfeeb3`).
+const NAVIGATION_WIDTH: f32 = 240.;
 pub struct SettingsWorkspaceSurface {
     pub preferences: Entity<PreferencesStore>,
     pub root: Option<PathBuf>,
@@ -568,8 +570,9 @@ impl SettingsWorkspaceSurface {
 impl Render for SettingsWorkspaceSurface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
-        // `grid-template-columns: clamp(164px, 24vw, 196px)` of the window width.
-        let width = (f32::from(window.viewport_size().width) * 0.24).clamp(164., 196.);
+        // `.desktop-settings-dialog-layout { grid-template-columns: 240px … }`:
+        // wide enough for every label on one line.
+        let width = NAVIGATION_WIDTH;
         if let Some(page) = self.capture_page
             && available(page, self.visibility(cx))
         {
