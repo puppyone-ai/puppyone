@@ -145,4 +145,20 @@ final class CoreSyncTests: XCTestCase {
         let cleared = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil)
         XCTAssertNil(cleared.last?.ask)
     }
+
+    // MARK: - Presence Cache
+
+    func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() {
+        let store = Store.sample()
+        XCTAssertEqual(store.presence["todo"]?.tone, .live)
+        XCTAssertEqual(store.presence["mac"]?.tone, .need)
+        XCTAssertEqual(store.presence["bondi"]?.tone, .asleep)
+
+        store.sleep("todo")
+        // Working chat takes precedence over asleep unless computer is waking/restarting/creating,
+        // while stopping the working chat exposes asleep.
+        store.stop("c2")
+        XCTAssertEqual(store.presence["todo"]?.tone, .asleep)
+        XCTAssertFalse(store.isBusy("todo"))
+    }
 }

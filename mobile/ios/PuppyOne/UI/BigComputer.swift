@@ -4,40 +4,91 @@ import SwiftUI
 // screen (a cloud computer's real picture) or what its Agent is doing (your own computers don't send theirs).
 
 /// What a computer is up to, said once: the dot and line under its name, the badge on its screen.
-struct Presence {
-    enum Tone { case need, live, asleep, off, boot, on }
+struct Presence: Equatable {
+    enum Tone: Equatable { case need, live, asleep, off, boot, on }
     var tone: Tone
     /// The whole line, on the computer's page.
     var text: String
     /// The short one, under a tile on Home.
     var short: String
-    /// The chat that needs you or is working.
-    var chat: Chat?
+    /// Whether any chat on this computer is actively working.
+    var hasWorking: Bool = false
+    /// Summary of the highlighted chat (needing approval or working), without holding full turns.
+    var chatId: String?
+    var agent: AgentKind?
+    var chatTitle: String?
+    var approvalCommand: String?
+    var workingStep: String?
+    var canDecideApproval: Bool = false
+
+    static let empty = Presence(tone: .on, text: "", short: "")
 }
 
 extension Store {
-    func presence(_ c: Computer) -> Presence {
-        let mine = chats(on: c.id)
+    /// Recomputes `presence` for every computer; skips publishing when unchanged.
+    func recomputePresence() {
+        var byComputer: [String: [Chat]] = [:]
+        for ch in chats {
+            byComputer[ch.c, default: []].append(ch)
+        }
+        var next: [String: Presence] = [:]
+        next.reserveCapacity(computers.count)
+        for c in computers {
+            next[c.id] = computePresence(for: c, chats: byComputer[c.id] ?? [])
+        }
+        if next != presence {
+            presence = next
+        }
+    }
+
+    private func computePresence(for c: Computer, chats mine: [Chat]) -> Presence {
+        let hasWorking = mine.contains { $0.st == .working }
         switch c.status {
         case .creating, .waking, .restarting:
-            return Presence(tone: .boot, text: c.status.label, short: c.status.label, chat: nil)
+            return Presence(tone: .boot, text: c.status.label, short: c.status.label, hasWorking: hasWorking)
         default: break
         }
         if let ask = mine.first(where: { $0.st == .approval }) {
-            return Presence(tone: .need, text: String(localized: "\(ask.agent.name) needs you"), short: String(localized: "Needs you"), chat: ask)
+            let canDecideNow = isSample || (open[ask.id] != nil && ask.approvalId != nil)
+            return Presence(
+                tone: .need,
+                text: String(localized: "\(ask.agent.name) needs you"),
+                short: String(localized: "Needs you"),
+                hasWorking: hasWorking,
+                chatId: ask.id,
+                agent: ask.agent,
+                chatTitle: ask.t,
+                approvalCommand: ask.turns.last?.ask?.cmd,
+                canDecideApproval: canDecideNow
+            )
         }
         if let work = mine.first(where: { $0.st == .working }) {
-            return Presence(tone: .live, text: String(localized: "\(work.agent.name) is working"), short: String(localized: "Working"), chat: work)
+            let step = work.turns.last?.steps.last.map { "\($0.v) \($0.o)" } ?? work.t
+            return Presence(
+                tone: .live,
+                text: String(localized: "\(work.agent.name) is working"),
+                short: String(localized: "Working"),
+                hasWorking: true,
+                chatId: work.id,
+                agent: work.agent,
+                chatTitle: work.t,
+                workingStep: step
+            )
         }
         if c.status == .asleep {
-            return Presence(tone: .asleep, text: String(localized: "Asleep · wakes when you send"), short: String(localized: "Asleep"), chat: nil)
+            return Presence(tone: .asleep, text: String(localized: "Asleep · wakes when you send"), short: String(localized: "Asleep"))
         }
-        if c.status == .offline { return Presence(tone: .off, text: c.statusText, short: String(localized: "Offline"), chat: nil) }
+        if c.status == .offline {
+            return Presence(tone: .off, text: c.statusText, short: String(localized: "Offline"))
+        }
         let kind = c.isCloud ? (c.region.map { String(localized: "Cloud · \($0)") } ?? String(localized: "Cloud computer"))
             : (c.hw ?? String(localized: "Your computer"))
         let count = mine.count == 1 ? String(localized: "1 chat") : String(localized: "\(mine.count) chats")
-        return Presence(tone: .on, text: kind,
-                        short: mine.first?.tm.nilIfEmpty ?? (mine.isEmpty ? String(localized: "No chats") : count), chat: nil)
+        return Presence(
+            tone: .on,
+            text: kind,
+            short: mine.first?.tm.nilIfEmpty ?? (mine.isEmpty ? String(localized: "No chats") : count)
+        )
     }
 
     /// The one line under a chat's title: what it is doing now, what it wants, or how it ended.
@@ -131,7 +182,7 @@ struct BigComputer: View {
         let scr: CGRect? = s.flatMap { $0.count >= 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
         let radius = (Self.screenRadius[c.shape] ?? 0.8) * k
         let foot = (Self.foot[c.shape] ?? 21.6) * k
-        let p = store.presence(c)
+        let p = store.presence[c.id] ?? .empty
         ZStack(alignment: .topLeading) {
             Ellipse()
                 .fill(EllipticalGradient(colors: [.black.opacity(0.17), .black.opacity(0)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
@@ -242,14 +293,12 @@ private struct TerminalFace: View {
     private var lines: [Line] {
         switch presence.tone {
         case .need:
-            let ch = presence.chat
-            return [Line(text: ch?.agent.name ?? "", color: Self.muted),
-                    Line(text: "$ " + (ch?.turns.last?.ask?.cmd ?? ""), color: Self.ink),
+            return [Line(text: presence.agent?.name ?? "", color: Self.muted),
+                    Line(text: "$ " + (presence.approvalCommand ?? ""), color: Self.ink),
                     Line(text: String(localized: "Allow?"), color: Self.ask)]
         case .live:
-            let ch = presence.chat
-            let step = ch?.turns.last?.steps.last.map { "\($0.v) \($0.o)" } ?? ch?.t ?? ""
-            return [Line(text: ch?.agent.name ?? "", color: Self.muted), Line(text: "› " + step, color: Self.ink)]
+            return [Line(text: presence.agent?.name ?? "", color: Self.muted),
+                    Line(text: "› " + (presence.workingStep ?? presence.chatTitle ?? ""), color: Self.ink)]
         default:
             // Nothing known to show (no picture seen yet, no Agent at work): the dark screen.
             return []
@@ -331,7 +380,7 @@ struct ComputersCarousel: View {
                     Button { select(c.id) } label: {
                         BigComputer(c, size: 32, face: .plain, badge: false)
                             .overlay(alignment: .topTrailing) {
-                                if store.presence(c).tone == .need {
+                                if store.presence[c.id]?.tone == .need {
                                     Circle().fill(Color.accentColor).frame(width: 8, height: 8)
                                         .overlay(Circle().strokeBorder(.white, lineWidth: 1.5).padding(-1.5))
                                 }

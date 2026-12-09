@@ -84,6 +84,8 @@ final class Store {
     @ObservationIgnored var personalAgents: MobileAgents?
     /// Latest snapshot of each cloud computer's CLIs, models, and status row.
     var computerAgents: [String: ComputerAgentsInfo] = [:]
+    /// Cached per-computer presence, recomputed only when computers or chat states change.
+    var presence: [String: Presence] = [:]
     /// Most recently copied one-time device code.
     var copiedDeviceCode: String?
 
@@ -133,6 +135,7 @@ final class Store {
             user = d.user; plan = d.plan
             computers = d.computers; fs = d.fs; chats = d.chats; commits = d.commits; changes = d.changes
             diffs = d.diffs; bodies = d.bodies
+            recomputePresence()
             #if DEBUG
             if StressFeed.targetChatId != nil {
                 StressFeed.start(on: self)
@@ -190,6 +193,7 @@ final class Store {
             )
         ]
         fs = [:]; chats = []; commits = [:]; changes = [:]; diffs = [:]; bodies = [:]
+        recomputePresence()
         personalAgents = debugByoDemoAgents(
             mode: byoDemoMode,
             computerId: ByoDemoLaunch.computerId,
@@ -219,6 +223,7 @@ final class Store {
                 for f in screens.values { f.close() }
                 screens = [:]
                 computerAgents = [:]
+                presence = [:]
                 copiedDeviceCode = nil
             }
         case .openUrl(let url):
@@ -233,6 +238,7 @@ final class Store {
             computers = next
             let ids = Set(next.map(\.id))
             chats.removeAll { !ids.contains($0.c) }
+            recomputePresence()
             for c in next where !known.contains(c.id) { core.loadSessions(computerId: c.id) }
         case .sessions(let cid):
             // Chats started here stay under their own id once their session exists; open chats keep their turns.
@@ -257,14 +263,18 @@ final class Store {
             chats.removeAll { $0.c == cid }
             chats.append(contentsOf: kept + fresh)
             chats.sort { ($0.updated ?? .now) > ($1.updated ?? .now) }
+            recomputePresence()
         case .files(let cid):
             filesState[cid] = core.filesState(computerId: cid)
         }
     }
 
-    /// Signed in with the computers loaded (sample: always).
+    /// Signed in with the computers loaded (sample: always, except headless runs and tests).
     var askForNotifications: Bool {
-        if isSample { return !ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData") }
+        if isSample {
+            let inTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            return !inTest && !ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData")
+        }
         return account?.state == .signedIn && loadState == .ready
     }
 
@@ -285,7 +295,7 @@ final class Store {
     func computer(_ id: String) -> Computer? { computers.first { $0.id == id } }
     func chat(_ id: String) -> Chat? { chats.first { $0.id == id } }
     func chats(on cid: String) -> [Chat] { chats.filter { $0.c == cid } }
-    func isBusy(_ cid: String) -> Bool { chats.contains { $0.c == cid && $0.st == .working } }
+    func isBusy(_ cid: String) -> Bool { presence[cid]?.hasWorking == true }
     func shape(_ key: String) -> ShapeInfo? { shapes[key] }
 
     func node(_ cid: String, _ path: [String]) -> FileNode? {
@@ -333,6 +343,7 @@ final class Store {
         var ch = Chat(id: id, c: cid, f: folder, a: agent.rawValue, model: model, effort: effort, t: String(text.prefix(28)), tm: "Now", st: .draft, turns: [])
         if text.isEmpty { ch.t = "New chat" }
         chats.insert(ch, at: 0)
+        recomputePresence()
         if !text.isEmpty { send(id, text: text) }
         return id
     }
@@ -355,11 +366,13 @@ final class Store {
             turn.startedAt = nil
             chats[i].turns.append(turn)
             chats[i].st = .queued
+            recomputePresence()
             return
         }
         chats[i].turns.append(turn)
         chats[i].st = .working
         chats[i].tm = "Now"
+        recomputePresence()
         let script = genericScript(chats[i], text: text)
         if c.status == .asleep || c.status == .waking {
             wake(c.id)
@@ -380,6 +393,7 @@ final class Store {
         chats[i].st = .done
         chats[i].tm = nowLabel
         running.remove(chatId)
+        recomputePresence()
         LiveActivities.sync(self)
     }
 
@@ -392,10 +406,12 @@ final class Store {
             chats[i].turns[chats[i].turns.count - 1].a.append(Block(t: "p", text: "好，没推。分支还在 `fix/windows-build`，想推的时候再叫我。"))
             chats[i].st = .done
             chats[i].tm = nowLabel
+            recomputePresence()
             LiveActivities.sync(self)
             return
         }
         chats[i].st = .working
+        recomputePresence()
         run(chatId, [
             .step(Step(k: .run, v: "Ran", o: ask.cmd, out: "To github.com:puppyone/puppyone.git\n * [new branch]      fix/windows-build -> fix/windows-build"), 2.4),
             .think(1.2),
@@ -413,12 +429,16 @@ final class Store {
 
     func renameChat(_ id: String, to name: String) {
         guard capabilities.chatEdits else { return }
-        if let i = idx(id), !name.isEmpty { chats[i].t = name }
+        if let i = idx(id), !name.isEmpty {
+            chats[i].t = name
+            recomputePresence()
+        }
     }
     func deleteChat(_ id: String) {
         guard capabilities.chatEdits else { return }
         chats.removeAll { $0.id == id }
         path.removeAll { $0 == .chat(id) }
+        recomputePresence()
         LiveActivities.sync(self)
     }
     func setAgent(_ id: String, _ agent: AgentKind, model: String?, effort: String? = nil) {
@@ -460,12 +480,14 @@ final class Store {
                     if st.v == "Ran" { st.v = "Running" }
                     chats[i].turns[n].steps.append(st)
                     let at = chats[i].turns[n].steps.count - 1
+                    recomputePresence()
                     LiveActivities.sync(self)
                     try? await Task.sleep(for: .seconds(s))
                     guard running.contains(chatId), let j = idx(chatId) else { return }
                     chats[j].turns[n].steps[at].live = false
                     if chats[j].turns[n].steps[at].v == "Running" { chats[j].turns[n].steps[at].v = "Ran" }
                     if chats[j].turns[n].steps[at].m == nil { chats[j].turns[n].steps[at].m = fmtSeconds((s * 10).rounded() / 10) }
+                    recomputePresence()
                     appendSpan(chatId, Span(kind: st.k.rawValue, start: t0, end: t0 + s, label: "\(st.v) \(st.o)"))
                 case .answer(let blocks):
                     chats[i].turns[n].a += blocks
@@ -474,6 +496,7 @@ final class Store {
                     chats[i].turns[n].ask = ask
                     chats[i].st = .approval
                     running.remove(chatId)
+                    recomputePresence()
                     notify("\(chats[i].agent.name) needs you", ask.cmd, needsMe: true)
                     LiveActivities.sync(self)
                     return
@@ -486,6 +509,7 @@ final class Store {
             chats[i].st = .done
             chats[i].tm = nowLabel
             running.remove(chatId)
+            recomputePresence()
             notify("\(chats[i].agent.name) finished", chats[i].t, needsMe: false)
             LiveActivities.sync(self)
         }
@@ -531,6 +555,7 @@ final class Store {
                     self.chats[i].turns[n].steps[s].v = "Ran"
                     self.chats[i].turns[n].steps[s].m = "\(Int(self.elapsed(self.chats[i].turns[n]) - 24)) s"
                     self.chats[i].turns[n].steps[s].out = "vite v6.0.3 building for production…\n✓ 38 modules transformed.\ndist/index.html   1.2 kB\n✓ built in 2.1 s"
+                    self.recomputePresence()
                 }
                 self.run(id, [
                     .think(3),
@@ -545,16 +570,28 @@ final class Store {
     func wake(_ cid: String) {
         guard let i = cidx(cid), computers[i].status == .asleep else { return }
         computers[i].status = .waking
-        Task { try? await Task.sleep(for: .seconds(6)); if let i = cidx(cid) { computers[i].status = .running } }
+        recomputePresence()
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if let i = cidx(cid) { computers[i].status = .running; recomputePresence() }
+        }
     }
-    func sleep(_ cid: String) { if let i = cidx(cid), computers[i].isCloud { computers[i].status = .asleep } }
+    func sleep(_ cid: String) {
+        if let i = cidx(cid), computers[i].isCloud { computers[i].status = .asleep; recomputePresence() }
+    }
     func restart(_ cid: String) {
         guard let i = cidx(cid) else { return }
         computers[i].status = .restarting
+        recomputePresence()
         for j in chats.indices where chats[j].c == cid && chats[j].st == .working { stop(chats[j].id) }
-        Task { try? await Task.sleep(for: .seconds(4)); if let i = cidx(cid) { computers[i].status = .running } }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if let i = cidx(cid) { computers[i].status = .running; recomputePresence() }
+        }
     }
-    func renameComputer(_ cid: String, to name: String) { if let i = cidx(cid), !name.isEmpty { computers[i].name = name } }
+    func renameComputer(_ cid: String, to name: String) {
+        if let i = cidx(cid), !name.isEmpty { computers[i].name = name; recomputePresence() }
+    }
     func setLook(_ cid: String, shape: String, color: String) {
         guard let i = cidx(cid) else { return }
         computers[i].shape = shape
@@ -570,6 +607,7 @@ final class Store {
             default: false
             }
         }
+        recomputePresence()
     }
 
     @discardableResult
@@ -579,12 +617,13 @@ final class Store {
                                   size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))
         fs[id] = [FileNode(n: "workspace", d: "Now", sz: nil, kids: [])]
         createProgress[id] = 0
+        recomputePresence()
         Task { @MainActor in
             for p in stride(from: 0.1, through: 1.0, by: 0.1) {
                 try? await Task.sleep(for: .milliseconds(650))
                 self.createProgress[id] = p
             }
-            if let i = self.cidx(id) { self.computers[i].status = .running }
+            if let i = self.cidx(id) { self.computers[i].status = .running; self.recomputePresence() }
             self.createProgress[id] = nil
         }
         return id

@@ -214,7 +214,7 @@ private struct ComputerTile: View {
                     .zoomSource(c.id, in: zoom)
                 Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                     .padding(.top, 2)
-                PresenceLine(p: store.presence(c), short: true).font(.footnote)
+                PresenceLine(p: store.presence[c.id] ?? .empty, short: true).font(.footnote)
             }
             .padding(.top, 8).padding(.bottom, 12).padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
@@ -268,17 +268,18 @@ struct ApprovalPin: View {
     var on: String?
 
     var body: some View {
-        if let ch = store.chats.first(where: { $0.st == .approval && (on == nil || $0.c == on) }), let c = store.computer(ch.c) {
-            Button { store.path.append(.chat(ch.id)) } label: {
+        if let hit = approvalHit, let chatId = hit.presence.chatId, let agent = hit.presence.agent {
+            let c = hit.computer
+            Button { store.path.append(.chat(chatId)) } label: {
                 HStack(spacing: 10) {
-                    AgentMark(kind: ch.agent, size: 24)
+                    AgentMark(kind: agent, size: 24)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(on == nil ? "\(ch.agent.name) · \(c.name)" : "\(ch.agent.name) wants to run").font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(ch.turns.last?.ask?.cmd ?? ch.t).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Text(on == nil ? "\(agent.name) · \(c.name)" : "\(agent.name) wants to run").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(hit.presence.approvalCommand ?? hit.presence.chatTitle ?? "").font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if store.canDecide(ch.id) {
-                        Button { store.decide(ch.id, .once) } label: { Text("Allow").frame(width: 62) }
+                    if hit.presence.canDecideApproval {
+                        Button { store.decide(chatId, .once) } label: { Text("Allow").frame(width: 62) }
                             .buttonStyle(.glassProminent)
                     } else {
                         Text("Review").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -294,6 +295,17 @@ struct ApprovalPin: View {
             .padding(.bottom, 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    private var approvalHit: (computer: Computer, presence: Presence)? {
+        if let on {
+            guard let c = store.computer(on), let p = store.presence[on], p.tone == .need else { return nil }
+            return (c, p)
+        }
+        for c in store.computers {
+            if let p = store.presence[c.id], p.tone == .need { return (c, p) }
+        }
+        return nil
     }
 }
 

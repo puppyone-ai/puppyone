@@ -132,7 +132,7 @@ private struct ComputerChats: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Files, Screen, History and Settings")
-                PresenceLine(p: store.presence(c)).font(.subheadline)
+                PresenceLine(p: store.presence[c.id] ?? .empty).font(.subheadline)
             }
             .layoutPriority(1)
             Spacer(minLength: 4)

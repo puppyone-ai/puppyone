@@ -146,6 +146,7 @@ extension Store {
         if was == .working && ch.st == .done { notifyDone(ch) }
         if was != .approval && ch.st == .approval { notifyNeedsYou(ch) }
         if beforeDigest != ActivityDigest(ch) {
+            recomputePresence()
             LiveActivities.sync(self)
         }
     }
