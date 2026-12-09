@@ -122,6 +122,8 @@ struct PlannedBlock {
     height: f32,
     /// A block widget (not a line box).
     widget: bool,
+    /// The widget's [`BlockWidget::surface_inset`].
+    inset: f32,
 }
 
 /// One built document: the element tree and the plan it was built from.
@@ -273,6 +275,10 @@ impl EditorElement {
             let lines = block.lines();
             let source = doc.line_range(lines.start).start..doc.line_range(lines.end - 1).end;
             let mut is_widget = matches!(block, Block::Widget { .. });
+            let inset = match block {
+                Block::Widget { widget, .. } => widget.surface_inset(),
+                Block::Line { .. } => 0.,
+            };
             let (element, height) = match block {
                 Block::Line { line, style } => rcx.line(
                     source.clone(),
@@ -363,6 +369,11 @@ impl EditorElement {
                 top: y,
                 height,
                 widget: is_widget,
+                inset: if is_widget {
+                    inset.clamp(0., height)
+                } else {
+                    0.
+                },
             });
             y += height;
         }
@@ -482,6 +493,7 @@ impl EditorElement {
                     origin + point(px(0.), px(b.top)),
                     size(px(frame.column_width), px(b.height)),
                 ),
+                inset: px(b.inset),
                 #[cfg(feature = "dev-capture")]
                 lines: b.lines.clone(),
                 source: b.source.clone(),
