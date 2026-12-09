@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicLong
 enum class Agent(val key: String, val label: String, val models: List<String>, val icon: Int) {
     PUPPY("puppy", "Puppyone Agent", listOf("Default"), R.drawable.agent_puppy),
     CLAUDE("claude", "Claude Code", listOf("Opus 5.5", "Sonnet 5.5", "Haiku 4.5"), R.drawable.agent_claude),
-    CODEX("codex", "Codex", listOf("Default"), R.drawable.agent_codex);
+    CODEX("codex", "Codex", listOf("Default"), R.drawable.agent_codex),
+    COPILOT("copilot", "GitHub Copilot", listOf("Default"), R.drawable.ms_terminal);
 
     companion object { fun of(key: String) = entries.firstOrNull { it.key == key } ?: PUPPY }
 }
@@ -73,6 +74,7 @@ enum class ChatState { DONE, WORKING, APPROVAL, QUEUED, DRAFT }
 data class Chat(
     val id: String, val c: String, val f: String?, val a: String, val model: String?, val t: String, val tm: String,
     val st: ChatState, val turns: List<Turn>, val alwaysAllow: Boolean = false,
+    val effort: String? = null,
     val updated: Long? = null,
     /** Who started it, when a teammate did; visible to the computer's members. */
     val owner: String? = null, val shared: Boolean = false,

@@ -50,6 +50,12 @@ final class Store {
     var filesState: [String: FilesState] = [:]
     /// Each computer's live screen while a view shows it.
     @ObservationIgnored var screens: [String: ScreenFeed] = [:]
+    /// Personal BYO CLIs controller (Claude Code, Codex, Copilot, …) backed by core.
+    @ObservationIgnored var personalAgents: MobileAgents?
+    /// Latest snapshot of each cloud computer's CLIs, models, and status row.
+    var computerAgents: [String: ComputerAgentsInfo] = [:]
+    /// Most recently copied one-time device code.
+    var copiedDeviceCode: String?
 
     var signedIn = true
     var user: UserInfo
@@ -101,11 +107,17 @@ final class Store {
         core = Core.start(events)
         if core == nil { startError = String(localized: "This build has no account service.") }
         events.store = self
-        if let core { account = core.account() }
+        if let core {
+            account = core.account()
+            personalAgents = core.agents(events: CoreAgentsListener())
+        }
         #if DEBUG
         // `-PuppyOneSignIn` starts the sign-in at launch (checks without tapping).
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSignIn") {
             Task { try? await Task.sleep(for: .seconds(2)); self.signIn() }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-PuppyOneNewChat") {
+            Task { try? await Task.sleep(for: .seconds(3)); self.showNewChat = true }
         }
         #endif
     }
@@ -127,6 +139,8 @@ final class Store {
                 path = []; computers = []; chats = []; spaces = []; filesState = [:]
                 for f in screens.values { f.close() }
                 screens = [:]
+                computerAgents = [:]
+                copiedDeviceCode = nil
             }
         case .openUrl(let url):
             signInURL = URL(string: url)
@@ -215,17 +229,24 @@ final class Store {
 
     // MARK: chats
 
-    /// The Agents a chat on this computer can run. A Cloud Computer runs the Cloud's own Agent here; your own
-    /// Claude Code / Codex on it come with the personal-Agent port.
+    /// The Agents a chat on this computer can run: Hosted Puppyone Agent plus
+    /// the Personal BYO CLIs reported by core for that computer.
     func agents(on cid: String?) -> [AgentKind] {
         if isSample { return AgentKind.allCases }
-        return [.puppy]
+        var list: [AgentKind] = [.puppy]
+        if let cid, let info = agentsInfo(for: cid), !info.unsupported {
+            for cli in info.clis {
+                let kind = AgentKind(agentId: cli.id)
+                if !list.contains(kind) { list.append(kind) }
+            }
+        }
+        return list
     }
 
     @discardableResult
-    func newChat(on cid: String, folder: String?, agent: AgentKind, model: String?, text: String) -> String {
+    func newChat(on cid: String, folder: String?, agent: AgentKind, model: String?, effort: String? = nil, text: String) -> String {
         let id = core == nil ? nextId("n") : "new-\(UUID().uuidString)"
-        var ch = Chat(id: id, c: cid, f: folder, a: agent.rawValue, model: model, t: String(text.prefix(28)), tm: "Now", st: .draft, turns: [])
+        var ch = Chat(id: id, c: cid, f: folder, a: agent.rawValue, model: model, effort: effort, t: String(text.prefix(28)), tm: "Now", st: .draft, turns: [])
         if text.isEmpty { ch.t = "New chat" }
         chats.insert(ch, at: 0)
         if !text.isEmpty { send(id, text: text) }
@@ -312,10 +333,15 @@ final class Store {
         path.removeAll { $0 == .chat(id) }
         LiveActivities.sync(self)
     }
-    func setAgent(_ id: String, _ agent: AgentKind, model: String?) {
+    func setAgent(_ id: String, _ agent: AgentKind, model: String?, effort: String? = nil) {
         guard let i = idx(id) else { return }
         chats[i].a = agent.rawValue
         chats[i].model = model
+        chats[i].effort = effort
+        let cid = chats[i].c
+        if !isSample {
+            selectPersonalAgent(cid, cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort)
+        }
     }
 
     // MARK: simulation

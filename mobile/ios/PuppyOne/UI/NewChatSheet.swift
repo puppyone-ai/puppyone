@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// A new chat: pick where it works (a computer's folder), pick the Agent, say what to do.
+/// A new chat: pick where it works (a computer's folder), pick the Agent (Hosted
+/// Puppyone Agent or a Personal BYO CLI + model), say what to do.
 struct NewChatSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var place: Place?
-    @State private var agent: AgentKind = .codex
+    @State private var agent: AgentKind = .puppy
     @State private var model: String?
+    @State private var effort: String?
     @State private var text = ""
     @FocusState private var typing: Bool
 
@@ -15,16 +17,31 @@ struct NewChatSheet: View {
             List {
                 ForEach(store.computers.filter { $0.status != .creating }) { c in
                     Section {
-                        ForEach(c.folders, id: \.self) { f in
-                            Button { place = Place(cid: c.id, folder: f) } label: {
+                        if c.folders.isEmpty {
+                            Button { selectPlace(Place(cid: c.id, folder: nil)) } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "folder.fill").font(.system(size: 19))
                                         .foregroundStyle(c.status == .offline ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.accentColor))
                                         .frame(width: 26)
-                                    Text(f).foregroundStyle(c.status == .offline ? .secondary : .primary).lineLimit(1)
+                                    Text("Home folder").foregroundStyle(c.status == .offline ? .secondary : .primary).lineLimit(1)
                                     Spacer()
-                                    if place == Place(cid: c.id, folder: f) {
+                                    if place == Place(cid: c.id, folder: nil) {
                                         Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                            }
+                        } else {
+                            ForEach(c.folders, id: \.self) { f in
+                                Button { selectPlace(Place(cid: c.id, folder: f)) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "folder.fill").font(.system(size: 19))
+                                            .foregroundStyle(c.status == .offline ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.accentColor))
+                                            .frame(width: 26)
+                                        Text(f).foregroundStyle(c.status == .offline ? .secondary : .primary).lineLimit(1)
+                                        Spacer()
+                                        if place == Place(cid: c.id, folder: f) {
+                                            Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                                        }
                                     }
                                 }
                             }
@@ -39,7 +56,7 @@ struct NewChatSheet: View {
                         .textCase(nil)
                     }
                 }
-                Color.clear.frame(height: 90).listRowBackground(Color.clear)
+                Color.clear.frame(height: 120).listRowBackground(Color.clear)
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Where it works")
@@ -47,7 +64,7 @@ struct NewChatSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { dismiss() } }
             }
-            .safeAreaInset(edge: .bottom) { composer }
+            .safeAreaInset(edge: .bottom) { bottomBar }
         }
         .onAppear {
             if let p = store.newChatPlace { place = Place(cid: p.cid, folder: p.folder ?? store.computer(p.cid)?.folders.first) }
@@ -56,9 +73,67 @@ struct NewChatSheet: View {
             }
             text = store.newChatText
             typing = !text.isEmpty
-            if !store.agents(on: place?.cid).contains(agent) { agent = store.agents(on: place?.cid).first ?? .puppy }
+            if let cid = place?.cid {
+                if !store.isSample {
+                    store.probeAgents(cid)
+                    if let sel = store.agentsInfo(for: cid)?.selectedCli {
+                        agent = AgentKind(agentId: sel)
+                        let cli = store.agentsInfo(for: cid)?.clis.first { $0.id == sel }
+                        model = cli?.selectedModel
+                        effort = cli?.selectedEffort
+                    } else {
+                        agent = .puppy
+                        model = nil
+                        effort = nil
+                    }
+                } else if !store.agents(on: cid).contains(agent) {
+                    agent = store.agents(on: cid).first ?? .puppy
+                }
+            }
+        }
+        .onChange(of: store.computers) { _, next in
+            if place == nil, let c = next.first(where: { $0.status.isUp && $0.isCloud }) ?? next.first {
+                selectPlace(Place(cid: c.id, folder: c.folders.first))
+            }
         }
         .onDisappear { store.newChatPlace = nil; store.newChatText = "" }
+    }
+
+    private func selectPlace(_ next: Place) {
+        place = next
+        if !store.isSample {
+            store.probeAgents(next.cid)
+            if let info = store.agentsInfo(for: next.cid), let sel = info.selectedCli {
+                agent = AgentKind(agentId: sel)
+                let cli = info.clis.first { $0.id == sel }
+                model = cli?.selectedModel
+                effort = cli?.selectedEffort
+            } else {
+                agent = .puppy
+                model = nil
+                effort = nil
+            }
+        }
+    }
+
+    private var agentsInfo: ComputerAgentsInfo? {
+        guard !store.isSample, let cid = place?.cid else { return nil }
+        return store.agentsInfo(for: cid)
+    }
+
+    private var selectedCliInfo: CliAgentInfo? {
+        guard agent != .puppy else { return nil }
+        return agentsInfo?.clis.first { $0.id == agent.rawValue }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            if let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
+                AgentSetupCard(computerId: cid, status: status)
+                    .padding(.horizontal, 12)
+            }
+            composer
+        }
     }
 
     private func note(_ c: Computer) -> String? {
@@ -68,6 +143,14 @@ struct NewChatSheet: View {
         case .waking, .restarting: c.status.label
         default: nil
         }
+    }
+
+    private var pickerLabel: String {
+        if let m = model ?? selectedCliInfo?.selectedModel, agent != .puppy {
+            let display = selectedCliInfo?.models.first(where: { $0.id == m })?.label ?? m
+            return "\(agent.name) · \(display)"
+        }
+        return agent.name
     }
 
     private var composer: some View {
@@ -85,28 +168,7 @@ struct NewChatSheet: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Menu {
-                    ForEach(store.agents(on: place?.cid)) { k in
-                        if k.models.count > 1 {
-                            Menu {
-                                ForEach(k.models, id: \.self) { m in
-                                    Button { agent = k; model = m } label: {
-                                        if agent == k && (model ?? k.models.first) == m { Label(m, systemImage: "checkmark") } else { Text(m) }
-                                    }
-                                }
-                            } label: { Label(k.name, image: k.asset) }
-                        } else {
-                            Button { agent = k; model = nil } label: { Label(k.name, image: k.asset) }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        AgentMark(kind: agent, size: 16)
-                        Text(agent.name)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline).foregroundStyle(.primary)
-                }
+                agentMenu
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.body.weight(.semibold))
                         .foregroundStyle(canSend ? Color(.systemBackground) : Color.secondary)
@@ -123,11 +185,117 @@ struct NewChatSheet: View {
         .padding(.bottom, 6)
     }
 
-    private var canSend: Bool { place != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var agentMenu: some View {
+        Menu {
+            if store.isSample {
+                ForEach(store.agents(on: place?.cid)) { k in
+                    if k.models.count > 1 {
+                        Menu {
+                            ForEach(k.models, id: \.self) { m in
+                                Button { agent = k; model = m; effort = nil } label: {
+                                    if agent == k && (model ?? k.models.first) == m { Label(m, systemImage: "checkmark") } else { Text(m) }
+                                }
+                            }
+                        } label: { Label(k.name, image: k.asset) }
+                    } else {
+                        Button { agent = k; model = nil; effort = nil } label: {
+                            if k.hasAsset { Label(k.name, image: k.asset) } else { Label(k.name, systemImage: "terminal") }
+                        }
+                    }
+                }
+            } else {
+                Button {
+                    agent = .puppy; model = nil; effort = nil
+                    if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil) }
+                } label: {
+                    if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }
+                    else { Text(AgentKind.puppy.name) }
+                }
+                if let info = agentsInfo, !info.unsupported {
+                    Divider()
+                    ForEach(info.clis, id: \.id) { cli in
+                        cliMenuItem(cli)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                AgentMark(kind: agent, size: 16)
+                Text(pickerLabel).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .font(.subheadline).foregroundStyle(.primary)
+        }
+    }
+
+    @ViewBuilder
+    private func cliMenuItem(_ cli: CliAgentInfo) -> some View {
+        let kind = AgentKind(agentId: cli.id)
+        if cli.loggedIn && !cli.models.isEmpty {
+            Menu {
+                ForEach(cli.models, id: \.id) { m in
+                    if !m.efforts.isEmpty {
+                        Menu {
+                            ForEach(m.efforts, id: \.self) { eff in
+                                Button {
+                                    chooseCli(kind, cliId: cli.id, model: m.id, effort: eff)
+                                } label: {
+                                    let active = agent == kind && (model ?? cli.selectedModel) == m.id && (effort ?? cli.selectedEffort) == eff
+                                    if active { Label(eff, systemImage: "checkmark") } else { Text(eff) }
+                                }
+                            }
+                        } label: { Text(m.label) }
+                    } else {
+                        Button {
+                            chooseCli(kind, cliId: cli.id, model: m.id, effort: nil)
+                        } label: {
+                            if agent == kind && (model ?? cli.selectedModel) == m.id { Label(m.label, systemImage: "checkmark") }
+                            else { Text(m.label) }
+                        }
+                    }
+                }
+                Divider()
+                Button(role: .destructive) {
+                    if let cid = place?.cid { store.logoutCli(cid, cliId: cli.id) }
+                } label: { Label("Sign out \(cli.label)", systemImage: "rectangle.portrait.and.arrow.right") }
+            } label: {
+                if agent == kind { Label(cli.label, systemImage: "checkmark") }
+                else { Text(cli.label) }
+            }
+        } else {
+            Button {
+                chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
+            } label: {
+                let subtitle = cli.loggedIn ? cli.label : "\(cli.label) · Sign in"
+                if agent == kind { Label(subtitle, systemImage: "checkmark") }
+                else { Text(subtitle) }
+            }
+        }
+    }
+
+    private func chooseCli(_ kind: AgentKind, cliId: String, model m: String?, effort e: String?) {
+        agent = kind
+        model = m
+        effort = e
+        if let cid = place?.cid {
+            store.selectPersonalAgent(cid, cliId: cliId, model: m, effort: e)
+        }
+    }
+
+    private var byoBlocked: Bool {
+        guard !store.isSample, agent != .puppy else { return false }
+        return !(selectedCliInfo?.loggedIn ?? false)
+    }
+
+    private var canSend: Bool {
+        place != nil && !byoBlocked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private func send() {
         guard let p = place else { return }
-        let id = store.newChat(on: p.cid, folder: p.folder, agent: agent, model: model, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let chosenModel = model ?? selectedCliInfo?.selectedModel
+        let chosenEffort = effort ?? selectedCliInfo?.selectedEffort
+        let id = store.newChat(on: p.cid, folder: p.folder, agent: agent, model: chosenModel, effort: chosenEffort, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
         dismiss()
         store.path.append(.chat(id))
     }

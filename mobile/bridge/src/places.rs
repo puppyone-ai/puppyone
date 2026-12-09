@@ -8,6 +8,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use po_session::features::session_ports::cloud_byo::{
+    self as byo_store, ByoSessionSummary,
+};
+use po_session::features::session_ports::cloud_hosted::storage_dir;
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{agent, catalog, machines, services};
@@ -80,6 +84,8 @@ pub(crate) struct State {
     pub computers: Vec<ComputerInfo>,
     /// The sessions on each computer, as the Control Plane lists them.
     pub sessions: HashMap<String, Vec<agent::Session>>,
+    /// Personal BYO sessions on each computer (synced + local index).
+    pub byo_sessions: HashMap<String, Vec<ByoSessionSummary>>,
     generation: u64,
 }
 
@@ -182,6 +188,8 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     let Some(binding) = binding(shared) else { return };
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || {
+        let storage = agent::AgentTarget::control_plane(s.broker.clone(), binding.clone(), computer_id.clone())
+            .map(|t| t.storage);
         let transport = Arc::new(agent::BrokerTransport {
             broker: s.broker.clone(),
             binding: binding.clone(),
@@ -189,11 +197,62 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
             wait: std::time::Duration::from_secs(20),
         });
         let client = agent::Client::new_optional(transport, computer_id.clone(), None);
-        let Ok(mut rows) = client.project_sessions() else { return };
-        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        s.places.lock().unwrap().sessions.insert(computer_id.clone(), rows);
+        let hosted = client.project_sessions().ok();
+        let byo = storage.as_deref().map(|storage| {
+            let dir = storage_dir();
+            if let Some(pa_client) = crate::agents::personal_agent_client(&s)
+                && let Ok(listed) = pa_client.list_sessions(&computer_id, 100)
+            {
+                let summaries: Vec<ByoSessionSummary> = listed
+                    .sessions
+                    .into_iter()
+                    .filter_map(ByoSessionSummary::from_wire)
+                    .collect();
+                byo_store::merge_remote_summaries(&dir, storage, &summaries, &listed.deleted_session_ids);
+            }
+            byo_store::list(&dir, storage)
+        });
+        if hosted.is_none() && byo.is_none() {
+            return;
+        }
+        {
+            let mut places = s.places.lock().unwrap();
+            if let Some(mut rows) = hosted {
+                rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                places.sessions.insert(computer_id.clone(), rows);
+            }
+            if let Some(rows) = byo {
+                places.byo_sessions.insert(computer_id.clone(), rows);
+            }
+        }
         s.events.changed(Change::Sessions { computer_id });
     });
+}
+
+pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
+    let places = shared.places.lock().unwrap();
+    let mut all: Vec<SessionInfo> = places
+        .sessions
+        .get(computer_id)
+        .map(|rows| rows.iter().map(|r| session_info(computer_id, r)).collect())
+        .unwrap_or_default();
+    if let Some(byo) = places.byo_sessions.get(computer_id) {
+        all.extend(byo.iter().map(|r| byo_session_info(computer_id, r)));
+    }
+    all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    all
+}
+
+pub(crate) fn byo_session_info(computer_id: &str, r: &ByoSessionSummary) -> SessionInfo {
+    SessionInfo {
+        shared: false,
+        id: r.session_id.clone(),
+        computer_id: computer_id.to_owned(),
+        title: if r.title.trim().is_empty() { "New chat".into() } else { r.title.clone() },
+        agent_id: r.runtime_id.clone(),
+        owner_name: None,
+        updated_at: r.updated_at.clone(),
+    }
 }
 
 pub(crate) fn session_info(computer_id: &str, r: &agent::Session) -> SessionInfo {

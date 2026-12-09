@@ -15,6 +15,7 @@
 //!   input the user sends once they take over.
 
 mod account;
+mod agents;
 mod chat;
 mod files;
 mod places;
@@ -23,9 +24,14 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
+use po_session::features::session_ports::cloud_byo::agent_compute::Pace;
 use po_workspace::cloud::auth::{self, Broker};
 
 pub use account::{AccountState, AccountInfo};
+pub use agents::{
+    AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
+    CliAgentInfo, ComputerAgentsInfo, MobileAgents,
+};
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use places::{ComputerKind, ComputerInfo, LoadState, SessionInfo, SpaceInfo};
@@ -81,6 +87,8 @@ pub(crate) struct Shared {
     pub hubs: Mutex<std::collections::HashMap<String, Arc<po_session::features::session_ports::cloud_hosted::Hub>>>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
+    /// Personal BYO CLIs (Claude Code, Codex, Copilot, …) on each cloud computer.
+    pub agents: Arc<agents::AgentsCore>,
 }
 
 /// One per app process.
@@ -129,7 +137,13 @@ impl Mobile {
             places: Mutex::new(places::State::default()),
             hubs: Mutex::default(),
             files: Mutex::default(),
+            agents: agents::AgentsCore::new(Pace::REAL),
         });
+        let weak_shared = Arc::downgrade(&shared);
+        shared.agents.set_access_provider(Arc::new(move || {
+            let s = weak_shared.upgrade()?;
+            agents::capture_access(&s)
+        }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))
     }
@@ -169,22 +183,33 @@ impl Mobile {
         places::load_sessions(&self.shared, computer_id);
     }
     pub fn sessions(&self, computer_id: String) -> Vec<SessionInfo> {
-        let places = self.shared.places.lock().unwrap();
-        let rows = places.sessions.get(&computer_id);
-        rows.map(|rows| rows.iter().map(|r| places::session_info(&computer_id, r)).collect()).unwrap_or_default()
+        places::sessions(&self.shared, &computer_id)
+    }
+
+    // MARK: personal BYO agents
+
+    /// Attaches the app's listener for Personal BYO CLI state changes, device
+    /// codes, and sign-in URLs.
+    pub fn agents(&self, events: Arc<dyn AgentsEvents>) -> Arc<MobileAgents> {
+        agents::open(&self.shared, events)
     }
 
     // MARK: chats
 
     /// Opens a chat on a computer: the saved session `session_id`, or a new
-    /// one when `None` (it exists once its first message is sent).
+    /// one when `None` (it exists once its first message is sent). When
+    /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), opens a
+    /// Personal BYO session over core's `CloudByoSessionPort`.
     pub fn open_chat(
         &self,
         computer_id: String,
         session_id: Option<String>,
+        cli_id: Option<String>,
+        model: Option<String>,
+        effort: Option<String>,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
-        chat::open(&self.shared, computer_id, session_id, events)
+        chat::open(&self.shared, computer_id, session_id, cli_id, model, effort, events)
     }
 
     // MARK: files and saved versions

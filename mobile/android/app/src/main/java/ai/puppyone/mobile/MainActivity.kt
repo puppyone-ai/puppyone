@@ -5,6 +5,7 @@ import ai.puppyone.mobile.model.Store
 import ai.puppyone.mobile.ui.App
 import ai.puppyone.mobile.ui.PuppyTheme
 import android.Manifest
+import android.content.pm.ApplicationInfo
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,7 +20,11 @@ import androidx.compose.runtime.setValue
 import android.net.Uri
 
 class MainActivity : ComponentActivity() {
-    private val store by lazy { Store.get(this) }
+    private val isDebuggable by lazy { (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    private val store by lazy {
+        if (isDebuggable && intent?.getBooleanExtra("sample", false) == true) Store.sample(this)
+        else Store.get(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +68,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { super.onStop(); store.foreground = false }
 
     private fun openFrom(intent: Intent?) {
+        if (isDebuggable && intent?.getBooleanExtra("new_chat", false) == true) {
+            intent.removeExtra("new_chat")
+            store.push(Route.NewChatR())
+            return
+        }
         val id = intent?.getStringExtra("chat") ?: return
         intent.removeExtra("chat")
         if (store.chat(id) == null) return

@@ -2,6 +2,7 @@ package ai.puppyone.mobile.ui
 
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Agent
+import ai.puppyone.mobile.model.agentKey
 import ai.puppyone.mobile.model.Chat
 import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Computer
@@ -178,6 +179,11 @@ fun ChatScreen(store: Store, id: String) {
         }
         Column(Modifier.navigationBarsPadding().imePadding()) {
             StatusBanner(store, ch, c)
+            if (!store.isSample && ch.agent != Agent.PUPPY) {
+                store.agentsInfo(c.id)?.status?.let { status ->
+                    AgentSetupCard(store, c.id, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+            }
             ch.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
             if (ch.st == ChatState.APPROVAL && approvalDismissed) {
@@ -372,23 +378,84 @@ private fun StatusBanner(store: Store, ch: Chat, c: Computer) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
+    LaunchedEffect(ch.c) {
+        if (!store.isSample) store.probeAgents(ch.c)
+    }
+    val info = if (!store.isSample) store.agentsInfo(ch.c) else null
+    val selectedCli = if (ch.agent != Agent.PUPPY) info?.clis?.firstOrNull { it.id == ch.a } else null
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            GroupHeader("Agent")
-            store.agents(ch.c).forEach { a ->
-                ListItem(
-                    headlineContent = { Text(a.label) },
-                    leadingContent = { AgentMark(a, 24.dp) },
-                    trailingContent = { RadioButton(ch.agent == a, { store.setAgent(ch.id, a, a.models.first()) }) },
-                    modifier = Modifier.clickable { store.setAgent(ch.id, a, a.models.first()) },
-                )
+            if (!store.isSample && ch.agent != Agent.PUPPY) {
+                info?.status?.let { status ->
+                    AgentSetupCard(store, ch.c, status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
             }
-            if (ch.agent.models.size > 1) {
-                GroupHeader("Model")
-                ch.agent.models.forEach { m ->
-                    ListItem(headlineContent = { Text(m) },
-                        trailingContent = { RadioButton((ch.model ?: ch.agent.models.first()) == m, { store.setAgent(ch.id, ch.agent, m) }) },
-                        modifier = Modifier.clickable { store.setAgent(ch.id, ch.agent, m) })
+            GroupHeader("Agent")
+            if (store.isSample) {
+                store.agents(ch.c).forEach { a ->
+                    ListItem(
+                        headlineContent = { Text(a.label) },
+                        leadingContent = { AgentMark(a, 24.dp) },
+                        trailingContent = { RadioButton(ch.agent == a, { store.setAgent(ch.id, a, a.models.first()) }) },
+                        modifier = Modifier.clickable { store.setAgent(ch.id, a, a.models.first()) },
+                    )
+                }
+                if (ch.agent.models.size > 1) {
+                    GroupHeader("Model")
+                    ch.agent.models.forEach { m ->
+                        ListItem(headlineContent = { Text(m) },
+                            trailingContent = { RadioButton((ch.model ?: ch.agent.models.first()) == m, { store.setAgent(ch.id, ch.agent, m) }) },
+                            modifier = Modifier.clickable { store.setAgent(ch.id, ch.agent, m) })
+                    }
+                }
+            } else {
+                ListItem(
+                    headlineContent = { Text(Agent.PUPPY.label) },
+                    leadingContent = { AgentMark(Agent.PUPPY, 24.dp) },
+                    trailingContent = { RadioButton(ch.agent == Agent.PUPPY, { store.setAgent(ch.id, Agent.PUPPY, null, null) }) },
+                    modifier = Modifier.clickable { store.setAgent(ch.id, Agent.PUPPY, null, null) },
+                )
+                if (info != null && !info.unsupported) {
+                    info.clis.forEach { cli ->
+                        val a = Agent.of(agentKey(cli.id))
+                        ListItem(
+                            headlineContent = { Text(cli.label) },
+                            supportingContent = if (!cli.loggedIn) ({ Text("Sign in required") }) else null,
+                            leadingContent = { AgentMark(a, 24.dp) },
+                            trailingContent = {
+                                RadioButton(ch.agent == a, { store.setAgent(ch.id, a, cli.selectedModel, cli.selectedEffort) })
+                            },
+                            modifier = Modifier.clickable { store.setAgent(ch.id, a, cli.selectedModel, cli.selectedEffort) },
+                        )
+                    }
+                }
+                if (selectedCli != null && selectedCli.loggedIn && selectedCli.models.isNotEmpty()) {
+                    GroupHeader("Model")
+                    selectedCli.models.forEach { m ->
+                        val active = (ch.model ?: selectedCli.selectedModel) == m.id
+                        ListItem(
+                            headlineContent = { Text(m.label) },
+                            trailingContent = { RadioButton(active, { store.setAgent(ch.id, ch.agent, m.id, ch.effort ?: m.defaultEffort) }) },
+                            modifier = Modifier.clickable { store.setAgent(ch.id, ch.agent, m.id, ch.effort ?: m.defaultEffort) },
+                        )
+                    }
+                    val activeModel = selectedCli.models.firstOrNull { it.id == (ch.model ?: selectedCli.selectedModel) }
+                    if (activeModel != null && activeModel.efforts.isNotEmpty()) {
+                        GroupHeader("Reasoning effort")
+                        activeModel.efforts.forEach { eff ->
+                            val active = (ch.effort ?: selectedCli.selectedEffort ?: activeModel.defaultEffort) == eff
+                            ListItem(
+                                headlineContent = { Text(eff) },
+                                trailingContent = { RadioButton(active, { store.setAgent(ch.id, ch.agent, activeModel.id, eff) }) },
+                                modifier = Modifier.clickable { store.setAgent(ch.id, ch.agent, activeModel.id, eff) },
+                            )
+                        }
+                    }
+                    ListItem(
+                        headlineContent = { Text("Sign out ${selectedCli.label}", color = MaterialTheme.colorScheme.error) },
+                        leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
+                        modifier = Modifier.clickable { store.logoutCli(ch.c, selectedCli.id) },
+                    )
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

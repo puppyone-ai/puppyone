@@ -374,6 +374,7 @@ pub struct PersonalAgents {
     pub projects: HashMap<String, ProjectPersonalAgent>,
     pace: Pace,
     opener: UrlOpener,
+    allow_loopback: bool,
 }
 
 impl PersonalAgents {
@@ -383,7 +384,15 @@ impl PersonalAgents {
             projects: HashMap::new(),
             pace,
             opener,
+            allow_loopback: true,
         }
+    }
+
+    /// Controls whether browser loopback (`127.0.0.1`) OAuth flows are allowed.
+    /// Desktop leaves this `true`; mobile sets it to `false` until loopback
+    /// redirect handling is verified on physical devices.
+    pub fn set_allow_loopback(&mut self, allow: bool) {
+        self.allow_loopback = allow;
     }
 
     pub fn pace(&self) -> Pace {
@@ -920,6 +929,15 @@ impl PersonalAgents {
                         .get(project_id)
                         .and_then(|entry| entry.discovered_cli(cli)),
                 );
+                if !self.allow_loopback && method == CloudCliAuthMethod::Loopback {
+                    if let Some(entry) = self.projects.get_mut(project_id) {
+                        entry.last_error = Some(format_oauth_error(
+                            OAuthFlowError::UnsupportedMode("loopback".into()),
+                        ));
+                        entry.sign_in_requested = None;
+                    }
+                    return Step::default();
+                }
                 self.start_sign_in(project_id, cli, method, access)
             }
         }
@@ -1133,6 +1151,20 @@ impl PersonalAgents {
         {
             active.auth_url = start.auth_url.clone();
             active.user_code = start.user_code.clone();
+        }
+        if !device_code && !self.allow_loopback {
+            if entry
+                .auth_in_flight
+                .as_ref()
+                .is_some_and(|active| active.cli == cli)
+            {
+                entry.auth_in_flight = None;
+            }
+            entry.last_error = Some(format_oauth_error(OAuthFlowError::UnsupportedMode(
+                start.mode,
+            )));
+            entry.sign_in_requested = None;
+            return Step::default();
         }
         let mut step = Step::default();
         if device_code {

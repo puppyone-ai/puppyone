@@ -21,6 +21,10 @@ use po_session::features::chat_session::domain::stream_presentation::{
 };
 use po_session::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_session::features::chat_session::session::UnifiedSessionController;
+use po_session::features::session_ports::cloud_byo::{
+    self as byo_store, ByoSessionRecord, CloudByoSessionPort, default_cloud_byo_agent,
+    reasoning_effort_from_str,
+};
 use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub, storage_dir};
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::{agent, agent_compute_api, services};
@@ -113,6 +117,7 @@ pub struct ChatInfo {
 #[derive(uniffi::Object)]
 pub struct LiveChat {
     controller: UnifiedSessionController,
+    byo: Option<(Arc<Shared>, String, Arc<CloudByoSessionPort>)>,
     closed: Arc<AtomicBool>,
 }
 
@@ -120,23 +125,84 @@ pub(crate) fn open(
     shared: &Arc<Shared>,
     computer_id: String,
     session_id: Option<String>,
+    cli_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
     events: Arc<dyn ChatEvents>,
 ) -> Result<Arc<LiveChat>, MobileError> {
     let binding = shared.broker.signed_in_binding().ok_or(MobileError::Failed { reason: "Not signed in.".into() })?;
     let target = agent::AgentTarget::control_plane(shared.broker.clone(), binding.clone(), computer_id.clone())
         .ok_or(MobileError::Failed { reason: "This computer can’t be reached.".into() })?;
     let hub = hub(shared, &target);
-    let saved = session_id.as_ref().and_then(|id| {
-        let places = shared.places.lock().unwrap();
-        places.sessions.get(&computer_id)?.iter().find(|s| &s.id == id).cloned()
-    });
-    let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
-    // Receipts of messages on their way out persist per chat, as desktop's tabs do.
-    let key = format!("mobile:{}", session_id.clone().unwrap_or_else(|| uuid_like()));
-    let port = CloudHostedSessionPort::new(hub, &key, saved, shared_session)
-        .map_err(|reason| MobileError::Failed { reason })?;
+    let parsed_cli = cli_id.as_deref().and_then(agent_compute_api::CliAgentId::parse);
+    let parsed_effort = effort.as_deref().and_then(reasoning_effort_from_str);
+    let is_byo_restore = session_id.as_deref().is_some_and(byo_store::is_byo_session_id);
+
+    let (port, byo): (Arc<dyn AgentSessionPort>, Option<(Arc<Shared>, String, Arc<CloudByoSessionPort>)>) =
+        if is_byo_restore {
+            let sid = session_id.as_deref().unwrap();
+            let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
+            let (record, needs_cloud_hydrate) = if let Some(local) = byo_store::load(hub.dir(), hub.storage(), sid) {
+                (local, false)
+            } else if let Some(summary) = byo_store::summary_for(hub.dir(), hub.storage(), sid) {
+                let mut rec = ByoSessionRecord::fallback(
+                    summary.session_id,
+                    computer_id.clone(),
+                    summary.cli,
+                    Some(&summary.title),
+                );
+                rec.runtime_id = summary.runtime_id;
+                if !summary.created_at.trim().is_empty() {
+                    rec.created_at = summary.created_at;
+                }
+                if !summary.updated_at.trim().is_empty() {
+                    rec.updated_at = summary.updated_at;
+                }
+                rec.updated_at_ms = summary.updated_at_ms;
+                if let Some(psid) = summary.provider_session_id {
+                    rec.provider_sessions.insert(summary.cli, psid);
+                }
+                (rec, true)
+            } else {
+                (
+                    ByoSessionRecord::fallback(
+                        sid.to_owned(),
+                        computer_id.clone(),
+                        parsed_cli.unwrap_or_else(default_cloud_byo_agent),
+                        None,
+                    ),
+                    true,
+                )
+            };
+            let byo_port = Arc::new(
+                CloudByoSessionPort::from_restored(hub, record, exec_ctx, needs_cloud_hydrate)
+                    .map_err(|reason| MobileError::Failed { reason })?,
+            );
+            (byo_port.clone(), Some((shared.clone(), computer_id, byo_port)))
+        } else if session_id.is_none() && let Some(cli) = parsed_cli {
+            let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
+            let sel = shared.agents.active_selection(&computer_id).filter(|s| s.agent_id == cli);
+            let chosen_model = model.filter(|m| !m.trim().is_empty()).or_else(|| sel.as_ref().and_then(|s| s.model.clone()));
+            let chosen_effort = parsed_effort.or_else(|| sel.as_ref().and_then(|s| s.reasoning_effort));
+            let byo_port = Arc::new(
+                CloudByoSessionPort::new_fresh(hub, cli, chosen_model, chosen_effort, exec_ctx)
+                    .map_err(|reason| MobileError::Failed { reason })?,
+            );
+            (byo_port.clone(), Some((shared.clone(), computer_id, byo_port)))
+        } else {
+            let saved = session_id.as_ref().and_then(|id| {
+                let places = shared.places.lock().unwrap();
+                places.sessions.get(&computer_id)?.iter().find(|s| &s.id == id).cloned()
+            });
+            let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
+            // Receipts of messages on their way out persist per chat, as desktop's tabs do.
+            let key = format!("mobile:{}", session_id.clone().unwrap_or_else(|| uuid_like()));
+            let port = CloudHostedSessionPort::new(hub, &key, saved, shared_session)
+                .map_err(|reason| MobileError::Failed { reason })?;
+            (Arc::new(port), None)
+        };
+
     let (wake, changes) = Wake::channel();
-    let port: Arc<dyn AgentSessionPort> = Arc::new(port);
     let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
     let closed = Arc::new(AtomicBool::new(false));
     let stop = closed.clone();
@@ -148,7 +214,7 @@ pub(crate) fn open(
             events.changed();
         }
     });
-    Ok(Arc::new(LiveChat { controller, closed }))
+    Ok(Arc::new(LiveChat { controller, byo, closed }))
 }
 
 /// The computer's Hub for this sign-in (`HostedChats::register` on desktop).
@@ -230,6 +296,9 @@ impl LiveChat {
 
     /// Sends a message (a new chat's first message creates its session).
     pub fn send(&self, text: String) -> Result<(), MobileError> {
+        if let Some((shared, computer_id, byo_port)) = &self.byo {
+            byo_port.update_exec_context(crate::agents::capture_byo_exec_context(shared, computer_id));
+        }
         self.controller.set_draft(text);
         self.controller.submit_draft().map(|_| ()).map_err(|e| MobileError::Failed { reason: e.message })
     }

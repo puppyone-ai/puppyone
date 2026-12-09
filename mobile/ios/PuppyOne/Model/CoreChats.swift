@@ -16,8 +16,16 @@ extension Store {
     func openChat(_ id: String) {
         guard let core, open[id] == nil, let ch = chat(id) else { return }
         let session = ch.sessionId ?? (ch.id.hasPrefix("new-") ? nil : ch.id)
+        let cliId = ch.a == AgentKind.puppy.rawValue ? nil : ch.a
         do {
-            open[id] = try core.openChat(computerId: ch.c, sessionId: session, events: ChatListener(id))
+            open[id] = try core.openChat(
+                computerId: ch.c,
+                sessionId: session,
+                cliId: cliId,
+                model: ch.model,
+                effort: ch.effort,
+                events: ChatListener(id)
+            )
             refreshChat(id)
         } catch {
             if let i = chats.firstIndex(where: { $0.id == id }) { chats[i].error = error.localizedDescription }

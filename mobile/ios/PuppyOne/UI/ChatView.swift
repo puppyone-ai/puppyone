@@ -43,6 +43,10 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     StatusBanner(chat: ch, computer: c)
+                    if !store.isSample, ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
+                        AgentSetupCard(computerId: c.id, status: status)
+                            .padding(.horizontal, 12)
+                    }
                     if let error = ch.error {
                         Text(error).font(.footnote).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal, 20)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -440,21 +444,62 @@ private struct AgentPicker: View {
     var body: some View {
         @Bindable var store = store
         let ch = store.chat(chatId)
+        let cid = ch?.c
+        let info = (!store.isSample && cid != nil) ? store.agentsInfo(for: cid!) : nil
+        let selectedCli = (ch != nil && ch!.agent != .puppy) ? info?.clis.first(where: { $0.id == ch!.a }) : nil
         NavigationStack {
             List {
+                if let cid, let status = info?.status, ch?.agent != .puppy {
+                    Section {
+                        AgentSetupCard(computerId: cid, status: status)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 Section("Agent") {
-                    ForEach(store.agents(on: ch?.c)) { k in
-                        Button { store.setAgent(chatId, k, model: k.models.first) } label: {
+                    if store.isSample {
+                        ForEach(store.agents(on: cid)) { k in
+                            Button { store.setAgent(chatId, k, model: k.models.first) } label: {
+                                HStack(spacing: 12) {
+                                    AgentMark(kind: k, size: 22)
+                                    Text(k.name).foregroundStyle(.primary)
+                                    Spacer()
+                                    if ch?.agent == k { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                                }
+                            }
+                        }
+                    } else {
+                        Button { store.setAgent(chatId, .puppy, model: nil, effort: nil) } label: {
                             HStack(spacing: 12) {
-                                AgentMark(kind: k, size: 22)
-                                Text(k.name).foregroundStyle(.primary)
+                                AgentMark(kind: .puppy, size: 22)
+                                Text(AgentKind.puppy.name).foregroundStyle(.primary)
                                 Spacer()
-                                if ch?.agent == k { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                                if ch?.agent == .puppy { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                            }
+                        }
+                        if let info, !info.unsupported {
+                            ForEach(info.clis, id: \.id) { cli in
+                                let kind = AgentKind(agentId: cli.id)
+                                Button {
+                                    store.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        AgentMark(kind: kind, size: 22)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(cli.label).foregroundStyle(.primary)
+                                            if !cli.loggedIn {
+                                                Text("Sign in required").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        Spacer()
+                                        if ch?.agent == kind { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if let ch, ch.agent.models.count > 1 {
+                if store.isSample, let ch, ch.agent.models.count > 1 {
                     Section("Model") {
                         ForEach(ch.agent.models, id: \.self) { m in
                             Button { store.setAgent(chatId, ch.agent, model: m) } label: {
@@ -463,6 +508,40 @@ private struct AgentPicker: View {
                                     Spacer()
                                     if (ch.model ?? ch.agent.models.first) == m { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
                                 }
+                            }
+                        }
+                    }
+                } else if let ch, let cli = selectedCli, cli.loggedIn, !cli.models.isEmpty {
+                    Section("Model") {
+                        ForEach(cli.models, id: \.id) { m in
+                            Button { store.setAgent(chatId, ch.agent, model: m.id, effort: ch.effort ?? m.defaultEffort) } label: {
+                                HStack {
+                                    Text(m.label).foregroundStyle(.primary)
+                                    Spacer()
+                                    if (ch.model ?? cli.selectedModel) == m.id { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+                                }
+                            }
+                        }
+                    }
+                    if let activeModel = cli.models.first(where: { $0.id == (ch.model ?? cli.selectedModel) }), !activeModel.efforts.isEmpty {
+                        Section("Reasoning Effort") {
+                            ForEach(activeModel.efforts, id: \.self) { eff in
+                                Button { store.setAgent(chatId, ch.agent, model: activeModel.id, effort: eff) } label: {
+                                    HStack {
+                                        Text(eff).foregroundStyle(.primary)
+                                        Spacer()
+                                        if (ch.effort ?? cli.selectedEffort ?? activeModel.defaultEffort) == eff {
+                                            Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let cid {
+                        Section {
+                            Button(role: .destructive) { store.logoutCli(cid, cliId: cli.id) } label: {
+                                Text("Sign out \(cli.label)")
                             }
                         }
                     }
@@ -476,6 +555,9 @@ private struct AgentPicker: View {
             .navigationTitle("Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Image(systemName: "checkmark") } } }
+            .onAppear {
+                if let cid, !store.isSample { store.probeAgents(cid) }
+            }
         }
     }
 }

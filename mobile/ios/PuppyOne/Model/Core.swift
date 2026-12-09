@@ -66,7 +66,10 @@ extension AgentKind {
     /// The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent).
     init(agentId: String) {
         let id = agentId.lowercased()
-        self = id.contains("claude") ? .claude : id.contains("codex") ? .codex : .puppy
+        if id.contains("claude") { self = .claude }
+        else if id.contains("codex") { self = .codex }
+        else if id.contains("copilot") { self = .copilot }
+        else { self = .puppy }
     }
 }
 

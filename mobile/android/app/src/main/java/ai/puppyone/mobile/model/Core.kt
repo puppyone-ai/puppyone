@@ -1,7 +1,11 @@
 package ai.puppyone.mobile.model
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
@@ -15,6 +19,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import uniffi.po_mobile.AgentsEvents
 import uniffi.po_mobile.ChatEvents
 import uniffi.po_mobile.Change
 import uniffi.po_mobile.ComputerInfo
@@ -56,6 +61,31 @@ class CoreEvents(private val apply: (Change) -> Unit) : MobileEvents {
 class ChatListener(private val chatId: String, private val refresh: (String) -> Unit) : ChatEvents {
     private val main = Handler(Looper.getMainLooper())
     override fun changed() { main.post { refresh(chatId) } }
+}
+
+/** Receives Personal BYO CLI state changes, device codes, and browser sign-in URLs from core. */
+class AgentsListener(
+    private val ctx: Context,
+    private val refresh: (String) -> Unit,
+    private val onCode: (String, String) -> Unit,
+) : AgentsEvents {
+    private val main = Handler(Looper.getMainLooper())
+    override fun changed(computerId: String) { main.post { refresh(computerId) } }
+    override fun copyCode(computerId: String, code: String) {
+        main.post {
+            val cb = ctx.getSystemService(ClipboardManager::class.java)
+            cb?.setPrimaryClip(ClipData.newPlainText("PuppyOne sign-in code", code))
+            onCode(computerId, code)
+        }
+    }
+    override fun openUrl(url: String) {
+        main.post {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+            }
+        }
+    }
 }
 
 /**
@@ -109,7 +139,12 @@ fun Chat.Companion.of(v: SessionInfo): Chat {
 
 /** The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent). */
 fun agentKey(agentId: String): String = agentId.lowercase().let {
-    when { "claude" in it -> "claude"; "codex" in it -> "codex"; else -> "puppy" }
+    when {
+        "claude" in it -> "claude"
+        "codex" in it -> "codex"
+        "copilot" in it -> "copilot"
+        else -> "puppy"
+    }
 }
 
 fun parseTime(s: String): Long? = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()

@@ -35,11 +35,19 @@ struct AgentInfo: Decodable {
 }
 
 enum AgentKind: String, CaseIterable, Identifiable {
-    case puppy, claude, codex
+    case puppy, claude, codex, copilot
     var id: String { rawValue }
-    var name: String { switch self { case .puppy: "Puppyone Agent"; case .claude: "Claude Code"; case .codex: "Codex" } }
+    var name: String {
+        switch self {
+        case .puppy: "Puppyone Agent"
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .copilot: "GitHub Copilot"
+        }
+    }
     var models: [String] { switch self { case .claude: ["Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]; default: ["Default"] } }
     var asset: String { "agent-\(rawValue)" }
+    var hasAsset: Bool { self != .copilot }
 }
 
 struct ShapeInfo: Decodable {
@@ -171,6 +179,7 @@ struct Chat: Decodable, Identifiable, Hashable {
     var f: String?
     var a: String
     var model: String?
+    var effort: String?
     var t: String
     var tm: String
     var st: ChatState
