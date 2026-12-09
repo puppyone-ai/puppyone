@@ -9,6 +9,8 @@ final class ScreenFeed {
     let cid: String
     var state: ScreenState = .opening(stage: "")
     var image: CGImage?
+    /// The last picture seen once the stream ends: what the computer shows on Home.
+    var poster: CGImage?
     /// The remote display, in its pixels.
     var size: CGSize = .zero
     @ObservationIgnored private var live: LiveScreen?
@@ -37,6 +39,7 @@ final class ScreenFeed {
     }
 
     func close() {
+        if let image { poster = image }
         live?.leave(); live = nil; listener = nil; image = nil; users = 0
     }
 

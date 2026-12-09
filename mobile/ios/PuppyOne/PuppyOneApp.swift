@@ -11,6 +11,10 @@ struct PuppyOneApp: App {
         if let mode = ByoDemoLaunch.mode {
             return Store.byoDemo(mode: mode)
         }
+        // `-PuppyOneSampleData`: the design's sample computers and chats, no account (screenshots).
+        if ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData") {
+            return Store.sample()
+        }
         #endif
         return Store.shared
     }()

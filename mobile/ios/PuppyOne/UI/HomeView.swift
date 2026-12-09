@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The app's root: sign-in, or the stack that starts at the list of computers and their chats.
+/// The app's root: sign-in, or the stack that starts at your computers.
 struct RootView: View {
     @Environment(Store.self) private var store
+    @Namespace private var zoom
 
     var body: some View {
         @Bindable var store = store
@@ -42,7 +43,8 @@ struct RootView: View {
                         .navigationDestination(for: Route.self) { route in
                             switch route {
                             case .chat(let id): ChatView(id: id)
-                            case .computer(let cid): ComputerView(cid: cid)
+                            case .computer(let cid): ComputerPage(cid: cid)
+                            case .computerDetails(let cid): ComputerView(cid: cid, start: store.computerTab[cid] ?? .files)
                             case .folder(let cid, let path):
                                 if store.isSample { FolderView(cid: cid, path: path) } else { CoreFolderView(cid: cid, path: path) }
                             case .file(let cid, let path):
@@ -58,58 +60,77 @@ struct RootView: View {
                             }
                         }
                 }
+                .environment(\.zoomSpace, zoom)
+                #if DEBUG
+                .task { await openFromLaunchArguments() }
+                #endif
                 .sheet(isPresented: $store.showNewChat) { NewChatSheet() }
                 .overlay(alignment: .top) { IslandScreen() }
                 .statusBarHidden(store.islandChat != nil && store.islandExpanded)
     }
 }
 
+#if DEBUG
+extension RootView {
+    /// `-PuppyOneOpen comp:todo,chat:c2` walks into those pages at launch (screenshots without tapping).
+    func openFromLaunchArguments() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-PuppyOneOpen"), i + 1 < args.count else { return }
+        try? await Task.sleep(for: .seconds(1.2))
+        for step in args[i + 1].split(separator: ",") {
+            let kv = step.split(separator: ":", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            switch kv[0] {
+            case "comp": store.path.append(.computer(kv[1]))
+            case "chat": store.path.append(.chat(kv[1]))
+            case "files": store.computerTab[kv[1]] = .files; store.path.append(.computerDetails(kv[1]))
+            case "screen": store.computerTab[kv[1]] = .screen; store.path.append(.computerDetails(kv[1]))
+            case "new": store.startNewChat(kv[1], folder: nil)
+            default: continue
+            }
+            try? await Task.sleep(for: .seconds(0.9))
+        }
+    }
+}
+#endif
+
+extension EnvironmentValues {
+    /// Where Home's computers and their pages meet, so a computer zooms open into its page and back.
+    @Entry var zoomSpace: Namespace.ID? = nil
+}
+
+extension View {
+    /// Home's computer that its page zooms out of.
+    @ViewBuilder func zoomSource(_ id: String, in space: Namespace.ID?) -> some View {
+        if let space { matchedTransitionSource(id: id, in: space) } else { self }
+    }
+    /// A computer's page, zooming out of that computer on Home.
+    @ViewBuilder func zoomFrom(_ id: String, in space: Namespace.ID?) -> some View {
+        if let space { navigationTransition(.zoom(sourceID: id, in: space)) } else { self }
+    }
+}
+
+/// Home: all your computers. Each one shows what is on its screen (or what its Agent is doing); tap one to
+/// go into it. Whatever needs you is pinned at the bottom, answerable from here.
 struct HomeView: View {
     @Environment(Store.self) private var store
     @State private var query = ""
 
     var body: some View {
-        List {
+        Group {
             if !query.isEmpty {
-                SearchResults(query: query)
-            } else if store.computers.isEmpty, case .failed(let message) = store.loadState {
-                Section {
-                    VStack(spacing: 8) {
-                        Text("Couldn’t load your computers").font(.headline)
-                        Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(4)
-                        Button("Try Again") { store.reload() }.buttonStyle(.bordered).padding(.top, 4)
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
-                    .listRowBackground(Color.clear)
-                }
-            } else if store.computers.isEmpty && !store.isSample && store.loadState != .ready {
-                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40).listRowBackground(Color.clear) }
+                List { SearchResults(query: query) }.listStyle(.insetGrouped)
             } else if store.computers.isEmpty {
-                EmptyComputers()
+                List { empty }.listStyle(.insetGrouped)
             } else {
-                ForEach(store.computers) { c in
-                    Section {
-                        if !store.folded.contains(c.id) {
-                            ForEach(store.chats(on: c.id)) { ch in
-                                NavigationLink(value: Route.chat(ch.id)) { ChatRow(chat: ch, dim: c.status == .offline) }
-                                    .swipeActions {
-                                        Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
-                                    }
-                            }
-                        }
-                    } header: {
-                        ComputerHeader(c: c)
-                    }
-                }
-                Section {
-                    Button { store.path.append(.computers) } label: { Label("Add a computer", systemImage: "plus") }
-                }
+                ScrollView { grid }
+                    .background(Color(.systemGroupedBackground))
             }
         }
-        .listStyle(.insetGrouped)
         .refreshable { store.reload() }
-        .navigationTitle("Chats")
+        .navigationTitle("Computers")
         .searchable(text: $query, prompt: "Search")
+        .safeAreaInset(edge: .bottom) { if query.isEmpty { ApprovalPin() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { store.path.append(.settings) } label: { Avatar(name: store.user.name, size: 34) }
@@ -123,41 +144,147 @@ struct HomeView: View {
             }
         }
     }
+
+    @ViewBuilder private var empty: some View {
+        if case .failed(let message) = store.loadState {
+            Section {
+                VStack(spacing: 8) {
+                    Text("Couldn’t load your computers").font(.headline)
+                    Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(4)
+                    Button("Try Again") { store.reload() }.buttonStyle(.bordered).padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 24)
+                .listRowBackground(Color.clear)
+            }
+        } else if !store.isSample && store.loadState != .ready {
+            Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40).listRowBackground(Color.clear) }
+        } else {
+            EmptyComputers()
+        }
+    }
+
+    private var grid: some View {
+        let cloud = store.computers.filter(\.isCloud), own = store.computers.filter { !$0.isCloud }
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+        return VStack(alignment: .leading, spacing: 0) {
+            GroupHeader(title: "In the Cloud")
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(cloud) { ComputerTile(c: $0) }
+                AddTile(title: "New", route: .newComputer)
+            }
+            .padding(.horizontal, 12)
+            GroupHeader(title: "Your Own")
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(own) { ComputerTile(c: $0) }
+                if own.isEmpty { AddTile(title: "Add Yours", route: .useOwnComputer) }
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.bottom, 24)
+    }
 }
 
-private struct ComputerHeader: View {
+private struct GroupHeader: View {
+    var title: LocalizedStringKey
+    var body: some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 4)
+    }
+}
+
+/// One computer on Home: the object itself, its name, and one short line.
+private struct ComputerTile: View {
     @Environment(Store.self) private var store
+    @Environment(\.zoomSpace) private var zoom
     var c: Computer
 
     var body: some View {
-        let folded = store.folded.contains(c.id)
-        HStack(spacing: 10) {
-            Button { store.path.append(.computer(c.id)) } label: {
-                HStack(spacing: 10) {
-                    ComputerMark(c, size: 24, busy: store.isBusy(c.id))
-                    Text(c.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
-                }
+        NavigationLink(value: Route.computer(c.id)) {
+            VStack(spacing: 2) {
+                BigComputer(c, size: 92)
+                    .zoomSource(c.id, in: zoom)
+                Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    .padding(.top, 2)
+                PresenceLine(p: store.presence(c), short: true).font(.footnote)
             }
-            .buttonStyle(.plain)
-            Spacer()
-            if c.status != .running && c.status != .online {
-                Text(c.status.label).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Button {
-                withAnimation { if folded { store.folded.remove(c.id) } else { store.folded.insert(c.id) } }
-            } label: {
-                HStack(spacing: 6) {
-                    if folded { Text("\(store.chats(on: c.id).count)").font(.subheadline).foregroundStyle(.secondary) }
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(folded ? 0 : 90))
-                }
-                .frame(minWidth: 30, minHeight: 30, alignment: .trailing)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            .padding(.top, 8).padding(.bottom, 12).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
-        .textCase(nil)
-        .padding(.top, 6)
+        .buttonStyle(TileStyle())
+        .contextMenu {
+            Button { store.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            Button { store.computerTab[c.id] = .files; store.path.append(.computerDetails(c.id)) } label: { Label("Files", systemImage: "folder") }
+            if c.isCloud {
+                Button { store.computerTab[c.id] = .screen; store.path.append(.computerDetails(c.id)) } label: { Label("Screen", systemImage: "play.display") }
+            }
+        }
+    }
+}
+
+/// The free place after the computers: get a new one.
+private struct AddTile: View {
+    @Environment(Store.self) private var store
+    var title: LocalizedStringKey
+    var route: Route
+
+    var body: some View {
+        Button { store.path.append(route) } label: {
+            VStack(spacing: 2) {
+                NewComputerSlot(size: 92)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).padding(.top, 2)
+                Text(" ").font(.footnote)
+            }
+            .padding(.top, 8).padding(.bottom, 12).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(TileStyle())
+    }
+}
+
+/// Tiles light up under the finger, like a Home Screen icon.
+struct TileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(.tertiarySystemFill)).opacity(configuration.isPressed ? 1 : 0))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// Whatever needs you, pinned above the bottom bar: answer it here, or tap through to the chat.
+struct ApprovalPin: View {
+    @Environment(Store.self) private var store
+    var on: String?
+
+    var body: some View {
+        if let ch = store.chats.first(where: { $0.st == .approval && (on == nil || $0.c == on) }), let c = store.computer(ch.c) {
+            Button { store.path.append(.chat(ch.id)) } label: {
+                HStack(spacing: 10) {
+                    AgentMark(kind: ch.agent, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(on == nil ? "\(ch.agent.name) · \(c.name)" : "\(ch.agent.name) wants to run").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(ch.turns.last?.ask?.cmd ?? ch.t).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if store.canDecide(ch.id) {
+                        Button { store.decide(ch.id, .once) } label: { Text("Allow").frame(width: 62) }
+                            .buttonStyle(.glassProminent)
+                    } else {
+                        Text("Review").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.leading, 16).padding(.trailing, 11)
+                .frame(height: 62)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }
 
