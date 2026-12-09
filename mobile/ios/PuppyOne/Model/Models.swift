@@ -159,6 +159,8 @@ struct Turn: Decodable, Hashable, Identifiable {
     var total: Double?
     var steps: [Step]
     var a: [Block]
+    /// Core-parsed Markdown AST blocks (`mobile/bridge/src/markdown.rs`).
+    var mdBlocks: [MdBlockInfo] = []
     var ask: Ask?
     var tl: [Span]
     var startedAt: Date?
@@ -166,8 +168,8 @@ struct Turn: Decodable, Hashable, Identifiable {
     var attachments: [String] = []
 
     enum CodingKeys: String, CodingKey { case u, worked, live, total, steps, a, ask, tl }
-    init(u: String, steps: [Step] = [], a: [Block] = [], tl: [Span] = [], startedAt: Date? = .now) {
-        self.u = u; self.steps = steps; self.a = a; self.tl = tl; self.startedAt = startedAt
+    init(u: String, steps: [Step] = [], a: [Block] = [], mdBlocks: [MdBlockInfo] = [], tl: [Span] = [], startedAt: Date? = .now) {
+        self.u = u; self.steps = steps; self.a = a; self.mdBlocks = mdBlocks; self.tl = tl; self.startedAt = startedAt
     }
 }
 

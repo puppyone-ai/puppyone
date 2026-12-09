@@ -114,34 +114,22 @@ struct Ribbon: View {
     }
 }
 
-/// The answer's blocks: paragraphs with **bold** and `code`, code blocks, headings, notes, list items.
+/// Renders sample-data `Block`s by passing them through core's Markdown parser
+/// (`parseMarkdown`) so Swift never parses Markdown itself.
 struct BlocksView: View {
     var blocks: [Block]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
-                switch b.t {
-                case "code":
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(b.text).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled).padding(14)
-                    }
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemFill).opacity(0.6)))
-                case "h":
-                    Text(inline(b.text)).font(.headline)
-                case "note":
-                    Text(inline(b.text)).font(.footnote).foregroundStyle(.secondary)
-                case "li":
-                    HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•"); Text(inline(b.text)) }
-                default:
-                    Text(inline(b.text)).textSelection(.enabled)
-                }
+        let md = blocks.map { b -> String in
+            switch b.t {
+            case "code": "```\n\(b.text)\n```"
+            case "h": "### \(b.text)"
+            case "note": "> \(b.text)"
+            case "li": "- \(b.text)"
+            default: b.text
             }
-        }
+        }.joined(separator: "\n\n")
+        MarkdownView(blocks: parseMarkdown(text: md))
     }
-}
-
-func inline(_ s: String) -> AttributedString {
-    (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
 }
 
 // MARK: files

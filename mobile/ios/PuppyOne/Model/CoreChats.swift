@@ -84,7 +84,7 @@ extension Store {
 
 extension Turn {
     init(core t: TurnInfo) {
-        self.init(u: t.prompt, steps: t.steps.map { Step(core: $0) }, a: MarkdownBlocks.parse(t.answer), tl: [],
+        self.init(u: t.prompt, steps: t.steps.map { Step(core: $0) }, a: [], mdBlocks: t.answerBlocks, tl: [],
                   startedAt: t.running ? t.startedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now : nil)
         id = t.id
         live = t.running ? "working" : nil
@@ -104,48 +104,9 @@ extension Step {
         let object = s.kind == .think ? (s.summary.split(separator: "\n").first.map(String.init) ?? "") : s.summary
         self.init(k: kind, v: label, o: object,
                   m: s.failed ? String(localized: "Failed") : s.durationMs.map { fmtSeconds(($0 / 100).rounded() / 10) },
+                  list: s.items.isEmpty ? nil : s.items,
                   out: s.output.isEmpty ? (s.kind == .think && !s.summary.isEmpty ? s.summary : nil) : s.output,
                   failed: s.failed, live: s.running)
         id = s.id
-    }
-}
-
-/// The answer's Markdown as the blocks the chat draws (paragraphs, headings, list items, code).
-enum MarkdownBlocks {
-    static func parse(_ md: String) -> [Block] {
-        var blocks: [Block] = []
-        var para: [String] = []
-        var code: [String]?
-        func flush() {
-            let text = para.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { blocks.append(Block(t: "p", text: text)) }
-            para = []
-        }
-        for raw in md.components(separatedBy: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") {
-                if let c = code { blocks.append(Block(t: "code", text: c.joined(separator: "\n"))); code = nil }
-                else { flush(); code = [] }
-                continue
-            }
-            if code != nil { code?.append(raw); continue }
-            if line.isEmpty { flush(); continue }
-            if line.hasPrefix("#") {
-                flush()
-                blocks.append(Block(t: "h", text: line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)))
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                flush(); blocks.append(Block(t: "li", text: String(line.dropFirst(2))))
-            } else if let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty,
-                      line[line.index(after: dot)...].hasPrefix(" ") {
-                flush(); blocks.append(Block(t: "li", text: String(line[line.index(dot, offsetBy: 2)...])))
-            } else if line.hasPrefix("> ") {
-                flush(); blocks.append(Block(t: "note", text: String(line.dropFirst(2))))
-            } else {
-                para.append(line)
-            }
-        }
-        if let c = code { blocks.append(Block(t: "code", text: c.joined(separator: "\n"))) }
-        flush()
-        return blocks
     }
 }

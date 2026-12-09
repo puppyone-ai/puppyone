@@ -18,6 +18,7 @@ mod account;
 mod agents;
 mod chat;
 mod files;
+mod markdown;
 mod places;
 mod runtime;
 mod screen;
@@ -34,6 +35,10 @@ pub use agents::{
 };
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
+pub use markdown::{
+    MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
+    parse_markdown,
+};
 pub use places::{ComputerKind, ComputerInfo, LoadState, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
 

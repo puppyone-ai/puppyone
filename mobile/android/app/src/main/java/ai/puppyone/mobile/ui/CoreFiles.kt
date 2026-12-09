@@ -6,7 +6,7 @@ package ai.puppyone.mobile.ui
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Agent
 import ai.puppyone.mobile.model.Computer
-import ai.puppyone.mobile.model.MarkdownBlocks
+import uniffi.po_mobile.parseMarkdown
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Store
 import ai.puppyone.mobile.model.parseTime
@@ -284,7 +284,8 @@ fun CoreFileScreen(store: Store, cid: String, path: List<String>) {
                 state != FilesState.Ready -> OpeningState(store, cid)
                 c is FileContent.Text -> when (c.kind) {
                     "markdown" -> SelectionContainer {
-                        Blocks(MarkdownBlocks.parse(c.text), Modifier.verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding())
+                        val blocks = remember(c.text) { parseMarkdown(c.text) }
+                        MarkdownBlocksView(blocks, Modifier.verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding())
                     }
                     "html" -> AndroidView({ WebView(it).apply { setBackgroundColor(0); loadDataWithBaseURL(null, c.text, "text/html", "utf-8", null) } },
                         Modifier.fillMaxSize().navigationBarsPadding())

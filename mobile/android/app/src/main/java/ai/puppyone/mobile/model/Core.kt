@@ -167,7 +167,8 @@ fun Turn.Companion.of(t: TurnInfo) = Turn(
     worked = if (t.running) null else t.durationMs?.let { Math.round(it / 100) / 10.0 },
     live = if (t.running) "working" else null,
     steps = t.steps.map { Step.of(it) },
-    a = MarkdownBlocks.parse(t.answer),
+    a = emptyList(),
+    mdBlocks = t.answerBlocks,
     startedAt = if (t.running) t.startedAtMs?.toLong() ?: System.currentTimeMillis() else null,
     id = t.id,
 )
@@ -184,41 +185,8 @@ fun Step.Companion.of(s: StepInfo): Step {
         k = kind, v = if (think) "Thought" else s.label,
         o = if (think) s.summary.lineSequence().firstOrNull().orEmpty() else s.summary,
         m = if (s.failed) "Failed" else s.durationMs?.let { fmtSeconds(Math.round(it / 100) / 10.0) },
+        list = s.items.takeIf { it.isNotEmpty() },
         out = s.output.ifEmpty { if (think && s.summary.isNotEmpty()) s.summary else null },
         failed = s.failed, live = s.running, id = s.id,
     )
-}
-
-/** The answer's Markdown as the blocks the chat draws (paragraphs, headings, list items, code). */
-object MarkdownBlocks {
-    fun parse(md: String): List<Block> {
-        val blocks = mutableListOf<Block>()
-        val para = mutableListOf<String>()
-        var code: MutableList<String>? = null
-        fun flush() {
-            val text = para.joinToString("\n").trim()
-            if (text.isNotEmpty()) blocks += Block("p", text)
-            para.clear()
-        }
-        for (raw in md.split("\n")) {
-            val line = raw.trim()
-            if (line.startsWith("```")) {
-                val c = code
-                if (c != null) { blocks += Block("code", c.joinToString("\n")); code = null } else { flush(); code = mutableListOf() }
-                continue
-            }
-            code?.let { it += raw; continue }
-            when {
-                line.isEmpty() -> flush()
-                line.startsWith("#") -> { flush(); blocks += Block("h", line.trimStart('#').trim()) }
-                line.startsWith("- ") || line.startsWith("* ") -> { flush(); blocks += Block("li", line.drop(2)) }
-                Regex("^\\d+\\. ").containsMatchIn(line) -> { flush(); blocks += Block("li", line.substringAfter(". ")) }
-                line.startsWith("> ") -> { flush(); blocks += Block("note", line.drop(2)) }
-                else -> para += line
-            }
-        }
-        code?.let { blocks += Block("code", it.joinToString("\n")) }
-        flush()
-        return blocks
-    }
 }

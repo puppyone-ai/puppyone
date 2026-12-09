@@ -32,7 +32,11 @@ class MainActivity : ComponentActivity() {
         Notifications.channels(this)
         openFrom(intent)
         setContent {
-            PuppyTheme(store.appearance) { App(store) }
+            if (isDebuggable && intent?.getBooleanExtra("markdown_sample", false) == true) {
+                PuppyTheme(store.appearance) { ai.puppyone.mobile.ui.MarkdownSampleScreen() }
+            } else {
+                PuppyTheme(store.appearance) { App(store) }
+            }
             // Asked once the account's computers are on screen: never over the sign-in, nor while a saved
             // sign-in is still being checked (it may turn out expired).
             val ask = store.askForNotifications

@@ -6,18 +6,26 @@
 //! phone shows is the session's display projected per turn, with the same
 //! step labels and lanes desktop's chat uses.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part};
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::wake::Wake;
 use po_session::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
 };
+use po_session::features::chat_session::domain::agent_tool_steps::{
+    AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
+};
+use po_session::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
 use po_session::features::chat_session::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
+};
+use po_session::features::chat_session::domain::transcript_rows::{
+    STANDARD_CONTROL_SIZE, build_agent_timeline,
 };
 use po_session::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_session::features::chat_session::session::UnifiedSessionController;
@@ -29,6 +37,7 @@ use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, 
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::{agent, agent_compute_api, services};
 
+use crate::markdown::{self, MdBlockInfo};
 use crate::{MobileError, Shared};
 
 /// The app's listener for one chat; called on a background thread.
@@ -50,11 +59,13 @@ pub enum StepLane {
 pub struct StepInfo {
     pub id: String,
     pub kind: StepLane,
-    /// What it did (`Ran command`, `Read`, `Edited 2 files`…), as desktop says it.
+    /// What it did (`Ran command`, `Read`, `Explored`, `Ran`…), as desktop says it.
     pub label: String,
-    /// What it did it to: the command, the path, the query.
+    /// What it did it to: the command, the path, the query, or the folded summary.
     pub summary: String,
     pub output: String,
+    /// Individual step lines when core's `FoldingPolicy` folded a run of steps.
+    pub items: Vec<String>,
     pub running: bool,
     pub failed: bool,
     pub duration_ms: Option<f64>,
@@ -68,8 +79,10 @@ pub struct TurnInfo {
     /// Who asked, when it was a teammate.
     pub sender: Option<String>,
     pub steps: Vec<StepInfo>,
-    /// The Agent's answer, Markdown; grows while the turn streams.
+    /// The Agent's raw Markdown answer (useful for copy / share).
     pub answer: String,
+    /// The Agent's answer parsed by core's Markdown engine (`domain::markdown`).
+    pub answer_blocks: Vec<MdBlockInfo>,
     pub running: bool,
     /// `completed`, `failed`, `stopped`, … as the Cloud reports it.
     pub status: String,
@@ -327,21 +340,61 @@ impl LiveChat {
     }
 }
 
-/// The display, one entry per turn: the prompt, its steps and the answer.
+/// Projects `AgentProjection` into turns using core's `transcript_rows`,
+/// `agent_tool_steps`, `folding_policy`, and `domain::markdown`.
 fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
-    let parts: HashMap<&str, &Part> = projection.parts.iter().map(|p| (p.id.as_str(), p.as_ref())).collect();
+    let timeline = build_agent_timeline(projection, STANDARD_CONTROL_SIZE, None);
+    let visible_ids: HashSet<&str> = timeline.rows.iter().map(|r| r.part_id.as_str()).collect();
     let running_turn = projection.running_turn();
+
     projection
         .turns
         .iter()
         .map(|turn| {
             let mut prompt = String::new();
             let mut sender = None;
-            let mut answer: Vec<&str> = Vec::new();
+            let mut answer_parts: Vec<&str> = Vec::new();
             let mut steps = Vec::new();
-            for part in turn.part_ids.iter().filter_map(|id| parts.get(id.as_str())) {
+            let mut pending_tools: Vec<Arc<Part>> = Vec::new();
+
+            let turn_parts: Vec<Arc<Part>> = if !turn.part_ids.is_empty() {
+                turn.part_ids
+                    .iter()
+                    .filter(|id| visible_ids.contains(id.as_str()))
+                    .filter_map(|id| timeline.parts.get(id).cloned())
+                    .collect()
+            } else {
+                timeline
+                    .rows
+                    .iter()
+                    .filter(|row| row.turn_id.as_deref() == Some(turn.id.as_str()))
+                    .filter_map(|row| timeline.parts.get(&row.part_id).cloned())
+                    .collect()
+            };
+
+            let flush_tools = |tools: &mut Vec<Arc<Part>>, steps: &mut Vec<StepInfo>| {
+                if tools.is_empty() {
+                    return;
+                }
+                for segment in agent_tool_step_segments_with(tools, FoldingPolicy::DEFAULT) {
+                    match segment {
+                        AgentToolStepSegment::Step { part, .. } => {
+                            if let Some(step) = step_from_part(&part) {
+                                steps.push(step);
+                            }
+                        }
+                        AgentToolStepSegment::Group { id, kind, parts } => {
+                            steps.push(step_from_group(id, kind, &parts));
+                        }
+                    }
+                }
+                tools.clear();
+            };
+
+            for part in &turn_parts {
                 match part.kind.as_str() {
                     "user" => {
+                        flush_tools(&mut pending_tools, &mut steps);
                         if prompt.is_empty() {
                             prompt = part.text.clone();
                             if part.sender_is_self == Some(false) {
@@ -350,30 +403,39 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
                         }
                     }
                     "assistant" => {
+                        flush_tools(&mut pending_tools, &mut steps);
                         if !part.text.trim().is_empty() {
-                            answer.push(&part.text);
+                            answer_parts.push(&part.text);
                         }
                     }
+                    _ if is_tool_activity(part.as_ref()) => {
+                        pending_tools.push(part.clone());
+                    }
                     _ => {
-                        if let Some(step) = step(part) {
+                        flush_tools(&mut pending_tools, &mut steps);
+                        if let Some(step) = step_from_part(part) {
                             steps.push(step);
                         }
                     }
                 }
             }
+            flush_tools(&mut pending_tools, &mut steps);
+
             let running = turn.status == "running" || running_turn == Some(turn.id.as_str());
-            let mut answer = answer.join("\n\n");
+            let mut answer = answer_parts.join("\n\n");
             if running {
                 // The block still streaming is closed the way desktop closes it.
                 let (stable, tail) = split_streaming_blocks(&answer);
                 answer = format!("{stable}{}", heal_streaming_markdown_tail(tail).0);
             }
+            let answer_blocks = markdown::parse_str(&answer);
             TurnInfo {
                 id: turn.id.clone(),
                 prompt,
                 sender,
                 steps,
                 answer,
+                answer_blocks,
                 running,
                 status: turn.status.clone(),
                 started_at_ms: turn.started_at_ms,
@@ -383,7 +445,7 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
         .collect()
 }
 
-fn step(part: &Part) -> Option<StepInfo> {
+fn step_from_part(part: &Part) -> Option<StepInfo> {
     let kind = match classify_part_lane(part)? {
         TimelineLane::Think => StepLane::Think,
         TimelineLane::Explore => StepLane::Explore,
@@ -400,8 +462,142 @@ fn step(part: &Part) -> Option<StepInfo> {
         label: if kind == StepLane::Think { String::new() } else { format_agent_activity_label(part) },
         summary: if kind == StepLane::Think { part.text.clone() } else { agent_activity_summary(part) },
         output: output_for_activity(part),
-        running: matches!(status, "queued" | "running" | "pending" | "in-progress"),
+        items: Vec::new(),
+        running: is_active_tool_status(status) || status == "queued",
         failed: matches!(status, "failed" | "blocked" | "declined" | "error"),
         duration_ms,
     })
+}
+
+fn step_from_group(id: String, group: StepGroupKind, parts: &[Arc<Part>]) -> StepInfo {
+    let (label, summary) = group.title_and_summary();
+    let kind = match group {
+        StepGroupKind::Explored { .. } => StepLane::Explore,
+        StepGroupKind::Commands { .. } => StepLane::Run,
+    };
+    let items: Vec<String> = parts
+        .iter()
+        .map(|part| {
+            let l = format_agent_activity_label(part.as_ref());
+            let s = agent_activity_summary(part.as_ref());
+            if s.is_empty() { l } else { format!("{l} {s}") }
+        })
+        .collect();
+    let failed = parts
+        .iter()
+        .any(|p| matches!(p.status.as_str(), "failed" | "blocked" | "declined" | "error"));
+    let total_ms: f64 = parts
+        .iter()
+        .filter_map(|p| command_metadata(p.as_ref()).1)
+        .sum();
+    StepInfo {
+        id,
+        kind,
+        label,
+        summary,
+        output: String::new(),
+        items,
+        running: false,
+        failed,
+        duration_ms: (total_ms > 0.0).then_some(total_ms),
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use po_contracts::agent::contract::dto::{TimelineRow, Turn};
+
+    fn make_tool(id: &str, kind: &str, tool: &str, status: &str, path_or_cmd: &str, seq: i64) -> Arc<Part> {
+        let mut detail = serde_json::Map::new();
+        detail.insert("tool".into(), serde_json::json!(tool));
+        if kind == "command" || tool == "bash" {
+            detail.insert("command".into(), serde_json::json!(path_or_cmd));
+        } else {
+            detail.insert("path".into(), serde_json::json!(path_or_cmd));
+        }
+        Arc::new(Part {
+            id: id.into(),
+            kind: kind.into(),
+            status: status.into(),
+            detail: serde_json::from_value(serde_json::Value::Object(detail)).unwrap(),
+            turn_id: Some("turn-1".into()),
+            sequence: seq,
+            ..Part::default()
+        })
+    }
+
+    #[test]
+    fn turns_apply_core_visibility_tool_folding_and_markdown_parsing() {
+        let user = Arc::new(Part {
+            id: "u1".into(),
+            kind: "user".into(),
+            text: "Inspect files and run tests".into(),
+            turn_id: Some("turn-1".into()),
+            sequence: 1,
+            ..Part::default()
+        });
+        let usage = Arc::new(Part {
+            id: "usage1".into(),
+            kind: "usage".into(),
+            turn_id: Some("turn-1".into()),
+            sequence: 2,
+            ..Part::default()
+        });
+        let read1 = make_tool("r1", "tool", "read", "completed", "src/a.rs", 3);
+        let read2 = make_tool("r2", "tool", "read", "completed", "src/b.rs", 4);
+        let cmd1 = make_tool("c1", "command", "bash", "completed", "cargo check", 5);
+        let cmd2 = make_tool("c2", "command", "bash", "completed", "cargo test", 6);
+        let edit = make_tool("e1", "file-change", "edit", "completed", "src/a.rs", 7);
+        let assistant = Arc::new(Part {
+            id: "a1".into(),
+            kind: "assistant".into(),
+            text: "## Done\n\n| File | Status |\n| --- | --- |\n| `src/a.rs` | OK |".into(),
+            turn_id: Some("turn-1".into()),
+            sequence: 8,
+            ..Part::default()
+        });
+
+        let parts = vec![user, usage, read1, read2, cmd1, cmd2, edit, assistant];
+        let rows: Vec<Arc<TimelineRow>> = parts
+            .iter()
+            .map(|p| {
+                Arc::new(TimelineRow {
+                    id: format!("row:{}", p.id),
+                    part_id: p.id.clone(),
+                    turn_id: p.turn_id.clone(),
+                    kind: p.kind.clone(),
+                    sequence: p.sequence,
+                    updated_sequence: Some(p.sequence),
+                    estimated_height: 32.0,
+                })
+            })
+            .collect();
+        let part_ids: Vec<String> = parts.iter().map(|p| p.id.clone()).collect();
+        let mut projection = AgentProjection::default();
+        projection.turns = vec![Arc::new(Turn {
+            id: "turn-1".into(),
+            status: "completed".into(),
+            part_ids,
+            ..Turn::default()
+        })];
+        projection.parts = parts;
+        projection.rows = rows;
+
+        let result = turns(&projection);
+        assert_eq!(result.len(), 1);
+        let t = &result[0];
+        assert_eq!(t.prompt, "Inspect files and run tests");
+        // 2 reads folded -> 1 Explored group; 2 cmds folded -> 1 Commands group; 1 edit standalone; usage filtered out.
+        assert_eq!(t.steps.len(), 3, "got steps: {:?}", t.steps);
+        assert_eq!(t.steps[0].kind, StepLane::Explore);
+        assert_eq!(t.steps[0].items.len(), 2);
+        assert_eq!(t.steps[1].kind, StepLane::Run);
+        assert_eq!(t.steps[1].items.len(), 2);
+        assert_eq!(t.steps[2].kind, StepLane::Edit);
+        assert!(t.steps[2].items.is_empty());
+
+        assert!(matches!(t.answer_blocks[0], MdBlockInfo::Heading { level: 2, .. }));
+        assert!(t.answer_blocks.iter().any(|b| matches!(b, MdBlockInfo::Table { .. })));
+    }
 }

@@ -64,7 +64,9 @@ data class Span(val kind: String, val start: Double, val end: Double, val label:
 
 data class Turn(
     val u: String, val worked: Double? = null, val live: String? = null, val total: Double? = null,
-    val steps: List<Step> = emptyList(), val a: List<Block> = emptyList(), val ask: Ask? = null, val tl: List<Span> = emptyList(),
+    val steps: List<Step> = emptyList(), val a: List<Block> = emptyList(),
+    val mdBlocks: List<uniffi.po_mobile.MdBlockInfo> = emptyList(),
+    val ask: Ask? = null, val tl: List<Span> = emptyList(),
     val startedAt: Long? = System.currentTimeMillis(), val queued: Boolean = false, val attachments: List<String> = emptyList(),
     val key: Long = nextKey(), val id: String = "t$key",
 ) { companion object }

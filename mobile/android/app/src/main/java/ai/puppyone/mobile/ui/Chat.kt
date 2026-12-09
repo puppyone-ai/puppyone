@@ -276,7 +276,8 @@ private fun TurnView(store: Store, ch: Chat, c: Computer, t: Turn, last: Boolean
             modifier = Modifier.padding(vertical = 6.dp)) {
             Spinner(16.dp); Text("Thinking…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
-        if (t.a.isNotEmpty()) Blocks(t.a, Modifier.padding(top = 8.dp))
+        if (t.mdBlocks.isNotEmpty()) MarkdownBlocksView(t.mdBlocks, Modifier.padding(top = 8.dp))
+        else if (t.a.isNotEmpty()) Blocks(t.a, Modifier.padding(top = 8.dp))
     }
 }
 

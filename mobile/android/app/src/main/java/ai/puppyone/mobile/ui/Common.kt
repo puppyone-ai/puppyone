@@ -43,16 +43,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import uniffi.po_mobile.parseMarkdown
 
 fun col(hex: String) = Color(hexColor(hex))
 
@@ -157,45 +153,22 @@ fun Ribbon(spans: List<Span>, live: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** **bold** and `code` inside a line. */
-@Composable
-fun inline(s: String): AnnotatedString {
-    val codeBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    return buildAnnotatedString {
-        var i = 0
-        while (i < s.length) {
-            when {
-                s.startsWith("**", i) && s.indexOf("**", i + 2) > 0 -> {
-                    val e = s.indexOf("**", i + 2)
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(s.substring(i + 2, e)) }
-                    i = e + 2
-                }
-                s[i] == '`' && s.indexOf('`', i + 1) > 0 -> {
-                    val e = s.indexOf('`', i + 1)
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 14.sp)) { append(s.substring(i + 1, e)) }
-                    i = e + 1
-                }
-                else -> { append(s[i]); i++ }
-            }
-        }
-    }
-}
-
-/** The answer's blocks: paragraphs, code blocks, headings, notes, list items. */
+/** Renders sample-data `Block`s by passing them through core's Markdown parser (`parseMarkdown`). */
 @Composable
 fun Blocks(blocks: List<Block>, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (b in blocks) when (b.t) {
-            "code" -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .horizontalScroll(rememberScrollState()).padding(14.dp)) {
-                Text(b.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
+    val parsed = remember(blocks) {
+        val md = blocks.joinToString("\n\n") { b ->
+            when (b.t) {
+                "code" -> "```\n${b.text}\n```"
+                "h" -> "### ${b.text}"
+                "note" -> "> ${b.text}"
+                "li" -> "- ${b.text}"
+                else -> b.text
             }
-            "h" -> Text(inline(b.text), style = MaterialTheme.typography.titleMedium)
-            "note" -> Text(inline(b.text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            "li" -> Row { Text("•  "); Text(inline(b.text), style = MaterialTheme.typography.bodyLarge) }
-            else -> Text(inline(b.text), style = MaterialTheme.typography.bodyLarge)
         }
+        parseMarkdown(md)
     }
+    MarkdownBlocksView(parsed, modifier)
 }
 
 // MARK: files

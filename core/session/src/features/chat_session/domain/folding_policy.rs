@@ -59,3 +59,66 @@ pub enum StepGroupKind {
         count: usize,
     },
 }
+
+impl StepGroupKind {
+    /// Localized `(title, summary)` for this folded tool group (`Explored` /
+    /// `2 files, 1 search` or `Ran` / `3 commands`), shared by desktop and
+    /// mobile.
+    pub fn title_and_summary(&self) -> (String, String) {
+        use crate::localization::{Arg, format_number, t, tf};
+        match *self {
+            Self::Explored {
+                folders,
+                files,
+                searches,
+            } => {
+                let items: Vec<String> = [
+                    (folders > 0).then(|| {
+                        tf(
+                            "agent.toolStep.folders",
+                            &[
+                                ("count", Arg::Number(folders as i64)),
+                                ("value", Arg::Text(format_number(folders as i64))),
+                            ],
+                        )
+                    }),
+                    (files > 0).then(|| {
+                        tf(
+                            "agent.toolStep.files",
+                            &[
+                                ("count", Arg::Number(files as i64)),
+                                ("value", Arg::Text(format_number(files as i64))),
+                            ],
+                        )
+                    }),
+                    (searches > 0).then(|| {
+                        tf(
+                            "agent.toolStep.searches",
+                            &[
+                                ("count", Arg::Number(searches as i64)),
+                                ("value", Arg::Text(format_number(searches as i64))),
+                            ],
+                        )
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                (
+                    t("agent.toolStep.explored").to_owned(),
+                    items.join(t("agent.toolStep.listSep")),
+                )
+            }
+            Self::Commands { count } => (
+                t("agent.toolStep.command.done").to_owned(),
+                tf(
+                    "agent.toolStep.commands",
+                    &[
+                        ("count", Arg::Number(count as i64)),
+                        ("value", Arg::Text(format_number(count as i64))),
+                    ],
+                ),
+            ),
+        }
+    }
+}

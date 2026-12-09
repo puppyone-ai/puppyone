@@ -284,7 +284,7 @@ struct CoreFileView: View {
         case .text(let text, let kind, _):
             switch kind {
             case "markdown":
-                ScrollView { BlocksView(blocks: MarkdownBlocks.parse(text)).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                ScrollView { MarkdownView(blocks: parseMarkdown(text: text)).padding(20) }
             case "html":
                 WebPage(html: text).ignoresSafeArea(edges: .bottom)
             default:

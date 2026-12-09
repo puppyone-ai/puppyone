@@ -225,7 +225,9 @@ private struct TurnView: View {
                 ForEach(Array(turn.steps.enumerated()), id: \.element.id) { si, step in
                     StepRow(step: step, key: "\(index):\(si)", open: $open, computer: computer)
                 }
-                if !turn.a.isEmpty {
+                if !turn.mdBlocks.isEmpty {
+                    MarkdownView(blocks: turn.mdBlocks).padding(.top, 10)
+                } else if !turn.a.isEmpty {
                     BlocksView(blocks: turn.a).padding(.top, 10)
                 }
             }

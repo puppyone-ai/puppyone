@@ -7,12 +7,35 @@ struct RootView: View {
     var body: some View {
         @Bindable var store = store
         Group {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-PuppyOneMarkdownSample") {
+                MarkdownSampleSheet()
+            } else if store.account?.state == .restoring {
+                ProgressView().controlSize(.large)
+            } else if !store.signedIn {
+                WelcomeView()
+            } else {
+                mainStack
+            }
+            #else
             if store.account?.state == .restoring {
                 ProgressView().controlSize(.large)
             } else if !store.signedIn {
                 WelcomeView()
             } else {
-                NavigationStack(path: $store.path) {
+                mainStack
+            }
+            #endif
+        }
+        .fullScreenCover(item: $store.signInURL) { url in
+            SignInPage(url: url) { store.cancelSignIn() }.ignoresSafeArea()
+        }
+        .preferredColorScheme(store.appearance == .system ? nil : store.appearance == .dark ? .dark : .light)
+    }
+
+    private var mainStack: some View {
+        @Bindable var store = store
+        return NavigationStack(path: $store.path) {
                     HomeView()
                         .navigationDestination(for: Route.self) { route in
                             switch route {
@@ -36,12 +59,6 @@ struct RootView: View {
                 .sheet(isPresented: $store.showNewChat) { NewChatSheet() }
                 .overlay(alignment: .top) { IslandScreen() }
                 .statusBarHidden(store.islandChat != nil && store.islandExpanded)
-            }
-        }
-        .fullScreenCover(item: $store.signInURL) { url in
-            SignInPage(url: url) { store.cancelSignIn() }.ignoresSafeArea()
-        }
-        .preferredColorScheme(store.appearance == .system ? nil : store.appearance == .dark ? .dark : .light)
     }
 }
 
