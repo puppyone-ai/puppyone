@@ -63,9 +63,10 @@ private final class CoreAgentsListener: AgentsEvents, Sendable {
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
 final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents {
-    let capabilities: Capabilities = .real
     let initialState: BackendInitialState
     let syncsRemoteHistory = true
+    /// `LiveChat.send` takes text only.
+    let acceptsAttachments = false
 
     var account: any AccountService { self }
     var directory: any ComputerDirectory { self }
@@ -74,6 +75,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     var screen: (any ScreenService)? { self }
     var agents: (any PersonalAgents)? { self }
     var admin: (any ComputerAdmin)? { nil }
+    var provisioning: (any ComputerProvisioning)? { nil }
+    var chatEditing: (any ChatEditing)? { nil }
+    var terminal: (any TerminalService)? { nil }
     var localContent: (any LocalContent)? { nil }
 
     private let core: Mobile?

@@ -31,7 +31,7 @@ final class AppStore: BackendSink {
         self?.refreshChat(id)
     }
 
-    var capabilities: Capabilities { backend.capabilities }
+    var capabilities: Capabilities { Capabilities(backend) }
     var account: AccountInfo?
     var signInURL: URL?
     var loadState: LoadState
@@ -264,13 +264,13 @@ final class AppStore: BackendSink {
     func renameChat(_ id: String, to name: String) {
         guard capabilities.chatEdits, let ch = directory.chat(id), !name.isEmpty else { return }
         ch.t = name
-        backend.admin?.renameChat(id, to: name)
+        backend.chatEditing?.renameChat(id, to: name)
         recomputePresence()
     }
 
     func deleteChat(_ id: String) {
         guard capabilities.chatEdits else { return }
-        backend.admin?.deleteChat(id)
+        backend.chatEditing?.deleteChat(id)
         directory.removeChats { $0.id == id }
         navigator.removeChatRoutes(id)
         recomputePresence()

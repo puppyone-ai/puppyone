@@ -1,17 +1,39 @@
 import Foundation
 
-/// Actions the active backend supports; views hide controls whose capability is false.
+/// What the UI may offer. Derived from the services the active backend provides, so a control is only
+/// shown when a service stands behind it (a button can never be visible and silently do nothing).
 struct Capabilities: Equatable {
-    /// Rename, look, sleep, wake, restart, delete, and Sleep After on a computer.
+    /// Wake, sleep, restart, rename, look, Sleep After and delete on a computer (`ComputerAdmin`).
     var computerActions: Bool
+    /// New computers (`ComputerProvisioning`).
     var createComputer: Bool
+    /// The terminal sheet (`TerminalService`).
     var terminal: Bool
-    /// Rename and delete chats.
+    /// Rename and delete chats (`ChatEditing`).
     var chatEdits: Bool
+    /// Attachments in the composer (`ChatService.acceptsAttachments`).
     var attachments: Bool
+    /// Cloud workspace files and saved versions (`FileBrowser`).
+    var remoteFiles: Bool
+    /// Live cloud screens (`ScreenService`).
+    var liveScreen: Bool
+    /// The user's own CLIs and their device-code sign-in (`PersonalAgents`).
+    var personalAgents: Bool
+    /// Offline files, commits and diffs (`LocalContent`).
+    var localFiles: Bool
 
-    static let all = Capabilities(computerActions: true, createComputer: true, terminal: true, chatEdits: true, attachments: true)
-    static let real = Capabilities(computerActions: false, createComputer: false, terminal: false, chatEdits: false, attachments: false)
+    @MainActor
+    init(_ backend: any Backend) {
+        computerActions = backend.admin != nil
+        createComputer = backend.provisioning != nil
+        terminal = backend.terminal != nil
+        chatEdits = backend.chatEditing != nil
+        attachments = backend.chats.acceptsAttachments
+        remoteFiles = backend.files != nil
+        liveScreen = backend.screen != nil
+        personalAgents = backend.agents != nil
+        localFiles = backend.localContent != nil
+    }
 }
 
 /// Static + initial snapshot supplied by a backend when creating `AppStore`.
@@ -112,6 +134,8 @@ protocol ComputerDirectory: AnyObject {
 @MainActor
 protocol ChatService: AnyObject {
     var syncsRemoteHistory: Bool { get }
+    /// Whether `ChatHandle.send` passes attachments on.
+    var acceptsAttachments: Bool { get }
     func makeNewChatId() -> String
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool
@@ -149,7 +173,7 @@ protocol PersonalAgents: AnyObject {
     func logoutCli(computerId: String, cliId: String)
 }
 
-/// Computer and chat mutations not yet exported by bridge (currently implemented by `SampleBackend`).
+/// Changes to an existing computer, not yet exported by the bridge (only `SampleBackend`).
 @MainActor
 protocol ComputerAdmin: AnyObject {
     func wake(computerId: String)
@@ -159,13 +183,30 @@ protocol ComputerAdmin: AnyObject {
     func setLook(computerId: String, shape: String, color: String)
     func setSleepAfter(computerId: String, _ value: String)
     func deleteComputer(computerId: String)
+}
+
+/// Making new computers and following their set-up (only `SampleBackend`).
+@MainActor
+protocol ComputerProvisioning: AnyObject {
     func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String?
     func createProgress(computerId: String) -> Double?
+}
+
+/// Renaming and deleting chats, not yet exported by the bridge (only `SampleBackend`).
+@MainActor
+protocol ChatEditing: AnyObject {
     func renameChat(_ chatId: String, to name: String)
     func deleteChat(_ chatId: String)
 }
 
-/// Offline local-only files, git history, diffs, and simulated terminal (only `SampleBackend`).
+/// A simulated shell on a computer (only `SampleBackend`).
+@MainActor
+protocol TerminalService: AnyObject {
+    func terminalLog(computerId: String) -> [String]
+    func runTerminal(computerId: String, folder: String?, line: String)
+}
+
+/// Offline local-only files, git history and diffs (only `SampleBackend`).
 @MainActor
 protocol LocalContent: AnyObject {
     func rootFolders(computerId: String) -> [FileNode]
@@ -175,8 +216,6 @@ protocol LocalContent: AnyObject {
     func changes(computerId: String) -> [FileChange]
     func diff(path: String, add: Int, del: Int) -> [DiffLine]
     func restoreCommit(computerId: String, commitId: String)
-    func terminalLog(computerId: String) -> [String]
-    func runTerminal(computerId: String, folder: String?, line: String)
 }
 
 // MARK: - Root Backend Composition
@@ -184,7 +223,6 @@ protocol LocalContent: AnyObject {
 /// Composes the required and optional services of an active backend without silent empty defaults.
 @MainActor
 protocol Backend: AnyObject {
-    var capabilities: Capabilities { get }
     var initialState: BackendInitialState { get }
 
     var account: any AccountService { get }
@@ -195,6 +233,9 @@ protocol Backend: AnyObject {
     var screen: (any ScreenService)? { get }
     var agents: (any PersonalAgents)? { get }
     var admin: (any ComputerAdmin)? { get }
+    var provisioning: (any ComputerProvisioning)? { get }
+    var chatEditing: (any ChatEditing)? { get }
+    var terminal: (any TerminalService)? { get }
     var localContent: (any LocalContent)? { get }
 
     func attach(sink: any BackendSink)

@@ -24,7 +24,8 @@ SAMPLE_OR_CORE_RE = re.compile(r"\bisSample\b|\bcore\s*[=!]=\s*nil\b")
 SINGLETON_SHARED_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\.shared\b")
 BACKEND_PROTOCOL_EXT_RE = re.compile(
     r"^\s*extension\s+(Backend|AccountService|ComputerDirectory|ChatService|"
-    r"FileBrowser|ScreenService|PersonalAgents|ComputerAdmin|LocalContent|SampleContent)\b"
+    r"FileBrowser|ScreenService|PersonalAgents|ComputerAdmin|ComputerProvisioning|ChatEditing|"
+    r"TerminalService|LocalContent)\b"
 )
 EMPTY_FUNC_RE = re.compile(r"\bfunc\b[^{}]*\{\s*\}")
 LIVE_INFO_RE = re.compile(r"\blive\.info\(\)")

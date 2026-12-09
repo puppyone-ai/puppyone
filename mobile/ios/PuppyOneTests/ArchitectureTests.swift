@@ -7,12 +7,14 @@ final class ArchitectureTests: XCTestCase {
     // MARK: - Backend Services (B1)
 
     func testSampleBackendExposesLocalServicesOnly() {
-        let backend = SampleBackend(capabilities: .all)
-        XCTAssertEqual(backend.capabilities, .all)
+        let backend = SampleBackend(onlyRealServices: false)
         XCTAssertNil(backend.files)
         XCTAssertNil(backend.screen)
         XCTAssertNil(backend.agents)
         XCTAssertNotNil(backend.admin)
+        XCTAssertNotNil(backend.provisioning)
+        XCTAssertNotNil(backend.chatEditing)
+        XCTAssertNotNil(backend.terminal)
         XCTAssertNotNil(backend.localContent)
         XCTAssertFalse(backend.chats.syncsRemoteHistory)
 
@@ -25,15 +27,47 @@ final class ArchitectureTests: XCTestCase {
     #if DEBUG
     func testCoreByoDemoBackendExposesRemoteServicesAndOmitsSampleServices() {
         let backend = CoreBackend.byoDemo(mode: "menu")
-        XCTAssertEqual(backend.capabilities, .real)
         XCTAssertNotNil(backend.files)
         XCTAssertNotNil(backend.screen)
         XCTAssertNotNil(backend.agents)
         XCTAssertNil(backend.admin)
+        XCTAssertNil(backend.provisioning)
+        XCTAssertNil(backend.chatEditing)
+        XCTAssertNil(backend.terminal)
         XCTAssertNil(backend.localContent)
         XCTAssertTrue(backend.chats.syncsRemoteHistory)
     }
     #endif
+
+    // MARK: - Capabilities follow services (C3)
+
+    /// Every control flag is true exactly when the service behind it exists, for every backend shape.
+    func testCapabilitiesMatchTheServicesBehindThem() {
+        var backends: [any Backend] = [SampleBackend(onlyRealServices: false), SampleBackend(onlyRealServices: true)]
+        #if DEBUG
+        backends.append(CoreBackend.byoDemo(mode: "menu"))
+        #endif
+        for backend in backends {
+            let caps = Capabilities(backend)
+            let name = String(describing: type(of: backend))
+            XCTAssertEqual(caps.computerActions, backend.admin != nil, name)
+            XCTAssertEqual(caps.createComputer, backend.provisioning != nil, name)
+            XCTAssertEqual(caps.chatEdits, backend.chatEditing != nil, name)
+            XCTAssertEqual(caps.terminal, backend.terminal != nil, name)
+            XCTAssertEqual(caps.remoteFiles, backend.files != nil, name)
+            XCTAssertEqual(caps.liveScreen, backend.screen != nil, name)
+            XCTAssertEqual(caps.personalAgents, backend.agents != nil, name)
+            XCTAssertEqual(caps.localFiles, backend.localContent != nil, name)
+            XCTAssertEqual(caps.attachments, backend.chats.acceptsAttachments, name)
+        }
+
+        let full = Capabilities(SampleBackend(onlyRealServices: false))
+        XCTAssertTrue(full.computerActions && full.createComputer && full.chatEdits && full.terminal && full.attachments)
+        let realOnly = Capabilities(SampleBackend(onlyRealServices: true))
+        XCTAssertFalse(realOnly.computerActions || realOnly.createComputer || realOnly.chatEdits || realOnly.terminal)
+        XCTAssertFalse(realOnly.attachments)
+        XCTAssertTrue(realOnly.localFiles)
+    }
 
     // MARK: - Approvals (B6)
 

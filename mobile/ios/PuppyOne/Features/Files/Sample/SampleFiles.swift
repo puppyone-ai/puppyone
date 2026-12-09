@@ -11,7 +11,7 @@ struct FilesTab: View {
         if c.status == .offline {
             Section { ContentUnavailableView("\(c.name) is offline", systemImage: "wifi.slash", description: Text("Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")) }
         } else if c.status == .creating {
-            Section { ProgressView(value: store.backend.admin?.createProgress(computerId: c.id) ?? 0) { Text("Setting up \(c.name)…") } }
+            Section { ProgressView(value: store.backend.provisioning?.createProgress(computerId: c.id) ?? 0) { Text("Setting up \(c.name)…") } }
         } else {
             Section {
                 let roots = store.backend.localContent?.rootFolders(computerId: c.id) ?? []

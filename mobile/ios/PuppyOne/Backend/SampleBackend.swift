@@ -3,10 +3,14 @@ import Observation
 
 /// Offline preview & screenshot backend powered by bundled `sample-data.json` and a small script simulator.
 @MainActor @Observable
-final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatService, ComputerAdmin, LocalContent {
-    let capabilities: Capabilities
+final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatService, ComputerAdmin,
+    ComputerProvisioning, ChatEditing, TerminalService, LocalContent {
+    /// When true, the sample offers only what the real backend can do today (`-PuppyOneRealCaps`):
+    /// the services the bridge does not export yet are withheld, so their controls disappear.
+    let onlyRealServices: Bool
     let initialState: BackendInitialState
     let syncsRemoteHistory = false
+    var acceptsAttachments: Bool { !onlyRealServices }
 
     var account: any AccountService { self }
     var directory: any ComputerDirectory { self }
@@ -14,7 +18,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var files: (any FileBrowser)? { nil }
     var screen: (any ScreenService)? { nil }
     var agents: (any PersonalAgents)? { nil }
-    var admin: (any ComputerAdmin)? { self }
+    var admin: (any ComputerAdmin)? { onlyRealServices ? nil : self }
+    var provisioning: (any ComputerProvisioning)? { onlyRealServices ? nil : self }
+    var chatEditing: (any ChatEditing)? { onlyRealServices ? nil : self }
+    var terminal: (any TerminalService)? { onlyRealServices ? nil : self }
     var localContent: (any LocalContent)? { self }
 
     // Observable sample-only state accessed through `SampleContent` and `ComputerAdmin`.
@@ -40,15 +47,14 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         case ask(Ask)
     }
 
-    init(capabilities: Capabilities? = nil) {
-        if let capabilities {
-            self.capabilities = capabilities
+    init(onlyRealServices: Bool? = nil) {
+        if let onlyRealServices {
+            self.onlyRealServices = onlyRealServices
         } else {
             #if DEBUG
-            let realCaps = ProcessInfo.processInfo.arguments.contains("-PuppyOneRealCaps")
-            self.capabilities = realCaps ? .real : .all
+            self.onlyRealServices = ProcessInfo.processInfo.arguments.contains("-PuppyOneRealCaps")
             #else
-            self.capabilities = .all
+            self.onlyRealServices = false
             #endif
         }
         let d = SampleData.load()
@@ -133,7 +139,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     func existingChatHandle(_ chatId: String) -> (any ChatHandle)? { handles[chatId] }
     func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] { AgentKind.allCases }
 
-    // MARK: SampleContent
+    // MARK: LocalContent
 
     func rootFolders(computerId: String) -> [FileNode] { fs[computerId] ?? [] }
 
@@ -164,6 +170,8 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         )
         commitsByComputer[computerId, default: []].insert(undo, at: 0)
     }
+
+    // MARK: TerminalService
 
     func terminalLog(computerId: String) -> [String] { terminalLogs[computerId] ?? [] }
 
@@ -261,6 +269,8 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         publishComputers()
     }
 
+    // MARK: ComputerProvisioning
+
     func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String? {
         let id = nextId("m")
         computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
@@ -283,6 +293,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     }
 
     func createProgress(computerId: String) -> Double? { createProgressByComputer[computerId] }
+
+    // MARK: ChatEditing
+
     func renameChat(_ chatId: String, to name: String) { handles[chatId]?.title = name }
     func deleteChat(_ chatId: String) {
         running.remove(chatId)
