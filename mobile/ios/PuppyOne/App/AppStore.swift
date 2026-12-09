@@ -25,6 +25,8 @@ final class AppStore: BackendSink {
 
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored var snapshotGate = SnapshotGate()
+    @ObservationIgnored var reads = SingleFlight<String>()
+    @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored lazy var chatCoalescer = Coalescer<String>(window: .milliseconds(50)) { [weak self] id in
         self?.refreshChat(id)
     }
@@ -128,6 +130,7 @@ final class AppStore: BackendSink {
         let st = directory.chat(id)?.st
         guard st != .working && st != .approval else { return }
         chatCoalescer.cancel(id)
+        reads.dropPending(id)
         snapshotGate.invalidate(for: id)
         live.leave()
         open[id] = nil
@@ -139,7 +142,25 @@ final class AppStore: BackendSink {
         }
     }
 
+    /// Reads the chat and applies it; returns once a read that started after this call is applied.
+    ///
+    /// At most one read per chat runs at a time. Calls that arrive meanwhile collapse into one
+    /// follow-up read and wait for it, so slow bridge reads never queue up behind each other.
     func refreshChatAsync(_ id: String) async {
+        guard reads.start(id) else {
+            await withCheckedContinuation { readWaiters[id, default: []].append($0) }
+            return
+        }
+        repeat {
+            let covered = readWaiters.removeValue(forKey: id) ?? []
+            await readAndApply(id)
+            covered.forEach { $0.resume() }
+        } while reads.finish(id)
+        // The follow-up read was dropped (chat closed or signed out): release whoever waited for it.
+        readWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
+    }
+
+    private func readAndApply(_ id: String) async {
         guard let live = open[id] ?? backend.chats.existingChatHandle(id) else { return }
         let gen = snapshotGate.begin(for: id)
         let snap = await live.snapshot()
@@ -147,7 +168,10 @@ final class AppStore: BackendSink {
     }
 
     func applySnapshot(_ snap: ChatSnapshot, for id: String, generation: UInt64) {
-        guard snapshotGate.isCurrent(generation, for: id), let ch = directory.chat(id) else { return }
+        guard snapshotGate.isCurrent(generation, for: id), let ch = directory.chat(id) else {
+            ChatSignpost.snapshotDiscarded()
+            return
+        }
         ChatSignpost.measureMainRefresh {
             let before = ch.activityDigest
             let was = ch.st
@@ -315,6 +339,7 @@ final class AppStore: BackendSink {
         }
         guard !signedIn && wasIn && a.state != .restoring else { return }
         chatCoalescer.cancelAll()
+        reads.dropAllPending()
         snapshotGate.invalidateAll()
         open.values.forEach { $0.leave() }
         open = [:]

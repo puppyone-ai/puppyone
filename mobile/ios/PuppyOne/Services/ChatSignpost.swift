@@ -47,6 +47,14 @@ enum ChatSignpost {
         return result
     }
 
+    /// A finished read whose result was dropped (the chat closed or the account signed out meanwhile).
+    static func snapshotDiscarded() {
+        signposter.emitEvent("snapshot.discarded")
+        #if DEBUG
+        SignpostCollector.count(.discarded)
+        #endif
+    }
+
     @MainActor
     static func measureMainRefresh<T>(_ body: () -> T) -> T {
         let state = signposter.beginInterval("main.refresh")
@@ -92,11 +100,16 @@ struct LatencySummary: Equatable, Sendable {
     }
 }
 
+enum SignpostCounter: String, CaseIterable, Sendable {
+    case discarded
+}
+
 /// Thread-safe collector active only while a DEBUG stress run is recording.
 enum SignpostCollector {
     private struct State: Sendable {
         var active = false
         var samples: [SignpostStage: [Double]] = [:]
+        var counts: [SignpostCounter: Int] = [:]
     }
 
     private static let lock = OSAllocatedUnfairLock(initialState: State())
@@ -105,7 +118,20 @@ enum SignpostCollector {
         lock.withLock { state in
             state.active = true
             state.samples.removeAll()
+            state.counts.removeAll()
         }
+    }
+
+    static func count(_ counter: SignpostCounter) {
+        lock.withLock { state in
+            guard state.active else { return }
+            state.counts[counter, default: 0] += 1
+        }
+    }
+
+    /// Counter values since `begin()`; read before `finish()`.
+    static func counts() -> [SignpostCounter: Int] {
+        lock.withLock { $0.counts }
     }
 
     static func record(stage: SignpostStage, duration: Duration) {
