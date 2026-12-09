@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Generates what both phone apps share from the design's sample data.
+
+Run from anywhere: python3 mobile/tools/gen_assets.py
+
+Inputs:
+  mobile/shared/design-data.js   the mobile design's sample data (ade-mobile v1.1 03-data.js)
+  assets/agents/*                the product's Agent marks
+  assets/release/puppy-app-image.png
+  mobile/shared/codex-clear.png  codex-dark.png with its opaque square keyed out
+  Material Symbols (Outlined, 24 px), downloaded into mobile/tools/.cache/ms
+
+Outputs:
+  mobile/shared/sample-data.json, copied to the Android assets and the iOS bundle
+  iOS: mobile/ios/Shared/Marks.xcassets (computer marks, Agent marks) and the app icon
+  Android: res/drawable (marks, Agent marks, Material Symbols), mipmap icons
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from PIL import Image
+
+MOBILE = Path(__file__).resolve().parents[1]
+REPO = MOBILE.parent
+IOS_MARKS = MOBILE / 'ios/Shared/Marks.xcassets'
+IOS_APP_ASSETS = MOBILE / 'ios/PuppyOne/App.xcassets'
+RES = MOBILE / 'android/app/src/main/res'
+CACHE = MOBILE / 'tools/.cache/ms'
+
+# Material Symbols the Android app draws (Outlined; "@fill1" = the filled variant).
+MATERIAL = '''search edit_square arrow_back more_vert explore terminal edit add stop@fill1 arrow_upward close check
+folder@fill1 description code table expand_more expand_less chevron_right notifications logout computer dark_mode
+arrow_drop_down mic pan_tool open_in_full close_fullscreen keyboard refresh bedtime cloud delete link drive_file_rename_outline
+history photo_camera image attach_file content_copy restart_alt power_settings_new schedule public settings
+desktop_windows laptop_mac cloud_upload check_circle error radio_button_checked radio_button_unchecked person mail
+lock arrow_forward visibility undo palette storage location_on sync screenshot_monitor play_arrow'''.split()
+
+
+def run_js():
+    """Evaluates design-data.js in Node and returns its objects as JSON."""
+    js = (MOBILE / 'shared/design-data.js').read_text()
+    script = js + '''
+;const out = { DEVICES: undefined, SHAPES: Object.fromEntries(Object.entries(SHAPES).map(([k, s]) => [k, { nick: s.nick, screen: s.screen || null, led: s.led || null, svg: s.draw('C') }])),
+  SHAPE_ORDER, QUIET, AGENTS, MODELS, COMPS0, ORDER0, FS, CHATS0, COMMITS, CHANGES, DIFFS, BODIES };
+process.stdout.write(JSON.stringify(out));'''
+    return json.loads(subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True).stdout)
+
+
+# ---------- answers: the design's small HTML → blocks both apps render ----------
+def inline(html):
+    s = re.sub(r'<b>(.*?)</b>', r'**\1**', html)
+    s = re.sub(r'<code>(.*?)</code>', r'`\1`', s)
+    s = re.sub(r'<[^>]+>', '', s)
+    return s.replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&').strip()
+
+
+def blocks(html):
+    out = []
+    for m in re.finditer(r'<(p|pre|h4)([^>]*)>(.*?)</\1>', html or '', re.S):
+        tag, attrs, body = m.groups()
+        if tag == 'pre':
+            out.append({'t': 'code', 'text': body.strip('\n')})
+        elif tag == 'h4':
+            out.append({'t': 'h', 'text': inline(body)})
+        elif 'muted' in attrs:
+            out.append({'t': 'note', 'text': inline(body)})
+        else:
+            out.append({'t': 'p', 'text': inline(body)})
+    return out
+
+
+def sample_data(d):
+    comps = d['COMPS0']
+    # The user's own main computer is a Windows laptop (2026-12-09).
+    comps['mac'].update(name='ThinkPad', shape='thinkpad', hw='Windows 11')
+    agents = {k: {'name': v['name'], 'color': v['c'] if v['c'].startswith('#') else '#55524D', 'models': d['MODELS'][k]} for k, v in d['AGENTS'].items()}
+    computers = [{'id': cid, **{k: v for k, v in comps[cid].items()}} for cid in d['ORDER0']]
+
+    def node(n):
+        o = {'n': n['n'], 'd': n.get('d', '')}
+        if 'kids' in n:
+            o['kids'] = [node(k) for k in n['kids']]
+        else:
+            o['sz'] = n.get('sz', '')
+        return o
+
+    chats = []
+    for cid, c in d['CHATS0'].items():
+        turns = []
+        for t in c['turns']:
+            turns.append({k: v for k, v in {
+                'u': t['u'], 'worked': t.get('worked'), 'live': t.get('live'), 'total': t.get('total'),
+                'steps': t.get('steps', []), 'a': blocks(t.get('a')), 'ask': t.get('ask'), 'tl': t.get('tl', []),
+            }.items() if v is not None})
+        chats.append({'id': cid, 'c': c['c'], 'f': c['f'], 'a': c['a'], 't': c['t'], 'tm': c['tm'], 'st': c['st'], 'turns': turns})
+
+    bodies = {}
+    for k, b in d['BODIES'].items():
+        if b['kind'] == 'md':
+            bodies[k] = {'kind': 'md', 'blocks': [{'t': 'h', 'text': inline(h)} for h in re.findall(r'<h3>(.*?)</h3>', b['html'])]
+                         + blocks(b['html']) + [{'t': 'li', 'text': inline(li)} for li in re.findall(r'<li>(.*?)</li>', b['html'])]}
+        else:
+            bodies[k] = b
+    return {
+        'user': {'name': 'G', 'email': 'you@example.com'},
+        'plan': {'name': 'Pro', 'used': 0.62, 'resets': 'Dec 28'},
+        'agents': agents,
+        'shapes': {k: {'nick': s['nick'], 'screen': s['screen'], 'led': s['led']} for k, s in d['SHAPES'].items()},
+        'shapeOrder': d['SHAPE_ORDER'],
+        'quietColors': d['QUIET'],
+        'computers': computers,
+        'fs': {cid: [node(n) for n in roots.values()] for cid, roots in d['FS'].items()},
+        'chats': chats,
+        'commits': d['COMMITS'],
+        'changes': d['CHANGES'],
+        'diffs': d['DIFFS'],
+        'bodies': bodies,
+    }
+
+
+# ---------- SVG shapes → path data ----------
+def attrs(tag):
+    return dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+
+
+def num(v, default=0.0):
+    return float(v) if v not in (None, '') else default
+
+
+def g(v):
+    return f'{v:.4f}'.rstrip('0').rstrip('.')
+
+
+def rect_path(a):
+    x, y, w, h = num(a['x']), num(a['y']), num(a['width']), num(a['height'])
+    r = min(num(a.get('rx')), w / 2, h / 2)
+    if r == 0:
+        return f'M{g(x)},{g(y)}h{g(w)}v{g(h)}h{g(-w)}z'
+    return (f'M{g(x + r)},{g(y)}h{g(w - 2 * r)}a{g(r)},{g(r)} 0 0 1 {g(r)},{g(r)}v{g(h - 2 * r)}a{g(r)},{g(r)} 0 0 1 {g(-r)},{g(r)}'
+            f'h{g(-(w - 2 * r))}a{g(r)},{g(r)} 0 0 1 {g(-r)},{g(-r)}v{g(-(h - 2 * r))}a{g(r)},{g(r)} 0 0 1 {g(r)},{g(-r)}z')
+
+
+def ellipse_path(cx, cy, rx, ry):
+    return f'M{g(cx - rx)},{g(cy)}a{g(rx)},{g(ry)} 0 1 0 {g(2 * rx)},0a{g(rx)},{g(ry)} 0 1 0 {g(-2 * rx)},0z'
+
+
+def elements(svg):
+    """Yields (role, path d, alpha, stroke) for each element; role is 'body' (the computer colour) or 'white'."""
+    for tag in re.findall(r'<(?:rect|circle|ellipse|path)\b[^>]*/>', svg):
+        a = attrs(tag)
+        kind = tag[1:].split()[0]
+        if kind == 'rect':
+            d = rect_path(a)
+        elif kind == 'circle':
+            d = ellipse_path(num(a['cx']), num(a['cy']), num(a['r']), num(a['r']))
+        elif kind == 'ellipse':
+            d = ellipse_path(num(a['cx']), num(a['cy']), num(a['rx']), num(a['ry']))
+        else:
+            d = a['d']
+        paint = a.get('fill') or a.get('stroke')
+        role = 'white' if paint.upper() == '#FFFFFF' else 'body'
+        stroke = None
+        if 'stroke' in a:
+            stroke = {'width': num(a.get('stroke-width'), 1), 'cap': a.get('stroke-linecap', 'butt')}
+        yield role, d, num(a.get('opacity'), 1.0), stroke
+
+
+def svg_layer(parts):
+    body = []
+    for d, alpha, stroke in parts:
+        if stroke:
+            body.append(f'<path d="{d}" fill="none" stroke="#000" stroke-width="{stroke["width"]}" stroke-linecap="{stroke["cap"]}" stroke-opacity="{alpha}"/>')
+        else:
+            body.append(f'<path d="{d}" fill="#000" fill-opacity="{alpha}"/>')
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{"".join(body)}</svg>\n'
+
+
+def vd(paths, size=24, viewport=24, translate_y=0):
+    """An Android VectorDrawable from (d, fill, alpha, stroke, evenodd) tuples."""
+    out = [f'<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="{size}dp" android:height="{size}dp" '
+           f'android:viewportWidth="{viewport}" android:viewportHeight="{viewport}">']
+    if translate_y:
+        out.append(f'<group android:translateY="{translate_y}">')
+    for d, fill, alpha, stroke, evenodd in paths:
+        if stroke:
+            cap = {'round': 'round', 'square': 'square'}.get(stroke['cap'], 'butt')
+            out.append(f'<path android:pathData="{d}" android:strokeColor="{fill}" android:strokeWidth="{stroke["width"]}" '
+                       f'android:strokeLineCap="{cap}" android:strokeAlpha="{alpha}"/>')
+        else:
+            extra = ' android:fillType="evenOdd"' if evenodd else ''
+            out.append(f'<path android:pathData="{d}" android:fillColor="{fill}" android:fillAlpha="{alpha}"{extra}/>')
+    if translate_y:
+        out.append('</group>')
+    out.append('</vector>\n')
+    return '\n'.join(out)
+
+
+def imageset(name, filename, data, template=False, vector=True):
+    folder = IOS_MARKS / f'{name}.imageset'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / filename).write_bytes(data if isinstance(data, bytes) else data.encode())
+    props = {}
+    if vector:
+        props['preserves-vector-representation'] = True
+    if template:
+        props['template-rendering-intent'] = 'template'
+    contents = {'images': [{'filename': filename, 'idiom': 'universal'}], 'info': {'author': 'xcode', 'version': 1}}
+    if props:
+        contents['properties'] = props
+    (folder / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n')
+
+
+def svg_to_vd_paths(svg):
+    """The Agent marks' own SVGs (coloured) → VectorDrawable paths."""
+    paths = []
+    for tag in re.findall(r'<(?:rect|circle|ellipse|path)\b[^>]*/>', svg):
+        a = attrs(tag)
+        kind = tag[1:].split()[0]
+        d = rect_path(a) if kind == 'rect' else ellipse_path(num(a['cx']), num(a['cy']), num(a['r']), num(a['r'])) if kind == 'circle' else a['d']
+        fill = a.get('fill')
+        stroke = {'width': num(a.get('stroke-width'), 1), 'cap': a.get('stroke-linecap', 'butt')} if a.get('stroke') else None
+        paths.append((d, a['stroke'] if stroke else fill, 1.0, stroke, a.get('fill-rule') == 'evenodd'))
+    return paths
+
+
+def main():
+    d = run_js()
+    data = sample_data(d)
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    (MOBILE / 'shared/sample-data.json').write_text(text + '\n')
+    for dest in [MOBILE / 'android/app/src/main/assets/sample-data.json', MOBILE / 'ios/PuppyOne/Resources/sample-data.json']:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text + '\n')
+
+    # computer marks: two template layers each (the computer's colour, then white)
+    if IOS_MARKS.exists():
+        shutil.rmtree(IOS_MARKS)
+    IOS_MARKS.mkdir(parents=True)
+    (IOS_MARKS / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    drawable = RES / 'drawable'
+    drawable.mkdir(parents=True, exist_ok=True)
+    for shape, s in d['SHAPES'].items():
+        layers = {'body': [], 'white': []}
+        for role, path, alpha, stroke in elements(s['svg']):
+            layers[role].append((path, alpha, stroke))
+        for role, parts in layers.items():
+            imageset(f'mark-{shape}-{role}', f'{role}.svg', svg_layer(parts), template=True)
+            (drawable / f'mark_{shape}_{role}.xml').write_text(vd([(p, '#FF000000', a, st, False) for p, a, st in parts]))
+
+    # Agent marks
+    agents = REPO / 'assets/agents'
+    for key, file in [('puppy', 'built-in-agent.svg'), ('claude', 'claude-code.svg')]:
+        svg = (agents / file).read_text()
+        imageset(f'agent-{key}', file, svg)
+        (drawable / f'agent_{key}.xml').write_text(vd(svg_to_vd_paths(svg)))
+        if key == 'puppy':  # the status-bar icon: the same face in white (Android tints it)
+            (drawable / 'ic_stat_puppy.xml').write_text(re.sub(r'#[0-9A-Fa-f]{6,8}"', '#FFFFFFFF"', vd(svg_to_vd_paths(svg))))
+    codex = (MOBILE / 'shared/codex-clear.png').read_bytes()
+    imageset('agent-codex', 'codex.png', codex, vector=False)
+    (RES / 'drawable-nodpi').mkdir(parents=True, exist_ok=True)
+    (RES / 'drawable-nodpi/agent_codex.png').write_bytes(codex)
+
+    # app icon: the opaque body of the desktop icon
+    icon = Image.open(REPO / 'assets/release/puppy-app-image.png').convert('RGBA')
+    body = icon.crop(icon.split()[3].point(lambda v: 255 if v > 200 else 0).getbbox())
+    inner = body.crop((int(body.width * .04), int(body.height * .04), int(body.width * .96), int(body.height * .96)))
+    bg = inner.getpixel((inner.width // 2, 6))[:3]
+    full = Image.new('RGB', (1024, 1024), bg)
+    full.paste(inner.resize((1024, 1024), Image.LANCZOS), (0, 0), inner.resize((1024, 1024), Image.LANCZOS))
+    appicon = IOS_APP_ASSETS / 'AppIcon.appiconset'
+    appicon.mkdir(parents=True, exist_ok=True)
+    full.save(appicon / 'icon-1024.png')
+    (appicon / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}],
+                                                        'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    (IOS_APP_ASSETS / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    # the same art as an image the sign-in screen can show
+    img = IOS_APP_ASSETS / 'AppIconImage.imageset'
+    img.mkdir(parents=True, exist_ok=True)
+    full.resize((288, 288), Image.LANCZOS).save(img / 'icon.png')
+    (img / 'Contents.json').write_text(json.dumps({'images': [{'filename': 'icon.png', 'idiom': 'universal', 'scale': '3x'}],
+                                                    'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
+    # Android adaptive icon: the art inside the 66 % safe zone on the icon's own background
+    hexbg = '#%02X%02X%02X' % bg
+    for density, px in {'mdpi': 108, 'hdpi': 162, 'xhdpi': 216, 'xxhdpi': 324, 'xxxhdpi': 432}.items():
+        fg = Image.new('RGBA', (px, px), (0, 0, 0, 0))
+        art = inner.resize((int(px * .7), int(px * .7)), Image.LANCZOS)
+        fg.paste(art, ((px - art.width) // 2, (px - art.height) // 2), art)
+        folder = RES / f'mipmap-{density}'
+        folder.mkdir(parents=True, exist_ok=True)
+        fg.save(folder / 'ic_launcher_foreground.png')
+    (RES / 'mipmap-anydpi-v26').mkdir(parents=True, exist_ok=True)
+    (RES / 'mipmap-anydpi-v26/ic_launcher.xml').write_text(
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '  <background android:drawable="@color/ic_launcher_background"/>\n'
+        '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+        '  <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n')
+    (RES / 'values').mkdir(parents=True, exist_ok=True)
+    (RES / 'values/ic_launcher.xml').write_text(f'<resources>\n  <color name="ic_launcher_background">{hexbg}</color>\n</resources>\n')
+
+    # Material Symbols → VectorDrawables
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for spec in MATERIAL:
+        name, _, var = spec.partition('@')
+        var = var or 'default'
+        file = CACHE / f'{name}-{var}.svg'
+        if not file.exists():
+            url = f'https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/{name}/{var}/24px.svg'
+            try:
+                file.write_bytes(urllib.request.urlopen(url, timeout=20).read())
+            except Exception as e:  # noqa: BLE001
+                sys.exit(f'cannot fetch Material Symbol {spec}: {e}')
+        path = re.search(r'<path d="([^"]+)"', file.read_text()).group(1)
+        res_name = 'ms_' + name + ('_filled' if var != 'default' else '')
+        (drawable / f'{res_name}.xml').write_text(vd([(path, '#FF000000', 1.0, None, False)], viewport=960, translate_y=960))
+    print('sample data:', len(data['computers']), 'computers,', len(data['chats']), 'chats;',
+          len(d['SHAPES']), 'marks;', len(MATERIAL), 'Material Symbols')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,209 @@
+//! Where the account's work lives, as the desktop ADE sidebar shows it: the
+//! account's computers — each Cloud Computer is one Cloud Project, wearing the
+//! look saved in `projects.appearance` (or the same collision-free default
+//! desktop picks) and sitting in a Space (a Cloud Machine: the own Personal
+//! Machine or a Team Machine) — and the hosted Agent sessions on each, read
+//! over the Control Plane without waking any compute.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use po_workspace::cloud::auth::Cancellation;
+use po_workspace::cloud::auth::model::Binding;
+use po_workspace::workspace::cloud::{agent, catalog, machines, services};
+use po_workspace::workspace::computer_identity::{ComputerIdentity, cloud_defaults};
+
+use crate::{Change, Shared};
+
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+pub enum ComputerKind {
+    /// A hosted Cloud Computer (one Cloud Project).
+    Cloud,
+    /// One of the account's own computers, reached through the backend relay.
+    Device,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct ComputerInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: ComputerKind,
+    /// One of the 12 retro silhouettes (`imacg3`, `nextcube`, …).
+    pub shape: String,
+    /// `#RRGGBB` from the quiet palette.
+    pub color: String,
+    /// The Space (Cloud Machine) it sits in.
+    pub space_id: Option<String>,
+    pub space_name: Option<String>,
+    /// Last change, Unix milliseconds.
+    pub updated_ms: Option<i64>,
+    pub can_rename: bool,
+    pub can_delete: bool,
+}
+
+/// A Space: one Cloud Machine (the account's own Personal Machine or a Team
+/// Machine) that holds Cloud Computers.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SpaceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub can_create_projects: bool,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SessionInfo {
+    pub id: String,
+    pub computer_id: String,
+    pub title: String,
+    pub agent_id: String,
+    pub owner_name: Option<String>,
+    /// RFC 3339.
+    pub updated_at: String,
+    /// Visible to the Project's members.
+    pub shared: bool,
+}
+
+#[derive(uniffi::Enum, Clone, Debug, Default, PartialEq, Eq)]
+pub enum LoadState {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Failed { message: String },
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub load: LoadState,
+    pub spaces: Vec<SpaceInfo>,
+    pub computers: Vec<ComputerInfo>,
+    /// The sessions on each computer, as the Control Plane lists them.
+    pub sessions: HashMap<String, Vec<agent::Session>>,
+    generation: u64,
+}
+
+fn binding(shared: &Shared) -> Option<Binding> {
+    shared.broker.signed_in_binding()
+}
+
+pub(crate) fn clear(shared: &Shared) {
+    let mut p = shared.places.lock().unwrap();
+    *p = State { generation: p.generation + 1, ..State::default() };
+    drop(p);
+    shared.events.changed(Change::Computers);
+}
+
+pub(crate) fn refresh(shared: &Arc<Shared>) {
+    let Some(binding) = binding(shared) else { return };
+    let generation = {
+        let mut p = shared.places.lock().unwrap();
+        p.generation += 1;
+        p.load = LoadState::Loading;
+        p.generation
+    };
+    shared.events.changed(Change::Computers);
+    let s = shared.clone();
+    crate::runtime::get().spawn_blocking(move || {
+        let result = read_places(&s, &binding);
+        let mut p = s.places.lock().unwrap();
+        if p.generation != generation {
+            return;
+        }
+        match result {
+            Ok((spaces, computers)) => {
+                p.spaces = spaces;
+                p.computers = computers;
+                p.load = LoadState::Ready;
+            }
+            Err(message) => p.load = LoadState::Failed { message },
+        }
+        drop(p);
+        s.events.changed(Change::Computers);
+    });
+}
+
+fn read_places(shared: &Shared, binding: &Binding) -> Result<(Vec<SpaceInfo>, Vec<ComputerInfo>), String> {
+    let client = services::Client::new(Arc::new(services::BrokerTransport {
+        broker: shared.broker.clone(),
+        binding: binding.clone(),
+        cancel: Cancellation::default(),
+    }));
+    let machines = machines::discover(&client).map_err(|e| format!("{e:?}"))?;
+    let listing = shared.broker.request(binding, &catalog::projects_request()).map_err(|e| format!("{e:?}"))?;
+    let projects = catalog::parse_projects(&listing);
+    let spaces: Vec<SpaceInfo> = machines
+        .iter()
+        .map(|m| SpaceInfo {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            is_default: m.is_default,
+            can_create_projects: m.can_create_projects,
+        })
+        .collect();
+    // The look each computer saved, then desktop's defaults for the rest.
+    let own: HashMap<String, ComputerIdentity> = projects
+        .iter()
+        .filter_map(|p| {
+            let appearance = p.appearance.as_ref()?;
+            Some((p.id.clone(), ComputerIdentity::from_cloud_appearance(&p.id, appearance, None)))
+        })
+        .collect();
+    let defaults = cloud_defaults(projects.iter().map(|p| p.id.as_str()), &own);
+    let mut computers: Vec<ComputerInfo> = projects
+        .into_iter()
+        .map(|p| {
+            let identity = own
+                .get(&p.id)
+                .or_else(|| defaults.get(&p.id))
+                .cloned()
+                .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(&p.id));
+            let space = p.org.as_deref().and_then(|org| machines.iter().find(|m| m.id == org));
+            ComputerInfo {
+                shape: identity.shape.id().to_owned(),
+                color: services::format_hex_color(identity.color),
+                space_id: space.map(|m| m.id.clone()),
+                space_name: space.map(|m| m.name.clone()),
+                updated_ms: p.updated,
+                can_rename: p.can_rename,
+                can_delete: p.can_delete,
+                kind: ComputerKind::Cloud,
+                id: p.id,
+                name: p.name,
+            }
+        })
+        .collect();
+    // Latest first, as desktop's catalog lists them.
+    computers.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then_with(|| a.name.cmp(&b.name)));
+    Ok((spaces, computers))
+}
+
+pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
+    let Some(binding) = binding(shared) else { return };
+    let s = shared.clone();
+    crate::runtime::get().spawn_blocking(move || {
+        let transport = Arc::new(agent::BrokerTransport {
+            broker: s.broker.clone(),
+            binding: binding.clone(),
+            cancel: Cancellation::default(),
+            wait: std::time::Duration::from_secs(20),
+        });
+        let client = agent::Client::new_optional(transport, computer_id.clone(), None);
+        let Ok(mut rows) = client.project_sessions() else { return };
+        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        s.places.lock().unwrap().sessions.insert(computer_id.clone(), rows);
+        s.events.changed(Change::Sessions { computer_id });
+    });
+}
+
+pub(crate) fn session_info(computer_id: &str, r: &agent::Session) -> SessionInfo {
+    SessionInfo {
+        shared: r.is_shared(),
+        id: r.id.clone(),
+        computer_id: computer_id.to_owned(),
+        title: r.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "New chat".into()),
+        agent_id: r.agent_id.clone(),
+        owner_name: r.owner_name.clone(),
+        updated_at: r.updated_at.clone(),
+    }
+}
