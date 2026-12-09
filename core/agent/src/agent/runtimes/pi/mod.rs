@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/pi`: the user's Pi CLI.
+pub mod bundle;
 pub mod hooks;
 pub mod installation;
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/codex`.
+pub mod bundle;
 pub mod codex_app_server_adapter;
 pub mod codex_discovery;
 pub mod codex_events;

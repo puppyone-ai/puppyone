@@ -1,13 +1,16 @@
-//! Composition root for Agent Provider specifications.
+//! The built-in Agent products: the one list that names them.
 //!
-//! The one place that lists every built-in Agent product. Each product keeps
-//! its own spec, install definition, setup route and Hook tables in
-//! `src/agent/runtimes/<product>/`; this file collects them and hands them to
-//! the product-free layers below (`provider_catalog`, installation discovery,
-//! `platform::local_agent_setup`, `platform::agent_activity`).
+//! Each product keeps everything about itself in
+//! `src/agent/runtimes/<product>/` and exports it as one
+//! [`ProviderBundle`]. This file lists the bundles; every per-layer list
+//! below is derived from them and handed to the product-free layers
+//! (`provider_catalog`, installation discovery, `platform::local_agent_setup`,
+//! `platform::agent_activity`, the runtime registry). Adding a product is its
+//! folder plus one line in [`builtin_bundles`].
 use crate::agent::contract::provider_catalog::{
     ProviderSpec, install_default_provider_loader, register_providers,
 };
+use crate::agent::runtime::provider_bundle::ProviderBundle;
 use crate::agent::runtimes::{
     claude, codex, copilot, cursor, hermes, opencode_native, pi, puppyone_agent, workbuddy,
 };
@@ -28,95 +31,58 @@ use crate::platform::agent_activity::registration::{
 use crate::platform::local_agent_setup::{Route, install_default_route_loader};
 use std::sync::Once;
 
-/// Collects the authoritative [`ProviderSpec`] list from each product folder.
-pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
+/// Every built-in product, in catalog order.
+pub fn builtin_bundles() -> Vec<ProviderBundle> {
     vec![
-        puppyone_agent::spec::provider_spec(),
-        codex::spec::provider_spec(),
-        claude::spec::provider_spec(),
-        opencode_native::spec::provider_spec(),
-        pi::spec::provider_spec(),
-        copilot::spec::provider_spec(),
-        cursor::spec::provider_spec(),
-        hermes::spec::provider_spec(),
-        workbuddy::spec::provider_spec(),
+        puppyone_agent::bundle::bundle(),
+        codex::bundle::bundle(),
+        claude::bundle::bundle(),
+        opencode_native::bundle::bundle(),
+        pi::bundle::bundle(),
+        copilot::bundle::bundle(),
+        cursor::bundle::bundle(),
+        hermes::bundle::bundle(),
+        workbuddy::bundle::bundle(),
     ]
 }
 
-/// Local installation discovery, in the catalog's order.
+fn each<T>(part: impl FnMut(ProviderBundle) -> Vec<T>) -> Vec<T> {
+    builtin_bundles().into_iter().flat_map(part).collect()
+}
+
+/// The catalog: every product's [`ProviderSpec`].
+pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
+    each(|bundle| vec![bundle.spec])
+}
+
+/// Local installation discovery.
 pub fn builtin_installation_definitions() -> Vec<InstallationDefinition> {
-    vec![
-        codex::installation::codex_installation_definition(),
-        claude::installation::claude_installation_definition(),
-        cursor::installation::cursor_installation_definition(),
-        opencode_native::installation::opencode_installation_definition(),
-        pi::installation::pi_installation_definition(),
-        workbuddy::installation::work_buddy_china_installation_definition(),
-        workbuddy::installation::work_buddy_international_installation_definition(),
-        hermes::installation::hermes_installation_definition(),
-    ]
+    each(|bundle| bundle.installations)
 }
 
 /// The local chat inventory: where each product's CLI is found.
 pub fn builtin_local_agents() -> Vec<LocalAgent> {
-    vec![
-        claude::installation::LOCAL_AGENT,
-        codex::installation::LOCAL_AGENT,
-        cursor::installation::LOCAL_AGENT,
-        hermes::installation::LOCAL_AGENT,
-        opencode_native::installation::LOCAL_AGENT,
-        pi::installation::LOCAL_AGENT,
-        workbuddy::installation::CHINA_LOCAL_AGENT,
-        workbuddy::installation::INTERNATIONAL_LOCAL_AGENT,
-    ]
+    each(|bundle| bundle.local_agents)
 }
 
 /// Terminal-launched local tools and their readiness probes.
 pub fn builtin_local_agent_tools() -> Vec<LocalAgentToolDescriptor> {
-    vec![
-        codex::codex_tool::codex_local_tool(),
-        claude::claude_tool::claude_local_tool(),
-        cursor::cursor_tool::cursor_local_tool(),
-        opencode_native::opencode_tool::opencode_local_tool(),
-    ]
+    each(|bundle| bundle.local_tools)
 }
 
 /// Official setup guides and reviewed install recipes.
 pub fn builtin_setup_routes() -> Vec<Route> {
-    vec![
-        claude::setup::ROUTE,
-        codex::setup::ROUTE,
-        cursor::setup::ROUTE,
-        hermes::setup::ROUTE,
-        opencode_native::setup::ROUTE,
-        pi::setup::ROUTE,
-        workbuddy::setup::CHINA_ROUTE,
-        workbuddy::setup::INTERNATIONAL_ROUTE,
-    ]
+    each(|bundle| bundle.setup_routes)
 }
 
 /// Terminal activity: how each CLI's Hook events map to phases.
 pub fn builtin_activity_adapters() -> Vec<ActivityAdapterSpec> {
-    vec![
-        codex::hooks::ACTIVITY,
-        claude::hooks::ACTIVITY,
-        cursor::hooks::ACTIVITY,
-        opencode_native::hooks::ACTIVITY,
-        pi::hooks::ACTIVITY,
-        hermes::hooks::ACTIVITY,
-    ]
+    each(|bundle| bundle.activity_adapters)
 }
 
 /// Where each CLI keeps its Hook config, and whether PuppyOne manages it.
 pub fn builtin_hook_registrations() -> Vec<HookRegistrationSpec> {
-    vec![
-        codex::hooks::REGISTRATION,
-        claude::hooks::REGISTRATION,
-        cursor::hooks::REGISTRATION,
-        opencode_native::hooks::REGISTRATION,
-        pi::hooks::REGISTRATION,
-        hermes::hooks::REGISTRATION,
-    ]
+    each(|bundle| bundle.hook_registrations)
 }
 
 fn install_legacy_session_hooks() {

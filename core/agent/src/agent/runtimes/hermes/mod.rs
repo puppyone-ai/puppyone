@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/hermes`.
+pub mod bundle;
 pub mod hermes_acp_adapter;
 pub mod hermes_discovery;
 pub mod hermes_history_source;

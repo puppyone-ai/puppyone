@@ -164,15 +164,16 @@ fn registry_order_is_canonical_and_includes_every_terminal_product() {
         .collect();
     assert_eq!(
         ids,
+        // Catalog order: the Provider registry's bundle order.
         [
             "codex",
             "claude",
-            "cursor",
             "opencode",
             "pi",
+            "cursor",
+            "hermes",
             "workbuddy-china",
             "workbuddy-international",
-            "hermes"
         ]
     );
     for entry in crate::agent::tooling::connections::legacy_local_agent_inventory::local_agents() {

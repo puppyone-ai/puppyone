@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/workbuddy`.
+pub mod bundle;
 pub mod installation;
 pub mod setup;
 pub mod spec;

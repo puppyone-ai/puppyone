@@ -8,32 +8,11 @@ use crate::agent::protocols::pi_rpc::pi_rpc_client::{PiClient, PiClientOptions, 
 use crate::agent::transports::jsonl_rpc_connection::{
     ConnectionOptions, Spawner, spawn_managed_process,
 };
-use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// The model-connection authority the Built-in Agent leases from.
-pub trait ModelConnectionPort {
-    /// `port.read()`: the connections snapshot.
-    fn read(&self) -> LocalBoxFuture<'static, AgentResult<Value>>;
-    /// `port.acquire(route)`: `{ leaseId, configuration }`.
-    fn acquire(&self, _route: Option<String>) -> LocalBoxFuture<'static, AgentResult<Value>> {
-        Box::pin(async { Err(connection_error("AUTHORITY_REQUIRED")) })
-    }
-    /// `port.validate(leaseId, route)`.
-    fn validate(
-        &self,
-        _lease_id: String,
-        _route: Option<String>,
-    ) -> LocalBoxFuture<'static, AgentResult<()>> {
-        Box::pin(async { Err(connection_error("AUTHORITY_REQUIRED")) })
-    }
-    /// `port.release(leaseId)`.
-    fn release(&self, _lease_id: String) -> LocalBoxFuture<'static, AgentResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
+pub use crate::agent::model_connections::port::ModelConnectionPort;
 
 /// `connectionModels(snapshot)`: ready, current, text-and-tools models.
 pub fn connection_models(snapshot: &Value) -> AgentResult<Vec<Value>> {

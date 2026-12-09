@@ -1,6 +1,7 @@
 pub mod configuration;
 pub mod drivers;
 pub mod managed;
+pub mod port;
 pub mod schema;
 pub mod service;
 pub mod snapshot;

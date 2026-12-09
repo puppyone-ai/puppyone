@@ -1,5 +1,6 @@
 //! `electron/main/agent/runtimes/claude`: Claude Code through the official
 //! Agent SDK.
+pub mod bundle;
 pub mod claude_agent_sdk;
 pub mod claude_agent_sdk_adapter;
 pub mod claude_discovery;

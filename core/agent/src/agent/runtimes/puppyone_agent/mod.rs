@@ -1,6 +1,7 @@
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod bundle;
 pub mod model_connection_binding;
 pub mod model_connection_verifier;
 pub mod native_kernel;

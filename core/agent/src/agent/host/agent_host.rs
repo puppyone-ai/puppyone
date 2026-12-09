@@ -465,14 +465,17 @@ fn production_services(
         user_data_path: Some(user_data.clone()),
         executable_path: options.executable_path.clone(),
         command_environment: Some(command_environment.clone()),
-        puppyone_agent: Some(Rc::new(native_kernel::create_native_kernel_discovery(
+        model_connection_port: Some(model_connection_port),
+        kernel_spawner: Some(puppyone_agent_spawner),
+        ..Default::default()
+    }
+    .with_discovery(
+        crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
+        Rc::new(native_kernel::create_native_kernel_discovery(
             user_data,
             options.executable_path.clone().unwrap_or_default(),
-        ))),
-        model_connection_port: Some(model_connection_port),
-        puppyone_agent_spawner: Some(puppyone_agent_spawner),
-        ..Default::default()
-    })?;
+        )),
+    ))?;
     {
         // Pre-warm the shared login-shell environment off the UI path right
         // after host start. No Agent is asked anything here: an Agent's

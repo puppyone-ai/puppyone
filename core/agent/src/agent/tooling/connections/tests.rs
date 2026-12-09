@@ -197,7 +197,8 @@ fn registers_every_terminal_launched_agent_and_verifies_generic_local_versions()
             .into_iter()
             .map(|tool| tool.id)
             .collect();
-        assert_eq!(ids, ["codex", "claude", "cursor-agent", "opencode"]);
+        // Catalog order: the Provider registry's bundle order.
+        assert_eq!(ids, ["codex", "claude", "opencode", "cursor-agent"]);
         assert_eq!(
             parse_versioned_local_agent_version("claude 2.1.159").as_deref(),
             Some("2.1.159")

@@ -7,6 +7,9 @@ use crate::platform::local_agent_setup::{
     Surface, advise, companion, route, routes,
 };
 use core::prelude::v1::test;
+
+#[path = "provider_inventory_tests.rs"]
+mod inventory;
 #[test]
 fn routes_follow_the_catalog_and_recipes_are_platform_qualified() {
     ensure_builtin_providers_registered();

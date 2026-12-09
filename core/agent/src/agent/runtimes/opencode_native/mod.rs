@@ -1,4 +1,5 @@
 //! `electron/main/agent/runtimes/opencode-native`.
+pub mod bundle;
 pub mod hooks;
 pub mod installation;
 pub mod opencode_native_discovery;

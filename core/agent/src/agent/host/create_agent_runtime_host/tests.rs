@@ -67,18 +67,25 @@ fn production_host(
             .find(|(runtime, _)| *runtime == id)
             .map(|(runtime, status)| readiness(runtime, status))
     };
-    DefaultRuntimeHostOptions {
-        codex: of("codex"),
-        claude: of("claude"),
-        open_code_native: of("opencode-native"),
-        pi: of("pi"),
-        cursor: cursor.or_else(|| of("cursor")),
-        work_buddy_china: of("workbuddy-china"),
-        work_buddy_international: of("workbuddy-international"),
-        hermes: of("hermes"),
-        puppyone_agent: of("puppyone-agent"),
-        ..Default::default()
+    let mut options = DefaultRuntimeHostOptions::default();
+    for id in [
+        "codex",
+        "claude",
+        "opencode-native",
+        "pi",
+        "workbuddy-china",
+        "workbuddy-international",
+        "hermes",
+        "puppyone-agent",
+    ] {
+        if let Some(discovery) = of(id) {
+            options = options.with_discovery(id, discovery);
+        }
     }
+    if let Some(discovery) = cursor.or_else(|| of("cursor")) {
+        options = options.with_discovery("cursor", discovery);
+    }
+    options
 }
 
 #[test]
