@@ -13,6 +13,8 @@ use std::{
 pub const MAX_CACHE_ENTRIES: usize = 256;
 /// Maximum total decoded bitmap bytes (`64 MiB`, `TODO-91`).
 pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum remembered intrinsic sizes (`imageGeometryCache.ts`: 500).
+pub const MAX_REMEMBERED_SIZES: usize = 500;
 
 /// Cooperative cancellation token attached to each in-flight asset decode/fetch.
 #[derive(Clone, Default)]
@@ -67,6 +69,10 @@ struct Entry<I> {
 pub struct BrokerCore<I> {
     entries: HashMap<AssetKey, Entry<I>>,
     revisions: HashMap<(String, String), u64>,
+    /// The intrinsic size each `(workspace_id, target)` last decoded to,
+    /// kept past its bitmap's eviction or invalidation so a reloading image
+    /// holds its box (`imageGeometryCache.ts`); sizes only, bounded.
+    sizes: HashMap<(String, String), (f32, f32, u64)>,
     clock: u64,
     next_generation: u64,
     max_entries: usize,
@@ -85,6 +91,7 @@ impl<I: Clone> BrokerCore<I> {
         Self {
             entries: HashMap::new(),
             revisions: HashMap::new(),
+            sizes: HashMap::new(),
             clock: 0,
             next_generation: 0,
             max_entries: max_entries.max(1),
@@ -111,6 +118,33 @@ impl<I: Clone> BrokerCore<I> {
             .get(&(workspace_id.to_owned(), target.to_owned()))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// The size `(workspace_id, target)` last decoded to, if remembered.
+    pub fn remembered_size(&self, workspace_id: &str, target: &str) -> Option<(f32, f32)> {
+        self.sizes
+            .get(&(workspace_id.to_owned(), target.to_owned()))
+            .map(|&(w, h, _)| (w, h))
+    }
+
+    fn remember_size(&mut self, key: &AssetKey, width: f32, height: f32, used: u64) {
+        let id = (key.workspace_id.clone(), key.target.clone());
+        if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
+            self.sizes.remove(&id);
+            return;
+        }
+        self.sizes.insert(id, (width, height, used));
+        while self.sizes.len() > MAX_REMEMBERED_SIZES {
+            let Some(oldest) = self
+                .sizes
+                .iter()
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.sizes.remove(&oldest);
+        }
     }
 
     /// Bumps the revision of `(workspace_id, target)` and evicts stale versions.
@@ -186,6 +220,7 @@ impl<I: Clone> BrokerCore<I> {
                         },
                     );
                 } else {
+                    self.remember_size(&key, width, height, used);
                     self.total_bytes += bytes;
                     self.entries.insert(
                         key,
@@ -204,6 +239,8 @@ impl<I: Clone> BrokerCore<I> {
                 }
             }
             Err(failure) => {
+                self.sizes
+                    .remove(&(key.workspace_id.clone(), key.target.clone()));
                 self.entries.insert(
                     key,
                     Entry {
@@ -286,6 +323,36 @@ mod unit_tests {
             target: name.into(),
             stamp: ContentStamp::File { len, modified_ns },
         }
+    }
+
+    #[test]
+    fn decoded_sizes_outlive_their_bitmaps_and_failures_forget_them() {
+        let mut core: BrokerCore<&'static str> = BrokerCore::new(1, 1024);
+        let a = file_key("a.png", 1, 1);
+        let (g, _) = core.get_or_begin(a.clone()).err().unwrap();
+        assert!(core.settle(a.clone(), g, Ok(("a", 640., 480., 100))));
+        // Evicted by a second image, and invalidated by a new stamp.
+        let b = file_key("b.png", 1, 1);
+        let (g, _) = core.get_or_begin(b.clone()).err().unwrap();
+        assert!(core.settle(b, g, Ok(("b", 10., 10., 100))));
+        let a2 = file_key("a.png", 2, 2);
+        let (g, _) = core.get_or_begin(a2.clone()).err().unwrap();
+        assert!(matches!(
+            core.get_or_begin(a2.clone()),
+            Ok(AssetState::Loading)
+        ));
+        assert_eq!(core.remembered_size("ws-1", "a.png"), Some((640., 480.)));
+        assert!(core.settle(a2, g, Err(AssetFailure::NotFound)));
+        assert_eq!(core.remembered_size("ws-1", "a.png"), None);
+        // Bounded.
+        let mut many: BrokerCore<&'static str> = BrokerCore::new(4, 1 << 20);
+        for i in 0..MAX_REMEMBERED_SIZES + 10 {
+            let k = file_key(&format!("{i}.png"), 1, 1);
+            let (g, _) = many.get_or_begin(k.clone()).err().unwrap();
+            assert!(many.settle(k, g, Ok(("x", 2., 1., 1))));
+        }
+        assert_eq!(many.sizes.len(), MAX_REMEMBERED_SIZES);
+        assert_eq!(many.remembered_size("ws-1", "0.png"), None);
     }
 
     #[test]

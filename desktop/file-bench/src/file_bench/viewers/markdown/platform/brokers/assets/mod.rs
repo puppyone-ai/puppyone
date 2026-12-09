@@ -156,6 +156,16 @@ pub fn get(
     AssetState::Loading
 }
 
+/// The intrinsic size `source` last decoded to (`imageGeometryCache.ts`),
+/// for a loading image to hold its box while it reloads.
+pub fn remembered_size(
+    source: &MediaSource,
+    assets: Option<&DocumentAssets>,
+) -> Option<(f32, f32)> {
+    let key = resolve_key(source, assets).ok()?;
+    BROKER.with(|b| b.borrow().remembered_size(&key.workspace_id, &key.target))
+}
+
 /// Clears any failed/cached entry for `(source, assets)` so the next frame retries (`TODO-33`).
 pub fn retry(source: &MediaSource, assets: Option<&DocumentAssets>, cx: &mut App) {
     match source {
