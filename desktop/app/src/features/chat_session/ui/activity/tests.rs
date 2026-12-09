@@ -60,7 +60,8 @@ fn a_command_is_one_step_line_with_its_command_and_output() {
         "detail": {"tool": "bash", "input": {"command": "npm test"}, "metadata": {"exitCode": 0, "duration": 842}}}),
     );
     assert_eq!(ran.title, "Ran");
-    assert_eq!(ran.subject, Some(StepSubject::text("npm test")));
+    // A provider title that is not the command itself says what it is for.
+    assert_eq!(ran.subject, Some(StepSubject::text("Run tests")));
     assert!(!ran.default_expanded);
     let ShellDetail::Command(cmd) = &ran.detail else {
         panic!("command terminal detail");
@@ -78,15 +79,152 @@ fn a_command_is_one_step_line_with_its_command_and_output() {
         "detail": {"tool": "bash", "command": "/bin/zsh -lc \"rg -n -i liangyu src\"", "exitCode": 0}}),
     );
     assert_eq!(searched.title, "Ran");
-    assert_eq!(
-        searched.subject,
-        Some(StepSubject::text("rg -n -i liangyu src")),
-        "the login shell wrapper is provenance"
-    );
+    assert_eq!(searched.subject, Some(StepSubject::text("Search repository")));
     let ShellDetail::Command(search_cmd) = &searched.detail else {
         panic!("command terminal detail");
     };
     assert!(search_cmd.command.contains("rg -n -i liangyu src"));
+}
+
+fn tool(detail: Value, overrides: Value) -> Value {
+    let mut tool = json!({"id": "tool", "turnId": "turn", "itemId": "tool", "kind": "tool",
+        "label": "Tool", "status": "completed", "output": "result", "sequence": 1, "detail": detail});
+    for (key, value) in overrides.as_object().unwrap() {
+        tool[key] = value.clone();
+    }
+    tool
+}
+
+fn command_line(shell: &ActivityShell) -> String {
+    match &shell.detail {
+        ShellDetail::Command(cmd) => cmd.command.clone(),
+        other => panic!("a command: {other:?}"),
+    }
+}
+
+/// `tool-descriptions.test.tsx`: steps are titled with the purpose and
+/// targets the Agent recorded, never just the tool's name; arguments sent
+/// as JSON text are read, not guessed.
+#[test]
+fn tool_actions_explain_their_purpose_and_targets() {
+    // A supplied command purpose is the row; the exact command is the detail.
+    let command = "/bin/zsh -lc 'node scripts/check-layout.mjs'";
+    let described = shell(tool(
+        json!({"tool": "bash", "input": {"command": command, "description": "Check editor layout"}}),
+        json!({"kind": "command"}),
+    ));
+    assert_eq!(described.subject, Some(StepSubject::text("Check editor layout")));
+    assert_eq!(command_line(&described), "node scripts/check-layout.mjs");
+
+    // An explicitly named exec_command with JSON arguments is a command.
+    let input = json!({"cmd": "npm run check:boundaries", "title": "Validate architecture boundaries"})
+        .to_string();
+    let exec = part(tool(json!({"tool": "exec_command", "input": input}), json!({})));
+    let ActivityView::Shell(exec_shell) = activity_view(&exec) else {
+        panic!("a step line")
+    };
+    assert_eq!(exec_shell.title, "Ran");
+    assert_eq!(
+        exec_shell.subject,
+        Some(StepSubject::text("Validate architecture boundaries"))
+    );
+    assert_eq!(command_line(&exec_shell), "npm run check:boundaries");
+    assert_eq!(exec.detail.text("input"), Some(input.as_str()), "the event is untouched");
+
+    // Without a purpose, the command itself.
+    let plain = shell(tool(
+        json!({"tool": "bash", "input": {"cmd": "python scripts/report.py"}}),
+        json!({"kind": "command"}),
+    ));
+    assert_eq!(plain.subject, Some(StepSubject::text("python scripts/report.py")));
+    for name in ["exec_command", "functions.exec_command"] {
+        let repeated = shell(tool(
+            json!({"tool": name, "input": {"cmd": "python scripts/report.py"}}),
+            json!({"label": name}),
+        ));
+        assert_eq!(
+            repeated.subject,
+            Some(StepSubject::text("python scripts/report.py")),
+            "{name}'s repeated name is not its purpose"
+        );
+    }
+    // Raw shell syntax stays a literal command; encoded arguments do not.
+    for command in ["{ echo hello; }", "[ -f report.md ]"] {
+        let raw = shell(tool(json!({"tool": "bash", "input": command}), json!({"kind": "command"})));
+        assert_eq!(command_line(&raw), command);
+    }
+    let encoded = shell(tool(
+        json!({"tool": "exec_command", "input": json!({"description": "Inspect project"}).to_string()}),
+        json!({}),
+    ));
+    assert_eq!(command_line(&encoded), "");
+    assert_eq!(encoded.subject, Some(StepSubject::text("Inspect project")));
+
+    // File arguments sent as JSON text, without repeating the provider's verb.
+    let read = shell(tool(
+        json!({"tool": "read", "input": json!({"file_path": "plan/check.md"}).to_string()}),
+        json!({"label": "Read check.md"}),
+    ));
+    assert_eq!(read.subject, Some(StepSubject::path("plan/check.md")));
+    let grep = shell(tool(
+        json!({"tool": "grep", "input": json!({"pattern": "TODO", "path": "src"}).to_string()}),
+        json!({"label": "Grep"}),
+    ));
+    assert_eq!(grep.subject, Some(StepSubject::text("“TODO” in src")));
+    let labelled = shell(tool(json!({"tool": "read"}), json!({"label": "Read SKILL.md"})));
+    assert_eq!(labelled.subject, Some(StepSubject::text("SKILL.md")));
+
+    // A generic tool keeps its actual identity next to its purpose.
+    let generic = shell(tool(
+        json!({"tool": "tool", "input": {"value": json!({"description": "Find recent project decisions", "query": "project"}).to_string()}}),
+        json!({"label": "persome: context"}),
+    ));
+    assert_eq!(generic.title, "Called tool");
+    assert_eq!(
+        generic.subject,
+        Some(StepSubject::described(
+            "Find recent project decisions",
+            Some("persome: context")
+        ))
+    );
+    let same_named = [
+        shell(tool(
+            json!({"tool": "context", "input": {"description": "Find decisions"}}),
+            json!({"label": "persome.context"}),
+        )),
+        shell(tool(json!({"tool": "context", "input": {}}), json!({"label": "workspace.context"}))),
+    ];
+    assert_eq!(
+        same_named[0].subject,
+        Some(StepSubject::described("Find decisions", Some("persome.context")))
+    );
+    assert_eq!(same_named[1].subject, Some(StepSubject::text("workspace.context")));
+
+    // An unknown tool is not a command because it has a `cmd` argument.
+    let lookup = shell(tool(
+        json!({"tool": "custom_lookup", "input": {"cmd": "find records"}}),
+        json!({"label": "Custom lookup"}),
+    ));
+    assert!(matches!(lookup.detail, ShellDetail::Evidence(_)));
+    assert_eq!(lookup.title, "Called tool");
+
+    // No purpose is invented from arguments it cannot read.
+    let nested = json!({"value": json!({"value": json!({"description": "hidden"}).to_string()}).to_string()});
+    let oversized = json!({"description": "x".repeat(65 * 1024)}).to_string();
+    for input in [
+        Value::Null,
+        json!("{\"description\":"),
+        json!("[]"),
+        json!(oversized),
+        nested,
+    ] {
+        let unknown = shell(tool(json!({"tool": "tool", "input": input}), json!({})));
+        assert_eq!(
+            unknown.subject,
+            Some(StepSubject::text("Details not provided")),
+            "{input}"
+        );
+    }
 }
 
 /// `renders native Grep as a dedicated bounded result disclosure`; `mounts

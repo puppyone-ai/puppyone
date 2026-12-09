@@ -240,6 +240,10 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
             .truncate()
             .child(text.clone())
             .into_any_element(),
+        StepSubject::Described { text, context: tool } => line()
+            .child(div().min_w_0().truncate().child(text.clone()))
+            .child(context(tool.clone()))
+            .into_any_element(),
     }
 }
 
