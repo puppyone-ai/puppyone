@@ -41,6 +41,7 @@ mod component_tests {
     mod html_policy_acceptance;
     mod html_presentation_acceptance;
     mod html_run_acceptance;
+    mod image_drop_acceptance;
     mod inline_acceptance;
     mod inline_html_acceptance;
     mod inline_html_break_acceptance;

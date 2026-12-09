@@ -231,6 +231,11 @@ pub struct DocumentEditor {
 impl EventEmitter<ClientMessage> for DocumentEditor {}
 
 impl DocumentEditor {
+    /// The open document as an image drop target, when its viewer is one.
+    pub fn document_drop(&self) -> Option<Rc<dyn crate::file_bench::registry::DocumentDrop>> {
+        self.surface.as_ref()?.document_drop()
+    }
+
     #[cfg(feature = "test-support")]
     pub fn csv_editor(&self) -> Option<Entity<crate::file_bench::viewers::csv::CsvEditor>> {
         self.surface.as_ref()?.as_test_probe()?.csv_editor()

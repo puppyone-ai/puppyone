@@ -311,7 +311,8 @@ markdown/
     ring.rs        hover/focus/selected block rings
     source_toggle.rs clamped top-right "show source" toolbar button
   addons/          optional workflow add-ons installed only by markdown/mod.rs
-                   (e.g. ai_review/, block_drag/), isolated to explicit core ports
+                   (e.g. ai_review/, block_drag/, image_drop/), isolated to explicit
+                   core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`)
   features/        12 independent vertical slices (zero cross-feature imports)
     front_matter/  YAML front matter property table + source reveal while focused
     math/          inline $…$ (Unicode TeX stand-in, MAX_TEX_DEPTH) + display $$ / ```math
@@ -330,7 +331,8 @@ markdown/
                    strikethrough overlay
     callout/       Obsidian [!type] blockquote headers, icons, and pane-local folding
     image/         inline & block ![alt|size](src) and ![[embed]] images via AssetBroker
-                   with visible fallback cards/chips + Retry / Source
+                   with visible fallback cards/chips + Retry / Source; `drop.rs` builds
+                   a dropped image's document-relative `![alt](destination)`
     video/         standalone ![[clip.mp4|size]] players via EmbedBroker with 32 MiB
                    budget & missing-file fallback cards + Retry / Source
 ```

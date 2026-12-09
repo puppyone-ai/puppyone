@@ -35,9 +35,9 @@ pub use surface::SpecialSurfaceProbe;
 #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
 pub use surface::SurfaceTestProbe;
 pub use surface::{
-    CompanionHistory, HtmlWindowTools, PaneEntries, SurfaceEvent, SurfaceEvents, SurfaceHistory,
-    SurfaceHtmlJsError, SurfaceHtmlToolAction, SurfaceHtmlToolEvent, SurfaceHtmlToolMode,
-    SurfaceHtmlToolSnapshot, ViewerSurface,
+    CompanionHistory, DocumentDrop, HtmlWindowTools, PaneEntries, SurfaceEvent, SurfaceEvents,
+    SurfaceHistory, SurfaceHtmlJsError, SurfaceHtmlToolAction, SurfaceHtmlToolEvent,
+    SurfaceHtmlToolMode, SurfaceHtmlToolSnapshot, ViewerSurface,
 };
 
 use crate::formats::{self, FileFormat};

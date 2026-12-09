@@ -22,8 +22,36 @@ use crate::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use gpui::SharedString;
-use gpui::{AnyElement, App, FocusHandle, Subscription, Window};
+use gpui::{AnyElement, App, FocusHandle, Pixels, Point, Subscription, Window};
 use std::rc::Rc;
+
+/// `DocumentDropTargetRegistration`: a document that takes a dropped image
+/// (window coordinates throughout). The pane routes the drag; the document
+/// owns where the image goes and the edit.
+pub trait DocumentDrop {
+    /// `containsPoint`: the editor viewport, empty space included, of an
+    /// editable document.
+    fn contains(&self, at: Point<Pixels>, cx: &App) -> bool;
+    /// `previewInsert`: shows where a release at `at` inserts; `false` where
+    /// no image can go (the drop is refused there).
+    fn preview_insert(&self, at: Point<Pixels>, cx: &mut App) -> bool;
+    fn clear_insert_preview(&self, cx: &mut App);
+    /// `prepareInsert`: the boundary a release at `at` inserts at (the one
+    /// last shown), clearing the preview.
+    fn capture_insert(&self, at: Point<Pixels>, cx: &mut App) -> Option<usize>;
+    /// Inserts the workspace image `image` into the document `document`
+    /// (both workspace-relative) at `position`, as a document-relative
+    /// reference with the dropped file's `name` as its alt text: one edit,
+    /// one undo step.
+    fn insert_image(
+        &self,
+        position: usize,
+        document: &str,
+        image: &str,
+        name: &str,
+        cx: &mut App,
+    ) -> bool;
+}
 
 /// A companion source view delegates undo/redo to its document's one history.
 pub type SurfaceHistory = Rc<dyn Fn(bool, &mut App)>;
@@ -272,6 +300,11 @@ pub trait ViewerSurface {
     }
     /// Optional companion source history delegation capability (`RG-20`).
     fn as_companion_history(&self) -> Option<&dyn CompanionHistory> {
+        None
+    }
+    /// Optional image drop target (`DocumentDropTarget`): a document that
+    /// inserts a dropped image file instead of the pane opening it.
+    fn document_drop(&self) -> Option<Rc<dyn DocumentDrop>> {
         None
     }
     /// Test / dev-capture inspection probe (`RG-20`).

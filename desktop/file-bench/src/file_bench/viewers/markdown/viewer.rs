@@ -8,16 +8,18 @@ pub use super::super::source_split::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE
 use crate::file_bench::registry::SurfaceTestProbe;
 use crate::{
     file_bench::{
+        engines::text::{
+            buffer::Buffer, history::minimal_diff_buffers_utf16, selection::Selection,
+        },
+        engines::view::{EditorView, editor::EditorEvent, extension::config_transaction},
+        registry::{
+            DocumentDrop, HostCommand, MarkdownCommand, PaneEntries, PaneItemId, PaneSegmentId,
+            SurfaceEvent, SurfaceEvents, SurfaceRequest, ViewerSurface,
+        },
         viewers::markdown::{
             FormatCommand, MarkdownExtension, SetAssets, SetDialect, SetLivePreview, SetReferences,
             ToggleLivePreview, format_command,
         },
-        registry::{
-            HostCommand, MarkdownCommand, PaneEntries, PaneItemId, PaneSegmentId, SurfaceEvent,
-            SurfaceEvents, SurfaceRequest, ViewerSurface,
-        },
-        engines::text::{buffer::Buffer, history::minimal_diff_buffers_utf16, selection::Selection},
-        engines::view::{EditorView, editor::EditorEvent, extension::config_transaction},
         workbench::{
             find::FindEvent,
             pane::{Segment, Segmented, Switch},
@@ -522,6 +524,12 @@ impl ViewerSurface for TextSurface {
     #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
     fn as_test_probe(&self) -> Option<&dyn SurfaceTestProbe> {
         Some(self)
+    }
+
+    fn document_drop(&self) -> Option<Rc<dyn DocumentDrop>> {
+        Some(Rc::new(super::drop_target::ImageDropTarget {
+            editor: self.editor.clone(),
+        }))
     }
 
     /// The CodeMirror adapter: the view searches and marks.

@@ -10,6 +10,7 @@
 //! `scan_block_delimiters` hooks (`MA-13`).
 mod autolink;
 pub mod block_boundaries;
+pub mod insert_boundaries;
 mod elements;
 mod incremental;
 mod lines;

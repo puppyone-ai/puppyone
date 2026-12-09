@@ -16,9 +16,11 @@
 //! - `style/`: one typed style per element type, the line cascade and the
 //!   inline mark mapping; every value is a product token
 mod addons;
+mod boundaries;
 pub mod composition;
 mod config;
 pub mod core;
+mod drop_target;
 mod extension;
 pub mod features;
 mod pipeline;
@@ -45,8 +47,39 @@ pub use self::{
         },
     },
     extension::MarkdownExtension,
+    features::image::drop::is_drop_image_name,
     viewer::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID, open_markdown},
 };
 
 #[cfg(test)]
 pub(crate) use self::extension::{begin_block_drag_for_tests, finish_block_drag_for_tests};
+
+/// The image drop add-on's hooks for the Markdown surface (product
+/// `DocumentDropTargetRegistration`): preview, clear, capture and insert.
+pub(crate) mod image_drop {
+    use super::addons::image_drop::ImageDropAddon;
+    use crate::file_bench::engines::view::EditorView;
+    use gpui::{Context, Pixels, Point};
+
+    pub fn preview(view: &mut EditorView, at: Point<Pixels>, cx: &mut Context<EditorView>) -> bool {
+        ImageDropAddon::preview(view, at, cx)
+    }
+    pub fn clear(view: &mut EditorView, cx: &mut Context<EditorView>) {
+        ImageDropAddon::clear(view, cx);
+    }
+    pub fn capture(
+        view: &mut EditorView,
+        at: Point<Pixels>,
+        cx: &mut Context<EditorView>,
+    ) -> Option<usize> {
+        ImageDropAddon::capture(view, at, cx)
+    }
+    pub fn insert(
+        view: &mut EditorView,
+        position: usize,
+        snippet: &str,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        ImageDropAddon::insert(view, position, snippet, cx)
+    }
+}
