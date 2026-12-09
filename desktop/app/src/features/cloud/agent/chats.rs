@@ -9,9 +9,9 @@ use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
 use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
+use crate::features::session_ports::ByoSessionSummary;
 use crate::features::session_ports::CloudByoSessionPort;
 use crate::features::session_ports::HostedHistory;
-use crate::features::session_ports::{ByoSessionRecord, ByoSessionSummary};
 use crate::features::session_ports::{
     CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL, HOSTED_INSTALLATION_ID as INSTALLATION_ID,
     HOSTED_RUNTIME_ID, Hub, hosted_storage_dir as storage_dir,
@@ -407,46 +407,15 @@ impl HostedChats {
         let exec_ctx = capture_byo_exec_context(project_id, cx);
         let byo_port = match restore_session_id {
             Some(sid) => {
-                let (record, needs_cloud_hydrate) = if let Some(local) =
-                    crate::features::session_ports::load_byo_session(hub.dir(), hub.storage(), sid)
-                {
-                    (local, false)
-                } else if let Some(summary) = crate::features::session_ports::byo_session_summary(
-                    hub.dir(),
-                    hub.storage(),
-                    sid,
-                ) {
-                    let mut rec = ByoSessionRecord::fallback(
-                        summary.session_id,
-                        project_id.to_owned(),
-                        summary.cli,
-                        Some(&summary.title),
+                let (record, needs_cloud_hydrate) =
+                    crate::features::session_ports::restore_byo_session_record(
+                        hub.dir(),
+                        hub.storage(),
+                        project_id,
+                        sid,
+                        fallback_cli,
+                        fallback_title,
                     );
-                    rec.runtime_id = summary.runtime_id;
-                    if !summary.created_at.trim().is_empty() {
-                        rec.created_at = summary.created_at;
-                    }
-                    if !summary.updated_at.trim().is_empty() {
-                        rec.updated_at = summary.updated_at;
-                    }
-                    rec.updated_at_ms = summary.updated_at_ms;
-                    if let Some(psid) = summary.provider_session_id {
-                        rec.provider_sessions.insert(summary.cli, psid);
-                    }
-                    (rec, true)
-                } else {
-                    (
-                        ByoSessionRecord::fallback(
-                            sid.to_owned(),
-                            project_id.to_owned(),
-                            fallback_cli.unwrap_or_else(
-                                crate::features::cloud::agent_compute::default_cloud_byo_agent,
-                            ),
-                            fallback_title,
-                        ),
-                        true,
-                    )
-                };
                 Arc::new(CloudByoSessionPort::from_restored(
                     hub.clone(),
                     record,

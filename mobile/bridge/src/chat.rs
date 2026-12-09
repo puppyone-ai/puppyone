@@ -30,8 +30,7 @@ use po_session::features::chat_session::domain::transcript_rows::{
 use po_session::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_session::features::chat_session::session::UnifiedSessionController;
 use po_session::features::session_ports::cloud_byo::{
-    self as byo_store, ByoSessionRecord, CloudByoSessionPort, default_cloud_byo_agent,
-    reasoning_effort_from_str,
+    self as byo_store, CloudByoSessionPort, reasoning_effort_from_str,
 };
 use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub, storage_dir};
 use po_workspace::cloud::auth::Cancellation;
@@ -155,38 +154,14 @@ pub(crate) fn open(
         if is_byo_restore {
             let sid = session_id.as_deref().unwrap();
             let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
-            let (record, needs_cloud_hydrate) = if let Some(local) = byo_store::load(hub.dir(), hub.storage(), sid) {
-                (local, false)
-            } else if let Some(summary) = byo_store::summary_for(hub.dir(), hub.storage(), sid) {
-                let mut rec = ByoSessionRecord::fallback(
-                    summary.session_id,
-                    computer_id.clone(),
-                    summary.cli,
-                    Some(&summary.title),
-                );
-                rec.runtime_id = summary.runtime_id;
-                if !summary.created_at.trim().is_empty() {
-                    rec.created_at = summary.created_at;
-                }
-                if !summary.updated_at.trim().is_empty() {
-                    rec.updated_at = summary.updated_at;
-                }
-                rec.updated_at_ms = summary.updated_at_ms;
-                if let Some(psid) = summary.provider_session_id {
-                    rec.provider_sessions.insert(summary.cli, psid);
-                }
-                (rec, true)
-            } else {
-                (
-                    ByoSessionRecord::fallback(
-                        sid.to_owned(),
-                        computer_id.clone(),
-                        parsed_cli.unwrap_or_else(default_cloud_byo_agent),
-                        None,
-                    ),
-                    true,
-                )
-            };
+            let (record, needs_cloud_hydrate) = byo_store::restore_record(
+                hub.dir(),
+                hub.storage(),
+                &computer_id,
+                sid,
+                parsed_cli,
+                None,
+            );
             let byo_port = Arc::new(
                 CloudByoSessionPort::from_restored(hub, record, exec_ctx, needs_cloud_hydrate)
                     .map_err(|reason| MobileError::Failed { reason })?,

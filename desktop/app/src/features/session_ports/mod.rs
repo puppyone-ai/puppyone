@@ -36,7 +36,8 @@ pub use cloud_byo::{
     BYO_SESSION_PREFIX, ByoExecContext, ByoSessionRecord, ByoSessionSummary, ByoTurn,
     CloudByoSessionPort, PersonalByoStreamHandle, clear_memory as clear_byo_memory,
     is_byo_retained, is_byo_session_id, list as list_byo_sessions, load as load_byo_session,
-    remove as remove_byo_session, remove_storage as remove_byo_storage, save as save_byo_session,
+    remove as remove_byo_session, remove_storage as remove_byo_storage,
+    restore_record as restore_byo_session_record, save as save_byo_session,
     summary_for as byo_session_summary,
 };
 pub(crate) use cloud_hosted::clear_transcript_memory;

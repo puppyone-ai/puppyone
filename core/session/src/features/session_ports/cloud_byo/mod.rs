@@ -22,7 +22,7 @@ pub use port::{ByoExecContext, CloudByoSessionPort};
 #[allow(unused_imports)]
 pub use store::{
     BYO_SESSION_PREFIX, ByoSessionRecord, ByoSessionSummary, clear_memory, is_byo_retained,
-    is_byo_session_id, list, load, merge_remote_summaries, remove, remove_storage, save,
-    summary_for,
+    is_byo_session_id, list, load, merge_remote_summaries, remove, remove_storage, restore_record,
+    save, summary_for,
 };
 pub use turn::{ByoTurn, ByoTurnStarter, PersonalByoStreamHandle};
