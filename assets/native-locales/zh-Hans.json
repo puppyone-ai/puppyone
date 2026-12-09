@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "显示顶部 Header",
   "native.experimental.showHomeViewControls.detail": "在 Home 页上显示网格/列表排布与排序按钮。",
   "native.experimental.showHomeViewControls.title": "显示 Home 视图与排序按钮",
+  "native.explorer.agentChangedFile": "Agent 已修改，待查看",
+  "native.explorer.agentChangedFolder": "包含 Agent 修改后待查看的文件",
   "native.explorer.empty": "还没有文件",
   "native.git.binaryPreview": "二进制文件，无法预览",
   "native.git.commitPlaceholder": "提交信息",

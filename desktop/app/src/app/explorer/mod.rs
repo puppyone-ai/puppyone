@@ -29,6 +29,7 @@ use gpui::{prelude::*, *};
 use std::path::{Path, PathBuf};
 
 pub(super) mod clipboard_notice;
+mod drop;
 mod keyboard;
 mod menus;
 mod motion;
@@ -154,6 +155,22 @@ pub(in crate::app) struct Explorer {
     /// Mounted below a dedicated pane header (`inspector-drawer-header`), so
     /// headerless mode does not need extra floating-titlebar top clearance.
     embedded_under_header: bool,
+    /// The tree has the focus and the keyboard moved last: the cursor row
+    /// shows its focus ring (`:focus-visible`).
+    keyboard_cursor: bool,
+    /// Renders again when the tree gains or loses the focus (made with the
+    /// first frame, which has the window).
+    focus_watch: Vec<Subscription>,
+    /// A deletion from the keyboard is running: the cursor's path and row,
+    /// for the row the cursor moves to once it is done.
+    delete_focus: Option<(PathBuf, usize)>,
+    /// Where the drag over the tree would drop, and the entries it carries.
+    drop_target: Option<drop::DropTarget>,
+    dragging: Vec<PathBuf>,
+    /// The collapsed folder held under a drag, opening after a moment.
+    hover_expand: Option<(PathBuf, Task<()>)>,
+    /// The virtual list's top padding, where its first row starts.
+    list_top: f32,
     #[cfg(test)]
     pub painted_rows: usize,
     /// Times the Explorer rendered (it is a cached view in the shell).
@@ -211,12 +228,17 @@ impl Explorer {
             let tree = session.read(cx).tree().id;
             if std::mem::replace(&mut s.shown_tree, tree) != tree {
                 s.menu = None;
+                s.load_agent_changes(cx);
             }
+            s.follow_deletion(cx);
             cx.notify()
         })
         .detach();
         if let Some(presence) = crate::features::agent_presence::store(cx) {
             cx.observe(&presence, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(changes) = crate::features::agent_changes::store(cx) {
+            cx.observe(&changes, |_, _, cx| cx.notify()).detach();
         }
         let shown_tree = session.read(cx).tree().id;
         let explorer_entity = cx.entity();
@@ -238,6 +260,13 @@ impl Explorer {
             shown_tree,
             motion: motion::TreeMotion::default(),
             embedded_under_header: false,
+            keyboard_cursor: false,
+            focus_watch: Vec::new(),
+            delete_focus: None,
+            drop_target: None,
+            dragging: Vec::new(),
+            hover_expand: None,
+            list_top: 0.,
             #[cfg(test)]
             painted_rows: 0,
             #[cfg(test)]
@@ -284,6 +313,18 @@ impl Explorer {
             && rows == 0
             && session.operation_error().is_none()
             && session.pins(cx).files.is_empty()
+    }
+    /// The project's saved changed-file marks are read once it shows.
+    fn load_agent_changes(&self, cx: &mut App) {
+        let root = self
+            .session
+            .read(cx)
+            .workspace()
+            .and_then(|ws| ws.local_root())
+            .map(Path::to_path_buf);
+        if let (Some(root), Some(store)) = (root, crate::features::agent_changes::store(cx)) {
+            store.update(cx, |store, _| store.load(&root));
+        }
     }
     /// The owner window (`agent_presence::owner`).
     pub fn with_presence_owner(mut self, owner: String) -> Self {
@@ -352,6 +393,17 @@ impl Explorer {
     }
     /// Delete asks first (`confirmDelete`), then runs on the session.
     fn confirm_delete(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_delete_then(paths, None, window, cx)
+    }
+    /// [`Self::confirm_delete`], and the cursor follows the deletion of
+    /// `focus` (its path and row) once it is done.
+    fn confirm_delete_then(
+        &mut self,
+        paths: Vec<PathBuf>,
+        focus: Option<(PathBuf, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::localization::tf;
         if paths.is_empty() {
             return;
@@ -385,10 +437,13 @@ impl Explorer {
             &[delete.as_str(), tr("common.action.cancel")],
             cx,
         );
-        let session = self.session.downgrade();
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = session.update(cx, |s, cx| s.run_op(FileOp::Delete(paths), cx));
+                let _ = this.update(cx, |s, cx| {
+                    s.delete_focus = focus;
+                    s.session
+                        .update(cx, |session, cx| session.run_op(FileOp::Delete(paths), cx))
+                });
             }
         })
         .detach();
@@ -430,6 +485,20 @@ impl Explorer {
     pub fn motion(&self) -> &motion::TreeMotion {
         &self.motion
     }
+    /// The cursor row shows its focus ring.
+    pub fn keyboard_cursor(&self) -> bool {
+        self.keyboard_cursor
+    }
+    /// Where a drag would drop: `(row, folder, beside, valid)`.
+    pub fn drop_target(&self) -> Option<(Option<PathBuf>, PathBuf, bool, bool)> {
+        self.drop_target
+            .as_ref()
+            .map(|t| (t.row.clone(), t.folder.clone(), t.beside, t.valid))
+    }
+    /// The entries a drag over the tree carries.
+    pub fn dragging(&self) -> &[PathBuf] {
+        &self.dragging
+    }
     pub fn painted_ground(&self, cx: &App) -> Rgba {
         self.surface_bg(cx.palette())
     }
@@ -446,6 +515,13 @@ impl Render for Explorer {
             self.painted_rows = 0;
         }
         self.advance_motion(window, cx);
+        if self.focus_watch.is_empty() {
+            self.focus_watch = vec![
+                cx.on_focus(&self.focus, window, |_, _, cx| cx.notify()),
+                cx.on_blur(&self.focus, window, |_, _, cx| cx.notify()),
+            ];
+        }
+        self.keyboard_cursor = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let t = cx.palette();
         let session = self.session.read(cx);
         let rows = session.tree().rows.len();
@@ -463,11 +539,16 @@ impl Render for Explorer {
         let show_status = (loading || empty) && operation_error.is_none() && !folded;
         // Under pins or the empty/loading note, the tree starts below the top bar already.
         let top_fade = !pinned && !show_status && hidden_header;
-        let drop_files = self.takes_files(cx).then(|| {
-            cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                s.drop_external(paths.paths(), Path::new(""), cx)
-            })
-        });
+        let takes_files = self.takes_files(cx);
+        self.list_top = if show_status {
+            4.
+        } else if pinned {
+            2.
+        } else if hidden_header {
+            theme::HEADER + 12.
+        } else {
+            12.
+        };
         let tree = div()
             .id("explorer-tree")
             .flex_1()
@@ -481,21 +562,18 @@ impl Render for Explorer {
                     s.open_create_menu(PathBuf::new(), MenuAt::Pointer(e.position), cx)
                 }),
             )
-            .drag_over::<rows::DragNodes>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.05)))
-            .on_drop(cx.listener(|s, drag: &rows::DragNodes, _, cx| {
-                s.session.update(cx, |session, cx| {
-                    if drag.belongs_to(&session.workspace().cloned()) {
-                        session.move_into(&drag.paths, Path::new(""), cx)
-                    }
-                })
-            }))
-            .when_some(drop_files, |d, drop_files| {
-                d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.05)))
-                    .on_drop(drop_files)
+            .on_drop(cx.listener(|s, drag: &rows::DragNodes, _, cx| s.drop_entries(drag, cx)))
+            .when(takes_files, |d| {
+                d.on_drag_move::<ExternalPaths>(cx.listener(
+                    |s, event: &DragMoveEvent<ExternalPaths>, _, cx| s.drag_files_over(event, cx),
+                ))
+                .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| s.drop_files(paths, cx)))
             })
-            // Entries dragged past the window's edge leave as files.
+            // Where the entries would drop; past the window's edge they
+            // leave as files.
             .on_drag_move::<rows::DragNodes>(cx.listener(
                 |s, event: &DragMoveEvent<rows::DragNodes>, window, cx| {
+                    s.drag_entries_over(event, cx);
                     let size = window.viewport_size();
                     let at = event.event.position;
                     let outside =
@@ -527,20 +605,14 @@ impl Render for Explorer {
                 // The fold line already separates the pins from the first file;
                 // when the empty/loading note sits above, `+ New` follows right
                 // underneath it instead of repeating top header padding.
-                .pt(px(if show_status {
-                    4.
-                } else if pinned {
-                    2.
-                } else if hidden_header {
-                    theme::HEADER + 12.
-                } else {
-                    12.
-                }))
+                .pt(px(self.list_top))
                 .pb(px(6.))
                 .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
                 .track_scroll(&scroll),
             )
-            .when(top_fade, |d| d.child(self.tree_top_fade(t)));
+            .when(top_fade, |d| d.child(self.tree_top_fade(t)))
+            .children(self.import_overlay(t, cx))
+            .children(self.drag_end_watch());
         div()
             .size_full()
             .flex()

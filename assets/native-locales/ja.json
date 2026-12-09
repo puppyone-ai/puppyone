@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "Header を表示",
   "native.experimental.showHomeViewControls.detail": "Home にグリッド/リスト切替と並び替えボタンを表示します。",
   "native.experimental.showHomeViewControls.title": "Home の表示・並び替えボタンを表示",
+  "native.explorer.agentChangedFile": "Agent が変更しました — 未確認",
+  "native.explorer.agentChangedFolder": "Agent が変更した未確認のファイルがあります",
   "native.explorer.empty": "まだファイルがありません",
   "native.git.binaryPreview": "バイナリファイル — プレビューできません",
   "native.git.commitPlaceholder": "コミットメッセージ",

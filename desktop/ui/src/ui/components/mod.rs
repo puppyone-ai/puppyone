@@ -33,7 +33,7 @@ mod surface;
 mod switch;
 mod tooltip;
 
-pub use agent_presence::{FilePresence, PresenceVariant};
+pub use agent_presence::{AgentChangedMark, FilePresence, PresenceVariant};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use checkbox::{native_checkbox, tinted_checkbox};
 pub use computer_mark::{

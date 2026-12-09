@@ -55,12 +55,16 @@ pub struct SidebarRow {
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
     presence: Option<AnyElement>,
+    mark: Option<AnyElement>,
+    changed: bool,
+    focused: bool,
     selected: bool,
     open: bool,
     disabled: bool,
     dimmed: bool,
     indent: f32,
     on_click: Option<ClickHandler>,
+    on_icon_click: Option<ClickHandler>,
     /// Draw with this palette instead of the window's (Settings keeps the
     /// ADE View's rows in either view).
     palette: Option<Theme>,
@@ -78,12 +82,16 @@ impl SidebarRow {
             children: vec![],
             actions: vec![],
             presence: None,
+            mark: None,
+            changed: false,
+            focused: false,
             selected: false,
             open: false,
             disabled: false,
             dimmed: false,
             indent: 0.,
             on_click: None,
+            on_icon_click: None,
             palette: None,
         }
     }
@@ -122,7 +130,28 @@ impl SidebarRow {
         self.presence = Some(presence.into_any_element());
         self
     }
-    /// Cut to the clipboard: the glyph and label fade.
+    /// A mark first in the actions (`.desktop-agent-changed-file-mark`): it
+    /// always shows, and the row's own actions appear only while hovered
+    /// or while their menu is open.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
+    }
+    /// An Agent changed what the row stands for and the person has not
+    /// viewed it: unless selected, the row rests and hovers on an 8% accent
+    /// tint.
+    pub fn changed(mut self, changed: bool) -> Self {
+        self.changed = changed;
+        self
+    }
+    /// The keyboard cursor (`.tree-row:focus-visible`): a 1px focus ring
+    /// inside the row, apart from the selection fill.
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+    /// Cut to the clipboard: the glyph and label fade, lifting a little
+    /// while hovered or focused.
     pub fn dimmed(mut self, dimmed: bool) -> Self {
         self.dimmed = dimmed;
         self
@@ -137,6 +166,19 @@ impl SidebarRow {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+    /// The hover group of the row, for content that answers its hover.
+    pub fn hover_group(&self) -> SharedString {
+        format!("sidebar-row-{}", self.id).into()
+    }
+    /// A click on the leading slot (`.tree-icon-slot`, a folder's disclosure)
+    /// goes here instead of to the row.
+    pub fn on_icon_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_icon_click = Some(Rc::new(handler));
         self
     }
 }
@@ -182,7 +224,7 @@ impl StatefulInteractiveElement for SidebarRow {}
 impl RenderOnce for SidebarRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = self.palette.unwrap_or_else(|| cx.palette());
-        let group = SharedString::from(format!("sidebar-row-{}", self.id));
+        let group = self.hover_group();
         let (selected, open, disabled) = (self.selected, self.open, self.disabled);
         let lit = selected || open;
         let tint = theme::alpha(t.hover, 0.86);
@@ -194,6 +236,10 @@ impl RenderOnce for SidebarRow {
         };
         // (resting background, hover background); `None` keeps the rest.
         let (rest, hover): (Option<Background>, Option<Background>) = match self.variant {
+            RowVariant::Tree if self.changed && !selected => {
+                let tint = solid(theme::alpha(t.accent, 0.08));
+                (Some(tint), Some(tint))
+            }
             RowVariant::Tree if selected => (
                 Some(if open {
                     selected_gradient(t)
@@ -224,17 +270,20 @@ impl RenderOnce for SidebarRow {
         } else {
             theme::ty().left.content
         };
+        let has_mark = self.mark.is_some();
         let has_presence = self.presence.is_some();
-        let has_actions = !self.actions.is_empty() || has_presence;
+        let has_actions = !self.actions.is_empty() || has_presence || has_mark;
         // `--tree-row-action-reserve`: the content's end padding while the
-        // actions show (one 24px button 32px, two 56px, with a presence 68px).
+        // actions show (one 24px button 32px, two 56px, with a presence 68px,
+        // with a changed mark 78px).
         let reserve = match self.actions.len() {
+            _ if has_mark => 78.,
             _ if has_presence => 68.,
             0 => metric::SIDEBAR_ROW_CONTENT_RIGHT,
             1 => 32.,
             _ => 56.,
         };
-        let dimmed = self.dimmed;
+        let (dimmed, focused) = (self.dimmed, self.focused);
         let nav = self.variant == RowVariant::Nav;
         let mut row = self
             .base
@@ -250,6 +299,9 @@ impl RenderOnce for SidebarRow {
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + self.indent))
             .pr(px(if open && has_actions {
                 reserve
+            } else if has_mark {
+                // `.tree-row:has(mark) .tree-row-content`: room for the mark.
+                20.
             } else {
                 metric::SIDEBAR_ROW_CONTENT_RIGHT
             }))
@@ -266,6 +318,16 @@ impl RenderOnce for SidebarRow {
             .font_weight(FontWeight::NORMAL)
             .text_color(fg)
             .when_some(rest, |d, fill| d.bg(fill))
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                        .border_1()
+                        .border_color(t.focus_ring),
+                )
+            })
             .when(disabled, |d| d.opacity(0.42))
             .when(!disabled, |d| {
                 d.cursor(theme::clickable_cursor()).hover(move |s| {
@@ -290,12 +352,25 @@ impl RenderOnce for SidebarRow {
                 };
                 // Navigation glyphs sit unslotted (`.po-sidebar-row > svg`).
                 div()
+                    .id(child_id(&self.id, "icon"))
+                    .when_some(
+                        self.on_icon_click.clone().filter(|_| !disabled),
+                        |d, handler| {
+                            d.on_click(move |event, window, cx| {
+                                cx.stop_propagation();
+                                handler(event, window, cx)
+                            })
+                        },
+                    )
                     .when(!nav, |d| d.size(px(metric::SIDEBAR_ICON_SLOT)))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(dimmed, |d| d.opacity(0.48))
+                    .when(dimmed, |d| {
+                        d.opacity(if focused { 0.64 } else { 0.48 })
+                            .group_hover(group.clone(), |s| s.opacity(0.64))
+                    })
                     .child(leading)
             }))
             .children(self.label.map(|label| {
@@ -303,12 +378,30 @@ impl RenderOnce for SidebarRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(dimmed, |d| d.opacity(0.48))
+                    .when(dimmed, |d| {
+                        d.opacity(if focused { 0.64 } else { 0.48 })
+                            .group_hover(group.clone(), |s| s.opacity(0.64))
+                    })
                     .child(label)
             }))
             .children(self.children);
         if has_actions {
-            let actions: Vec<AnyElement> = if has_presence {
+            let actions: Vec<AnyElement> = if has_mark {
+                // Out of the layout until hovered, so the mark sits at the end.
+                let hover = group.clone();
+                self.actions
+                    .into_iter()
+                    .map(|action| {
+                        div()
+                            .when(!open, |d| {
+                                d.hidden().group_hover(hover.clone(), |s| s.flex())
+                            })
+                            .when(open, |d| d.flex())
+                            .child(action)
+                            .into_any_element()
+                    })
+                    .collect()
+            } else if has_presence {
                 let hover = group.clone();
                 self.actions
                     .into_iter()
@@ -333,9 +426,10 @@ impl RenderOnce for SidebarRow {
                     .flex()
                     .items_center()
                     .gap(px(metric::TREE_ROW_ACTION_GAP))
-                    .when(!open && !has_presence, |d| {
+                    .when(!open && !has_presence && !has_mark, |d| {
                         d.invisible().group_hover(group, |s| s.visible())
                     })
+                    .children(self.mark)
                     .children(self.presence)
                     .children(actions),
             );

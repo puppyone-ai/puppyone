@@ -299,15 +299,18 @@ impl AgentChats {
                 create_project_agent_client_provider(Rc::new(move || Some(history_port.clone()))),
                 runtime.clone(),
             );
-            let registry = Rc::new(AgentControllerRegistry::new(
-                &root_path,
-                Rc::new(move |_item| {
-                    let port = port.clone();
-                    create_project_agent_client_provider(Rc::new(move || Some(port.clone())))
-                }),
-                runtime,
-                false,
-            ));
+            let registry = Rc::new(
+                AgentControllerRegistry::new(
+                    &root_path,
+                    Rc::new(move |_item| {
+                        let port = port.clone();
+                        create_project_agent_client_provider(Rc::new(move || Some(port.clone())))
+                    }),
+                    runtime,
+                    false,
+                )
+                .observing(crate::features::agent_changes::observer(cx)),
+            );
             self.projects
                 .insert(root.to_path_buf(), ProjectAgents { registry, history });
         }

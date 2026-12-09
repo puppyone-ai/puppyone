@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     localization::tf,
-    ui::components::{FileIcon, Icon, RowActionButton, RowVariant, SidebarRow},
+    ui::components::{AgentChangedMark, FileIcon, Icon, RowActionButton, RowVariant, SidebarRow},
 };
 use gpui_kit::{
     base::{Disableable as _, Selectable as _},
@@ -144,6 +144,7 @@ impl Explorer {
                         ("tree-ghost", ghost.index),
                         &ghost.row,
                         None,
+                        false,
                         cx,
                     )))
                     .into_any_element()
@@ -152,21 +153,23 @@ impl Explorer {
     }
     /// What a tree row shows: disclosure marker or file glyph, indent guides,
     /// name and the disambiguating extension. `turn`: the marker's progress
-    /// from closed (0) to open (1) while it animates.
+    /// from closed (0) to open (1) while it animates. `changed`: an Agent
+    /// changed it and the name takes the accent.
     fn row_body(
         &self,
         id: impl Into<ElementId>,
         item: &crate::model::Row,
         turn: Option<f32>,
+        changed: bool,
         cx: &App,
     ) -> SidebarRow {
         let t = cx.palette();
         let icon_theme = self.preferences.read(cx).state.file_icon_theme.clone();
         let width = self.host.frame.w - 2. * metric::SIDEBAR_ROW_LEFT_GAP;
-        let cut = matches!(self.session.read(cx).clipboard(), Some(FileClipboard::Cut(p)) if p.contains(&item.path));
+        let cut = is_cut(self.session.read(cx).clipboard(), &item.path);
         let mut row = SidebarRow::new(id)
             .dimmed(cut)
-            .indent((item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.)));
+            .indent(row_indent(item, self.host.frame.w));
         let show_file_icons = self.preferences.read(cx).state.show_file_icons;
         // `TreeDisclosureMarker` (12px, opacity .82), turning with the
         // disclosure for folders (arrow replaces folder glyph in Tree view),
@@ -207,6 +210,8 @@ impl Explorer {
                 .w(px(1.))
                 .bg(t.guide)
         }));
+        let group = row.hover_group();
+        let focused = self.cursor_ring(&item.path, cx);
         row.child(
             div()
                 .debug_selector(|| format!("tree-row-name:{}", item.path.display()))
@@ -215,18 +220,34 @@ impl Explorer {
                 .min_w_0()
                 .items_baseline()
                 .gap(px(5.))
-                .when(cut, |d| d.opacity(0.48))
-                .child(div().min_w_0().truncate().child(item.display.clone()))
+                .when(cut, |d| {
+                    d.opacity(if focused { 0.64 } else { 0.48 })
+                        .group_hover(group, |s| s.opacity(0.64))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(changed, |d| d.text_color(t.accent))
+                        .child(item.display.clone()),
+                )
                 .children(item.extension.clone().map(|ext| {
-                    // `.tree-label-extension` with its `· ` prefix.
+                    // `.tree-label-extension` with its `· ` prefix: the
+                    // name's size and weight, only lighter ink.
                     div()
                         .flex_shrink_0()
-                        .text_size(px(theme::ty().left.meta))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.subtle)
                         .child(format!("· {ext}"))
                 })),
         )
+    }
+    /// `.tree-loading-indicator`: the folder's listing is being read.
+    fn loading_mark(&self, index: usize, item: &crate::model::Row, cx: &App) -> Option<AnyElement> {
+        (item.folder && !item.expanded && self.session.read(cx).is_loading(&item.path)).then(|| {
+            crate::ui::loading::LoadingMark::new(("tree-row-loading", index))
+                .silent()
+                .into_any_element()
+        })
     }
     /// `ExplorerTreeMetaRow` with a retry path: the failed folder's line,
     /// indented one step past its children (`--depth` + one indent), the
@@ -279,6 +300,25 @@ impl Explorer {
                     })),
             )
             .into_any_element()
+    }
+    /// `AgentChangedFileMark` for a local row: an Agent changed the file (or
+    /// something in the folder) and the person has not viewed it.
+    fn agent_changed(&self, item: &crate::model::Row, cx: &App) -> bool {
+        let Some(root) = self
+            .session
+            .read(cx)
+            .workspace()
+            .and_then(|ws| ws.local_root())
+        else {
+            return false;
+        };
+        crate::features::agent_changes::store(cx)
+            .is_some_and(|store| store.read(cx).has(root, &item.path, item.folder))
+    }
+    /// The keyboard cursor shows its focus ring (`.tree-row:focus-visible`):
+    /// the tree has the focus from the keyboard and `path` is the cursor.
+    pub(super) fn cursor_ring(&self, path: &Path, cx: &App) -> bool {
+        self.keyboard_cursor && self.session.read(cx).tree().selected == path
     }
     fn file_presence(
         &self,
@@ -346,10 +386,36 @@ impl Explorer {
             .as_ref()
             .and_then(|menu| menu.row_trigger(&item.path));
         let turn = self.motion.disclosure(index);
+        let changed = self.agent_changed(&item, cx);
+        let loading = self.loading_mark(index, &item, cx);
         let mut row = self
-            .row_body(("tree-row", index), &item, turn, cx)
+            .row_body(("tree-row", index), &item, turn, changed && !selected, cx)
+            .children(loading)
             .selected(selected)
+            .changed(changed)
+            .focused(self.cursor_ring(&item.path, cx))
             .open(lit.is_some());
+        // `AgentChangedFileMark`, first in the actions.
+        if changed {
+            row = row.mark(AgentChangedMark::new(
+                ("tree-row-changed", index),
+                tr(if item.folder {
+                    "native.explorer.agentChangedFolder"
+                } else {
+                    "native.explorer.agentChangedFile"
+                }),
+            ));
+        }
+        // `.tree-icon-slot`: the disclosure opens or closes the folder and
+        // leaves the selection alone.
+        if item.folder {
+            let path = item.path.clone();
+            let expanded = item.expanded;
+            row = row.on_icon_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+                s.session
+                    .update(cx, |session, cx| session.set_expanded(&path, !expanded, cx))
+            }));
+        }
         // `.tree-row-actions`: "+" on folders, then "⋮".
         if item.folder {
             let parent = item.path.clone();
@@ -400,52 +466,35 @@ impl Explorer {
         } else {
             item.name.clone().into()
         };
-        let drop_target = if item.folder {
-            item.path.clone()
-        } else {
-            parent_of(&item.path)
-        };
-        let import_target = drop_target.clone();
-        // `onImportFiles`: files from outside are offered only where they
-        // can come in.
-        let drop_files = self.takes_files(cx).then(|| {
-            cx.listener(move |s, paths: &ExternalPaths, _, cx| {
-                s.drop_external(paths.paths(), &import_target, cx)
-            })
-        });
-        row.on_click(
-            cx.listener(move |s, e: &ClickEvent, w, cx| s.click_row(index, e.modifiers(), w, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                s.open_node_menu(index, MenuAt::Pointer(e.position), cx)
-            }),
-        )
-        .on_drag(
-            DragNodes {
-                single_file,
-                paths: drag_paths,
-                label: drag_label,
-                workspace,
-                native: Default::default(),
-            },
-            |drag, _, _, cx| cx.new(|_| drag.clone()),
-        )
-        .drag_over::<DragNodes>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.18)))
-        .on_drop(cx.listener(move |s, drag: &DragNodes, _, cx| {
-            s.session.update(cx, |session, cx| {
-                if drag.belongs_to(&session.workspace().cloned()) {
-                    session.move_into(&drag.paths, &drop_target, cx)
-                }
-            })
-        }))
-        .when_some(drop_files, |d, drop_files| {
-            d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(theme::alpha(t.accent, 0.18)))
-                .on_drop(drop_files)
-        })
-        .into_any_element()
+        // `.tree-row.drop-target`, `.drop-parent-target`, `.dragging`.
+        let (fill, line, dragged) = self.drop_feedback(&item.path, cx);
+        let indent = row_indent(&item, self.host.frame.w);
+        row.when(fill, |row| row.bg(theme::alpha(t.accent, 0.18)))
+            .when(line, |row| row.child(Self::insertion_line(indent, t)))
+            .when(dragged, |row| row.opacity(0.46))
+            .on_click(
+                cx.listener(move |s, e: &ClickEvent, w, cx| {
+                    s.click_row(index, e.modifiers(), w, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    s.open_node_menu(index, MenuAt::Pointer(e.position), cx)
+                }),
+            )
+            .on_drag(
+                DragNodes {
+                    single_file,
+                    paths: drag_paths,
+                    label: drag_label,
+                    workspace,
+                    native: Default::default(),
+                },
+                |drag, _, _, cx| cx.new(|_| drag.clone()),
+            )
+            .into_any_element()
     }
     /// The quiet "New" row after the last item; it opens the create menu for
     /// the workspace root, end aligned under the row.
@@ -488,5 +537,36 @@ impl Explorer {
         if !additive && !range {
             self.open_row(index, cx);
         }
+    }
+}
+
+/// A row's content indent: one step per depth, leaving the row 64px.
+fn row_indent(item: &crate::model::Row, frame: f32) -> f32 {
+    let width = frame - 2. * metric::SIDEBAR_ROW_LEFT_GAP;
+    (item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.))
+}
+
+/// `isPathInSetOrDescendant`: a cut entry, or anything in a cut folder.
+fn is_cut(clipboard: Option<&FileClipboard>, path: &Path) -> bool {
+    matches!(clipboard, Some(FileClipboard::Cut(paths)) if paths.iter().any(|p| path.starts_with(p)))
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+    /// `explorerRowInteraction.ts`: a cut folder dims what it holds; a copy
+    /// dims nothing.
+    #[test]
+    fn a_cut_folder_dims_what_it_holds() {
+        let cut = FileClipboard::Cut(vec!["docs".into()]);
+        assert!(is_cut(Some(&cut), Path::new("docs")));
+        assert!(is_cut(Some(&cut), Path::new("docs/a/b.md")));
+        assert!(!is_cut(Some(&cut), Path::new("docs-old/a.md")));
+        assert!(!is_cut(
+            Some(&FileClipboard::Copy(vec!["docs".into()])),
+            Path::new("docs")
+        ));
+        assert!(!is_cut(None, Path::new("docs")));
     }
 }

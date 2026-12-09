@@ -34,6 +34,7 @@ canonical = [
 "core/contracts/src/agent/" = "agent"
 "desktop/app/src/features/desktop_agent/" = "agent"
 "desktop/app/src/features/local_agents/" = "agent"
+"desktop/app/src/features/agent_changes" = "agent"
 "desktop/app/src/features/agent_presence" = "agent"
 "desktop/app/src/features/chat_session/" = "chat"
 "desktop/app/src/features/session_ports/" = "chat"

@@ -93,6 +93,9 @@ pub struct Conventions {
     /// Whether text editors install Emacs-style `Ctrl+A`/`Ctrl+E`/`Ctrl+D` line
     /// navigation bindings (standard on macOS, where `Ctrl` is separate from `Cmd`).
     pub emacs_line_bindings: bool,
+    /// Whether the Explorer deletes with `Cmd+Backspace` besides plain
+    /// `Delete` (macOS, whose keycaps say Delete on the Backspace key).
+    pub delete_with_primary_backspace: bool,
     /// Whether terminal clipboard shortcuts use the platform modifier (`Cmd+C/V/A`
     /// on macOS) instead of `Ctrl+Shift+C/V/A` (Windows/Linux).
     pub terminal_clipboard_uses_platform_modifier: bool,
@@ -152,6 +155,7 @@ impl Conventions {
                 last_window_close_quits: false,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: true,
+                delete_with_primary_backspace: true,
                 terminal_clipboard_uses_platform_modifier: true,
                 has_macos_app_visibility_shortcuts: true,
                 append_ui_font_fallbacks: false,
@@ -186,6 +190,7 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,
                 append_ui_font_fallbacks: true,
@@ -220,6 +225,7 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,
                 append_ui_font_fallbacks: true,

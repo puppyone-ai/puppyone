@@ -571,6 +571,8 @@
   "native.experimental.showHeader.title": "Header 표시",
   "native.experimental.showHomeViewControls.detail": "Home 화면에 그리드/목록 전환 및 정렬 버튼을 표시합니다.",
   "native.experimental.showHomeViewControls.title": "Home 보기 및 정렬 버튼 표시",
+  "native.explorer.agentChangedFile": "Agent가 수정함 — 아직 확인하지 않음",
+  "native.explorer.agentChangedFolder": "Agent가 수정한 미확인 파일이 있습니다",
   "native.explorer.empty": "아직 파일이 없습니다",
   "native.git.binaryPreview": "바이너리 파일 — 미리 보기를 사용할 수 없음",
   "native.git.commitPlaceholder": "커밋 메시지",

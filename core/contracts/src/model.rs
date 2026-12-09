@@ -545,18 +545,70 @@ impl Tree {
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         self.rows.iter().position(|r| r.path == path)
     }
+    /// `DataWorkspace`'s active-path sync: the document opened elsewhere
+    /// (a pane, a link, an Agent's change) becomes the active row. Its
+    /// ancestors open, and the selection resets to it unless it already
+    /// holds it, so a command right after never acts on the rows selected
+    /// before. Returns the first ancestor that was never read: the reveal
+    /// goes on once its listing arrives.
+    pub fn reveal(&mut self, path: &Path) -> Option<PathBuf> {
+        let mut changed = false;
+        let mut unread = None;
+        let ancestors: Vec<PathBuf> = path
+            .ancestors()
+            .skip(1)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .collect();
+        for parent in ancestors.iter().rev() {
+            let Some(node) = self.find_mut(parent).filter(|n| n.folder) else {
+                break;
+            };
+            if !node.loaded {
+                // A failed read stays on its own row; the reveal stops there.
+                if node.error.is_none() {
+                    unread = Some(parent.clone());
+                }
+                break;
+            }
+            if !node.expanded {
+                node.expanded = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.rebuild();
+        }
+        if !self.selection.contains(path) {
+            self.selection.clear();
+            self.selection.insert(path.to_owned());
+        }
+        self.anchor = Some(path.to_owned());
+        self.selected = path.to_owned();
+        unread
+    }
     /// `getSelectionIntent`: plain click selects one, ⌘ toggles, ⇧ extends.
+    /// A range starts at the anchor, else at the active row, else at `path`
+    /// itself, and never takes a folder's status line.
     pub fn select(&mut self, path: &Path, additive: bool, range: bool) {
-        if range && let Some(anchor) = self.anchor.clone() {
-            let (Some(a), Some(b)) = (self.index_of(&anchor), self.index_of(path)) else {
+        if range {
+            let Some(b) = self.index_of(path) else {
                 return;
             };
+            let a = [self.anchor.as_deref(), Some(self.selected.as_path())]
+                .into_iter()
+                .flatten()
+                .find_map(|from| self.index_of(from))
+                .unwrap_or(b);
             let (lo, hi) = (a.min(b), a.max(b));
             if !additive {
                 self.selection.clear();
             }
-            for row in &self.rows[lo..=hi] {
+            for row in self.rows[lo..=hi].iter().filter(|row| !row.status) {
                 self.selection.insert(row.path.clone());
+            }
+            if self.anchor.is_none() {
+                self.anchor = Some(path.to_owned());
             }
         } else if additive {
             if !self.selection.remove(path) {
@@ -873,6 +925,86 @@ mod unit_tests {
         assert_eq!(tree.selection.len(), 3);
         tree.select(Path::new("notes.txt"), true, false);
         assert_eq!(tree.selected_roots().len(), 2);
+    }
+    /// `DataWorkspace`: the active path from outside resets a selection that
+    /// does not hold it, keeps one that does, opens read ancestors and names
+    /// the first unread one.
+    #[test]
+    fn revealing_the_open_document_replaces_a_stale_selection_and_opens_its_folders() {
+        let mut t = Tree::fixture();
+        let nested = Path::new("document/puppyone-desktop/architecture/03-workspace.md");
+        t.select(Path::new("Cargo.toml"), false, false);
+        t.select(Path::new("README.md"), true, false);
+        t.toggle(Path::new("document"));
+        assert!(t.index_of(nested).is_none());
+        assert_eq!(t.reveal(nested), None);
+        assert!(t.index_of(nested).is_some());
+        assert_eq!(t.selected_roots(), vec![nested.to_path_buf()]);
+        assert_eq!(t.anchor.as_deref(), Some(nested));
+        // A selection that already holds the document stays.
+        t.select(Path::new("README.md"), true, false);
+        t.reveal(nested);
+        assert_eq!(t.selection.len(), 2);
+        // An unread ancestor is named; the rest waits for its listing.
+        let mut tree = Tree {
+            roots: vec![Node {
+                name: "a".into(),
+                path: "a".into(),
+                folder: true,
+                ..Default::default()
+            }],
+            ..Tree::new()
+        };
+        tree.rebuild();
+        assert_eq!(tree.reveal(Path::new("a/b/c.md")), Some(PathBuf::from("a")));
+        tree.attach_children(
+            Path::new("a"),
+            vec![Node {
+                name: "b".into(),
+                path: "a/b".into(),
+                folder: true,
+                ..Default::default()
+            }],
+        );
+        assert_eq!(
+            tree.reveal(Path::new("a/b/c.md")),
+            Some(PathBuf::from("a/b"))
+        );
+        tree.fail_children(Path::new("a/b"), "denied".into());
+        assert_eq!(tree.reveal(Path::new("a/b/c.md")), None);
+    }
+    /// `activateNode` with a range: no anchor falls back to the active row,
+    /// and a folder's status line is never part of it.
+    #[test]
+    fn a_range_starts_at_the_active_row_and_skips_status_lines() {
+        let node = |path: &str, folder: bool| Node {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+            folder,
+            loaded: !folder,
+            ..Default::default()
+        };
+        let mut tree = Tree {
+            roots: vec![
+                node("a.md", false),
+                node("broken", true),
+                node("z.md", false),
+            ],
+            ..Tree::new()
+        };
+        tree.rebuild();
+        assert!(tree.toggle(Path::new("broken")));
+        tree.fail_children(Path::new("broken"), "denied".into());
+        assert_eq!(tree.rows.len(), 4);
+        // The open document is active; nothing was clicked yet.
+        tree.reveal(Path::new("a.md"));
+        tree.anchor = None;
+        tree.select(Path::new("z.md"), false, true);
+        assert_eq!(
+            tree.selected_roots(),
+            ["a.md", "broken", "z.md"].map(PathBuf::from).to_vec()
+        );
+        assert!(tree.selection.iter().all(|p| tree.find(p).is_some()));
     }
 }
 

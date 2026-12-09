@@ -143,6 +143,7 @@ fn main() {
         app::bind_keys(cx);
         // Hooked terminal Agents' file activity, for every window.
         features::agent_presence::init(cx);
+        features::agent_changes::init(cx);
         features::sub_theme_catalog::init(cx);
         file_bench::actions::bind_keys(cx);
         file_bench::engines::view::bind_keys(cx);

@@ -147,6 +147,36 @@ impl RenderOnce for FilePresence {
     }
 }
 
+/// `AgentChangedFileMark` (`agent-changed-files.css`): a 6px accent dot in
+/// a tree row's actions saying an Agent changed the file, or something in
+/// the folder, and it is not yet viewed. Its label is its tooltip.
+#[derive(IntoElement)]
+pub struct AgentChangedMark {
+    id: ElementId,
+    label: SharedString,
+}
+impl AgentChangedMark {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+}
+impl RenderOnce for AgentChangedMark {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .id(self.id)
+            .debug_selector(|| "agent-changed-mark".into())
+            .flex_shrink_0()
+            .size(px(6.))
+            .mx(px(4.))
+            .rounded_full()
+            .bg(cx.palette().accent)
+            .tooltip(super::tooltip(self.label))
+    }
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;
