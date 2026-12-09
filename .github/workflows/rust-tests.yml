@@ -5,6 +5,9 @@ name: Rust desktop acceptance
 #      tooling tests, and shared release-infrastructure checks (fast fail).
 #   2. macos: full layered Rust/GPUI acceptance via tools/verify.py (with LLVM
 #      line/branch coverage and native-probes).
+#   3. phone-targets: the shared core and the phone bridge (po-mobile) build
+#      for Android (arm64) and the iOS simulator (arm64), and their whole
+#      dependency tree holds no GPUI or desktop crate.
 # Legacy Electron code and tests were retired at git tag `archive/electron-eol-20261208`.
 # `full` adds the release build and editor frame budgets back for release rehearsal.
 on:
@@ -45,12 +48,77 @@ jobs:
         run: |
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-editor-architecture.py
+          python3 -B tools/check-core-dependencies.py
           python3 -B -m unittest discover -s tools -p 'test_*.py'
           python3 -B -m unittest discover -s tools/release -p 'test_*.py'
       - name: Run shared release-infrastructure & workflow policy checks (zero Electron)
         run: |
           node scripts/check-macos-release-config.mjs
           node --test scripts/release-support/tests/*.test.mjs
+
+  phone-targets:
+    name: Shared core for phones (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android arm64
+            os: ubuntu-24.04
+            target: aarch64-linux-android
+          - name: iOS simulator arm64
+            os: macos-15
+            target: aarch64-apple-ios-sim
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Cargo registry and the phone target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.target }}-core-check-v1-
+      - name: Install reviewed Rust toolchain with the phone target
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          rustup target add --toolchain 1.97.1 ${{ matrix.target }}
+          cargo fetch --locked
+      - name: Point the C toolchain at the Android NDK
+        if: ${{ matrix.target == 'aarch64-linux-android' }}
+        # The same compilers mobile/tools/build_bridge_android.sh uses (API 31).
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android31-clang"
+            echo "CXX_aarch64_linux_android=$BIN/aarch64-linux-android31-clang++"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android31-clang"
+          } >> "$GITHUB_ENV"
+      - name: Keep GPUI and the desktop out of the phone tree
+        # tools/check-core-dependencies.py reads the manifests; this reads the
+        # resolved tree, third-party crates included.
+        run: |
+          found=$(cargo tree --locked --offline -p po-mobile --target ${{ matrix.target }} \
+            -e normal,build --prefix none --format '{p}' \
+            | grep -E '^(gpui[a-z0-9_-]*|po-app|po-ui|po-file-bench) v' | sort -u || true)
+          if [ -n "$found" ]; then
+            echo "The phone tree reaches GPUI or the desktop:"
+            echo "$found"
+            exit 1
+          fi
+      - name: Check the core and the phone bridge
+        run: cargo check --locked --offline -p po-mobile --target ${{ matrix.target }}
 
   macos:
     name: Rust desktop acceptance (macOS)
