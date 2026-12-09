@@ -81,7 +81,8 @@ private struct ActivityDigest: Equatable {
     var lastStep: String?
     var approvalCmd: String?
 
-    init(_ ch: Chat) {
+    @MainActor
+    init(_ ch: ChatModel) {
         state = ch.st
         title = ch.t
         lastStep = ch.turns.last?.steps.last.map { "\($0.v) \($0.o)" }
@@ -111,7 +112,7 @@ extension Store {
             )
             refreshChat(id)
         } catch {
-            if let i = chats.firstIndex(where: { $0.id == id }) { chats[i].error = error.localizedDescription }
+            ch.error = error.localizedDescription
         }
     }
 
@@ -127,10 +128,10 @@ extension Store {
     }
 
     func refreshChat(_ id: String) {
-        guard let live = open[id], let i = chats.firstIndex(where: { $0.id == id }) else { return }
+        guard let live = open[id], let ch = chat(id) else { return }
         let info = live.info()
-        let beforeDigest = ActivityDigest(chats[i])
-        var ch = chats[i]
+        let beforeDigest = ActivityDigest(ch)
+        let was = ch.st
         var cache = turnCaches[id] ?? TurnCache()
         ch.turns = cache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
         turnCaches[id] = cache
@@ -141,8 +142,7 @@ extension Store {
         if let title = info.title, !title.isEmpty { ch.t = title }
         ch.teammate = info.teammate
         ch.error = info.error
-        let was = chats[i].st
-        chats[i] = ch
+        ch.recomputePreview(computerName: computer(ch.c)?.name)
         if was == .working && ch.st == .done { notifyDone(ch) }
         if was != .approval && ch.st == .approval { notifyNeedsYou(ch) }
         if beforeDigest != ActivityDigest(ch) {
@@ -156,7 +156,7 @@ extension Store {
         openChat(chatId)
         guard let live = open[chatId] else { return }
         do { try live.send(text: text) } catch {
-            if let i = chats.firstIndex(where: { $0.id == chatId }) { chats[i].error = error.localizedDescription }
+            chat(chatId)?.error = error.localizedDescription
         }
         refreshChat(chatId)
     }

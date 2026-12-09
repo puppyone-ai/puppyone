@@ -161,4 +161,82 @@ final class CoreSyncTests: XCTestCase {
         XCTAssertEqual(store.presence["todo"]?.tone, .asleep)
         XCTAssertFalse(store.isBusy("todo"))
     }
+
+    // MARK: - ChatModel & TurnView
+
+    func testChatModelExpandedStepsPersistAndScopePerTurn() {
+        let model = ChatModel(id: "c1", c: "todo", a: "claude", t: "Chat", tm: "1m", st: .done)
+        model.toggleStep("0:1")
+        model.toggleStep("1:0")
+
+        XCTAssertEqual(model.expandedKeys(forTurn: 0), ["0:1"])
+        XCTAssertEqual(model.expandedKeys(forTurn: 1), ["1:0"])
+
+        model.toggleStep("0:1")
+        XCTAssertTrue(model.expandedKeys(forTurn: 0).isEmpty)
+        XCTAssertEqual(model.expandedKeys(forTurn: 1), ["1:0"])
+    }
+
+    func testTurnViewEqualityIgnoresClosuresAndDetectsValueChanges() {
+        let t1 = Turn(u: "Hello", steps: [], a: [Block(t: "p", text: "Hi")], tl: [], startedAt: nil)
+        var t2 = t1
+        t2.a[0].text = "Hi there"
+
+        let v1 = TurnView(
+            turn: t1,
+            index: 0,
+            live: false,
+            agent: .claude,
+            isCloud: true,
+            computerId: "todo",
+            computerName: "My Todo",
+            expandedSteps: ["0:0"],
+            onToggleStep: { _ in },
+            onOpenDiff: { _, _, _ in },
+            showTimeline: {}
+        )
+        let v1Same = TurnView(
+            turn: t1,
+            index: 0,
+            live: false,
+            agent: .claude,
+            isCloud: true,
+            computerId: "todo",
+            computerName: "My Todo",
+            expandedSteps: ["0:0"],
+            onToggleStep: { _ in },
+            onOpenDiff: { _, _, _ in },
+            showTimeline: {}
+        )
+        let v2ChangedTurn = TurnView(
+            turn: t2,
+            index: 0,
+            live: false,
+            agent: .claude,
+            isCloud: true,
+            computerId: "todo",
+            computerName: "My Todo",
+            expandedSteps: ["0:0"],
+            onToggleStep: { _ in },
+            onOpenDiff: { _, _, _ in },
+            showTimeline: {}
+        )
+        let v2ChangedExpanded = TurnView(
+            turn: t1,
+            index: 0,
+            live: false,
+            agent: .claude,
+            isCloud: true,
+            computerId: "todo",
+            computerName: "My Todo",
+            expandedSteps: [],
+            onToggleStep: { _ in },
+            onOpenDiff: { _, _, _ in },
+            showTimeline: {}
+        )
+
+        XCTAssertEqual(v1, v1Same)
+        XCTAssertNotEqual(v1, v2ChangedTurn)
+        XCTAssertNotEqual(v1, v2ChangedExpanded)
+    }
 }

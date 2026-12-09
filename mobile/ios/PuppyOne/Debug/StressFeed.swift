@@ -20,15 +20,15 @@ enum StressFeed {
     static func start(on store: Store) {
         guard let chatId = targetChatId else { return }
         // Keep working chats' clocks consistent without letting the sample script finish mid-stress.
-        for i in store.chats.indices where store.chats[i].st == .working {
-            let n = store.chats[i].turns.count - 1
+        for ch in store.allChats where ch.st == .working {
+            let n = ch.turns.count - 1
             if n >= 0 {
-                let total = store.chats[i].turns[n].total ?? 60
-                store.chats[i].turns[n].startedAt = Date.now.addingTimeInterval(-total)
+                let total = ch.turns[n].total ?? 60
+                ch.turns[n].startedAt = Date.now.addingTimeInterval(-total)
             }
         }
         // Ensure at least two turns exist so earlier vs last TurnView re-renders are both observable.
-        if let i = store.chats.firstIndex(where: { $0.id == chatId }), store.chats[i].turns.count < 2 {
+        if let ch = store.chat(chatId), ch.turns.count < 2 {
             var prior = Turn(
                 u: "先看一下目录里有哪些文件",
                 steps: [],
@@ -37,7 +37,7 @@ enum StressFeed {
                 startedAt: nil
             )
             prior.worked = 2.4
-            store.chats[i].turns.insert(prior, at: 0)
+            ch.turns.insert(prior, at: 0)
         }
         Task { @MainActor in
             // Wait for `-PuppyOneOpen` navigation to settle before streaming.
@@ -46,15 +46,16 @@ enum StressFeed {
             let totalTicks = 300
             let intervalNs: UInt64 = 33_333_333
             for tick in 0..<totalTicks {
-                let ch = chars[tick % chars.count]
-                if let i = store.chats.firstIndex(where: { $0.id == chatId }), !store.chats[i].turns.isEmpty {
-                    let last = store.chats[i].turns.count - 1
-                    if store.chats[i].turns[last].a.isEmpty {
-                        store.chats[i].turns[last].a.append(Block(t: "p", text: String(ch)))
+                let chChar = chars[tick % chars.count]
+                if let chat = store.chat(chatId), !chat.turns.isEmpty {
+                    let last = chat.turns.count - 1
+                    if chat.turns[last].a.isEmpty {
+                        chat.turns[last].a.append(Block(t: "p", text: String(chChar)))
                     } else {
-                        let bi = store.chats[i].turns[last].a.count - 1
-                        store.chats[i].turns[last].a[bi].text.append(ch)
+                        let bi = chat.turns[last].a.count - 1
+                        chat.turns[last].a[bi].text.append(chChar)
                     }
+                    chat.recomputePreview(computerName: store.computer(chat.c)?.name)
                 }
                 try? await Task.sleep(nanoseconds: intervalNs)
             }

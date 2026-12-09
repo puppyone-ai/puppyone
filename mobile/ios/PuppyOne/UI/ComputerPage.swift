@@ -87,7 +87,7 @@ private struct ComputerChats: View {
                     VStack(spacing: 0) {
                         ForEach(Array(chats.enumerated()), id: \.element.id) { i, ch in
                             NavigationLink(value: Route.chat(ch.id)) {
-                                ComputerChatRow(chat: ch, preview: store.preview(ch), dim: c.status == .offline)
+                                ComputerChatRow(chat: ch, dim: c.status == .offline)
                             }
                             .buttonStyle(RowStyle())
                             .contextMenu {
@@ -154,16 +154,18 @@ private struct ComputerChats: View {
 
 /// A chat on a computer's page: who works on it, its title, the one line that says where it stands.
 private struct ComputerChatRow: View {
-    var chat: Chat
-    var preview: String
+    var chat: ChatModel
     var dim = false
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
+        #endif
         HStack(spacing: 14) {
             AgentMark(kind: chat.agent, size: 30).opacity(dim ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(chat.t).font(.body.weight(.medium)).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
-                Text(preview).font(.subheadline)
+                Text(chat.previewText).font(.subheadline)
                     .foregroundStyle(chat.st == .approval ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }

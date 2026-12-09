@@ -71,7 +71,7 @@ struct IdentifiedString: Identifiable { var id: String }
 
 private struct IslandEars: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
     var body: some View {
         HStack {
@@ -92,7 +92,7 @@ private struct IslandEars: View {
 
 private struct IslandPanel: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
     var fullScreen: () -> Void
     var collapse: () -> Void

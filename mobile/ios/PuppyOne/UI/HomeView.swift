@@ -310,7 +310,7 @@ struct ApprovalPin: View {
 }
 
 struct ChatRow: View {
-    var chat: Chat
+    var chat: ChatModel
     var dim = false
 
     var body: some View {
@@ -338,7 +338,7 @@ private struct SearchResults: View {
 
     var body: some View {
         let q = query.lowercased()
-        let chats = store.chats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
+        let chats = store.allChats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
         let files = store.computers.flatMap { c in flatten(c.id, store.rootFolders(c.id), []).filter { $0.node.n.lowercased().contains(q) } }
         Section("Chats") {
             if chats.isEmpty { Text("No chats").foregroundStyle(.secondary) }

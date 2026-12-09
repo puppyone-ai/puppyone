@@ -9,7 +9,6 @@ struct ChatView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var attachments: [String] = []
-    @State private var open: Set<String> = []
     @State private var sheet: ChatSheet?
     @State private var approvalHidden = false
     @State private var renaming = false
@@ -31,8 +30,20 @@ struct ChatView: View {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
                     } else if ch.turns.isEmpty { EmptyChat(chat: ch, computer: c).padding(.top, 120) }
                     ForEach(Array(ch.turns.enumerated()), id: \.element.id) { ti, turn in
-                        TurnView(chat: ch, computer: c, turn: turn, index: ti, live: ti == ch.turns.count - 1 && ch.st == .working,
-                                 open: $open, showTimeline: { sheet = .timeline })
+                        TurnView(
+                            turn: turn,
+                            index: ti,
+                            live: ti == ch.turns.count - 1 && ch.st == .working,
+                            agent: ch.agent,
+                            isCloud: c.isCloud,
+                            computerId: c.id,
+                            computerName: c.name,
+                            expandedSteps: ch.expandedKeys(forTurn: ti),
+                            onToggleStep: { key in ch.toggleStep(key) },
+                            onOpenDiff: { cid, commit, path in store.path.append(.diff(cid, commit, path)) },
+                            showTimeline: { sheet = .timeline }
+                        )
+                        .equatable()
                     }
                 }
                 .padding(.horizontal, 16)
@@ -112,7 +123,7 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func menu(_ ch: Chat, _ c: Computer) -> some View {
+    private func menu(_ ch: ChatModel, _ c: Computer) -> some View {
         Menu {
             if store.capabilities.chatEdits {
                 Button { newName = ch.t; renaming = true } label: { Label("Rename", systemImage: "pencil") }
@@ -139,7 +150,7 @@ struct ChatView: View {
 /// When the screen hangs open from the island, the navigation bar hides; this row sits under the screen instead.
 private struct ExpandedHeader<M: View>: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
     var menu: () -> M
 
@@ -164,7 +175,7 @@ private struct ExpandedHeader<M: View>: View {
 }
 
 private struct EmptyChat: View {
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
     var body: some View {
         VStack(spacing: 10) {
@@ -182,15 +193,29 @@ private struct EmptyChat: View {
 
 // MARK: a turn
 
-private struct TurnView: View {
-    @Environment(Store.self) private var store
-    var chat: Chat
-    var computer: Computer
+struct TurnView: View, Equatable {
     var turn: Turn
     var index: Int
     var live: Bool
-    @Binding var open: Set<String>
+    var agent: AgentKind
+    var isCloud: Bool
+    var computerId: String
+    var computerName: String
+    var expandedSteps: Set<String>
+    var onToggleStep: (String) -> Void
+    var onOpenDiff: (String, String?, String) -> Void
     var showTimeline: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.turn == rhs.turn &&
+        lhs.index == rhs.index &&
+        lhs.live == rhs.live &&
+        lhs.agent == rhs.agent &&
+        lhs.isCloud == rhs.isCloud &&
+        lhs.computerId == rhs.computerId &&
+        lhs.computerName == rhs.computerName &&
+        lhs.expandedSteps == rhs.expandedSteps
+    }
 
     var body: some View {
         #if DEBUG
@@ -212,7 +237,7 @@ private struct TurnView: View {
             .padding(.top, 20).padding(.bottom, 16)
 
             if turn.queued {
-                Label("Waiting for \(computer.name) to come back", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
+                Label("Waiting for \(computerName) to come back", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
             } else {
                 Button(action: showTimeline) {
                     HStack(spacing: 10) {
@@ -236,7 +261,14 @@ private struct TurnView: View {
                 .padding(.bottom, 6)
 
                 ForEach(Array(turn.steps.enumerated()), id: \.element.id) { si, step in
-                    StepRow(step: step, key: "\(index):\(si)", open: $open, computer: computer)
+                    let key = "\(index):\(si)"
+                    StepRow(
+                        step: step,
+                        isOpen: expandedSteps.contains(key),
+                        computerId: computerId,
+                        onToggle: { onToggleStep(key) },
+                        onOpenDiff: onOpenDiff
+                    )
                 }
                 if !turn.mdBlocks.isEmpty {
                     MarkdownView(blocks: turn.mdBlocks).padding(.top, 10)
@@ -249,20 +281,19 @@ private struct TurnView: View {
 }
 
 private struct StepRow: View {
-    @Environment(Store.self) private var store
     var step: Step
-    var key: String
-    @Binding var open: Set<String>
-    var computer: Computer
+    var isOpen: Bool
+    var computerId: String
+    var onToggle: () -> Void
+    var onOpenDiff: (String, String?, String) -> Void
 
     var body: some View {
-        let isOpen = open.contains(key)
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 if step.k == .edit, let d = step.diff, d.count == 3, let path = d[2] {
-                    store.path.append(.diff(d[0] ?? computer.id, d[1], path))
+                    onOpenDiff(d[0] ?? computerId, d[1], path)
                 } else if step.out != nil || step.list != nil {
-                    withAnimation(.snappy) { if isOpen { open.remove(key) } else { open.insert(key) } }
+                    withAnimation(.snappy) { onToggle() }
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -303,7 +334,7 @@ private struct StepRow: View {
 
 private struct Composer: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
     @Binding var draft: String
     @Binding var attachments: [String]
@@ -389,7 +420,7 @@ private struct Composer: View {
 /// One line above the composer when the computer is asleep, waking or offline.
 private struct StatusBanner: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
 
     var body: some View {
@@ -424,7 +455,7 @@ private struct StatusBanner: View {
 
 private struct ApprovalSheet: View {
     @Environment(Store.self) private var store
-    var chat: Chat
+    var chat: ChatModel
     var computer: Computer
 
     var body: some View {

@@ -27,8 +27,8 @@ struct Presence: Equatable {
 extension Store {
     /// Recomputes `presence` for every computer; skips publishing when unchanged.
     func recomputePresence() {
-        var byComputer: [String: [Chat]] = [:]
-        for ch in chats {
+        var byComputer: [String: [ChatModel]] = [:]
+        for ch in allChats {
             byComputer[ch.c, default: []].append(ch)
         }
         var next: [String: Presence] = [:]
@@ -41,7 +41,7 @@ extension Store {
         }
     }
 
-    private func computePresence(for c: Computer, chats mine: [Chat]) -> Presence {
+    private func computePresence(for c: Computer, chats mine: [ChatModel]) -> Presence {
         let hasWorking = mine.contains { $0.st == .working }
         switch c.status {
         case .creating, .waking, .restarting:
@@ -90,40 +90,9 @@ extension Store {
             short: mine.first?.tm.nilIfEmpty ?? (mine.isEmpty ? String(localized: "No chats") : count)
         )
     }
-
-    /// The one line under a chat's title: what it is doing now, what it wants, or how it ended.
-    func preview(_ ch: Chat) -> String {
-        let t = ch.turns.last
-        switch ch.st {
-        case .working:
-            if let s = t?.steps.last { return "\(s.v) \(s.o)" }
-            return String(localized: "Thinking…")
-        case .approval:
-            if let cmd = t?.ask?.cmd { return String(localized: "Wants to run \(cmd)") }
-        case .queued:
-            return String(localized: "Waiting for \(computer(ch.c)?.name ?? "the computer")")
-        default: break
-        }
-        if let a = t?.a.first(where: { $0.t == "p" || $0.t == "li" }) { return Self.plain(a.text) }
-        if let md = t?.mdBlocks.lazy.compactMap({ $0.plainText }).first(where: { !$0.isEmpty }) { return md }
-        if let owner = ch.owner { return "\(ch.agent.name) · \(owner)" }
-        return ch.agent.name
-    }
-
-    private static func plain(_ s: String) -> String {
-        s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-    }
 }
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
-
-private extension MdBlockInfo {
-    /// A paragraph's words, for a one-line preview.
-    var plainText: String? {
-        guard case .paragraph(let spans, _, _) = self else { return nil }
-        return spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
 
 /// The dot (or moon, or spinner) and words that say what a computer is up to.
 struct PresenceLine: View {

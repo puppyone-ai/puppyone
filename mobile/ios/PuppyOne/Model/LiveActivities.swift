@@ -10,7 +10,7 @@ enum LiveActivities {
     static func sync(_ store: Store) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let live = Activity<AgentActivityAttributes>.activities
-        for ch in store.chats {
+        for ch in store.allChats {
             let existing = live.first { $0.attributes.chatId == ch.id }
             guard let c = store.computer(ch.c) else { continue }
             let turn = ch.turns.last
