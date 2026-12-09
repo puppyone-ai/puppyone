@@ -1,6 +1,7 @@
 //! Wire formats and the plain types every layer shares: UTF-16 text, the
 //! clock, wake channels, geometry, file formats and kinds, the tree model, the
 //! UI asset catalog, the Workspace provider contract and the Agent contract.
+pub mod acp_agents;
 pub mod asset_catalog;
 pub mod clock;
 pub mod file_kind;

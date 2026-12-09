@@ -77,7 +77,7 @@ pub fn create_agent_runtime_host(
     };
     let mut definitions = Vec::new();
     let mut refreshes = Vec::new();
-    for build in bundles.iter().filter_map(|bundle| bundle.runtimes) {
+    for build in bundles.iter().filter_map(|bundle| bundle.runtimes.as_ref()) {
         let runtimes = build(&context);
         definitions.extend(runtimes.definitions);
         refreshes.extend(runtimes.on_refresh);

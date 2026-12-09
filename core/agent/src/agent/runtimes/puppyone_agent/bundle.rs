@@ -7,10 +7,11 @@ use super::spec;
 use crate::agent::runtime::provider_bundle::{
     ProviderBundle, ProviderRuntimes, RuntimeBuildContext,
 };
+use std::rc::Rc;
 
 pub fn bundle() -> ProviderBundle {
     ProviderBundle {
-        runtimes: Some(runtimes),
+        runtimes: Some(Rc::new(runtimes)),
         ..ProviderBundle::new(spec::provider_spec())
     }
 }

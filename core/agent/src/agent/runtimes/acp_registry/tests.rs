@@ -217,3 +217,72 @@ fn the_registry_product_completes_one_turn_through_the_generic_acp_adapter() {
         registry.dispose().await.unwrap();
     });
 }
+
+/// The user's own CLI, found on `PATH` (PuppyOne's `command` distribution).
+const COMMAND_JSON: &str = r#"{
+  "id": "own-cli",
+  "name": "Own CLI",
+  "version": "0.1.0",
+  "distribution": { "command": { "cmd": "own-cli", "args": ["acp"] }, "npx": { "package": "own-cli" } }
+}"#;
+
+#[test]
+fn a_command_entry_starts_the_users_own_cli_before_any_runner() {
+    let fixture = fixture();
+    let product =
+        AcpRegistryProduct::from_agent_json("own-cli", COMMAND_JSON, &fixture.entry_dir).unwrap();
+    let launch = product.launch(Some("darwin-aarch64")).unwrap();
+    assert_eq!(launch.executable, LaunchExecutable::UserInstalled("own-cli".into()));
+    assert!(launch.runner_args.is_empty());
+    assert_eq!(launch.args, ["acp"]);
+    // An installed registry binary still comes first.
+    let both = AGENT_JSON.replace(
+        r#""npx": {"#,
+        r#""command": { "cmd": "fixture-agent", "args": ["--acp"] }, "npx": {"#,
+    );
+    let installed = AcpRegistryProduct::from_agent_json(PRODUCT_ID, &both, &fixture.entry_dir)
+        .unwrap()
+        .with_install_dir(&fixture.install_dir)
+        .launch(Some("darwin-aarch64"))
+        .unwrap();
+    assert!(matches!(installed.executable, LaunchExecutable::Installed(_)));
+    // A command that would leave PATH lookup is refused.
+    let escaping = COMMAND_JSON.replace(r#""cmd": "own-cli""#, r#""cmd": "../own-cli""#);
+    assert!(AcpRegistryProduct::from_agent_json("own-cli", &escaping, &fixture.entry_dir).is_err());
+}
+
+#[test]
+fn every_built_in_data_entry_is_a_registered_chat_product_with_a_bundled_icon() {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let entries = po_contracts::acp_agents::builtin_acp_agents();
+    let bundles = builtin_bundles();
+    assert_eq!(bundles.len(), entries.len());
+    for (entry, bundle) in entries.iter().zip(&bundles) {
+        let spec = provider_catalog::lookup_provider(entry.id).expect("registered");
+        assert_eq!(spec, bundle.spec);
+        assert!(spec.capabilities.chat && !spec.capabilities.terminal && !spec.capabilities.cloud);
+        let icon = spec.brand.light_asset.as_ref();
+        assert!(icon.starts_with(&format!("agents/acp/{}/", entry.id)), "{icon}");
+        assert!(po_contracts::acp_agents::asset(icon).is_some(), "{icon} is bundled");
+        assert!(bundle.runtimes.is_some());
+    }
+}
+
+#[test]
+fn built_in_data_products_join_the_runtime_registry() {
+    run_local(async {
+        let host = crate::agent::host::create_agent_runtime_host::create_default_agent_runtime_host(
+            Default::default(),
+        )
+        .unwrap();
+        let ids: Vec<String> = host
+            .descriptors()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap().to_string())
+            .collect();
+        for entry in po_contracts::acp_agents::builtin_acp_agents() {
+            assert!(ids.iter().any(|id| id == entry.id), "{} in {ids:?}", entry.id);
+        }
+        host.dispose().await.unwrap();
+    });
+}

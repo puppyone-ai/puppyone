@@ -11,6 +11,9 @@ use crate::agent::runtime::agent_runtime_manifest::{
 };
 use crate::agent::runtime::agent_runtime_port::AgentRuntimeAdapter;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};
+use crate::agent::runtime::provider_bundle::{
+    ProviderBundle, ProviderRuntimes, RuntimeBuildContext,
+};
 use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::runtimes::cursor::cursor_runtime_definition::{
     acp_adapter_options, apply_acp_sandbox,
@@ -22,6 +25,65 @@ use crate::agent::transports::executable_discovery::{
 };
 use serde_json::{Value, json};
 use std::rc::Rc;
+
+/// The built-in data-defined products (`assets/agents/acp/`) as Provider
+/// bundles. An entry that does not read is left out with a diagnostic (the
+/// tests read every entry).
+pub fn builtin_bundles() -> Vec<ProviderBundle> {
+    po_contracts::acp_agents::builtin_acp_agents()
+        .iter()
+        .filter_map(|agent| {
+            let read = agent.agent_json().ok_or_else(|| {
+                crate::agent::domain::agent_error::AgentError::new("agent.json is missing")
+            });
+            match read.and_then(|json| {
+                AcpRegistryProduct::from_agent_json(
+                    agent.id,
+                    json,
+                    std::path::Path::new(&agent.asset_dir()),
+                )
+            }) {
+                Ok(product) => Some(bundle(product)),
+                Err(error) => {
+                    po_platform::diagnosticln!(
+                        "puppyone skipped the built-in ACP product {}: {}",
+                        agent.id,
+                        error.message
+                    );
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// A data-defined product as a Provider bundle: its catalog entry and its
+/// one runtime.
+pub fn bundle(product: AcpRegistryProduct) -> ProviderBundle {
+    let spec = product.provider_spec();
+    ProviderBundle {
+        runtimes: Some(Rc::new(move |context: &RuntimeBuildContext| {
+            let discovery = context.discoveries.get(&product.provider_id).cloned();
+            match create_acp_registry_runtime_definition(
+                product.clone(),
+                discovery,
+                context.logger.clone(),
+                context.app_version(),
+            ) {
+                Ok(definition) => ProviderRuntimes::of(vec![definition]),
+                Err(error) => {
+                    po_platform::diagnosticln!(
+                        "puppyone could not define the ACP product {}: {}",
+                        product.provider_id,
+                        error.message
+                    );
+                    ProviderRuntimes::default()
+                }
+            }
+        })),
+        ..ProviderBundle::new(spec)
+    }
+}
 
 /// The runtime definition for `product`. `discovery` replaces the generic
 /// discovery of its launch program.
@@ -95,6 +157,10 @@ pub async fn discover_acp_registry_product(
         LaunchExecutable::OnPath(program) => {
             options.executable_names = vec![NameSpec::from(program.as_str())];
             true
+        }
+        LaunchExecutable::UserInstalled(program) => {
+            options.executable_names = vec![NameSpec::from(program.as_str())];
+            false
         }
         LaunchExecutable::Installed(path) => {
             options.additional_candidates = vec![path.to_string_lossy().into_owned()];

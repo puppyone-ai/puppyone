@@ -7,7 +7,8 @@
 //! `distribution`; other fields are ignored). PuppyOne chooses its own product
 //! ID; the registry's `id` is kept apart in [`ProviderSpec::registry_id`].
 //!
-//! Nothing is shipped this way yet. Installing a registry `binary` (download,
+//! The built-in entries live in `assets/agents/acp/<id>/` ([`builtin_bundles`]).
+//! Installing a registry `binary` (download,
 //! digest check, unpack) is a later phase, so a `binary` entry starts only from
 //! an install directory the caller names; `npx` and `uvx` entries run through
 //! the user's own `npx` / `uvx`.
@@ -17,7 +18,7 @@ mod integration_tests;
 mod runtime_definition;
 
 pub use runtime_definition::{
-    create_acp_registry_runtime_definition, discover_acp_registry_product,
+    builtin_bundles, create_acp_registry_runtime_definition, discover_acp_registry_product,
 };
 
 use crate::agent::contract::provider_catalog::{
@@ -47,9 +48,13 @@ pub struct AcpRegistryEntry {
     pub distribution: AcpDistribution,
 }
 
-/// `distribution`: any of `binary` (per platform), `npx` and `uvx`.
+/// `distribution`: any of `binary` (per platform), `npx` and `uvx`, plus
+/// PuppyOne's `command`: the person's own installation of the agent's CLI,
+/// found on `PATH`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct AcpDistribution {
+    #[serde(default)]
+    pub command: Option<AcpCommand>,
     /// Keyed by platform (`darwin-aarch64`, `linux-x86_64`, `windows-x86_64` …).
     #[serde(default)]
     pub binary: BTreeMap<String, AcpBinaryTarget>,
@@ -66,6 +71,17 @@ pub struct AcpBinaryTarget {
     #[serde(default)]
     pub sha256: Option<String>,
     /// The executable's path inside the unpacked archive.
+    pub cmd: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// The person's own CLI: a program name looked up on `PATH` and the
+/// arguments that start its ACP server (`agy acp`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct AcpCommand {
     pub cmd: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -90,6 +106,8 @@ pub enum LaunchExecutable {
     OnPath(String),
     /// An installed `binary` distribution's command.
     Installed(PathBuf),
+    /// The person's own installation of the agent, found on `PATH`.
+    UserInstalled(String),
 }
 
 /// How to start the agent: `<executable> <runner_args…> <args…>`.
@@ -133,6 +151,14 @@ impl AcpRegistryProduct {
             return Err(AgentError::new(
                 "Invalid ACP registry entry: id and name are required",
             ));
+        }
+        if let Some(command) = entry.distribution.command.as_ref()
+            && !program_name(&command.cmd)
+        {
+            return Err(AgentError::new(format!(
+                "Invalid ACP registry entry: command must be a program name ({})",
+                command.cmd
+            )));
         }
         let icon_path = match entry.icon.as_deref() {
             Some(icon) => Some(entry_dir.join(relative_inside(icon).ok_or_else(|| {
@@ -184,7 +210,8 @@ impl AcpRegistryProduct {
     }
 
     /// How the agent starts on `platform_key`: the installed `binary` first,
-    /// then `npx`, then `uvx`; `None` when none of them can run here.
+    /// then the person's own `command`, then `npx`, then `uvx`; `None` when
+    /// none of them can run here.
     pub fn launch(&self, platform_key: Option<&str>) -> Option<AcpLaunch> {
         let distribution = &self.entry.distribution;
         let installed = self
@@ -199,6 +226,14 @@ impl AcpRegistryProduct {
                 runner_args: Vec::new(),
                 args: target.args.clone(),
                 env: target.env.clone(),
+            });
+        }
+        if let Some(command) = distribution.command.as_ref() {
+            return Some(AcpLaunch {
+                executable: LaunchExecutable::UserInstalled(command.cmd.clone()),
+                runner_args: Vec::new(),
+                args: command.args.clone(),
+                env: command.env.clone(),
             });
         }
         if let Some(npx) = distribution.npx.as_ref() {
@@ -241,6 +276,16 @@ fn valid_provider_id(id: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && (2..=40).contains(&id.len())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// A bare program name for a `PATH` lookup: no directories, no spaces.
+fn program_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !name.starts_with('.')
 }
 
 /// `path` as a relative path that stays inside its base (`./a/b` → `a/b`).

@@ -24,7 +24,14 @@ fn the_catalog_lists_every_product_in_its_order() {
         .into_iter()
         .map(|spec| spec.id.0)
         .collect();
-    assert_eq!(ids, strings(&ACTUAL_SPECS));
+    // The products with code, then every data-defined ACP product.
+    let data: Vec<String> = po_contracts::acp_agents::builtin_acp_agents()
+        .iter()
+        .map(|agent| agent.id.to_string())
+        .collect();
+    let (code, rest) = ids.split_at(ACTUAL_SPECS.len());
+    assert_eq!(code, strings(&ACTUAL_SPECS).as_slice());
+    assert_eq!(rest, data.as_slice());
 }
 
 #[test]

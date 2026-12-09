@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Builds a product's runtimes for one Host.
-pub type RuntimeBuilder = fn(&RuntimeBuildContext) -> ProviderRuntimes;
+pub type RuntimeBuilder = Rc<dyn Fn(&RuntimeBuildContext) -> ProviderRuntimes>;
 
 /// One Agent product.
 #[derive(Clone)]

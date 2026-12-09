@@ -5,8 +5,9 @@
 //! [`ProviderBundle`]. This file lists the bundles; every per-layer list
 //! below is derived from them and handed to the product-free layers
 //! (`provider_catalog`, installation discovery, `platform::local_agent_setup`,
-//! `platform::agent_activity`, the runtime registry). Adding a product is its
-//! folder plus one line in [`builtin_bundles`].
+//! `platform::agent_activity`, the runtime registry). Adding a product with code is its
+//! folder plus one line in [`builtin_bundles`]; adding a plain ACP product is
+//! a directory of data under `assets/agents/acp/` (no code).
 use crate::agent::contract::provider_catalog::{
     ProviderSpec, install_default_provider_loader, register_providers,
 };
@@ -31,9 +32,10 @@ use crate::platform::agent_activity::registration::{
 use crate::platform::local_agent_setup::{Route, install_default_route_loader};
 use std::sync::Once;
 
-/// Every built-in product, in catalog order.
+/// Every built-in product, in catalog order: the products with code, then
+/// the data-defined ACP products shipped in `assets/agents/acp/`.
 pub fn builtin_bundles() -> Vec<ProviderBundle> {
-    vec![
+    let mut bundles = vec![
         puppyone_agent::bundle::bundle(),
         codex::bundle::bundle(),
         claude::bundle::bundle(),
@@ -43,7 +45,9 @@ pub fn builtin_bundles() -> Vec<ProviderBundle> {
         cursor::bundle::bundle(),
         hermes::bundle::bundle(),
         workbuddy::bundle::bundle(),
-    ]
+    ];
+    bundles.extend(crate::agent::runtimes::acp_registry::builtin_bundles());
+    bundles
 }
 
 fn each<T>(part: impl FnMut(ProviderBundle) -> Vec<T>) -> Vec<T> {

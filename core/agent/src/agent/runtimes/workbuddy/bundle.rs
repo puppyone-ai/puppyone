@@ -26,7 +26,7 @@ pub fn bundle() -> ProviderBundle {
             installation::INTERNATIONAL_LOCAL_AGENT,
         ],
         setup_routes: vec![setup::CHINA_ROUTE, setup::INTERNATIONAL_ROUTE],
-        runtimes: Some(runtimes),
+        runtimes: Some(Rc::new(runtimes)),
         ..ProviderBundle::new(spec::provider_spec())
     }
 }

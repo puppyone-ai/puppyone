@@ -16,7 +16,7 @@ pub fn bundle() -> ProviderBundle {
         setup_routes: vec![setup::ROUTE],
         activity_adapters: vec![hooks::ACTIVITY],
         hook_registrations: vec![hooks::REGISTRATION],
-        runtimes: Some(runtimes),
+        runtimes: Some(Rc::new(runtimes)),
         ..ProviderBundle::new(spec::provider_spec())
     }
 }
