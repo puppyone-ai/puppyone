@@ -30,12 +30,15 @@ def read_identity(app):
 
 
 def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.verify_app,
-                 tag=None, update_feed=None):
+                 tag=None, update_feed=None, display_name=None):
     """Raises `ValueError` (or `FileNotFoundError`) for the first thing that
-    does not agree; returns the verified app and its distributables."""
+    does not agree; returns the verified app and its distributables. A dev
+    package's `display_name` relabels the app, never its identifier."""
     directory = Path(directory)
     policy = identity.policy(channel)
-    app = directory / f'{policy["name"]}.app'
+    label = identity.local_display_name(channel, display_name)
+    name = label or policy['name']
+    app = directory / f'{name}.app'
     others = [p.name for p in directory.glob('*.app') if p != app]
     if not app.is_dir() or others:
         raise ValueError(f'The release must hold exactly {app.name}; found {others or "none"}')
@@ -50,8 +53,8 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     expected = {
         'CFBundleIdentifier': policy['id'],
-        'CFBundleName': policy['name'],
-        'CFBundleDisplayName': policy['name'],
+        'CFBundleName': name,
+        'CFBundleDisplayName': name,
         'CFBundleExecutable': EXECUTABLE,
         'CFBundleShortVersionString': build_info.get('baseVersion'),
         'CFBundleVersion': build_info.get('buildId') if channel != 'dev' else build_info.get('baseVersion'),
@@ -65,6 +68,9 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
         if embedded.get(key) != build_info.get(key):
             raise ValueError(f'The packaged executable reports {key} {embedded.get(key)!r}, '
                              f'but build-info.json records {build_info.get(key)!r}')
+    if embedded.get('localDisplayName') != label:
+        raise ValueError(f'The packaged executable is labelled {embedded.get("localDisplayName")!r}, '
+                         f'not {label!r}')
     canonical = update_feed or identity.platform_feed(channel, 'mac')
     if embedded.get('updateFeedUrl') != canonical:
         raise ValueError(f'The {channel} app embeds the update feed {embedded.get("updateFeedUrl")!r}, '

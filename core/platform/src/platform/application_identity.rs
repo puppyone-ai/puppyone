@@ -101,12 +101,45 @@ pub fn dev_wrapper_bundle_id(app_name: &str) -> String {
     }
 }
 
+/// A personal package's local label (`package-macos.py --channel dev
+/// --display-name`, stamped as `PUPPYONE_BUILD_DISPLAY_NAME`): what the
+/// bundle, menus and windows call it. Only `dev` packages carry one, and it
+/// is a label only: the bundle identifier, data directory, single-instance
+/// lock and keychain accounts stay the channel's, so relabelling a package
+/// never orphans its data or its sign-in. `None` when absent or invalid.
+pub fn resolve_local_display_name(channel: Channel, stamped: Option<&str>) -> Option<String> {
+    let name = stamped.filter(|v| !v.is_empty())?;
+    (channel == Channel::Dev && valid_local_display_name(name)).then(|| name.to_owned())
+}
+
+/// `resolveLocalDisplayName`: trimmed, 1–64 characters, no leading dot,
+/// nothing a file name cannot hold.
+pub fn valid_local_display_name(name: &str) -> bool {
+    name == name.trim()
+        && (1..=64).contains(&name.chars().count())
+        && !name.starts_with('.')
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+}
+
+/// This build's local label, if it was packaged with one.
+pub fn local_display_name() -> Option<String> {
+    resolve_local_display_name(
+        build_identity::current().channel,
+        option_env!("PUPPYONE_BUILD_DISPLAY_NAME"),
+    )
+}
+
 /// Runtime display name for menus, window titles, CLI control info, and dev bundles.
 pub fn current_application_name() -> String {
     if std::env::var_os("PUPPYONE_SCREENSHOT").is_some()
         || std::env::var_os("PUPPYONE_LAB").is_some()
     {
         return channel_policy(Channel::Stable).application_name.to_owned();
+    }
+    if let Some(name) = local_display_name() {
+        return name;
     }
     let identity = build_identity::current();
     resolve_application_name(
@@ -184,6 +217,45 @@ mod unit_tests {
             "PuppyOne Rust Dev"
         );
         assert!(!channel_policy(Channel::Dev).published);
+    }
+
+    /// `local-display-name.mjs`: a dev package's label, refused for
+    /// published channels and for names a bundle cannot carry.
+    #[test]
+    fn a_local_display_name_labels_only_dev_packages() {
+        assert_eq!(
+            resolve_local_display_name(Channel::Dev, Some("puppyone herb")).as_deref(),
+            Some("puppyone herb")
+        );
+        assert_eq!(resolve_local_display_name(Channel::Dev, None), None);
+        assert_eq!(resolve_local_display_name(Channel::Dev, Some("")), None);
+        for channel in [Channel::Internal, Channel::Stable] {
+            assert_eq!(
+                resolve_local_display_name(channel, Some("puppyone herb")),
+                None
+            );
+        }
+        for invalid in [
+            " padded",
+            "padded ",
+            ".hidden",
+            "a/b",
+            "a:b",
+            "a\nb",
+            "a*b",
+            &"x".repeat(65),
+        ] {
+            assert_eq!(
+                resolve_local_display_name(Channel::Dev, Some(invalid)),
+                None,
+                "{invalid:?}"
+            );
+        }
+        assert!(valid_local_display_name(&"界".repeat(64)));
+        // An unstamped build carries none.
+        if option_env!("PUPPYONE_BUILD_DISPLAY_NAME").is_none() {
+            assert_eq!(local_display_name(), None);
+        }
     }
 
     #[test]

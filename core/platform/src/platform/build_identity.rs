@@ -46,8 +46,19 @@ pub struct Identity {
 pub const FLAG: &str = "--puppyone-build-identity";
 
 impl Identity {
-    /// The identity as `build-info.json` names it, plus any compiled-in update feed.
+    /// The identity as `build-info.json` names it, plus any compiled-in update
+    /// feed and, for a dev package that has one, its local display name.
     pub fn json(&self) -> serde_json::Value {
+        let mut json = self.coordinates();
+        if let Some(name) = super::application_identity::resolve_local_display_name(
+            self.channel,
+            option_env!("PUPPYONE_BUILD_DISPLAY_NAME"),
+        ) {
+            json["localDisplayName"] = name.into();
+        }
+        json
+    }
+    fn coordinates(&self) -> serde_json::Value {
         serde_json::json!({
             "runtime": "gpui",
             "channel": self.channel.key(),
