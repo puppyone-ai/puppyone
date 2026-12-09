@@ -220,11 +220,8 @@ impl TranscriptModel {
         live: bool,
         weak: &WeakEntity<TranscriptView>,
         window: &mut Window,
-        cx: &App,
+        cx: &mut App,
     ) -> AnyElement {
-        if live && !self.reduce_motion {
-            window.request_animation_frame();
-        }
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let tid = turn_id.unwrap_or("");
@@ -277,6 +274,18 @@ impl TranscriptModel {
         };
         let selector = format!("agent-turn-summary:{header_label}");
         let expanded = self.open_turn_timelines.contains(row_id);
+        if live && !self.reduce_motion {
+            // Redraw when the picture next changes, not on every display
+            // frame: an open timeline's bars grow smoothly; folded, only
+            // `Working for 12.3 s` moves.
+            let wait = if expanded {
+                LIVE_TIMELINE_FRAME
+            } else {
+                live_label_change(model.total_ms)
+            };
+            let when = cx.background_executor().now() + wait;
+            crate::ui::motion::redraw::redraw_at(when, window, cx);
+        }
         let table_mode = self.turn_timeline_table.contains(row_id);
         let disclosure_key = format!("turn-timeline:{row_id}");
         let disclosure = self.disclosures.frame(&disclosure_key, expanded);
@@ -384,5 +393,40 @@ impl TranscriptModel {
             .text_color(a.text_subtle)
             .child(label)
             .into_any_element()
+    }
+}
+
+/// An open live timeline's pace: its bars grow a few pixels a second, so 30
+/// pictures a second is smooth.
+const LIVE_TIMELINE_FRAME: std::time::Duration = std::time::Duration::from_micros(33_333);
+
+/// How long until a live turn's `Working for …` label next reads differently
+/// (`format_timeline_duration` rounds to tenths of a second for the first
+/// minute, then to whole seconds).
+fn live_label_change(total_ms: f64) -> std::time::Duration {
+    let ms = if total_ms.is_finite() { total_ms.max(0.) } else { 0. };
+    let wait = if ms < 60_000. {
+        // …and the label turns into `1m 0s` at the minute.
+        (100. - (ms + 50.) % 100.).min(60_000. - ms)
+    } else {
+        1_000. - (ms + 500.) % 1_000.
+    };
+    std::time::Duration::from_secs_f64(wait.max(1.) / 1000.)
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    /// The label is redrawn right when it changes, never in between.
+    #[test]
+    fn a_live_label_is_redrawn_when_it_changes() {
+        for ms in [0., 1_234., 59_990., 61_200., 3_599_000.] {
+            let wait = live_label_change(ms).as_secs_f64() * 1000.;
+            let label = format_timeline_duration(ms);
+            assert_eq!(format_timeline_duration(ms + wait - 2.), label, "{ms}");
+            assert_ne!(format_timeline_duration(ms + wait + 1.), label, "{ms}");
+        }
     }
 }

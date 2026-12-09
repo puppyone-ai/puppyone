@@ -8,6 +8,7 @@ use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
+use crate::ui::motion::{Loop, LoopExt};
 use gpui_kit::component::Sizable as _;
 
 /// `--desktop-toolbar-action-radius`.
@@ -698,11 +699,9 @@ fn running_dot(tab: Id, t: Theme) -> AnyElement {
                 .border_1()
                 .border_color(t.agent())
                 .bg(t.accent)
-                .with_animation(
+                .looping(
                     ElementId::NamedInteger("tab-running".into(), tab),
-                    Animation::new(std::time::Duration::from_millis(1400))
-                        .repeat()
-                        .with_easing(ease_in_out),
+                    Loop::breathe(std::time::Duration::from_millis(1400)).with_easing(ease_in_out),
                     |dot, delta| {
                         let wave = 1. - (delta * 2. - 1.).abs();
                         dot.opacity(0.48 + 0.52 * wave)

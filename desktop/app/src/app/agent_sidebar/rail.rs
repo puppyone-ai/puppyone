@@ -4,6 +4,7 @@
 //! computer's header and chat list on the right.
 use super::model::MachineDescriptor;
 use super::*;
+use crate::ui::motion::{Loop, LoopExt};
 
 /// Width of the vertical computer rail strip in `ComputerRail` layout.
 pub(super) const RAIL_WIDTH: f32 = 48.;
@@ -366,12 +367,12 @@ impl AgentSidebar {
                 .items_center()
                 .justify_center()
                 .child(core)
-                .with_animation(
+                .looping(
                     ElementId::Name(SharedString::from(format!(
                         "agent-sidebar-tile-led-pulse-{}-{id}",
                         led.slug()
                     ))),
-                    Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                    Loop::breathe(std::time::Duration::from_millis(1400)),
                     |el, delta| {
                         let wave = 0.5 - 0.5 * (delta * std::f32::consts::TAU).cos();
                         el.opacity(0.42 + 0.58 * wave)

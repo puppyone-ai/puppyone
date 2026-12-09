@@ -22,6 +22,7 @@ use crate::{
     workspace::{PreviewData, PreviewResource},
 };
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use gpui_kit::component::Sizable as _;
 use std::{
     path::PathBuf,
@@ -693,9 +694,9 @@ impl DatabaseView {
                                 .path("icons/loader-circle.svg")
                                 .size(px(13.))
                                 .text_color(p.muted)
-                                .with_animation(
+                                .looping(
                                     "database-busy",
-                                    Animation::new(std::time::Duration::from_millis(800)).repeat(),
+                                    Loop::turn(std::time::Duration::from_millis(800)),
                                     |svg, delta| {
                                         svg.with_transformation(Transformation::rotate(percentage(
                                             delta,

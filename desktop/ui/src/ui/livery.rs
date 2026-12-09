@@ -13,6 +13,7 @@ use crate::workspace::cloud::livery::{
     LiveryFamily, LiveryPaintOptions, LiverySpec, LiveryStarMember, rasterize_livery,
 };
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use crate::ui::media::{
     pictures::{self, Picture, PictureKey},
     render_image_from_bgra,
@@ -393,9 +394,9 @@ impl RenderOnce for LiverySurface {
                                 b: 0.72,
                                 a: 0.72,
                             })
-                            .with_animation(
+                            .looping(
                                 SharedString::from(format!("livery-twinkle-{}", spec.seed)),
-                                Animation::new(Duration::from_millis(2200)).repeat(),
+                                Loop::breathe(Duration::from_millis(2200)),
                                 |d, delta| {
                                     let pulse = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
                                     d.opacity(0.25 + 0.75 * pulse)

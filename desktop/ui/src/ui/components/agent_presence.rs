@@ -5,6 +5,7 @@
 //! claim breathes its border; a finished one lingers dimmed. It takes no
 //! pointer events.
 use super::Icon;
+use crate::ui::motion::{Loop, LoopExt};
 use crate::{
     theme,
     ui::{appearance::ActiveAppearance, motion::ease_in_out},
@@ -128,9 +129,9 @@ impl RenderOnce for FilePresence {
         if self.active && !cx.reduce_motion() {
             // `desktop-agent-presence-breathe`: the border reaches the accent
             // halfway through each 1.5s cycle, easing in and out.
-            pill.with_animation(
+            pill.looping(
                 self.id,
-                Animation::new(std::time::Duration::from_millis(1500)).repeat(),
+                Loop::breathe(std::time::Duration::from_millis(1500)),
                 move |pill, delta| {
                     let segment = if delta < 0.5 {
                         delta * 2.

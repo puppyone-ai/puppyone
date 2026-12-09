@@ -8,6 +8,7 @@
 //! invite itself stays in the Agents dialog (`dialog`, `invite`).
 use super::window_cloud::WindowCloud;
 use super::*;
+use crate::ui::motion::{Loop, LoopExt};
 use crate::features::cloud::{CloudAgents, Opener, agent_status};
 use crate::features::source_control::{relative_time, short_date};
 use crate::localization::{t as tr, tf};
@@ -266,9 +267,9 @@ fn hop(mark: Div, name: &str) -> AnyElement {
     div()
         .relative()
         .child(mark)
-        .with_animation(
+        .looping(
             SharedString::from(format!("agent-hop:{name}")),
-            Animation::new(Duration::from_millis(2800)).repeat(),
+            Loop::travel(Duration::from_millis(2800)),
             move |d, delta| d.top(px(lift(delta))),
         )
         .into_any_element()
@@ -354,9 +355,9 @@ fn working_dots(t: Theme) -> Div {
             if still {
                 dot.opacity(0.7).into_any_element()
             } else {
-                dot.with_animation(
+                dot.looping(
                     ElementId::NamedInteger("agent-working-dot".into(), index),
-                    Animation::new(Duration::from_millis(1200)).repeat(),
+                    Loop::travel(Duration::from_millis(1200)),
                     move |dot, delta| {
                         let rise = dot_rise(delta, index);
                         dot.opacity(0.25 + 0.75 * rise).top(px(-1.5 * rise))

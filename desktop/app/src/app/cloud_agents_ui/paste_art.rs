@@ -6,6 +6,7 @@
 //! showing another Agent each pass, and a person who asked for less motion
 //! sees only the answered chat.
 use super::*;
+use crate::ui::motion::{Loop, LoopExt};
 
 /// The picture's column in the invite card.
 pub(super) const WIDTH: f32 = 128.;
@@ -243,14 +244,10 @@ pub(super) fn drawing(t: Theme) -> AnyElement {
     }
     div()
         .debug_selector(|| "cloud-agent-paste-art".into())
-        .with_animation(
-            "cloud-agent-paste-art",
-            Animation::new(LOOP).repeat(),
-            move |d, p| {
-                let pass = (crate::clock::now_ms() / LOOP.as_millis() as i64) as usize;
-                d.child(scene(Some(p), drawn(pass), t))
-            },
-        )
+        .looping("cloud-agent-paste-art", Loop::travel(LOOP), move |d, p| {
+            let pass = (crate::clock::now_ms() / LOOP.as_millis() as i64) as usize;
+            d.child(scene(Some(p), drawn(pass), t))
+        })
         .into_any_element()
 }
 

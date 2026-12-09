@@ -16,6 +16,7 @@ use crate::ui::{
 use crate::workspace::cloud::livery::resolve_livery_accent;
 use crate::workspace::cloud::presence::WorkbenchMemberPresence;
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use gpui_kit::{
     base::{Positioner, h_flex, v_flex},
     component::Sizable as _,
@@ -103,9 +104,9 @@ pub(in crate::app) fn member_faces_pill(
             let ring_el: AnyElement = if still {
                 ring.opacity(0.75).into_any_element()
             } else {
-                ring.with_animation(
+                ring.looping(
                     ring_id,
-                    Animation::new(Duration::from_millis(2400)).repeat(),
+                    Loop::breathe(Duration::from_millis(2400)),
                     |d, delta| {
                         let pulse = (delta * std::f32::consts::TAU).sin() * 0.5 + 0.5;
                         d.opacity(0.15 + 0.75 * pulse)

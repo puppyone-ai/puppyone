@@ -1,6 +1,6 @@
 //! Shared LoadingMark / placeholder material, not page-owned spinners.
-//! One window-independent clock, one bounded timer per App; only views that
-//! actually paint a visible loading surface subscribe for the next tick.
+//! Marks redraw through the app's one redraw clock (`motion::redraw`); only
+//! views that actually paint a visible loading surface ask for the next one.
 //!
 //! A mark is announced once, as a status: by the name it is given, else by
 //! the words it stands beside (`InlineLoading`, `PageLoading`), else by its
@@ -11,16 +11,11 @@ use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 pub use model::LoaderSize;
 use model::{Layout, Shape};
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-struct Clock {
-    pending: bool,
-    views: HashSet<EntityId>,
-}
-impl Global for Clock {}
+/// The marks' pace: 60 pictures a second, through the shared redraw clock
+/// (`motion::redraw`), so marks and other motion redraw a view together.
+const FRAME: Duration = Duration::from_micros(16_667);
 fn frame(window: &mut Window, cx: &mut App) -> (f64, bool) {
     let still = cx.reduce_motion();
     #[cfg(feature = "dev-capture")]
@@ -29,43 +24,16 @@ fn frame(window: &mut Window, cx: &mut App) -> (f64, bool) {
     {
         return (time, still);
     }
-    if !cx.has_global::<Clock>() {
-        cx.set_global(Clock {
-            pending: false,
-            views: HashSet::new(),
-        });
-    }
-    let clock = cx.global_mut::<Clock>();
     if !still {
-        clock.views.insert(window.current_view());
-        if !clock.pending {
-            clock.pending = true;
-            let timer = cx
-                .background_executor()
-                .timer(Duration::from_secs_f64(1. / 60.));
-            cx.spawn(async move |cx| {
-                timer.await;
-                cx.update(|cx| {
-                    let clock = cx.global_mut::<Clock>();
-                    clock.pending = false;
-                    let views = std::mem::take(&mut clock.views);
-                    for view in views {
-                        cx.notify(view);
-                    }
-                });
-            })
-            .detach();
-        }
+        let when = cx.background_executor().now() + FRAME;
+        crate::ui::motion::redraw::redraw_at(when, window, cx);
     }
     // CSS animations start when an element mounts; sharing a scheduler must
     // not make a newly mounted relay start in the middle of its cycle.
     let start = window.use_keyed_state("rounded-start", cx, |_, _| Instant::now());
     (start.read(cx).elapsed().as_secs_f64(), still)
 }
-fn visible(bounds: Bounds<Pixels>, window: &Window) -> bool {
-    let clip = bounds.intersect(&window.content_mask().bounds);
-    clip.size.width > px(0.) && clip.size.height > px(0.)
-}
+use crate::ui::motion::looping::visible;
 fn paint_shape(
     shape: Shape,
     opacity: f64,

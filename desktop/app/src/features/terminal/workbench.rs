@@ -12,6 +12,7 @@ use crate::features::agent_bench::{
 use crate::localization::{t as tr, tf};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
+use crate::ui::motion::{Loop, LoopExt};
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 
@@ -227,9 +228,9 @@ fn activity_grid(tab: u64, color: Rgba) -> AnyElement {
     div()
         .relative()
         .size(px(CELL * 2. + GAP))
-        .with_animation(
+        .looping(
             ElementId::NamedInteger("terminal-activity".into(), tab),
-            Animation::new(std::time::Duration::from_millis(800)).repeat(),
+            Loop::steps(std::time::Duration::from_millis(800), 16),
             move |grid, delta| {
                 let t = delta * 0.8;
                 let slot = ((t / 0.2) as usize).min(3);

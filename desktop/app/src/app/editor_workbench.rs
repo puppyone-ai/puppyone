@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::path::PathBuf;
 
@@ -254,10 +255,9 @@ impl EditorArea {
                                     .size(px(7.))
                                     .rounded_full()
                                     .bg(t.muted)
-                                    .with_animation(
+                                    .looping(
                                         ElementId::NamedInteger("editor-save-pulse".into(), slot),
-                                        Animation::new(std::time::Duration::from_millis(820))
-                                            .repeat(),
+                                        Loop::breathe(std::time::Duration::from_millis(820)),
                                         |d, delta| {
                                             // `tree-loading-pulse`: 0.35 → 0.9 → 0.35
                                             // opacity, 0.86 → 1 scale.

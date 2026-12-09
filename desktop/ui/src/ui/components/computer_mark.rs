@@ -12,6 +12,7 @@
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use std::{f32::consts::PI, time::Duration};
 
 pub use crate::workspace::computer_identity::*;
@@ -600,9 +601,9 @@ impl RenderOnce for ComputerMark {
                     .unwrap_or_else(|| SharedString::from(format!("computer-busy-{}", shape.id())));
                 Some(
                     dot_el
-                        .with_animation(
+                        .looping(
                             ElementId::Name(id),
-                            Animation::new(Duration::from_millis(1100)).repeat(),
+                            Loop::steps(Duration::from_millis(1100), 2),
                             |el, delta| el.opacity(if delta < 0.5 { 1. } else { 0. }),
                         )
                         .into_any_element(),

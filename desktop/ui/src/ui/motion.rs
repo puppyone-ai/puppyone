@@ -7,6 +7,14 @@
 //! Owners keep their own curve and plan (the pane frames ease in and out, the
 //! Explorer disclosure uses the product's trapezoid); the timeline only says
 //! how far along the motion is and when it is over.
+//!
+//! Motion that repeats while something runs uses [`looping::Loop`], and every
+//! redraw motion asks for goes through one clock ([`redraw`]).
+pub mod looping;
+pub mod redraw;
+
+pub use looping::{Loop, LoopExt};
+
 use std::time::{Duration, Instant};
 
 /// A motion that started at some instant and lasts `duration`.

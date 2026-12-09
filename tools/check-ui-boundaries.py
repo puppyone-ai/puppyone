@@ -584,6 +584,15 @@ for path in (root / 'src').rglob('*.rs'):
         continue
     if making_a_picture.search(code(path)):
         errors.append(f'{path.relative_to(root)}: makes a picture outside its owner; ask ui::media::pictures')
+# - Repeating motion goes through `ui::motion::Loop`: a repeating GPUI
+#   animation redraws its whole view on every display frame for as long as it
+#   is laid out, seen or not.
+repeating = re.compile(r'Animation::new\((?:[^()]|\([^()]*\))*\)\s*(?:\.\w+\([^()]*\)\s*)*\.repeat\(\)', re.S)
+for path in (root / 'src').rglob('*.rs'):
+    if fixture(path) or path.name.endswith('_tests.rs') or path.relative_to(root).as_posix().startswith('src/ui/motion'):
+        continue
+    if repeating.search(code(path)):
+        errors.append(f'{path.relative_to(root)}: repeating animation redraws every frame; use ui::motion::Loop')
 
 # Views stay readable: a view file over 500 lines (its tests aside) is
 # reported, not refused; split it along the product's components.

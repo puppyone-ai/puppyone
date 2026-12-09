@@ -9,6 +9,7 @@
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
+use crate::ui::motion::{Loop, LoopExt};
 use std::{f32::consts::PI, time::Duration};
 
 /// One full turn of the `Running` ring's arc.
@@ -129,9 +130,9 @@ fn ring(id: SharedString, size: f32, t: &theme::Theme, still: bool) -> AnyElemen
     let arc = if still {
         arc.into_any_element()
     } else {
-        arc.with_animation(
+        arc.looping(
             ElementId::Name(id),
-            Animation::new(RING_TURN).repeat(),
+            Loop::turn(RING_TURN),
             |arc, delta| {
                 arc.with_transformation(Transformation::rotate(radians(
                     delta * std::f32::consts::TAU,

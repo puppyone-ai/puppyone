@@ -2,6 +2,7 @@
 //! the active file icon theme.
 pub use crate::asset_catalog::ProductIcon;
 use crate::ui::appearance::ActiveAppearance;
+use crate::ui::motion::{Loop, LoopExt};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::StyledExt as _,
@@ -118,9 +119,9 @@ impl RenderOnce for Icon {
             .refine_style(&self.style);
         let icon = match self.spin {
             Some(id) => icon
-                .with_animation(
+                .looping(
                     id,
-                    Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                    Loop::turn(std::time::Duration::from_millis(900)),
                     |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
                 )
                 .into_any_element(),
