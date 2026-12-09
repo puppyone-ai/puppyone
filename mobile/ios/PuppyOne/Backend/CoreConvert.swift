@@ -111,13 +111,11 @@ extension Chat {
         shared = v.shared
     }
 
-    private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-    private static let isoPlain = ISO8601DateFormatter()
-    static func parseDate(_ s: String) -> Date? { iso.date(from: s) ?? isoPlain.date(from: s) }
+    private static let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoPlain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+    static func parseDate(_ s: String) -> Date? {
+        (try? iso.parse(s)) ?? (try? isoPlain.parse(s))
+    }
 
     /// As the desktop sidebar says it: "Now", "5m ago", "4h ago", "Yesterday", "3d ago", then a date.
     static func compactTime(_ date: Date) -> String {

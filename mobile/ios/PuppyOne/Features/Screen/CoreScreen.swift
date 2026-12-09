@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 // A computer's live screen through the shared core: desktop's RFB stream, drawn natively.
@@ -22,10 +23,16 @@ final class ScreenFeed {
     func attach(_ screenService: any ScreenService) {
         users += 1
         guard live == nil else { return }
-        let l = ScreenListener(feed: self)
+        let l = ScreenListener(
+            onState: { [weak self] next in self?.state = next },
+            onFrame: { [weak self] image, size in
+                self?.image = image
+                if self?.size != size { self?.size = size }
+            }
+        )
         listener = l
         live = try? screenService.openScreen(computerId: cid, rgba: false, events: l)
-        l.live = live
+        l.bind(live)
         if let live { state = live.state() } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
     }
@@ -42,6 +49,7 @@ final class ScreenFeed {
         if let image { poster = image }
         live?.leave()
         live = nil
+        listener?.bind(nil)
         listener = nil
         image = nil
         users = 0
@@ -64,30 +72,44 @@ final class ScreenFeed {
 }
 
 /// The core's calls arrive on its threads; pictures are made there and handed to the main actor.
-final class ScreenListener: ScreenEvents, @unchecked Sendable {
-    private weak var feed: ScreenFeed?
-    var live: LiveScreen?
+final class ScreenListener: ScreenEvents, Sendable {
+    private let liveBox = OSAllocatedUnfairLock<LiveScreen?>(initialState: nil)
+    private let onState: @MainActor @Sendable (ScreenState) -> Void
+    private let onFrame: @MainActor @Sendable (CGImage, CGSize) -> Void
     private let queue = DispatchQueue(label: "ai.puppyone.screen")
 
-    init(feed: ScreenFeed) { self.feed = feed }
+    init(
+        onState: @escaping @MainActor @Sendable (ScreenState) -> Void,
+        onFrame: @escaping @MainActor @Sendable (CGImage, CGSize) -> Void
+    ) {
+        self.onState = onState
+        self.onFrame = onFrame
+    }
+
+    func bind(_ live: LiveScreen?) {
+        liveBox.withLock { $0 = live }
+    }
 
     func changed() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let live = self.live else { return }
-            self.feed?.state = live.state()
-        }
+        guard let live = liveBox.withLock({ $0 }) else { return }
+        let nextState = live.state()
+        let onState = self.onState
+        Task { @MainActor in onState(nextState) }
     }
 
     func frame() { pull() }
 
     func pull() {
         queue.async { [weak self] in
-            guard let self, let live = self.live, let frame = live.takeFrame(), let image = Self.image(frame) else { return }
-            let size = CGSize(width: Int(frame.width), height: Int(frame.height))
-            DispatchQueue.main.async { [weak self] in
-                self?.feed?.image = image
-                if self?.feed?.size != size { self?.feed?.size = size }
+            guard let self,
+                  let live = self.liveBox.withLock({ $0 }),
+                  let frame = live.takeFrame(),
+                  let image = Self.image(frame) else {
+                return
             }
+            let size = CGSize(width: Int(frame.width), height: Int(frame.height))
+            let onFrame = self.onFrame
+            Task { @MainActor in onFrame(image, size) }
         }
     }
 

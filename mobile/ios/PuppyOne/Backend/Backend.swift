@@ -115,7 +115,7 @@ protocol ChatService: AnyObject {
     func makeNewChatId() -> String
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool
-    func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle
+    func openChat(chat: ChatModel, onChange: @escaping @MainActor @Sendable () -> Void) throws -> any ChatHandle
     func existingChatHandle(_ chatId: String) -> (any ChatHandle)?
     func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind]
 }

@@ -13,7 +13,7 @@ struct TurnView: View, Equatable {
     var onOpenDiff: (String, String?, String) -> Void
     var showTimeline: () -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.turn == rhs.turn &&
         lhs.index == rhs.index &&
         lhs.live == rhs.live &&

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 
 /// The shared Rust core (`mobile/bridge`, po-mobile): the same account, computers and Agent sessions as desktop.
@@ -11,30 +12,41 @@ enum Core {
     }
 }
 
-private final class CoreEvents: MobileEvents, @unchecked Sendable {
-    @MainActor weak var backend: CoreBackend?
+private final class CoreEvents: MobileEvents, Sendable {
+    private let handler = OSAllocatedUnfairLock<(@MainActor @Sendable (Change) -> Void)?>(initialState: nil)
+
+    func bind(_ onChange: @escaping @MainActor @Sendable (Change) -> Void) {
+        handler.withLock { $0 = onChange }
+    }
+
     func changed(change: Change) {
-        Task { @MainActor [weak self] in self?.backend?.handle(change) }
+        guard let onChange = handler.withLock({ $0 }) else { return }
+        Task { @MainActor in onChange(change) }
     }
 }
 
-private final class CoreAgentsListener: AgentsEvents, @unchecked Sendable {
-    private weak var backend: CoreBackend?
+private final class CoreAgentsListener: AgentsEvents, Sendable {
+    private let onChanged: @MainActor @Sendable (String, String?) -> Void
     private let openUrls: Bool
 
-    init(backend: CoreBackend, openUrls: Bool = true) {
-        self.backend = backend
+    init(
+        openUrls: Bool = true,
+        onChanged: @escaping @MainActor @Sendable (String, String?) -> Void
+    ) {
         self.openUrls = openUrls
+        self.onChanged = onChanged
     }
 
     func changed(computerId: String) {
-        Task { @MainActor [weak backend] in backend?.notifyAgentsChanged(computerId, copiedCode: nil) }
+        let onChanged = self.onChanged
+        Task { @MainActor in onChanged(computerId, nil) }
     }
 
     func copyCode(computerId: String, code: String) {
-        Task { @MainActor [weak backend] in
+        let onChanged = self.onChanged
+        Task { @MainActor in
             UIPasteboard.general.string = code
-            backend?.notifyAgentsChanged(computerId, copiedCode: code)
+            onChanged(computerId, code)
         }
     }
 
@@ -92,9 +104,15 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             shapeOrder: catalog.shapeOrder,
             quietColors: catalog.quietColors
         )
-        events.backend = self
+        events.bind { [weak self] change in
+            self?.handle(change)
+        }
         if let mobile {
-            personalAgentsClient = mobile.agents(events: CoreAgentsListener(backend: self))
+            personalAgentsClient = mobile.agents(
+                events: CoreAgentsListener { [weak self] cid, copiedCode in
+                    self?.notifyAgentsChanged(cid, copiedCode: copiedCode)
+                }
+            )
         }
     }
 
@@ -135,7 +153,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         personalAgentsClient = debugByoDemoAgents(
             mode: byoDemoMode,
             computerId: cid,
-            events: CoreAgentsListener(backend: self, openUrls: false)
+            events: CoreAgentsListener(openUrls: false) { [weak self] cid, copiedCode in
+                self?.notifyAgentsChanged(cid, copiedCode: copiedCode)
+            }
         )
     }
 
@@ -219,7 +239,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { isOpen && chat.approvalId != nil }
     func existingChatHandle(_ chatId: String) -> (any ChatHandle)? { nil }
 
-    func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle {
+    func openChat(chat: ChatModel, onChange: @escaping @MainActor @Sendable () -> Void) throws -> any ChatHandle {
         guard let core else { throw MobileError.Configuration }
         let session = chat.sessionId ?? (chat.id.hasPrefix("new-") ? nil : chat.id)
         let cliId = chat.a == AgentKind.puppy.rawValue ? nil : chat.a

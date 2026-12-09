@@ -123,7 +123,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool { chat.turns.isEmpty && chat.sessionId == nil }
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { chat.approvalId != nil }
 
-    func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle {
+    func openChat(chat: ChatModel, onChange: @escaping @MainActor @Sendable () -> Void) throws -> any ChatHandle {
         let handle = handles[chat.id] ?? SampleChatHandle(chat: chat, backend: self)
         if !running.contains(chat.id) { handle.syncFromModel(chat) }
         handles[chat.id] = handle

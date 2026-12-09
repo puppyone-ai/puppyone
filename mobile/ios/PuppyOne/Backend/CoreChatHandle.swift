@@ -31,9 +31,9 @@ actor CoreChatReader {
     }
 }
 
-final class ChatListener: ChatEvents, @unchecked Sendable {
-    private let onChange: @MainActor () -> Void
-    init(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
+final class ChatListener: ChatEvents, Sendable {
+    private let onChange: @MainActor @Sendable () -> Void
+    init(onChange: @escaping @MainActor @Sendable () -> Void) { self.onChange = onChange }
     func changed() {
         let cb = onChange
         Task { @MainActor in cb() }
