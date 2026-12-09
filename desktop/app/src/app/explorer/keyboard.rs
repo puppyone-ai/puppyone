@@ -168,7 +168,7 @@ impl Explorer {
             session.select(&row.path, false, false, cx);
             session
                 .scroll()
-                .scroll_to_item(index, ScrollStrategy::Center);
+                .scroll_to_item(index, ScrollStrategy::Nearest);
         });
         if !row.folder {
             self.open_row(index, cx);

@@ -327,3 +327,42 @@ fn a_finished_import_emits_one_typed_event_with_its_counts(cx: &mut TestAppConte
         }]
     );
 }
+/// `loadLinkedPathNode`: a document opened in folders the tree never read
+/// reads them one after another, then shows and selects it.
+#[gpui::test]
+fn revealing_a_document_reads_the_folders_it_sits_in(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::fs::write(dir.path().join("a/b/c.md"), "c").unwrap();
+    std::fs::write(dir.path().join("top.md"), "t").unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    let preferences = cx.new(|_| PreferencesStore::memory());
+    let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
+    let loads = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = loads.clone();
+    cx.update(|cx| {
+        cx.subscribe(&explorer, move |_, event: &SessionEvent, _| {
+            if let SessionEvent::LoadChildren(path) = event {
+                seen.borrow_mut().push(path.clone())
+            }
+        })
+        .detach()
+    });
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(ws.clone(), ws.list(Path::new("")).unwrap(), cx);
+        e.select(Path::new("top.md"), false, false, cx);
+        e.reveal(Path::new("a/b/c.md"), cx);
+    });
+    // The shell answers each request with the folder's listing.
+    for _ in 0..2 {
+        let folder = loads.borrow_mut().pop().expect("a folder to read");
+        explorer.update(cx, |e, cx| e.children_loaded(&folder, ws.list(&folder), cx));
+    }
+    explorer.read_with(cx, |e, _| {
+        assert!(loads.borrow().is_empty());
+        assert!(e.tree.index_of(Path::new("a/b/c.md")).is_some());
+        assert_eq!(e.tree.selected_roots(), vec![PathBuf::from("a/b/c.md")]);
+        assert!(e.revealing.is_none());
+    });
+}

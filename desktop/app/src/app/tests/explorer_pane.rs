@@ -894,3 +894,30 @@ fn denied_access_clears_the_cached_rows_a_network_failure_keeps(cx: &mut TestApp
     let error = session.read_with(cx, |s, _| s.operation_error().cloned());
     assert!(error.is_some_and(|e| e.contains("Forbidden")));
 }
+
+/// `DataWorkspace`'s active-path sync: a document opened from outside the
+/// tree (a pane switch, an Agent's file link) becomes the selection, so
+/// Copy or Delete right after never acts on the rows selected before it.
+#[gpui::test]
+fn a_document_opened_elsewhere_replaces_a_stale_selection(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let opened = Path::new("document/puppyone-desktop/architecture/03-workspace.md");
+    session.update(cx, |s, cx| {
+        s.select(Path::new("Cargo.toml"), false, false, cx);
+        s.select(Path::new("README.md"), true, false, cx);
+        assert_eq!(s.tree().selected_roots().len(), 2);
+        s.reveal(opened, cx);
+    });
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    cx.simulate_keystrokes("secondary-c");
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.tree().selected_roots(), vec![opened.to_path_buf()]);
+        assert_eq!(
+            s.clipboard(),
+            Some(&explorer::FileClipboard::Copy(vec![opened.to_path_buf()]))
+        );
+    });
+}

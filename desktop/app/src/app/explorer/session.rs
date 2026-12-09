@@ -158,6 +158,8 @@ pub(in crate::app) struct ExplorerSession {
     /// `(parent, entry)` currently being created by `Shell::start_create` /
     /// `DialogLayer::create_untitled` so `FilesBrowser` shows immediate feedback.
     creating: Option<(PathBuf, crate::features::create_new::Entry)>,
+    /// The document a reveal is opening folders for, while one is read.
+    revealing: Option<PathBuf>,
 }
 impl EventEmitter<SessionEvent> for ExplorerSession {}
 
@@ -211,6 +213,7 @@ impl ExplorerSession {
             notice_generation: 0,
             clipboard_op: None,
             creating: None,
+            revealing: None,
         };
         let files = preferences.read(cx).state.files.clone();
         session.apply_visibility(&files, cx);
@@ -568,6 +571,7 @@ impl ExplorerSession {
         let visibility = self.tree.visibility.clone();
         // The banner belongs to the project whose operation failed.
         self.operation_error = None;
+        self.revealing = None;
         self.op_inline = false;
         let empty = Retained {
             tree: Tree {
@@ -742,7 +746,15 @@ impl ExplorerSession {
             Ok(nodes) => self.tree.attach_children(path, nodes),
             Err(error) => self.tree.fail_children(path, error.to_string()),
         }
-        cx.notify();
+        // A reveal waiting on this folder goes on.
+        if let Some(revealing) = self
+            .revealing
+            .take_if(|revealing| revealing.starts_with(path))
+        {
+            self.reveal(&revealing, cx);
+        } else {
+            cx.notify();
+        }
     }
     /// A root read failed: a network failure keeps the rows shown (cached),
     /// but denied access clears them, so nothing the person may no longer
@@ -774,23 +786,18 @@ impl ExplorerSession {
     }
 
     // ------------------------------------------------------ expansion, focus
-    /// The editor opened `path`: the selection follows it.
+    /// The editor opened `path` (from the tree or anywhere else): its
+    /// folders open, read first when they never were, the selection becomes
+    /// it unless it already holds it, and the row scrolls just into view.
     pub fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let mut changed = false;
-        for parent in path.ancestors().skip(1) {
-            if let Some(node) = self.tree.find_mut(parent)
-                && node.folder
-                && node.loaded
-                && !node.expanded
-            {
-                node.expanded = true;
-                changed = true;
-            }
+        self.revealing = None;
+        if let Some(folder) = self.tree.reveal(path) {
+            self.revealing = Some(path.to_path_buf());
+            cx.emit(SessionEvent::LoadChildren(folder));
         }
-        if changed {
-            self.tree.rebuild();
+        if let Some(index) = self.tree.index_of(path) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         }
-        self.tree.selected = path.to_path_buf();
         cx.notify();
     }
     /// `onActivate`: a folder opens or closes (read first if it never was), a
