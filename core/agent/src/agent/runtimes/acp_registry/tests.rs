@@ -286,3 +286,24 @@ fn built_in_data_products_join_the_runtime_registry() {
         host.dispose().await.unwrap();
     });
 }
+
+#[test]
+fn antigravity_is_a_data_product_that_runs_agy_acp() {
+    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    let spec = provider_catalog::lookup_provider("antigravity").expect("antigravity registered");
+    assert_eq!(spec.display_name, "Antigravity");
+    assert!(spec.capabilities.chat);
+    let entry = po_contracts::acp_agents::builtin_acp_agents()
+        .iter()
+        .find(|entry| entry.id == "antigravity")
+        .unwrap();
+    let product = AcpRegistryProduct::from_agent_json(
+        entry.id,
+        entry.agent_json().unwrap(),
+        std::path::Path::new(&entry.asset_dir()),
+    )
+    .unwrap();
+    let launch = product.launch(current_platform_key().as_deref()).unwrap();
+    assert_eq!(launch.executable, LaunchExecutable::UserInstalled("agy".into()));
+    assert_eq!(launch.args, ["acp"]);
+}
