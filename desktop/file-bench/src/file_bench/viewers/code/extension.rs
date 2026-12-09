@@ -12,12 +12,13 @@
 //!   [`crate::file_bench::viewers::markdown::source_highlights`] (`CE-10`), and all syntax
 //!   roles evaluate through [`Tokens::get`] (`CE-11`).
 use super::{
+    comments::{CommentTokens, toggle_block_comment, toggle_line_comment},
     decorate::{
         Brackets, brackets_in_buffer, indent_guides_for_line, selection_matches_in_buffer,
         trailing_whitespace_in_buffer,
     },
     editing::{filter_typing_transaction, intercept_intent},
-    folding::{FoldState, FoldedCodeWidget, compute_fold_ranges},
+    folding::{FoldState, FoldedCodeWidget, compute_fold_ranges, outermost_regions, region_at},
     highlight::{Roles, SyntaxColors, syntax_highlighter},
     language::Language,
     lexical::{LexLang, LexSpan, clamp_char_boundary, highlight_with_lexer},
@@ -32,6 +33,7 @@ use crate::{
         },
         tokens::Tokens,
         engines::view::{
+            EditorView,
             command::Command,
             decoration::{
                 Block, BlockSplice, Decorations, InlineWidget, Mark, MarkStyle, RevealLayer,
@@ -45,7 +47,7 @@ use crate::{
     theme::{self, Theme},
     typography::Scale,
 };
-use gpui::{Hsla, Rgba};
+use gpui::{App, Context, Div, Hsla, KeyBinding, Rgba, actions, prelude::*};
 use gpui_kit::component::Rope as KitRope;
 use std::{
     cell::RefCell,
@@ -56,6 +58,35 @@ use std::{
 };
 
 pub const FOLD_FEATURE_ID: &str = "code.fold";
+/// Keyboard code commands (`CodeCommand`).
+pub const CODE_COMMAND_FEATURE_ID: &str = "code.command";
+/// Key context of the code editor (inside the view's `PuppyEditor`).
+pub const KEY_CONTEXT: &str = "CodeEditor";
+
+actions!(
+    code_editor,
+    [
+        FoldCode,
+        UnfoldCode,
+        FoldAll,
+        UnfoldAll,
+        ToggleLineComment,
+        ToggleBlockComment,
+    ]
+);
+
+/// CodeMirror's fold and comment commands (`foldKeymap`, `toggleComment`,
+/// `toggleBlockComment`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CodeCommand {
+    Fold,
+    Unfold,
+    FoldAll,
+    UnfoldAll,
+    LineComment,
+    BlockComment,
+}
+
 const MAX_SYNTAX_BYTES: usize = 1024 * 1024;
 const MAX_GUTTER_OVERLAY_LINES: usize = 25_000;
 
@@ -166,6 +197,72 @@ impl CodeExtension {
     pub fn with_lexical_language(mut self, lexical_language: Option<LexLang>) -> Self {
         self.lexical_language = lexical_language;
         self
+    }
+
+    /// The comment syntax of the language, or of its lexical fallback.
+    pub fn comment_tokens(&self) -> Option<CommentTokens> {
+        self.language
+            .comment_tokens()
+            .or_else(|| self.lexical_language.and_then(|l| l.comment_tokens()))
+    }
+
+    fn code_command(&mut self, command: CodeCommand, state: &EditorState) -> Option<Transaction> {
+        match command {
+            CodeCommand::LineComment | CodeCommand::BlockComment => {
+                if self.read_only {
+                    return None;
+                }
+                let tokens = self.comment_tokens()?;
+                if command == CodeCommand::LineComment {
+                    toggle_line_comment(state, tokens)
+                } else {
+                    toggle_block_comment(state, tokens)
+                }
+            }
+            CodeCommand::Fold
+            | CodeCommand::Unfold
+            | CodeCommand::FoldAll
+            | CodeCommand::UnfoldAll => {
+                self.ensure_derived(state, self.dark);
+                let regions = self.cache.borrow().fold_ranges.clone();
+                let doc = &state.doc;
+                let line = doc.line_index(state.selection.head);
+                let mut selection = state.selection;
+                let changed = match command {
+                    CodeCommand::Fold => {
+                        let region = region_at(&regions, line)?;
+                        // A caret in the folded body moves to its header.
+                        if line > region.start {
+                            selection = Selection::cursor(doc.line_range(region.start).end);
+                        }
+                        self.folds.fold(doc, region.start, state.revision)
+                    }
+                    CodeCommand::Unfold => {
+                        let mut changed = self.folds.unfold(doc, line);
+                        changed |=
+                            self.folds
+                                .unfold_containing(doc, &regions, state.selection.head);
+                        changed
+                    }
+                    CodeCommand::FoldAll => {
+                        let mut changed = false;
+                        for region in outermost_regions(&regions) {
+                            if line > region.start && line < region.end {
+                                selection = Selection::cursor(doc.line_range(region.start).end);
+                            }
+                            changed |= self.folds.fold(doc, region.start, state.revision);
+                        }
+                        changed
+                    }
+                    _ => self.folds.clear(),
+                };
+                if !changed {
+                    return None;
+                }
+                self.fold_epoch = self.fold_epoch.wrapping_add(1);
+                Some(Transaction::select(selection))
+            }
+        }
     }
 
     fn has_syntax_highlighting(&self) -> bool {
@@ -511,7 +608,68 @@ fn overlay_highlights_in(
     out
 }
 
+fn run_code_command(
+    view: &mut EditorView,
+    command: CodeCommand,
+    window: &mut gpui::Window,
+    cx: &mut Context<EditorView>,
+) {
+    view.run_command(&Command::new(CODE_COMMAND_FEATURE_ID, command), window, cx);
+}
+
 impl EditorExtension for CodeExtension {
+    fn key_context(&self) -> Option<&'static str> {
+        Some(KEY_CONTEXT)
+    }
+
+    fn register_keymap(&self, cx: &mut App) {
+        let c = Some(KEY_CONTEXT);
+        let conventions = crate::platform::conventions::Conventions::current();
+        cx.bind_keys([
+            KeyBinding::new(conventions.fold_code_key, FoldCode, c),
+            KeyBinding::new(conventions.unfold_code_key, UnfoldCode, c),
+            KeyBinding::new("ctrl-alt-[", FoldAll, c),
+            KeyBinding::new("ctrl-alt-]", UnfoldAll, c),
+            KeyBinding::new("secondary-/", ToggleLineComment, c),
+            KeyBinding::new("alt-shift-a", ToggleBlockComment, c),
+        ]);
+    }
+
+    fn bind_actions(&self, root: Div, cx: &mut Context<EditorView>) -> Div {
+        root.on_action(
+            cx.listener(|v, _: &FoldCode, w, cx| run_code_command(v, CodeCommand::Fold, w, cx)),
+        )
+        .on_action(
+            cx.listener(|v, _: &UnfoldCode, w, cx| run_code_command(v, CodeCommand::Unfold, w, cx)),
+        )
+        .on_action(
+            cx.listener(|v, _: &FoldAll, w, cx| run_code_command(v, CodeCommand::FoldAll, w, cx)),
+        )
+        .on_action(
+            cx.listener(|v, _: &UnfoldAll, w, cx| {
+                run_code_command(v, CodeCommand::UnfoldAll, w, cx)
+            }),
+        )
+        .on_action(cx.listener(|v, _: &ToggleLineComment, w, cx| {
+            // Without comment syntax (Markdown, JSON, plain text) the key
+            // keeps its window meaning (Markdown's live preview toggle).
+            if v.extension::<CodeExtension>()
+                .is_none_or(|e| e.comment_tokens().is_none())
+            {
+                cx.propagate();
+                return;
+            }
+            run_code_command(v, CodeCommand::LineComment, w, cx)
+        }))
+        .on_action(cx.listener(|v, _: &ToggleBlockComment, w, cx| {
+            run_code_command(v, CodeCommand::BlockComment, w, cx)
+        }))
+    }
+
+    fn indent_unit(&self) -> Option<usize> {
+        Some(self.language.tab_size())
+    }
+
     fn filter_transaction(&self, tr: &mut Transaction, state: &EditorState, read_only: bool) {
         filter_typing_transaction(self.language, tr, state, read_only);
     }
@@ -1006,6 +1164,9 @@ impl EditorExtension for CodeExtension {
     }
 
     fn command(&mut self, command: &Command, state: &EditorState) -> Option<Transaction> {
+        if command.feature() == CODE_COMMAND_FEATURE_ID {
+            return self.code_command(*command.payload::<CodeCommand>()?, state);
+        }
         if command.feature() != FOLD_FEATURE_ID {
             return None;
         }

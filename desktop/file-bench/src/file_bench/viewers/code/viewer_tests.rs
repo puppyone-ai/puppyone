@@ -874,3 +874,95 @@ fn chromatic_editor_highlighting_covers_treesitter_escapes_and_rust_go_cpp_files
         });
     }
 }
+
+fn folded(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> Vec<usize> {
+    view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        editor
+            .extension::<CodeExtension>()
+            .unwrap()
+            .folded_lines(editor.committed_doc())
+    })
+}
+
+fn caret(view: &Entity<CodeView>, at: usize, cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, _, cx| {
+        v.editor
+            .update(cx, |e, cx| e.set_selection(Selection::cursor(at), cx))
+    });
+    draw(cx);
+}
+
+/// CodeMirror's comment, fold and line keys reach a code file's editor
+/// (`toggleComment`, `foldKeymap`, `moveLineUp`, …).
+#[gpui::test]
+fn code_keys_comment_fold_and_move_lines(cx: &mut TestAppContext) {
+    let conventions = crate::platform::conventions::Conventions::current();
+    let source = "function f() {\n  return 1;\n}\nconst x = [\n  1,\n];\n";
+    let (view, _, cx) = setup(cx, "main.ts", source);
+    caret(&view, 20, cx);
+    cx.simulate_keystrokes("secondary-/");
+    draw(cx);
+    assert_eq!(
+        text(&view, cx),
+        "function f() {\n  // return 1;\n}\nconst x = [\n  1,\n];\n"
+    );
+    cx.simulate_keystrokes("secondary-/");
+    draw(cx);
+    assert_eq!(text(&view, cx), source);
+    cx.simulate_keystrokes("alt-shift-a");
+    draw(cx);
+    assert_eq!(
+        text(&view, cx),
+        "function f() {\n  ret/*  */urn 1;\n}\nconst x = [\n  1,\n];\n"
+    );
+    view.update_in(cx, |v, w, cx| v.history(false, w, cx));
+    draw(cx);
+
+    // Fold the block the caret is in, then every block; unfold them again.
+    cx.simulate_keystrokes(conventions.fold_code_key);
+    draw(cx);
+    assert_eq!(folded(&view, cx), [0]);
+    cx.simulate_keystrokes(conventions.unfold_code_key);
+    draw(cx);
+    assert!(folded(&view, cx).is_empty());
+    cx.simulate_keystrokes("ctrl-alt-[");
+    draw(cx);
+    assert_eq!(folded(&view, cx), [0, 3]);
+    cx.simulate_keystrokes("ctrl-alt-]");
+    draw(cx);
+    assert!(folded(&view, cx).is_empty());
+
+    // Line keys from the document view: move, copy, delete, blank line.
+    caret(&view, 28, cx);
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+    assert_eq!(
+        text(&view, cx),
+        "function f() {\n  return 1;\nconst x = [\n}\n  1,\n];\n"
+    );
+    cx.simulate_keystrokes("alt-up secondary-shift-k");
+    draw(cx);
+    assert_eq!(
+        text(&view, cx),
+        "function f() {\n  return 1;\nconst x = [\n  1,\n];\n"
+    );
+    caret(&view, 20, cx);
+    cx.simulate_keystrokes("secondary-enter");
+    draw(cx);
+    assert_eq!(
+        text(&view, cx),
+        "function f() {\n  return 1;\n  \nconst x = [\n  1,\n];\n"
+    );
+}
+
+/// Without comment syntax `Mod-/` is left to the window (Markdown's live
+/// preview toggle) instead of editing the text.
+#[gpui::test]
+fn comment_key_stands_aside_without_comment_syntax(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup_with_language(cx, "notes.md", "# Title\n", Some("markdown"));
+    caret(&view, 3, cx);
+    cx.simulate_keystrokes("secondary-/ alt-shift-a");
+    draw(cx);
+    assert_eq!(text(&view, cx), "# Title\n");
+}

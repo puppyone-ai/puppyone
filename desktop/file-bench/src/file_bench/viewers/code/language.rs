@@ -72,6 +72,20 @@ impl Language {
     pub fn tab_size(self) -> usize {
         if self.0 == "python" { 4 } else { 2 }
     }
+    /// The language's comment syntax (`commentTokens`); `None` where it has
+    /// none (JSON, plain text) or where `Mod-/` means something else
+    /// (Markdown's live preview / source toggle).
+    pub fn comment_tokens(self) -> Option<super::comments::CommentTokens> {
+        use super::comments::CommentTokens as T;
+        Some(match self.0 {
+            "javascript" | "jsx" | "typescript" | "tsx" | "scss" | "less" => T::C,
+            "css" => T::BLOCK_C,
+            "html" | "xml" => T::MARKUP,
+            "python" | "shell" | "yaml" | "toml" => T::HASH,
+            "sql" => T::SQL,
+            _ => return None,
+        })
+    }
     pub fn is_markdown(self) -> bool {
         self.0 == "markdown"
     }
