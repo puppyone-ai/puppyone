@@ -195,6 +195,9 @@ pub struct DocumentEditor {
     /// every surface it shows keeps that room at rest.
     chrome_inset: f32,
     pub pane_drag: Option<crate::file_bench::workbench::pane::PaneDrag>,
+    /// The pane shares the editor area with others: its handle moves it
+    /// (`canMovePane`).
+    pane_movable: bool,
     session: Option<Session>,
     surface: Option<Box<dyn ViewerSurface>>,
     subscription: Option<Subscription>,
@@ -231,6 +234,15 @@ pub struct DocumentEditor {
 impl EventEmitter<ClientMessage> for DocumentEditor {}
 
 impl DocumentEditor {
+    /// Whether other panes share the editor area: only then does the pane
+    /// handle move the pane (`canMovePane`).
+    pub fn set_pane_movable(&mut self, movable: bool, cx: &mut Context<Self>) {
+        if self.pane_movable != movable {
+            self.pane_movable = movable;
+            cx.notify();
+        }
+    }
+
     /// The open document as an image drop target, when its viewer is one.
     pub fn document_drop(&self) -> Option<Rc<dyn crate::file_bench::registry::DocumentDrop>> {
         self.surface.as_ref()?.document_drop()
@@ -263,6 +275,7 @@ impl DocumentEditor {
             chrome_inset: 0.,
             read_only: false,
             pane_drag: None,
+            pane_movable: false,
             session: None,
             surface: None,
             subscription: None,
@@ -1673,10 +1686,14 @@ impl Render for DocumentEditor {
         let cutout_native = crate::web_host::supports_cutouts();
         let label = self.session.as_ref().map(|s| s.name.clone());
         let chrome = label.as_ref().map(|name| {
-            let handle_label = crate::localization::tf(
-                "editor.panes.actionsFor",
-                &[("name", crate::localization::Arg::Text(name.clone()))],
-            );
+            let handle_label = if self.pane_movable {
+                crate::localization::t("editor.panes.dragToMove").to_owned()
+            } else {
+                crate::localization::tf(
+                    "editor.panes.actionsFor",
+                    &[("name", crate::localization::Arg::Text(name.clone()))],
+                )
+            };
             let toggle = cx.entity().downgrade();
             let current_bounds = self.bounds.get();
             let live_bounds = self.bounds.clone();
@@ -1689,11 +1706,14 @@ impl Render for DocumentEditor {
                 cutout_native,
                 name,
                 handle_label.into(),
-                self.pane_drag.clone().map(|mut drag| {
-                    drag.pane = current_bounds;
-                    drag.live_bounds = Some(live_bounds);
-                    drag
-                }),
+                self.pane_drag
+                    .clone()
+                    .filter(|_| self.pane_movable)
+                    .map(|mut drag| {
+                        drag.pane = current_bounds;
+                        drag.live_bounds = Some(live_bounds);
+                        drag
+                    }),
                 move |window, cx| {
                     let _ = toggle.update(cx, |this, cx| this.toggle_pane_menu(window, cx));
                 },

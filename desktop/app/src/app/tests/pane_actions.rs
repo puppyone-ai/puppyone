@@ -195,6 +195,7 @@ fn only_an_empty_pane_in_a_split_offers_to_close(cx: &mut TestAppContext) {
     let only = panes(&view, cx)[0].0.clone();
     focus_pane(&view, cx, &only);
     assert!(!offers_close(cx, &only), "a lone empty pane offers no ×");
+    assert!(cx.debug_bounds("editor-pane-empty").is_none());
     begin(&view, cx, Intent::OpenFile("a.md".into()));
     settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
     view.update(cx, |s, cx| {
@@ -213,6 +214,10 @@ fn only_an_empty_pane_in_a_split_offers_to_close(cx: &mut TestAppContext) {
     assert!(
         offers_close(cx, &empty),
         "an empty pane beside another closes"
+    );
+    assert!(
+        cx.debug_bounds("editor-pane-empty").is_some(),
+        "and asks for a file"
     );
 }
 
@@ -601,6 +606,22 @@ fn the_pane_handle_shows_in_the_top_third_and_one_menu_opens_at_a_time(cx: &mut 
     click_handle(cx, "a.md");
     draw(cx);
     assert!(!menu_open(&a, cx));
+    // `canMovePane`: a lone pane's handle does not move it.
+    let handle = handle_of(cx, "a.md");
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        point(handle.x + px(40.), handle.y + px(40.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(cx);
+    assert!(!dragging(cx), "a lone pane does not move");
+    cx.simulate_mouse_up(
+        point(handle.x + px(40.), handle.y + px(40.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(cx);
 
     view.update(cx, |s, cx| {
         s.session.docs.update(cx, |d, _| {
@@ -652,6 +673,10 @@ fn a_pane_moves_by_its_handle_and_escape_cancels_the_move(cx: &mut TestAppContex
         assert_eq!(drop_preview(&view, cx), None, "never onto its own pane");
         cx.simulate_mouse_move(edge, Some(MouseButton::Left), Modifiers::default());
         draw(cx);
+        assert!(
+            cx.debug_bounds("editor-move-source").is_some(),
+            "the moved pane dims"
+        );
         assert_eq!(
             drop_preview(&view, cx),
             Some((
@@ -680,6 +705,7 @@ fn a_pane_moves_by_its_handle_and_escape_cancels_the_move(cx: &mut TestAppContex
     draw(cx);
     assert!(!dragging(cx));
     assert_eq!(drop_preview(&view, cx), None);
+    assert!(cx.debug_bounds("editor-move-source").is_none());
     assert_eq!(panes(&view, cx), [before[1].clone(), before[0].clone()]);
     view.read_with(cx, |s, cx| {
         assert_eq!(s.files(cx).state().unwrap().layout.active, before[0].0)

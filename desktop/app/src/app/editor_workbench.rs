@@ -845,6 +845,12 @@ impl EditorArea {
                               event: &DragMoveEvent<crate::file_bench::workbench::pane::PaneDrag>,
                               _,
                               cx| {
+                            // `data-move-source`: the moved pane dims.
+                            let (owner, moved) = (event.drag(cx).owner, event.drag(cx).slot);
+                            if owner == cx.entity_id() && s.moving != Some(moved) {
+                                s.moving = Some(moved);
+                                cx.notify();
+                            }
                             let drag = event.drag(cx);
                             let docs = s.docs.read(cx);
                             let own = shows.as_deref().and_then(|key| docs.slot_for_key(key))
@@ -987,6 +993,7 @@ impl EditorArea {
                     .on_drop(cx.listener(
                         move |s, drag: &crate::file_bench::workbench::pane::PaneDrag, w, cx| {
                             s.drop = None;
+                            s.moving = None;
                             if drag.owner != cx.entity_id()
                                 || !s.docs.read(cx).visible_slots().contains(&drag.slot)
                                 || s.gate.modal
@@ -1051,6 +1058,24 @@ impl EditorArea {
                     // pane is the editor area itself (`showPaneHandle`).
                     let close = id.clone();
                     let selector = format!("close-empty:{id}");
+                    let t = cx.palette();
+                    // `desktop-editor-pane-empty`: "Select a file to preview".
+                    view = view.child(
+                        div()
+                            .id(SharedString::from(format!("editor-pane-empty-{id}")))
+                            .debug_selector(|| "editor-pane-empty".into())
+                            .role(Role::Status)
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .px(px(24.))
+                            .text_center()
+                            .text_size(px(theme::ty().ui.body))
+                            .text_color(t.muted)
+                            .child(crate::localization::t("shared-ui.preview.selectFile")),
+                    );
                     view = view.child(
                         div()
                             .debug_selector(move || selector.clone())
@@ -1168,6 +1193,19 @@ impl EditorArea {
                         }
                         view = view.child(cards);
                     }
+                }
+                // `[data-move-source]`: the pane being moved dims to 0.58
+                // inside the resizer's active frame.
+                if cx.has_active_drag() && slot.is_some() && self.moving == slot {
+                    let t = cx.palette();
+                    view = view.opacity(0.58).child(
+                        div()
+                            .debug_selector(|| "editor-move-source".into())
+                            .absolute()
+                            .inset_0()
+                            .border_1()
+                            .border_color(theme::alpha(t.pane_resizer_active, 0.76)),
+                    );
                 }
                 view.into_any_element()
             }
