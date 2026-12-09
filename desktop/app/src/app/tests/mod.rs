@@ -41,6 +41,7 @@ mod pane_layout;
 mod project_lifecycle;
 mod save_status;
 mod settings_import;
+mod shortcut_reference;
 mod sidebar_surfaces;
 mod sign_in_dialog;
 mod source_companion;

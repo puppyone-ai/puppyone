@@ -67,6 +67,31 @@ impl FoldState {
         }
     }
 
+    /// Fold the region headed by `line`; whether it was not folded yet.
+    pub fn fold(&mut self, doc: &Buffer, line: usize, revision: u64) -> bool {
+        if self.is_folded(doc, line) {
+            return false;
+        }
+        self.anchors
+            .push(Anchor::after(doc.line_range(line).start, revision));
+        true
+    }
+
+    /// Unfold the region headed by `line`; whether it was folded.
+    pub fn unfold(&mut self, doc: &Buffer, line: usize) -> bool {
+        let start = doc.line_range(line).start;
+        let before = self.anchors.len();
+        self.anchors.retain(|a| a.offset != start);
+        self.anchors.len() != before
+    }
+
+    /// Unfold everything; whether anything was folded.
+    pub fn clear(&mut self) -> bool {
+        let folded = !self.anchors.is_empty();
+        self.anchors.clear();
+        folded
+    }
+
     /// Unfold any active region covering `offset`.
     pub fn unfold_containing(
         &mut self,
@@ -113,6 +138,34 @@ impl FoldState {
             }
         }
     }
+}
+
+/// The region `foldCode` folds at `line`: the one it heads, else the
+/// innermost one whose body holds it.
+pub fn region_at(regions: &[Range<usize>], line: usize) -> Option<Range<usize>> {
+    regions
+        .iter()
+        .find(|r| r.start == line)
+        .or_else(|| {
+            regions
+                .iter()
+                .filter(|r| r.start < line && line < r.end)
+                .max_by_key(|r| r.start)
+        })
+        .cloned()
+}
+
+/// The outermost regions (`foldAll`): each one skips the regions inside it.
+pub fn outermost_regions(regions: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut sorted = regions.to_vec();
+    sorted.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for r in sorted {
+        if out.last().is_none_or(|last| r.start >= last.end) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 fn indent_cols(line: &str, tab_size: usize) -> Option<usize> {
@@ -225,5 +278,27 @@ mod unit_tests {
         let py = Buffer::new("def f():\n    if ok:\n        pass\n\ndef g():\n    return 1\n");
         let py_folds = compute_fold_ranges(&py, Language("python"));
         assert_eq!(py_folds, vec![0..3, 1..3, 4..6]);
+    }
+
+    #[test]
+    fn picks_the_region_at_a_line_and_the_outermost_regions() {
+        let regions = [0..6, 1..3, 3..5];
+        assert_eq!(
+            region_at(&regions, 1),
+            Some(1..3),
+            "the region a line heads"
+        );
+        assert_eq!(
+            region_at(&regions, 2),
+            Some(1..3),
+            "the innermost holding it"
+        );
+        assert_eq!(region_at(&regions, 4), Some(3..5));
+        assert_eq!(region_at(&regions, 7), None);
+        assert_eq!(outermost_regions(&regions), vec![0..6]);
+        assert_eq!(
+            outermost_regions(&[2..4, 0..2, 5..9, 6..8]),
+            vec![0..2, 2..4, 5..9]
+        );
     }
 }

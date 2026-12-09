@@ -54,9 +54,12 @@ pub const BACKGROUND_PARSE_BYTES: usize = 256 * 1024;
 const PREVIEW_RECORDS: usize = 100;
 const NOTICE_BANNER_HEIGHT: f32 = 36.;
 
-actions!(csv_table, [Undo, Redo]);
+actions!(csv_table, [Undo, Redo, OpenCellLink]);
 
 pub fn bind_keys(cx: &mut App) {
+    // The cell's keys are bound after the view's own (`Mod-Enter` is the
+    // view's blank line elsewhere), and later bindings win.
+    crate::file_bench::engines::view::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("secondary-z", Undo, Some("CsvTable")),
         KeyBinding::new("secondary-shift-z", Redo, Some("CsvTable")),
@@ -65,7 +68,16 @@ pub fn bind_keys(cx: &mut App) {
             InsertSoftNewline,
             Some("CsvCell > PuppyEditor"),
         ),
+        // `CsvCellEditor`: ⌘Enter opens the link in the cell.
+        KeyBinding::new(
+            "secondary-enter",
+            OpenCellLink,
+            Some("CsvCell > PuppyEditor"),
+        ),
     ]);
+    if crate::platform::conventions::Conventions::current().redo_with_primary_y {
+        cx.bind_keys([KeyBinding::new("secondary-y", Redo, Some("CsvTable"))]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2005,6 +2017,9 @@ impl Render for CsvEditor {
             }))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(false, window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.undo(true, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenCellLink, _, cx| {
+                this.open_cell_link(cx);
+            }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
                 this.close_menu(false, window, cx);
                 if this.live {

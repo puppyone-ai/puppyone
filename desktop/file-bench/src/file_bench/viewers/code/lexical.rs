@@ -51,6 +51,19 @@ pub enum LexLang {
     Config,
 }
 
+impl LexLang {
+    /// The family's comment syntax; Markdown has none `Mod-/` should use.
+    pub fn comment_tokens(self) -> Option<super::comments::CommentTokens> {
+        use super::comments::CommentTokens as T;
+        Some(match self {
+            Self::Rust | Self::Go | Self::CFamily | Self::JavaLike | Self::Swift => T::C,
+            Self::RubyLike | Self::Config => T::HASH,
+            Self::Lua => T::LUA,
+            Self::Markdown => return None,
+        })
+    }
+}
+
 /// Maps a lowercase language tag or file extension onto a [`LexLang`].
 pub fn resolve_lexical_language(tag: &str) -> Option<LexLang> {
     let lower = tag.trim().to_ascii_lowercase();

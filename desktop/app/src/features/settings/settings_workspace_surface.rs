@@ -46,6 +46,8 @@ pub enum SettingsEvent {
     /// and Settings opens on its Members.
     CreateSpace,
 }
+/// The directory column's width (`504cfeeb3`).
+const NAVIGATION_WIDTH: f32 = 240.;
 pub struct SettingsWorkspaceSurface {
     pub preferences: Entity<PreferencesStore>,
     pub root: Option<PathBuf>,
@@ -63,6 +65,8 @@ pub struct SettingsWorkspaceSurface {
     pub(super) requested_space: Option<String>,
     pub(super) repository: Entity<RepositorySettings>,
     pub(super) patterns: Entity<crate::ui::form_input::TextInput>,
+    /// The keyboard shortcut reference's search field.
+    pub(super) shortcut_search: Entity<crate::ui::form_input::TextInput>,
     /// Transient "Copied" feedback keyed by the copied control.
     pub(super) copied: Option<(SharedString, std::time::Instant)>,
     /// The New-menu page's open row context menu.
@@ -323,6 +327,22 @@ impl SettingsWorkspaceSurface {
             |_, _, _: &crate::ui::form_input::InputEvent, cx| cx.notify(),
         )
         .detach();
+        let shortcut_search = cx.new(|cx| {
+            let mut input = crate::ui::form_input::TextInput::new(
+                tr("settings.shortcuts.searchPlaceholder"),
+                false,
+                200,
+                window,
+                cx,
+            );
+            input.appearance = false;
+            input
+        });
+        cx.subscribe(
+            &shortcut_search,
+            |_, _, _: &crate::ui::form_input::InputEvent, cx| cx.notify(),
+        )
+        .detach();
         let cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &cloud {
             cx.observe(cloud, |s, _, cx| {
@@ -383,6 +403,7 @@ impl SettingsWorkspaceSurface {
             agents,
             repository,
             patterns,
+            shortcut_search,
             copied: None,
             create_new_menu: None,
             computer_menu: None,
@@ -568,8 +589,9 @@ impl SettingsWorkspaceSurface {
 impl Render for SettingsWorkspaceSurface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
-        // `grid-template-columns: clamp(164px, 24vw, 196px)` of the window width.
-        let width = (f32::from(window.viewport_size().width) * 0.24).clamp(164., 196.);
+        // `.desktop-settings-dialog-layout { grid-template-columns: 240px … }`:
+        // wide enough for every label on one line.
+        let width = NAVIGATION_WIDTH;
         if let Some(page) = self.capture_page
             && available(page, self.visibility(cx))
         {

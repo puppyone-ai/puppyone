@@ -5,5 +5,7 @@
 pub mod keymap;
 pub mod model;
 
-pub use keymap::{bind_keys, on_app_actions};
+#[cfg(test)]
+pub use keymap::bind_keys;
+pub use keymap::{bind_all_keys, on_app_actions};
 pub use model::{app_menus, dock_menu};
