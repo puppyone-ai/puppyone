@@ -14,15 +14,24 @@ struct Capabilities: Equatable {
     static let real = Capabilities(computerActions: false, createComputer: false, terminal: false, chatEdits: false, attachments: false)
 }
 
-/// How the active backend serves files and version history views.
-enum FilesPresentation { case remote, local }
-/// How the active backend serves computer screens.
-enum ScreenPresentation { case live, simulated }
-/// How the active backend populates the Agent picker.
-enum AgentCatalogMode { case dynamic, staticList }
+/// Static + initial snapshot supplied by a backend when creating `AppStore`.
+struct BackendInitialState {
+    var startError: String?
+    var loadState: LoadState
+    var signedIn: Bool
+    var account: AccountInfo?
+    var user: UserInfo
+    var plan: PlanInfo?
+    var computers: [Computer]
+    var chats: [ChatModel]
+    var foldedComputers: Set<String>
+    var shapes: [String: ShapeInfo]
+    var shapeOrder: [String]
+    var quietColors: [String]
+}
 
 /// Point-in-time state read from a `ChatHandle` and applied onto a `ChatModel`.
-struct ChatSnapshot {
+struct ChatSnapshot: Sendable {
     var turns: [Turn]
     var state: ChatState
     var sessionId: String?
@@ -56,72 +65,55 @@ protocol BackendSink: AnyObject {
     func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo, copiedCode: String?)
 }
 
-/// Abstraction over the shared Rust core (`CoreBackend`) and the offline preview data (`SampleBackend`).
+// MARK: - Focused Service Protocols
+
+/// Sign-in lifecycle and notification authorization rules.
 @MainActor
-protocol Backend: AnyObject {
-    var capabilities: Capabilities { get }
-    var filesPresentation: FilesPresentation { get }
-    var screenPresentation: ScreenPresentation { get }
-    var agentCatalogMode: AgentCatalogMode { get }
-    /// Whether chats fetch their turns asynchronously from a remote session.
-    var syncsRemoteHistory: Bool { get }
-
-    var startError: String? { get }
-    var initialLoadState: LoadState { get }
-    var initialSignedIn: Bool { get }
-    var initialAccount: AccountInfo? { get }
-    var initialUser: UserInfo { get }
-    var initialPlan: PlanInfo? { get }
-    var initialComputers: [Computer] { get }
-    var initialChats: [ChatModel] { get }
-    var shapes: [String: ShapeInfo] { get }
-    var shapeOrder: [String] { get }
-    var quietColors: [String] { get }
-
-    func attach(sink: any BackendSink)
-    func start()
-    func shouldRequestNotifications(account: AccountInfo?, loadState: LoadState) -> Bool
-
-    // MARK: Account
+protocol AccountService: AnyObject {
     func signIn()
     func signOut()
     func cancelSignIn()
+    func shouldRequestNotifications(account: AccountInfo?, loadState: LoadState) -> Bool
+}
 
-    // MARK: Computers & Sessions
+/// Refreshing computers and loading session lists per computer.
+@MainActor
+protocol ComputerDirectory: AnyObject {
     func refresh()
     func loadSessions(computerId: String)
+}
 
-    // MARK: Chats
+/// Opening and managing chat handles and agent catalog lookup.
+@MainActor
+protocol ChatService: AnyObject {
+    var syncsRemoteHistory: Bool { get }
     func makeNewChatId() -> String
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool
-    func registerChat(_ chat: ChatModel)
     func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle
-    func backgroundChatHandle(_ chatId: String) -> (any ChatHandle)?
-    func renameChat(_ chatId: String, to name: String)
-    func deleteChat(_ chatId: String)
+    func existingChatHandle(_ chatId: String) -> (any ChatHandle)?
+    func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind]
+}
 
-    // MARK: Files & Versions
+/// Remote workspace files and saved version history (implemented by `CoreBackend`).
+@MainActor
+protocol FileBrowser: AnyObject {
     func openFiles(computerId: String, again: Bool) -> FilesState
     func listFiles(computerId: String, path: String) async throws -> [FileEntry]
     func readFile(computerId: String, path: String) async throws -> FileContent
     func versions(computerId: String, more: Bool) async throws -> VersionList
     func version(computerId: String, versionId: String) async throws -> VersionInfo
+}
 
-    // MARK: Local sample files & history (default empty for CoreBackend)
-    func rootFolders(computerId: String) -> [FileNode]
-    func fileNode(computerId: String, path: [String]) -> FileNode?
-    func fileBody(computerId: String, path: [String]) -> FileBody?
-    func sampleCommits(computerId: String) -> [Commit]
-    func sampleChanges(computerId: String) -> [FileChange]
-    func sampleDiff(path: String, add: Int, del: Int) -> [DiffLine]
-    func restoreCommit(computerId: String, commitId: String)
-
-    // MARK: Screen
+/// Live RFB screen streams (implemented by `CoreBackend`).
+@MainActor
+protocol ScreenService: AnyObject {
     func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
+}
 
-    // MARK: Personal BYO CLIs
-    func agents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind]
+/// Personal BYO CLI discovery, model selection, and device-code sign-in (implemented by `CoreBackend`).
+@MainActor
+protocol PersonalAgents: AnyObject {
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo?
     func probeAgents(computerId: String)
     func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?)
@@ -130,8 +122,11 @@ protocol Backend: AnyObject {
     func retryCli(computerId: String, cliId: String)
     func cancelCliSignIn(computerId: String)
     func logoutCli(computerId: String, cliId: String)
+}
 
-    // MARK: Computer actions & terminal (sample-only)
+/// Computer and chat mutations not yet exported by bridge (currently implemented by `SampleBackend`).
+@MainActor
+protocol ComputerAdmin: AnyObject {
     func wake(computerId: String)
     func sleep(computerId: String)
     func restart(computerId: String)
@@ -141,53 +136,42 @@ protocol Backend: AnyObject {
     func deleteComputer(computerId: String)
     func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String?
     func createProgress(computerId: String) -> Double?
+    func renameChat(_ chatId: String, to name: String)
+    func deleteChat(_ chatId: String)
+}
+
+/// Offline local-only files, git history, diffs, and simulated terminal (only `SampleBackend`).
+@MainActor
+protocol LocalContent: AnyObject {
+    func rootFolders(computerId: String) -> [FileNode]
+    func fileNode(computerId: String, path: [String]) -> FileNode?
+    func fileBody(computerId: String, path: [String]) -> FileBody?
+    func commits(computerId: String) -> [Commit]
+    func changes(computerId: String) -> [FileChange]
+    func diff(path: String, add: Int, del: Int) -> [DiffLine]
+    func restoreCommit(computerId: String, commitId: String)
     func terminalLog(computerId: String) -> [String]
     func runTerminal(computerId: String, folder: String?, line: String)
 }
 
-extension Backend {
-    func start() {}
-    func registerChat(_ chat: ChatModel) {}
-    func backgroundChatHandle(_ chatId: String) -> (any ChatHandle)? { nil }
-    func renameChat(_ chatId: String, to name: String) {}
-    func deleteChat(_ chatId: String) {}
+// MARK: - Root Backend Composition
 
-    func openFiles(computerId: String, again: Bool) -> FilesState { .closed }
-    func listFiles(computerId: String, path: String) async throws -> [FileEntry] { [] }
-    func readFile(computerId: String, path: String) async throws -> FileContent { .noPreview(kind: "file") }
-    func versions(computerId: String, more: Bool) async throws -> VersionList { VersionList(versions: [], hasMore: false, total: 0) }
-    func version(computerId: String, versionId: String) async throws -> VersionInfo {
-        VersionInfo(id: versionId, message: "", who: "", createdAt: nil, changes: [], changesLoaded: false, labels: [], current: false)
-    }
+/// Composes the required and optional services of an active backend without silent empty defaults.
+@MainActor
+protocol Backend: AnyObject {
+    var capabilities: Capabilities { get }
+    var initialState: BackendInitialState { get }
 
-    func rootFolders(computerId: String) -> [FileNode] { [] }
-    func fileNode(computerId: String, path: [String]) -> FileNode? { nil }
-    func fileBody(computerId: String, path: [String]) -> FileBody? { nil }
-    func sampleCommits(computerId: String) -> [Commit] { [] }
-    func sampleChanges(computerId: String) -> [FileChange] { [] }
-    func sampleDiff(path: String, add: Int, del: Int) -> [DiffLine] { DiffLine.generic(path: path, add: add, del: del) }
-    func restoreCommit(computerId: String, commitId: String) {}
+    var account: any AccountService { get }
+    var directory: any ComputerDirectory { get }
+    var chats: any ChatService { get }
 
-    func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen? { nil }
+    var files: (any FileBrowser)? { get }
+    var screen: (any ScreenService)? { get }
+    var agents: (any PersonalAgents)? { get }
+    var admin: (any ComputerAdmin)? { get }
+    var localContent: (any LocalContent)? { get }
 
-    func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? { nil }
-    func probeAgents(computerId: String) {}
-    func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?) {}
-    func requestCliSignIn(computerId: String, cliId: String) {}
-    func reopenCliSignIn(computerId: String) {}
-    func retryCli(computerId: String, cliId: String) {}
-    func cancelCliSignIn(computerId: String) {}
-    func logoutCli(computerId: String, cliId: String) {}
-
-    func wake(computerId: String) {}
-    func sleep(computerId: String) {}
-    func restart(computerId: String) {}
-    func renameComputer(computerId: String, to name: String) {}
-    func setLook(computerId: String, shape: String, color: String) {}
-    func setSleepAfter(computerId: String, _ value: String) {}
-    func deleteComputer(computerId: String) {}
-    func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String? { nil }
-    func createProgress(computerId: String) -> Double? { nil }
-    func terminalLog(computerId: String) -> [String] { [] }
-    func runTerminal(computerId: String, folder: String?, line: String) {}
+    func attach(sink: any BackendSink)
+    func start()
 }

@@ -78,7 +78,7 @@ private struct IslandEars: View {
             ComputerMark(computer, size: 20, busy: store.isBusy(computer.id))
             Spacer()
             Group {
-                if store.backend.screenPresentation == .simulated { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
+                if store.backend.screen == nil { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
                 // Live only while its Agent works (the computer is awake then); a glance never wakes it.
                 else if chat.st == .working { LiveScreenView(cid: computer.id, compact: true) }
                 else { Image(systemName: "display").font(.system(size: 15)).foregroundStyle(.white.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -145,10 +145,9 @@ struct ScreenWithControl: View {
     @State private var pointer: CGPoint?
 
     var body: some View {
-        switch store.backend.screenPresentation {
-        case .simulated:
+        if store.backend.screen == nil {
             sample
-        case .live:
+        } else {
             LiveScreenView(cid: cid, interactive: store.tookOver.contains(cid))
                 .overlay {
                     if store.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
@@ -308,7 +307,7 @@ struct FullScreenView: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if mine && typing && store.backend.screenPresentation == .live, let feed = store.screenFeed(cid) {
+            if mine && typing && store.backend.screen != nil, let feed = store.screenFeed(cid) {
                 VStack { Spacer(); ScreenKeyboard(feed: feed, name: store.computer(cid)?.name ?? "").padding(16) }
             }
             HStack(spacing: 12) {

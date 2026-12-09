@@ -9,7 +9,7 @@ struct TerminalView: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        let log = store.backend.terminalLog(computerId: cid)
+        let log = store.backend.localContent?.terminalLog(computerId: cid) ?? []
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -32,7 +32,7 @@ struct TerminalView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .foregroundStyle(.white)
                     .focused($typing)
-                    .onSubmit { store.backend.runTerminal(computerId: cid, folder: folder, line: line); line = ""; typing = true }
+                    .onSubmit { store.backend.localContent?.runTerminal(computerId: cid, folder: folder, line: line); line = ""; typing = true }
             }
             .font(.system(.body, design: .monospaced))
             .padding(.horizontal, 16).padding(.vertical, 12)

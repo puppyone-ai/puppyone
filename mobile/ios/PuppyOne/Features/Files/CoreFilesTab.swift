@@ -143,8 +143,9 @@ struct CoreFilesTab: View {
     }
 
     private func load() async {
+        guard let files = store.backend.files else { return }
         do {
-            let rows = try await store.backend.listFiles(computerId: c.id, path: "")
+            let rows = try await files.listFiles(computerId: c.id, path: "")
             root = rows
             error = nil
             // The first folder starts open, as on the sample.
@@ -159,7 +160,8 @@ struct CoreFilesTab: View {
     }
 
     private func loadKids(_ path: String) async {
-        if let rows = try? await store.backend.listFiles(computerId: c.id, path: path) { kids[path] = rows }
+        guard let files = store.backend.files else { return }
+        if let rows = try? await files.listFiles(computerId: c.id, path: path) { kids[path] = rows }
     }
 }
 
@@ -207,7 +209,8 @@ struct CoreFolderView: View {
     }
 
     private func load() async {
-        do { rows = try await store.backend.listFiles(computerId: cid, path: path.joined(separator: "/")); error = nil }
+        guard let files = store.backend.files else { return }
+        do { rows = try await files.listFiles(computerId: cid, path: path.joined(separator: "/")); error = nil }
         catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
     }
 }

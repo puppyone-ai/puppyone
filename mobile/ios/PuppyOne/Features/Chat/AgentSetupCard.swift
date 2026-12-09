@@ -25,7 +25,7 @@ struct AgentSetupCard: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                 Spacer()
-                Button("Cancel") { store.backend.cancelCliSignIn(computerId: computerId) }
+                Button("Cancel") { store.backend.agents?.cancelCliSignIn(computerId: computerId) }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -54,7 +54,7 @@ struct AgentSetupCard: View {
                 .buttonStyle(.glass)
 
                 if status.authUrl != nil || status.actions.contains(.reopen) {
-                    Button { store.backend.reopenCliSignIn(computerId: computerId) } label: {
+                    Button { store.backend.agents?.reopenCliSignIn(computerId: computerId) } label: {
                         Label("Open Page", systemImage: "safari")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
@@ -105,7 +105,7 @@ struct AgentSetupCard: View {
                         actionButton(action)
                     }
                     if status.tone == .busy && status.actions.contains(.reopen) {
-                        Button("Cancel") { store.backend.cancelCliSignIn(computerId: computerId) }
+                        Button("Cancel") { store.backend.agents?.cancelCliSignIn(computerId: computerId) }
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -122,7 +122,7 @@ struct AgentSetupCard: View {
     private func actionButton(_ action: AgentStatusAction) -> some View {
         switch action {
         case .signIn(let label):
-            Button(label) { store.backend.requestCliSignIn(computerId: computerId, cliId: status.cliId) }
+            Button(label) { store.backend.agents?.requestCliSignIn(computerId: computerId, cliId: status.cliId) }
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.glassProminent)
                 .controlSize(.small)
@@ -134,12 +134,12 @@ struct AgentSetupCard: View {
             .buttonStyle(.glass)
             .controlSize(.small)
         case .reopen:
-            Button("Open Page") { store.backend.reopenCliSignIn(computerId: computerId) }
+            Button("Open Page") { store.backend.agents?.reopenCliSignIn(computerId: computerId) }
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.glass)
                 .controlSize(.small)
         case .retry:
-            Button("Retry") { store.backend.retryCli(computerId: computerId, cliId: status.cliId) }
+            Button("Retry") { store.backend.agents?.retryCli(computerId: computerId, cliId: status.cliId) }
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.glass)
                 .controlSize(.small)

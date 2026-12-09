@@ -5,6 +5,7 @@ Checks:
 1. No Swift file outside Generated/ exceeds 400 lines.
 2. No isSample, `core == nil`, or `core != nil` outside Backend/ (and Generated/).
 3. No `.shared` singleton references (TypeName.shared) outside App/ (and Generated/).
+4. No empty function bodies inside extensions of Backend service protocols.
 
 Exits silently with status 0 when clean; prints every violation and exits 1 otherwise.
 """
@@ -19,6 +20,11 @@ IOS_ROOT = Path(__file__).resolve().parent.parent / "ios"
 
 SAMPLE_OR_CORE_RE = re.compile(r"\bisSample\b|\bcore\s*[=!]=\s*nil\b")
 SINGLETON_SHARED_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\.shared\b")
+BACKEND_PROTOCOL_EXT_RE = re.compile(
+    r"^\s*extension\s+(Backend|AccountService|ComputerDirectory|ChatService|"
+    r"FileBrowser|ScreenService|PersonalAgents|ComputerAdmin|LocalContent|SampleContent)\b"
+)
+EMPTY_FUNC_RE = re.compile(r"\bfunc\b[^{}]*\{\s*\}")
 
 
 def is_generated(path: Path) -> bool:
@@ -28,6 +34,35 @@ def is_generated(path: Path) -> bool:
 def strip_comments(line: str) -> str:
     idx = line.find("//")
     return line if idx == -1 else line[:idx]
+
+
+def check_backend_protocol_extensions(swift_file: Path, rel_ios: Path) -> list[str]:
+    violations: list[str] = []
+    lines = swift_file.read_text(encoding="utf-8").splitlines()
+    i = 0
+    while i < len(lines):
+        if BACKEND_PROTOCOL_EXT_RE.match(strip_comments(lines[i])):
+            start_line = i + 1
+            depth = 0
+            block_lines: list[tuple[int, str]] = []
+            while i < len(lines):
+                code = strip_comments(lines[i])
+                block_lines.append((i + 1, code))
+                depth += code.count("{") - code.count("}")
+                i += 1
+                if depth <= 0 and "{" in "".join(c for _, c in block_lines):
+                    break
+            joined = "\n".join(c for _, c in block_lines)
+            for match in EMPTY_FUNC_RE.finditer(joined):
+                offset = joined[: match.start()].count("\n")
+                lineno = start_line + offset
+                snippet = match.group(0).splitlines()[0].strip()
+                violations.append(
+                    f"{rel_ios}:{lineno}: empty default implementation in Backend protocol extension: {snippet}"
+                )
+        else:
+            i += 1
+    return violations
 
 
 def check_repo() -> list[str]:
@@ -45,7 +80,7 @@ def check_repo() -> list[str]:
             if len(lines) > MAX_LINES:
                 violations.append(f"{rel}: {len(lines)} lines (limit {MAX_LINES})")
 
-    # 2 & 3. Boundary checks inside PuppyOne/ outside Generated/.
+    # 2, 3, 4. Boundary & protocol extension checks inside PuppyOne/ outside Generated/.
     for swift_file in sorted(APP_ROOT.rglob("*.swift")):
         if is_generated(swift_file):
             continue
@@ -60,6 +95,8 @@ def check_repo() -> list[str]:
                 violations.append(f"{rel_ios}:{lineno}: sample/core branch outside Backend/: {raw.strip()}")
             if not in_app and SINGLETON_SHARED_RE.search(code):
                 violations.append(f"{rel_ios}:{lineno}: .shared singleton reference outside App/: {raw.strip()}")
+
+        violations.extend(check_backend_protocol_extensions(swift_file, rel_ios))
 
     return violations
 

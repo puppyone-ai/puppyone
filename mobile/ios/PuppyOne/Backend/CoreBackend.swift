@@ -101,27 +101,22 @@ private final class CoreChatHandle: ChatHandle {
 
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
-final class CoreBackend: Backend {
+final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents {
     let capabilities: Capabilities = .real
-    let filesPresentation: FilesPresentation = .remote
-    let screenPresentation: ScreenPresentation = .live
-    let agentCatalogMode: AgentCatalogMode = .dynamic
+    let initialState: BackendInitialState
     let syncsRemoteHistory = true
 
-    let startError: String?
-    let initialLoadState: LoadState
-    let initialSignedIn: Bool
-    let initialAccount: AccountInfo?
-    let initialUser: UserInfo
-    let initialPlan: PlanInfo? = nil
-    let initialComputers: [Computer]
-    let initialChats: [ChatModel] = []
-    let shapes: [String: ShapeInfo]
-    let shapeOrder: [String]
-    let quietColors: [String]
+    var account: any AccountService { self }
+    var directory: any ComputerDirectory { self }
+    var chats: any ChatService { self }
+    var files: (any FileBrowser)? { self }
+    var screen: (any ScreenService)? { self }
+    var agents: (any PersonalAgents)? { self }
+    var admin: (any ComputerAdmin)? { nil }
+    var localContent: (any LocalContent)? { nil }
 
     private let core: Mobile?
-    private var personalAgents: MobileAgents?
+    private var personalAgentsClient: MobileAgents?
     private var computerNames: [String: String] = [:]
     private weak var sink: (any BackendSink)?
     private var knownComputerIds: Set<String> = []
@@ -129,34 +124,35 @@ final class CoreBackend: Backend {
 
     init() {
         let catalog = ShapeCatalog.load()
-        shapes = catalog.shapes; shapeOrder = catalog.shapeOrder; quietColors = catalog.quietColors
-        initialUser = UserInfo(name: "", email: "")
-        initialSignedIn = false
-        initialLoadState = .idle
-        initialComputers = []
         demoComputerId = nil
 
         let events = CoreEvents()
         let mobile = Core.start(events)
         core = mobile
-        startError = mobile == nil ? String(localized: "This build has no account service.") : nil
-        initialAccount = mobile?.account()
+        initialState = BackendInitialState(
+            startError: mobile == nil ? String(localized: "This build has no account service.") : nil,
+            loadState: .idle,
+            signedIn: false,
+            account: mobile?.account(),
+            user: UserInfo(name: "", email: ""),
+            plan: nil,
+            computers: [],
+            chats: [],
+            foldedComputers: [],
+            shapes: catalog.shapes,
+            shapeOrder: catalog.shapeOrder,
+            quietColors: catalog.quietColors
+        )
         events.backend = self
         if let mobile {
-            personalAgents = mobile.agents(events: CoreAgentsListener(backend: self))
+            personalAgentsClient = mobile.agents(events: CoreAgentsListener(backend: self))
         }
     }
 
     #if DEBUG
     private init(byoDemoMode: String) {
         let catalog = ShapeCatalog.load()
-        shapes = catalog.shapes; shapeOrder = catalog.shapeOrder; quietColors = catalog.quietColors
         core = nil
-        startError = nil
-        initialAccount = nil
-        initialUser = UserInfo(name: "Demo", email: "demo@puppyone.local")
-        initialSignedIn = true
-        initialLoadState = .ready
         let cid = ByoDemoLaunch.computerId
         demoComputerId = cid
         let demoComp = Computer(
@@ -172,9 +168,22 @@ final class CoreBackend: Backend {
             seen: nil,
             folders: ["puppyone", "docs"]
         )
-        initialComputers = [demoComp]
+        initialState = BackendInitialState(
+            startError: nil,
+            loadState: .ready,
+            signedIn: true,
+            account: nil,
+            user: UserInfo(name: "Demo", email: "demo@puppyone.local"),
+            plan: nil,
+            computers: [demoComp],
+            chats: [],
+            foldedComputers: [],
+            shapes: catalog.shapes,
+            shapeOrder: catalog.shapeOrder,
+            quietColors: catalog.quietColors
+        )
         computerNames[cid] = demoComp.name
-        personalAgents = debugByoDemoAgents(
+        personalAgentsClient = debugByoDemoAgents(
             mode: byoDemoMode,
             computerId: cid,
             events: CoreAgentsListener(backend: self, openUrls: false)
@@ -234,28 +243,29 @@ final class CoreBackend: Backend {
     }
 
     func notifyAgentsChanged(_ cid: String, copiedCode: String?) {
-        guard let personalAgents else { return }
+        guard let personalAgentsClient else { return }
         let name = computerNames[cid] ?? "Cloud Computer"
-        let info = personalAgents.computerInfo(computerId: cid, computerName: name)
+        let info = personalAgentsClient.computerInfo(computerId: cid, computerName: name)
         sink?.backendDidUpdateAgents(computerId: cid, info: info, copiedCode: copiedCode)
     }
 
-    // MARK: Account
+    // MARK: AccountService
 
     func signIn() { core?.signIn() }
     func signOut() { core?.signOut() }
     func cancelSignIn() { core?.cancelSignIn() }
 
-    // MARK: Computers & Sessions
+    // MARK: ComputerDirectory
 
     func refresh() { core?.refresh() }
     func loadSessions(computerId: String) { core?.loadSessions(computerId: computerId) }
 
-    // MARK: Chats
+    // MARK: ChatService
 
     func makeNewChatId() -> String { "new-\(UUID().uuidString)" }
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool { chat.turns.isEmpty && chat.sessionId == nil && chat.id.hasPrefix("new-") }
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { isOpen && chat.approvalId != nil }
+    func existingChatHandle(_ chatId: String) -> (any ChatHandle)? { nil }
 
     func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle {
         guard let core else { throw MobileError.Configuration }
@@ -272,7 +282,18 @@ final class CoreBackend: Backend {
         return CoreChatHandle(live: live)
     }
 
-    // MARK: Files & Versions
+    func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] {
+        var list: [AgentKind] = [.puppy]
+        if let info = cached, !info.unsupported {
+            for cli in info.clis {
+                let kind = AgentKind(agentId: cli.id)
+                if !list.contains(kind) { list.append(kind) }
+            }
+        }
+        return list
+    }
+
+    // MARK: FileBrowser
 
     func openFiles(computerId: String, again: Bool) -> FilesState {
         guard let core else { return .closed }
@@ -302,62 +323,51 @@ final class CoreBackend: Backend {
         return try await core.version(computerId: computerId, versionId: versionId)
     }
 
-    // MARK: Screen
+    // MARK: ScreenService
 
     func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen? {
         try core?.openScreen(computerId: computerId, rgba: rgba, events: events)
     }
 
-    // MARK: Personal BYO CLIs
-
-    func agents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] {
-        var list: [AgentKind] = [.puppy]
-        if let info = cached, !info.unsupported {
-            for cli in info.clis {
-                let kind = AgentKind(agentId: cli.id)
-                if !list.contains(kind) { list.append(kind) }
-            }
-        }
-        return list
-    }
+    // MARK: PersonalAgents
 
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? {
         computerNames[computerId] = computerName
-        return personalAgents?.computerInfo(computerId: computerId, computerName: computerName)
+        return personalAgentsClient?.computerInfo(computerId: computerId, computerName: computerName)
     }
 
     func probeAgents(computerId: String) {
-        personalAgents?.probeStatus(computerId: computerId)
+        personalAgentsClient?.probeStatus(computerId: computerId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?) {
-        personalAgents?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
+        personalAgentsClient?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func requestCliSignIn(computerId: String, cliId: String) {
-        personalAgents?.requestSignIn(computerId: computerId, cliId: cliId)
+        personalAgentsClient?.requestSignIn(computerId: computerId, cliId: cliId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func reopenCliSignIn(computerId: String) {
-        personalAgents?.reopenSignIn(computerId: computerId)
+        personalAgentsClient?.reopenSignIn(computerId: computerId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func retryCli(computerId: String, cliId: String) {
-        personalAgents?.retry(computerId: computerId, cliId: cliId)
+        personalAgentsClient?.retry(computerId: computerId, cliId: cliId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func cancelCliSignIn(computerId: String) {
-        personalAgents?.cancelSignIn(computerId: computerId)
+        personalAgentsClient?.cancelSignIn(computerId: computerId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
     func logoutCli(computerId: String, cliId: String) {
-        personalAgents?.logout(computerId: computerId, cliId: cliId)
+        personalAgentsClient?.logout(computerId: computerId, cliId: cliId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 }

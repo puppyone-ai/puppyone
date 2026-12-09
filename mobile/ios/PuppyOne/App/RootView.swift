@@ -46,19 +46,22 @@ struct RootView: View {
                     case .computer(let cid): ComputerPage(cid: cid)
                     case .computerDetails(let cid): ComputerView(cid: cid, start: store.computerTab[cid] ?? .files)
                     case .folder(let cid, let path):
-                        switch store.backend.filesPresentation {
-                        case .local: FolderView(cid: cid, path: path)
-                        case .remote: CoreFolderView(cid: cid, path: path)
+                        if store.backend.files != nil {
+                            CoreFolderView(cid: cid, path: path)
+                        } else {
+                            FolderView(cid: cid, path: path)
                         }
                     case .file(let cid, let path):
-                        switch store.backend.filesPresentation {
-                        case .local: FileView(cid: cid, path: path)
-                        case .remote: CoreFileView(cid: cid, path: path)
+                        if store.backend.files != nil {
+                            CoreFileView(cid: cid, path: path)
+                        } else {
+                            FileView(cid: cid, path: path)
                         }
                     case .commit(let cid, let id):
-                        switch store.backend.filesPresentation {
-                        case .local: CommitView(cid: cid, id: id)
-                        case .remote: CoreVersionView(cid: cid, id: id)
+                        if store.backend.files != nil {
+                            CoreVersionView(cid: cid, id: id)
+                        } else {
+                            CommitView(cid: cid, id: id)
                         }
                     case .diff(let cid, let commit, let path): DiffView(cid: cid, commit: commit, path: path)
                     case .computers: ComputersView()

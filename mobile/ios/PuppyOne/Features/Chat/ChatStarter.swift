@@ -42,9 +42,8 @@ struct ChatStarter: View {
     /// The Agent this computer last used (core remembers it per computer).
     private func pickAgentForPlace() {
         guard let cid = place?.cid else { return }
-        switch store.backend.agentCatalogMode {
-        case .dynamic:
-            store.backend.probeAgents(computerId: cid)
+        if let personalAgents = store.backend.agents {
+            personalAgents.probeAgents(computerId: cid)
             if let info = store.agentsInfo(for: cid), let sel = info.selectedCli {
                 agent = AgentKind(agentId: sel)
                 let cli = info.clis.first { $0.id == sel }
@@ -55,10 +54,8 @@ struct ChatStarter: View {
                 model = nil
                 effort = nil
             }
-        case .staticList:
-            if !store.agents(on: cid).contains(agent) {
-                agent = store.agents(on: cid).first ?? .puppy
-            }
+        } else if !store.agents(on: cid).contains(agent) {
+            agent = store.agents(on: cid).first ?? .puppy
         }
     }
 
@@ -79,7 +76,7 @@ struct ChatStarter: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 agent = .puppy; model = nil; effort = nil
-                if let cid = place?.cid { store.backend.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
+                if let cid = place?.cid { store.backend.agents?.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
             } label: {
                 HStack(spacing: 10) {
                     AgentMark(kind: .puppy, size: 18)
@@ -191,8 +188,7 @@ struct ChatStarter: View {
 
     private var agentMenu: some View {
         Menu {
-            switch store.backend.agentCatalogMode {
-            case .staticList:
+            if store.backend.agents == nil {
                 ForEach(store.agents(on: place?.cid)) { k in
                     if k.models.count > 1 {
                         Menu {
@@ -208,10 +204,10 @@ struct ChatStarter: View {
                         }
                     }
                 }
-            case .dynamic:
+            } else {
                 Button {
                     agent = .puppy; model = nil; effort = nil
-                    if let cid = place?.cid { store.backend.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
+                    if let cid = place?.cid { store.backend.agents?.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
                 } label: {
                     if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }
                     else { Text(AgentKind.puppy.name) }
@@ -261,7 +257,7 @@ struct ChatStarter: View {
                 }
                 Divider()
                 Button(role: .destructive) {
-                    if let cid = place?.cid { store.backend.logoutCli(computerId: cid, cliId: cli.id) }
+                    if let cid = place?.cid { store.backend.agents?.logoutCli(computerId: cid, cliId: cli.id) }
                 } label: { Label("Sign out \(cli.label)", systemImage: "rectangle.portrait.and.arrow.right") }
             } label: {
                 if agent == kind { Label(cli.label, systemImage: "checkmark") }
@@ -283,12 +279,12 @@ struct ChatStarter: View {
         model = m
         effort = e
         if let cid = place?.cid {
-            store.backend.selectPersonalAgent(computerId: cid, cliId: cliId, model: m, effort: e)
+            store.backend.agents?.selectPersonalAgent(computerId: cid, cliId: cliId, model: m, effort: e)
         }
     }
 
     private var byoBlocked: Bool {
-        guard store.backend.agentCatalogMode == .dynamic, agent != .puppy else { return false }
+        guard store.backend.agents != nil, agent != .puppy else { return false }
         return !(selectedCliInfo?.loggedIn ?? false)
     }
 

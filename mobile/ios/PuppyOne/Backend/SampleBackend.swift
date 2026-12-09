@@ -3,39 +3,35 @@ import Observation
 
 /// Offline preview & screenshot backend powered by bundled `sample-data.json` and a small script simulator.
 @MainActor @Observable
-final class SampleBackend: Backend {
+final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatService, ComputerAdmin, LocalContent {
     let capabilities: Capabilities
-    let filesPresentation: FilesPresentation = .local
-    let screenPresentation: ScreenPresentation = .simulated
-    let agentCatalogMode: AgentCatalogMode = .staticList
+    let initialState: BackendInitialState
     let syncsRemoteHistory = false
 
-    let startError: String? = nil
-    let initialLoadState: LoadState = .ready
-    let initialSignedIn = true
-    let initialAccount: AccountInfo? = nil
-    let initialUser: UserInfo
-    let initialPlan: PlanInfo?
-    let initialComputers: [Computer]
-    let initialChats: [ChatModel]
-    let shapes: [String: ShapeInfo]
-    let shapeOrder: [String]
-    let quietColors: [String]
+    var account: any AccountService { self }
+    var directory: any ComputerDirectory { self }
+    var chats: any ChatService { self }
+    var files: (any FileBrowser)? { nil }
+    var screen: (any ScreenService)? { nil }
+    var agents: (any PersonalAgents)? { nil }
+    var admin: (any ComputerAdmin)? { self }
+    var localContent: (any LocalContent)? { self }
 
-    // Observable sample-only state accessed through AppStore forwarding methods.
+    // Observable sample-only state accessed through `SampleContent` and `ComputerAdmin`.
     var fs: [String: [FileNode]]
-    var commits: [String: [Commit]]
-    var changes: [String: [FileChange]]
-    var diffs: [String: [DiffLine]]
-    var bodies: [String: FileBody]
-    var createProgress: [String: Double] = [:]
-    var terminal: [String: [String]] = [:]
+    var commitsByComputer: [String: [Commit]]
+    var changesByComputer: [String: [FileChange]]
+    var diffsByPath: [String: [DiffLine]]
+    var bodiesByKey: [String: FileBody]
+    var createProgressByComputer: [String: Double] = [:]
+    var terminalLogs: [String: [String]] = [:]
 
     @ObservationIgnored var computers: [Computer]
     @ObservationIgnored var handles: [String: SampleChatHandle] = [:]
     @ObservationIgnored var running: Set<String> = []
     @ObservationIgnored private var counter = 0
     @ObservationIgnored weak var sink: (any BackendSink)?
+    @ObservationIgnored private let sampleUser: UserInfo
 
     enum Sim {
         case think(Double)
@@ -56,10 +52,13 @@ final class SampleBackend: Backend {
             #endif
         }
         let d = SampleData.load()
-        shapes = d.shapes; shapeOrder = d.shapeOrder; quietColors = d.quietColors
-        initialUser = d.user; initialPlan = d.plan
-        computers = d.computers; initialComputers = d.computers
-        fs = d.fs; commits = d.commits; changes = d.changes; diffs = d.diffs; bodies = d.bodies
+        sampleUser = d.user
+        computers = d.computers
+        fs = d.fs
+        commitsByComputer = d.commits
+        changesByComputer = d.changes
+        diffsByPath = d.diffs
+        bodiesByKey = d.bodies
         let names = Dictionary(uniqueKeysWithValues: d.computers.map { ($0.id, $0.name) })
         let models = d.chats.map { raw -> ChatModel in
             let model = ChatModel(chat: raw, computerName: names[raw.c])
@@ -68,7 +67,20 @@ final class SampleBackend: Backend {
             }
             return model
         }
-        initialChats = models
+        initialState = BackendInitialState(
+            startError: nil,
+            loadState: .ready,
+            signedIn: true,
+            account: nil,
+            user: d.user,
+            plan: d.plan,
+            computers: d.computers,
+            chats: models,
+            foldedComputers: ["p44", "issues"],
+            shapes: d.shapes,
+            shapeOrder: d.shapeOrder,
+            quietColors: d.quietColors
+        )
         for ch in models {
             handles[ch.id] = SampleChatHandle(chat: ch, backend: self)
         }
@@ -77,40 +89,39 @@ final class SampleBackend: Backend {
     func attach(sink: any BackendSink) { self.sink = sink }
     func start() { startSampleWork() }
 
+    // MARK: AccountService
+
     func shouldRequestNotifications(account: AccountInfo?, loadState: LoadState) -> Bool {
         let inTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         return !inTest && !ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData")
     }
 
-    // MARK: Account
-
     func signIn() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedIn, email: initialUser.email, error: nil),
+            AccountInfo(state: .signedIn, email: sampleUser.email, error: nil),
             signedIn: true
         )
     }
 
     func signOut() {
         sink?.backendDidUpdateAccount(
-            AccountInfo(state: .signedOut, email: initialUser.email, error: nil),
+            AccountInfo(state: .signedOut, email: sampleUser.email, error: nil),
             signedIn: false
         )
     }
 
     func cancelSignIn() { sink?.backendDidOpenSignInURL(nil) }
 
-    // MARK: Computers & Sessions
+    // MARK: ComputerDirectory
 
-    func refresh() {}
-    func loadSessions(computerId: String) {}
+    func refresh() { publishComputers() }
+    func loadSessions(computerId: String) { _ = computerId }
 
-    // MARK: Chats
+    // MARK: ChatService
 
     func makeNewChatId() -> String { nextId("n") }
     func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool { chat.turns.isEmpty && chat.sessionId == nil }
     func canDecideApproval(chat: ChatModel, isOpen: Bool) -> Bool { chat.approvalId != nil }
-    func registerChat(_ chat: ChatModel) { handles[chat.id] = SampleChatHandle(chat: chat, backend: self) }
 
     func openChat(chat: ChatModel, onChange: @escaping @MainActor () -> Void) throws -> any ChatHandle {
         let handle = handles[chat.id] ?? SampleChatHandle(chat: chat, backend: self)
@@ -119,12 +130,10 @@ final class SampleBackend: Backend {
         return handle
     }
 
-    func backgroundChatHandle(_ chatId: String) -> (any ChatHandle)? { handles[chatId] }
-    func renameChat(_ chatId: String, to name: String) { handles[chatId]?.title = name }
-    func deleteChat(_ chatId: String) { running.remove(chatId); handles[chatId] = nil }
-    func agents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] { AgentKind.allCases }
+    func existingChatHandle(_ chatId: String) -> (any ChatHandle)? { handles[chatId] }
+    func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] { AgentKind.allCases }
 
-    // MARK: Local sample files & history
+    // MARK: SampleContent
 
     func rootFolders(computerId: String) -> [FileNode] { fs[computerId] ?? [] }
 
@@ -140,23 +149,48 @@ final class SampleBackend: Backend {
     }
 
     func fileBody(computerId: String, path: [String]) -> FileBody? {
-        bodies["\(computerId):\(path.joined(separator: "/"))"]
+        bodiesByKey["\(computerId):\(path.joined(separator: "/"))"]
     }
 
-    func sampleCommits(computerId: String) -> [Commit] { commits[computerId] ?? [] }
-    func sampleChanges(computerId: String) -> [FileChange] { changes[computerId] ?? [] }
-    func sampleDiff(path: String, add: Int, del: Int) -> [DiffLine] { diffs[path] ?? DiffLine.generic(path: path, add: add, del: del) }
+    func commits(computerId: String) -> [Commit] { commitsByComputer[computerId] ?? [] }
+    func changes(computerId: String) -> [FileChange] { changesByComputer[computerId] ?? [] }
+    func diff(path: String, add: Int, del: Int) -> [DiffLine] { diffsByPath[path] ?? DiffLine.generic(path: path, add: add, del: del) }
 
     func restoreCommit(computerId: String, commitId: String) {
-        guard let c = commits[computerId]?.first(where: { $0.id == commitId }) else { return }
+        guard let c = commitsByComputer[computerId]?.first(where: { $0.id == commitId }) else { return }
         let undo = Commit(
             id: nextId("r"), day: "Today", tm: nowLabel, a: "you", msg: "Restore “\(c.msg)”", chat: nil,
             files: c.files.map { FileChange(st: "M", path: $0.path, add: $0.del, del: $0.add) }
         )
-        commits[computerId, default: []].insert(undo, at: 0)
+        commitsByComputer[computerId, default: []].insert(undo, at: 0)
     }
 
-    // MARK: Computer actions & terminal
+    func terminalLog(computerId: String) -> [String] { terminalLogs[computerId] ?? [] }
+
+    func runTerminal(computerId: String, folder: String?, line: String) {
+        let prompt = "\(computer(computerId)?.name.lowercased().replacingOccurrences(of: " ", with: "-") ?? "pc") \(folder ?? "~") $ \(line)"
+        var out: [String] = [prompt]
+        let kids = folder.flatMap { fileNode(computerId: computerId, path: $0.split(separator: "/").map(String.init))?.kids } ?? rootFolders(computerId: computerId)
+        let parts = line.split(separator: " ").map(String.init)
+        switch parts.first ?? "" {
+        case "": break
+        case "ls": out += [kids.map { $0.isFolder ? "\($0.n)/" : $0.n }.joined(separator: "  ")]
+        case "pwd": out += ["/" + (folder ?? "home")]
+        case "whoami": out += [sampleUser.name.lowercased()]
+        case "date": out += [Date.now.formatted()]
+        case "echo": out += [parts.dropFirst().joined(separator: " ")]
+        case "git":
+            out += parts.dropFirst().first == "log"
+                ? (commitsByComputer[computerId] ?? []).prefix(5).map { "\($0.id)  \($0.msg)" }
+                : ["On branch main", "nothing to commit, working tree clean"]
+        case "clear": terminalLogs[computerId] = []; return
+        case "help": out += ["ls  pwd  cd  echo  git status  git log  date  whoami  clear"]
+        default: out += ["\(parts[0]): command not found"]
+        }
+        terminalLogs[computerId, default: []] += out
+    }
+
+    // MARK: ComputerAdmin
 
     func wake(computerId: String) {
         guard let i = cidx(computerId), computers[i].status == .asleep else { return }
@@ -192,7 +226,8 @@ final class SampleBackend: Backend {
 
     func setLook(computerId: String, shape: String, color: String) {
         guard let i = cidx(computerId) else { return }
-        computers[i].shape = shape; computers[i].color = color
+        computers[i].shape = shape
+        computers[i].color = color
         publishComputers()
     }
 
@@ -203,7 +238,8 @@ final class SampleBackend: Backend {
     func deleteComputer(computerId: String) {
         computers.removeAll { $0.id == computerId }
         for id in handles.values.filter({ $0.computerId == computerId }).map(\.id) {
-            running.remove(id); handles[id] = nil
+            running.remove(id)
+            handles[id] = nil
         }
         publishComputers()
     }
@@ -213,44 +249,22 @@ final class SampleBackend: Backend {
         computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
                                   size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))
         fs[id] = [FileNode(n: "workspace", d: "Now", sz: nil, kids: [])]
-        createProgress[id] = 0
+        createProgressByComputer[id] = 0
         publishComputers()
         Task { @MainActor in
             for p in stride(from: 0.1, through: 1.0, by: 0.1) {
                 try? await Task.sleep(for: .milliseconds(650))
-                self.createProgress[id] = p
+                self.createProgressByComputer[id] = p
             }
             if let i = self.cidx(id) { self.computers[i].status = .running; self.publishComputers() }
-            self.createProgress[id] = nil
+            self.createProgressByComputer[id] = nil
         }
         return id
     }
 
-    func createProgress(computerId: String) -> Double? { createProgress[computerId] }
-    func terminalLog(computerId: String) -> [String] { terminal[computerId] ?? [] }
-
-    func runTerminal(computerId: String, folder: String?, line: String) {
-        let prompt = "\(computer(computerId)?.name.lowercased().replacingOccurrences(of: " ", with: "-") ?? "pc") \(folder ?? "~") $ \(line)"
-        var out: [String] = [prompt]
-        let kids = folder.flatMap { fileNode(computerId: computerId, path: $0.split(separator: "/").map(String.init))?.kids } ?? rootFolders(computerId: computerId)
-        let parts = line.split(separator: " ").map(String.init)
-        switch parts.first ?? "" {
-        case "": break
-        case "ls": out += [kids.map { $0.isFolder ? "\($0.n)/" : $0.n }.joined(separator: "  ")]
-        case "pwd": out += ["/" + (folder ?? "home")]
-        case "whoami": out += [initialUser.name.lowercased()]
-        case "date": out += [Date.now.formatted()]
-        case "echo": out += [parts.dropFirst().joined(separator: " ")]
-        case "git":
-            out += parts.dropFirst().first == "log"
-                ? (commits[computerId] ?? []).prefix(5).map { "\($0.id)  \($0.msg)" }
-                : ["On branch main", "nothing to commit, working tree clean"]
-        case "clear": terminal[computerId] = []; return
-        case "help": out += ["ls  pwd  cd  echo  git status  git log  date  whoami  clear"]
-        default: out += ["\(parts[0]): command not found"]
-        }
-        terminal[computerId, default: []] += out
-    }
+    func createProgress(computerId: String) -> Double? { createProgressByComputer[computerId] }
+    func renameChat(_ chatId: String, to name: String) { handles[chatId]?.title = name }
+    func deleteChat(_ chatId: String) { running.remove(chatId); handles[chatId] = nil }
 
     // MARK: Helpers
 

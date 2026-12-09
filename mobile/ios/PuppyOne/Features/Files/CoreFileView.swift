@@ -80,7 +80,8 @@ struct CoreFileView: View {
     }
 
     private func load() async {
-        do { content = try await store.backend.readFile(computerId: cid, path: path.joined(separator: "/")); error = nil }
+        guard let files = store.backend.files else { return }
+        do { content = try await files.readFile(computerId: cid, path: path.joined(separator: "/")); error = nil }
         catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
     }
 

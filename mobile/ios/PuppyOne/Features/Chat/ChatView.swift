@@ -24,7 +24,7 @@ struct ChatView: View {
             let expanded = store.islandExpanded && c.isCloud
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if ch.turns.isEmpty && store.backend.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
+                    if ch.turns.isEmpty && store.backend.chats.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
                     } else if ch.turns.isEmpty { EmptyChat(chat: ch, computer: c).padding(.top, 120) }
                     ForEach(Array(ch.turns.enumerated()), id: \.element.id) { ti, turn in
@@ -111,7 +111,7 @@ struct ChatView: View {
             .onChange(of: ch.st) { _, st in if st == .approval { approvalHidden = false } }
             .onAppear {
                 store.openChat(id)
-                if store.backend.shouldAutoFocusEmptyChat(ch) { typing = true }
+                if store.backend.chats.shouldAutoFocusEmptyChat(ch) { typing = true }
             }
             .onDisappear {
                 store.closeChat(id)

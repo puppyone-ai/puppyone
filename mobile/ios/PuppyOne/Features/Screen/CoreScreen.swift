@@ -19,12 +19,12 @@ final class ScreenFeed {
 
     init(cid: String) { self.cid = cid }
 
-    func attach(_ backend: any Backend) {
+    func attach(_ screenService: any ScreenService) {
         users += 1
         guard live == nil else { return }
         let l = ScreenListener(feed: self)
         listener = l
-        live = try? backend.openScreen(computerId: cid, rgba: false, events: l)
+        live = try? screenService.openScreen(computerId: cid, rgba: false, events: l)
         l.live = live
         if let live { state = live.state() } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
@@ -153,8 +153,10 @@ struct LiveScreenView: View {
             }
         }
         .onAppear {
-            let f = store.ensureScreen(cid)
-            f.attach(store.backend)
+            if let screenService = store.backend.screen {
+                let f = store.ensureScreen(cid)
+                f.attach(screenService)
+            }
         }
         .onDisappear { store.screenFeed(cid)?.detach() }
     }

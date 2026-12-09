@@ -99,7 +99,7 @@ struct StatusBanner: View {
                 Text("\(computer.name) is asleep. Sending wakes it (about 10 s).").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 if store.capabilities.computerActions {
-                    Button("Wake Now") { store.backend.wake(computerId: computer.id) }.font(.footnote.weight(.semibold))
+                    Button("Wake Now") { store.backend.admin?.wake(computerId: computer.id) }.font(.footnote.weight(.semibold))
                 }
             }
             .padding(.horizontal, 20)

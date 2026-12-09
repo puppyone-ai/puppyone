@@ -228,7 +228,7 @@ private struct SearchResults: View {
     var body: some View {
         let q = query.lowercased()
         let chats = store.allChats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
-        let files = store.computers.flatMap { c in flatten(c.id, store.backend.rootFolders(computerId: c.id), []).filter { $0.node.n.lowercased().contains(q) } }
+        let files = store.computers.flatMap { c in flatten(c.id, store.backend.localContent?.rootFolders(computerId: c.id) ?? [], []).filter { $0.node.n.lowercased().contains(q) } }
         Section("Chats") {
             if chats.isEmpty { Text("No chats").foregroundStyle(.secondary) }
             ForEach(chats) { ch in NavigationLink(value: Route.chat(ch.id)) { ChatRow(chat: ch) } }
@@ -300,7 +300,7 @@ struct WelcomeView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("Cancel") { store.cancelSignIn() }.controlSize(.large)
             } else {
-                Button { store.backend.signIn() } label: { Text("Sign In").frame(maxWidth: .infinity) }
+                Button { store.backend.account.signIn() } label: { Text("Sign In").frame(maxWidth: .infinity) }
                     .buttonStyle(.glassProminent).controlSize(.large)
                     .disabled(store.startError != nil || state == .blocked)
             }

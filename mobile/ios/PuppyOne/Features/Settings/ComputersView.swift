@@ -74,7 +74,7 @@ struct NewComputerView: View {
             ToolbarItem(placement: .confirmationAction) {
                 if store.capabilities.createComputer {
                     Button("Create") {
-                        if let id = store.backend.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region) {
+                        if let id = store.backend.admin?.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region) {
                             store.path.removeAll { $0 == .newComputer || $0 == .computers }
                             store.path.append(.computer(id))
                         }

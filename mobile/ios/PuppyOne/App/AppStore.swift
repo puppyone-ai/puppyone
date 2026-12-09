@@ -40,7 +40,7 @@ final class AppStore: BackendSink {
 
     var path: [Route] = []
     var showNewChat = false; var newChatPlace: Place?; var newChatText = ""
-    var folded: Set<String> = ["p44", "issues"]
+    var folded: Set<String>
     var appearance: Appearance = .system
     var notifyFinish = true; var notifyNeedsMe = true; var notifySleepWake = false
     var askBeforeCommands = true
@@ -49,17 +49,19 @@ final class AppStore: BackendSink {
 
     init(backend: any Backend) {
         self.backend = backend
-        self.startError = backend.startError
-        self.loadState = backend.initialLoadState
-        self.signedIn = backend.initialSignedIn
-        self.account = backend.initialAccount
-        self.user = backend.initialUser
-        self.plan = backend.initialPlan
-        self.shapes = backend.shapes
-        self.shapeOrder = backend.shapeOrder
-        self.quietColors = backend.quietColors
-        self.computers = backend.initialComputers
-        setChats(backend.initialChats)
+        let initial = backend.initialState
+        self.startError = initial.startError
+        self.loadState = initial.loadState
+        self.signedIn = initial.signedIn
+        self.account = initial.account
+        self.user = initial.user
+        self.plan = initial.plan
+        self.shapes = initial.shapes
+        self.shapeOrder = initial.shapeOrder
+        self.quietColors = initial.quietColors
+        self.computers = initial.computers
+        self.folded = initial.foldedComputers
+        setChats(initial.chats)
         recomputePresence()
         backend.attach(sink: self)
         #if DEBUG
@@ -82,7 +84,7 @@ final class AppStore: BackendSink {
     func chats(on cid: String) -> [ChatModel] { chatOrder.compactMap { chatsById[$0] }.filter { $0.c == cid } }
     func isBusy(_ cid: String) -> Bool { presence[cid]?.hasWorking == true }
     func shape(_ key: String) -> ShapeInfo? { shapes[key] }
-    var askForNotifications: Bool { backend.shouldRequestNotifications(account: account, loadState: loadState) }
+    var askForNotifications: Bool { backend.account.shouldRequestNotifications(account: account, loadState: loadState) }
 
     var islandChat: ChatModel? {
         guard case .chat(let id)? = path.last, let ch = chat(id), let c = computer(ch.c), c.isCloud, c.status != .creating else { return nil }
@@ -90,13 +92,9 @@ final class AppStore: BackendSink {
     }
 
     func setChats(_ list: [ChatModel]) {
-        if !ChatModel.matchesByIdentity(chatsById, list) {
-            chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
-        }
+        if !ChatModel.matchesByIdentity(chatsById, list) { chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) }) }
         let nextOrder = list.map(\.id)
-        if nextOrder != chatOrder {
-            chatOrder = nextOrder
-        }
+        if nextOrder != chatOrder { chatOrder = nextOrder }
     }
     func insertChatAtTop(_ ch: ChatModel) {
         chatsById[ch.id] = ch; chatOrder.removeAll { $0 == ch.id }; chatOrder.insert(ch.id, at: 0)
@@ -113,7 +111,7 @@ final class AppStore: BackendSink {
     func openChat(_ id: String) {
         guard open[id] == nil, let ch = chat(id) else { return }
         do {
-            open[id] = try backend.openChat(chat: ch) { [weak self] in self?.chatCoalescer.schedule(id) }
+            open[id] = try backend.chats.openChat(chat: ch) { [weak self] in self?.chatCoalescer.schedule(id) }
             refreshChat(id)
         } catch {
             ch.error = error.localizedDescription
@@ -130,7 +128,7 @@ final class AppStore: BackendSink {
     }
 
     func refreshChat(_ id: String) {
-        guard let live = open[id] ?? backend.backgroundChatHandle(id), let ch = chat(id) else { return }
+        guard let live = open[id] ?? backend.chats.existingChatHandle(id), let ch = chat(id) else { return }
         let before = ch.activityDigest
         let was = ch.st
         ch.apply(live.snapshot(), computerName: computer(ch.c)?.name)
@@ -141,12 +139,11 @@ final class AppStore: BackendSink {
 
     @discardableResult
     func newChat(on cid: String, folder: String?, agent: AgentKind, model: String?, effort: String? = nil, text: String) -> String {
-        let id = backend.makeNewChatId()
+        let id = backend.chats.makeNewChatId()
         let ch = ChatModel(id: id, c: cid, f: folder, a: agent.rawValue, model: model, effort: effort,
                            t: text.isEmpty ? "New chat" : String(text.prefix(28)), tm: "Now", st: .draft,
                            turns: [], computerName: computer(cid)?.name)
         insertChatAtTop(ch)
-        backend.registerChat(ch)
         recomputePresence()
         if !text.isEmpty { send(id, text: text) }
         return id
@@ -158,15 +155,15 @@ final class AppStore: BackendSink {
             ch.updated = .now; ch.tm = Chat.compactTime(.now)
         }
         openChat(chatId)
-        guard let live = open[chatId] ?? backend.backgroundChatHandle(chatId) else { return }
+        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return }
         do { try live.send(text: text, attachments: attachments) } catch { chat(chatId)?.error = error.localizedDescription }
         refreshChat(chatId)
     }
 
-    func stop(_ chatId: String) { (open[chatId] ?? backend.backgroundChatHandle(chatId))?.stop(); refreshChat(chatId) }
-    func canDecide(_ chatId: String) -> Bool { chat(chatId).map { backend.canDecideApproval(chat: $0, isOpen: open[chatId] != nil) } ?? false }
+    func stop(_ chatId: String) { (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop(); refreshChat(chatId) }
+    func canDecide(_ chatId: String) -> Bool { chat(chatId).map { backend.chats.canDecideApproval(chat: $0, isOpen: open[chatId] != nil) } ?? false }
     func decide(_ chatId: String, _ d: Decision) {
-        guard let live = open[chatId] ?? backend.backgroundChatHandle(chatId),
+        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
               let req = chat(chatId)?.approvalId else { return }
         live.approve(requestId: req, decision: d)
         refreshChat(chatId)
@@ -178,12 +175,12 @@ final class AppStore: BackendSink {
 
     func renameChat(_ id: String, to name: String) {
         guard capabilities.chatEdits, let ch = chat(id), !name.isEmpty else { return }
-        ch.t = name; backend.renameChat(id, to: name); recomputePresence()
+        ch.t = name; backend.admin?.renameChat(id, to: name); recomputePresence()
     }
 
     func deleteChat(_ id: String) {
         guard capabilities.chatEdits else { return }
-        backend.deleteChat(id); removeChats { $0.id == id }; path.removeAll { $0 == .chat(id) }
+        backend.admin?.deleteChat(id); removeChats { $0.id == id }; path.removeAll { $0 == .chat(id) }
         recomputePresence(); LiveActivities.sync(self)
     }
 
@@ -191,21 +188,23 @@ final class AppStore: BackendSink {
         guard let ch = chat(id) else { return }
         ch.a = agent.rawValue; ch.model = model; ch.effort = effort
         ch.recomputePreview(computerName: computer(ch.c)?.name)
-        backend.selectPersonalAgent(computerId: ch.c, cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort)
+        backend.agents?.selectPersonalAgent(computerId: ch.c, cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort)
     }
 
     // MARK: Actions
 
-    func reload() { backend.refresh(); for c in computers { backend.loadSessions(computerId: c.id) } }
-    func cancelSignIn() { signInURL = nil; backend.cancelSignIn() }
-    func openFiles(_ cid: String, again: Bool = false) { filesState[cid] = backend.openFiles(computerId: cid, again: again) }
-    func agents(on cid: String?) -> [AgentKind] { backend.agents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) }) }
+    func reload() { backend.directory.refresh(); for c in computers { backend.directory.loadSessions(computerId: c.id) } }
+    func cancelSignIn() { signInURL = nil; backend.account.cancelSignIn() }
+    func openFiles(_ cid: String, again: Bool = false) {
+        if let files = backend.files { filesState[cid] = files.openFiles(computerId: cid, again: again) }
+    }
+    func agents(on cid: String?) -> [AgentKind] { backend.chats.availableAgents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) }) }
     func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
-        computerAgents[cid] ?? backend.agentsInfo(computerId: cid, computerName: computer(cid)?.name ?? "Cloud Computer")
+        computerAgents[cid] ?? backend.agents?.agentsInfo(computerId: cid, computerName: computer(cid)?.name ?? "Cloud Computer")
     }
 
     func deleteComputer(_ cid: String) {
-        backend.deleteComputer(computerId: cid)
+        backend.admin?.deleteComputer(computerId: cid)
         path.removeAll { $0.computerId == cid }
     }
 
