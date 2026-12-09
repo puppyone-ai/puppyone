@@ -1,5 +1,6 @@
 //! `protocols/acp/acp-event-normalizer.mjs`: ACP `session/update`
 //! notifications as adapter events.
+use super::acp_native_values::acp_tool_item_id;
 use super::wire::{
     AcpContentWire, AcpPlanEntry, AcpPromptUsage, AcpSessionInfoUpdate,
     AcpSessionUpdateNotification, AcpToolContentPart, AcpUsageUpdate,
@@ -483,7 +484,7 @@ impl AcpEventNormalizer {
     }
 
     fn tool_update(&mut self, session_id: &Value, update: &Value) -> Vec<Value> {
-        let item_id = safe_id(update.get("toolCallId").and_then(Value::as_str))
+        let item_id = acp_tool_item_id(update.get("toolCallId"))
             .unwrap_or_else(|| format!("acp-tool:{}", self.tools.len() + 1));
         let previous = self.tools.get(&item_id).cloned().unwrap_or_default();
         let has = |key: &str| update.get(key).is_some();

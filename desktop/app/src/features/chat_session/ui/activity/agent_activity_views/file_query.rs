@@ -78,7 +78,8 @@ fn first_trimmed(values: &[Option<&str>]) -> String {
 /// `fileQuerySubject(activity, stepKind, t)`.
 fn file_query_subject(activity: &Part, step_kind: AgentToolStepKind) -> Option<StepSubject> {
     let detail = &activity.detail;
-    let input = detail.record("input").unwrap_or_else(RecordRef::empty);
+    let input = input_for_activity(activity);
+    let input = input.view();
     if step_kind == AgentToolStepKind::Search {
         let pattern = first_trimmed(&[
             input.text("pattern"),
@@ -104,7 +105,16 @@ fn file_query_subject(activity: &Part, step_kind: AgentToolStepKind) -> Option<S
         }
         return Some(StepSubject::path(&path));
     }
-    let summary = agent_activity_summary(activity);
+    let mut summary = agent_activity_summary(activity);
+    // A provider title may already include the action the row's verb names.
+    let action = format!("{} ", kind_key(step_kind));
+    if summary == activity.label
+        && summary
+            .get(..action.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(&action))
+    {
+        summary = text::trim(&summary[action.len()..]).to_string();
+    }
     (!summary.is_empty()).then(|| StepSubject::text(&summary))
 }
 

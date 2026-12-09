@@ -725,3 +725,33 @@ fn a_model_check_reports_a_needed_sign_in_instead_of_starting_one() {
         checked.dispose().await.unwrap();
     });
 }
+
+/// `electron.acp-tool-identity.test.mjs`: an opaque native tool call id
+/// keeps one identity across the call's partial updates; a safe id stays
+/// itself and the digest namespace cannot be claimed by a native id.
+#[test]
+fn opaque_acp_tool_call_ids_keep_one_identity() {
+    use super::acp_native_values::acp_tool_item_id;
+    let opaque = "cursor tool\nline-2";
+    let mut normalizer = AcpEventNormalizer::new(Some("turn-1"));
+    let events: Vec<Value> = [
+        json!({ "sessionUpdate": "tool_call", "toolCallId": opaque, "kind": "search", "title": "Search", "status": "pending", "rawInput": { "query": "needle" } }),
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": opaque, "status": "completed", "rawOutput": "1 match" }),
+    ]
+    .into_iter()
+    .flat_map(|notification| normalizer.normalize(&update("session-1", notification)))
+    .collect();
+    let ids: std::collections::HashSet<&str> = events
+        .iter()
+        .filter_map(|event| event["itemId"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 1, "{events:?}");
+    let id = ids.into_iter().next().unwrap();
+    assert!(id.starts_with("acp-tool-sha256:") && id.len() == "acp-tool-sha256:".len() + 64);
+    assert_eq!(acp_tool_item_id(Some(&json!(opaque))).as_deref(), Some(id));
+    assert_eq!(acp_tool_item_id(Some(&json!("tool-1"))).as_deref(), Some("tool-1"));
+    let shaped = acp_tool_item_id(Some(&json!(id))).unwrap();
+    assert_ne!(shaped, id, "a native id cannot alias a digest");
+    assert_eq!(acp_tool_item_id(Some(&json!(""))), None);
+    assert_eq!(acp_tool_item_id(None), None);
+}

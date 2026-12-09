@@ -18,6 +18,7 @@ pub mod seeded;
 pub mod session_controls;
 pub mod stream_presentation;
 pub mod tool_evidence;
+pub mod tool_input;
 pub mod turn_timeline;
 pub mod ui_state;
 pub mod view_model;

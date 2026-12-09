@@ -136,6 +136,9 @@ pub(super) struct TranscriptModel {
     /// `AgentToolActivityGroup`'s single open step, per row.
     pub(super) group_selected: HashMap<String, String>,
     pub(super) open_folds: HashSet<String>,
+    /// Tool groups (row ids) with unfinished work at the last refresh; a
+    /// group that leaves this set collapses its folds and step details.
+    pub(super) active_tool_groups: HashSet<String>,
     /// Expanded tool detail blocks showing all output lines (`rowId:partId` or `rowId:partId:nodeIndex`).
     pub(super) expanded_detail_outputs: HashSet<String>,
     /// Expanded per-turn timeline breakdown cards (`rowId`).
@@ -309,6 +312,7 @@ impl TranscriptView {
                     full_answers: HashSet::new(),
                     group_selected: HashMap::new(),
                     open_folds: HashSet::new(),
+                    active_tool_groups: HashSet::new(),
                     expanded_detail_outputs: HashSet::new(),
                     open_turn_timelines: HashSet::new(),
                     turn_timeline_table: HashSet::new(),

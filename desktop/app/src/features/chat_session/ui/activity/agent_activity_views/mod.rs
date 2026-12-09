@@ -6,15 +6,18 @@
 //! `AgentToolGlyph`'s kind and `AgentActivityShell`'s status icon.
 use super::agent_tool_steps::{AgentToolStepKind, agent_tool_step_kind, is_active_tool_status};
 use crate::agent::contract::activity_semantics::is_tool_activity;
-use crate::agent::contract::dto::{Part, RecordRef};
+use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, agent_activity_tool_id, command_for_activity, command_metadata,
-    file_change_totals, file_changes_for_activity, format_agent_activity_label,
-    format_agent_duration, format_agent_tool_name, is_context_compaction_activity,
+    command_purpose_for_activity, file_change_totals, file_changes_for_activity,
+    format_agent_activity_label, format_agent_duration, is_context_compaction_activity,
     output_for_activity, path_for_activity, structured_input_for_activity,
     visible_command_for_activity,
 };
 use crate::features::chat_session::domain::command_summary::summarize_shell_command;
+use crate::features::chat_session::domain::tool_input::{
+    generic_tool_summary, informative_tool_label, input_for_activity,
+};
 use crate::features::chat_session::domain::tool_evidence::{
     AGENT_TOOL_EVIDENCE_LIMITS, AgentToolResultLines, collect_agent_tool_result_lines,
 };
@@ -26,6 +29,7 @@ use std::sync::LazyLock;
 mod command;
 mod file_change;
 mod file_query;
+mod folds;
 mod generic;
 mod plan;
 mod reasoning;
@@ -39,6 +43,7 @@ use generic::*;
 use plan::*;
 use reasoning::*;
 use system::*;
+pub use folds::{explored_summary, settled_label, working_summary};
 /// `AgentToolGlyph`'s kind (`agentToolGlyphKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentToolGlyphKind {
@@ -158,6 +163,11 @@ pub enum StepSubject {
         context: Option<String>,
     },
     Text(String),
+    /// A recorded purpose, then the tool it came from as quiet context.
+    Described {
+        text: String,
+        context: String,
+    },
 }
 
 impl StepSubject {
@@ -184,6 +194,15 @@ impl StepSubject {
     }
     pub fn text(text: &str) -> Self {
         Self::Text(first_line(text))
+    }
+    pub fn described(text: &str, context: Option<&str>) -> Self {
+        match context {
+            Some(context) => Self::Described {
+                text: first_line(text),
+                context: first_line(context),
+            },
+            None => Self::text(text),
+        }
     }
 }
 

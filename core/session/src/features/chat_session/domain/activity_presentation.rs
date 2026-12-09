@@ -1,6 +1,7 @@
 //! `domain/agent-activity-presentation.ts`: how a display activity
 //! (`AgentActivity`) reads as a tool, command, file change or output.
 use super::tool_evidence::stringify_agent_tool_input;
+use super::tool_input::{informative_tool_label, input_for_activity, purpose_for_activity};
 use crate::agent::contract::dto::{ActivityFields, RecordRef};
 use crate::localization::{Arg, format_number, t, tf};
 use crate::text;
@@ -34,14 +35,6 @@ fn first_text(values: &[Option<&str>]) -> String {
     String::new()
 }
 
-/// `record(detail.input)`.
-fn input<A: ActivityFields + ?Sized>(activity: &A) -> RecordRef<'_> {
-    activity
-        .detail()
-        .record("input")
-        .unwrap_or_else(RecordRef::empty)
-}
-
 /// `agentActivityToolId(activity)`.
 pub fn agent_activity_tool_id<A: ActivityFields + ?Sized>(activity: &A) -> String {
     let detail = activity.detail();
@@ -53,7 +46,8 @@ pub fn agent_activity_tool_id<A: ActivityFields + ?Sized>(activity: &A) -> Strin
     let tool = trimmed(source).to_lowercase();
     let known = match tool.as_str() {
         "bash" | "shell" | "command" | "exec" | "terminal" | "run_command" | "runcommand"
-        | "execute_command" | "executecommand" | "bash_command" | "shell_command" => "bash",
+        | "execute_command" | "executecommand" | "bash_command" | "shell_command"
+        | "exec_command" | "functions.exec_command" => "bash",
         "read" | "cat" | "head" | "tail" | "read_file" | "readfile" | "view" | "view_file"
         | "viewfile" | "open_file" | "openfile" | "get_file" | "getfile" => "read",
         "write" | "write_file" | "writefile" | "create_file" | "createfile" | "save_file"
@@ -140,7 +134,8 @@ pub fn agent_activity_summary<A: ActivityFields + ?Sized>(activity: &A) -> Strin
         };
     }
     let detail = activity.detail();
-    let input = input(activity);
+    let input = input_for_activity(activity);
+    let input = input.view();
     let tool = agent_activity_tool_id(activity);
     if ["grep", "glob", "search"].contains(&tool.as_str()) {
         return first_text(&[
@@ -175,7 +170,8 @@ pub fn is_context_compaction_activity<A: ActivityFields + ?Sized>(activity: &A) 
             .expect("phrase")
     });
     let detail = activity.detail();
-    let input = input(activity);
+    let input = input_for_activity(activity);
+    let input = input.view();
     [
         detail.text("tool"),
         detail.text("kind"),
@@ -192,14 +188,19 @@ pub fn is_context_compaction_activity<A: ActivityFields + ?Sized>(activity: &A) 
 /// `commandForActivity(activity)`.
 pub fn command_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String {
     let detail = activity.detail();
-    let input = input(activity);
+    let input = input_for_activity(activity);
+    let input = input.view();
     let metadata = detail.record("metadata").unwrap_or_else(RecordRef::empty);
+    // Arguments encoded as JSON are not themselves an executable command.
+    let raw = (!detail.view().is_encoded_json("input"))
+        .then(|| detail.text("input"))
+        .flatten();
     first_text(&[
         detail.text("command"),
         input.text("command"),
         input.text("cmd"),
         metadata.text("command"),
-        detail.text("input"),
+        raw,
     ])
 }
 
@@ -207,6 +208,31 @@ pub fn command_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String 
 /// typed it, without a login-shell wrapper.
 pub fn visible_command_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String {
     unwrap_login_shell(&command_for_activity(activity))
+}
+
+/// `commandPurposeForActivity(activity)`: what a command is for, in the
+/// Agent's words — its recorded purpose, else a provider title that is
+/// neither the tool's name nor the command itself.
+pub fn command_purpose_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String {
+    let explicit = purpose_for_activity(activity);
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    let label = informative_tool_label(activity);
+    let lower = label.to_lowercase();
+    let tool = agent_activity_tool_id(activity);
+    if [activity.detail().text("tool"), Some(tool.as_str())]
+        .into_iter()
+        .flatten()
+        .any(|value| text::trim(value).to_lowercase() == lower)
+    {
+        return String::new();
+    }
+    if label != command_for_activity(activity) && label != visible_command_for_activity(activity) {
+        label
+    } else {
+        String::new()
+    }
 }
 
 /// `AgentCommandPresentation`.
@@ -281,7 +307,8 @@ pub fn command_presentation_for_activity<A: ActivityFields + ?Sized>(
 /// `pathForActivity(activity)`.
 pub fn path_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String {
     let detail = activity.detail();
-    let input = input(activity);
+    let input = input_for_activity(activity);
+    let input = input.view();
     let first_change = file_changes_for_activity(activity)
         .into_iter()
         .next()
@@ -455,10 +482,10 @@ pub fn file_change_totals(changes: &[AgentFileChangeSummary]) -> Option<(i64, i6
 
 /// `structuredInputForActivity(activity)`.
 pub fn structured_input_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> Option<String> {
-    let input = activity.detail().record("input")?;
-    let visible = input.filtered(20, |key| {
-        !["command", "cmd", "patch", "diff", "content"].contains(&key)
-    });
+    let input = input_for_activity(activity);
+    let visible = input
+        .view()
+        .filtered(20, |key| !["patch", "diff", "content"].contains(&key));
     stringify_agent_tool_input(visible.view())
 }
 

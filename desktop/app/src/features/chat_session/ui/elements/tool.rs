@@ -1,7 +1,9 @@
 //! `AgentToolGlyph`, `AgentActivityShell`'s quiet single-line step row, and
-//! step subject / metadata. Keeps the chat first screen calm: uniform 14px
-//! left tool icons, 13px step rows, 12px subtle metadata, right-side hover
-//! chevrons, and zero pass/fail checkmarks or alert badges on step rows.
+//! step subject / metadata. Keeps the chat first screen calm: uniform 16px
+//! left tool glyphs in one tone, step rows at the working status's meta
+//! size, 12px subtle metadata,
+//! right-side hover chevrons, and zero pass/fail checkmarks or alert badges
+//! on step rows.
 use super::super::activity::agent_activity_views::{
     AgentToolGlyphKind, StepIcon, StepMetadata, StepSubject,
 };
@@ -11,19 +13,18 @@ use crate::theme;
 use crate::ui::components::Icon;
 use gpui_kit::base::h_flex;
 
-/// Step-row typography and icon geometry: uniform 14px left icon column and
+/// Step-row typography and icon geometry: uniform 16px left glyph column and
 /// 14px right hover-chevron slot; sizes come from the single source in `elements/mod.rs`.
-const STEP_ICON_SIZE: f32 = TOOL_ICON;
-const STEP_ICON_STROKE: f32 = 1.65;
+const STEP_ICON_SIZE: f32 = TOOL_GLYPH;
+const STEP_ICON_STROKE: f32 = TOOL_GLYPH_STROKE;
+const CHEVRON_SIZE: f32 = TOOL_ICON;
 const STEP_ROW_HEIGHT: f32 = 26.;
 const NESTED_STEP_ROW_HEIGHT: f32 = 24.;
-const STEP_FONT_SIZE: f32 = TOOL_STEP_FONT_SIZE;
-const STEP_LINE_HEIGHT: f32 = TOOL_STEP_LINE_HEIGHT;
 const STEP_META_FONT_SIZE: f32 = TOOL_DETAIL_FONT_SIZE;
 
-/// `AgentToolGlyph`: one calm 14px Lucide icon per tool type, uniformly gray;
-/// switches to a spinning ring (`loader-circle`) while the step is actively
-/// running.
+/// `AgentToolGlyph`: one calm 16px Lucide icon per tool type in one tone
+/// for every state; switches to a spinning ring (`loader-circle`) while the
+/// step is actively running.
 pub fn tool_glyph(
     id: impl Into<SharedString>,
     kind: AgentToolGlyphKind,
@@ -34,7 +35,7 @@ pub fn tool_glyph(
     if active {
         return Icon::new("loader-circle")
             .with_size(px(STEP_ICON_SIZE))
-            .stroke(1.85)
+            .stroke(STEP_ICON_STROKE)
             .color(color)
             .spinning(ElementId::Name(format!("{id}-spin").into()))
             .into_any_element();
@@ -66,9 +67,10 @@ pub fn explore_icon(a: &AgentTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// Terminal icon for folded `Ran N commands` rows in the uniform left icon column.
-pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
-    Icon::new("square-terminal")
+/// Stacked-steps icon for folded `N steps done` rows in the uniform left
+/// icon column.
+pub fn settled_icon(a: &AgentTheme) -> AnyElement {
+    Icon::new("layers")
         .with_size(px(STEP_ICON_SIZE))
         .stroke(STEP_ICON_STROKE)
         .color(a.tool_glyph)
@@ -76,13 +78,11 @@ pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
 }
 
 /// The icon slot of a step line: every tool icon shares one calm gray tone
-/// (never red or mixed with chevrons); active steps spin.
+/// in every state (never red, never brighter while active); active steps
+/// spin.
 pub fn step_icon(id: impl Into<SharedString>, icon: StepIcon, a: &AgentTheme) -> AnyElement {
     match icon {
-        StepIcon::Glyph { kind, active } => {
-            let color = if active { a.tool_active } else { a.tool_glyph };
-            tool_glyph(id, kind, active, color)
-        }
+        StepIcon::Glyph { kind, active } => tool_glyph(id, kind, active, a.tool_glyph),
         StepIcon::Brain => Icon::new("brain")
             .with_size(px(STEP_ICON_SIZE))
             .stroke(STEP_ICON_STROKE)
@@ -128,8 +128,8 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .child(props.title);
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_slot = div()
-        .w(px(STEP_ICON_SIZE))
-        .h(px(STEP_ICON_SIZE))
+        .w(px(CHEVRON_SIZE))
+        .h(px(CHEVRON_SIZE))
         .flex_none()
         .flex()
         .items_center()
@@ -137,7 +137,7 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .when(props.expandable, |d| {
             let angle = props.disclosure.openness * std::f32::consts::FRAC_PI_2;
             let chevron = Icon::new("chevron-right")
-                .with_size(px(STEP_ICON_SIZE))
+                .with_size(px(CHEVRON_SIZE))
                 .stroke(1.7)
                 .color(a.text_subtle)
                 .when(angle > 0.001, |icon| icon.rotate(angle));
@@ -159,8 +159,8 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .px(px(ROW_PADDING))
         .gap(px(8.))
         .rounded(px(ROW_RADIUS))
-        .text_size(px(STEP_FONT_SIZE))
-        .line_height(px(STEP_LINE_HEIGHT))
+        .text_size(px(tool_step_font_size()))
+        .line_height(px(tool_step_line_height()))
         .text_color(verb_color)
         .when(props.expandable, |d| {
             d.cursor(theme::clickable_cursor())
@@ -229,7 +229,7 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
                     .min_w_0()
                     .truncate()
                     .font_family(theme::mono())
-                    .text_size(px(STEP_META_FONT_SIZE))
+                    .text_size(px(tool_step_font_size()))
                     .child(text.clone()),
             )
             .children(scope.clone().map(context))
@@ -239,7 +239,25 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
             .truncate()
             .child(text.clone())
             .into_any_element(),
+        StepSubject::Described { text, context: tool } => line()
+            .child(div().min_w_0().truncate().child(text.clone()))
+            .child(context(tool.clone()))
+            .into_any_element(),
     }
+}
+
+/// `AgentToolWorkingSummary`'s live part: `· {verb} {target}` after a
+/// working run's step count, in the quiet subject tone.
+pub fn live_summary(verb: String, subject: Option<&StepSubject>, a: &AgentTheme) -> AnyElement {
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .overflow_hidden()
+        .child(div().flex_none().text_color(a.text_subtle).child("·"))
+        .child(div().flex_none().whitespace_nowrap().child(verb))
+        .children(subject.map(|subject| subject_element(subject, a)))
+        .into_any_element()
 }
 
 /// Right-side metadata slot: `+12 −3` diff stats or quiet facts (`2 results`).

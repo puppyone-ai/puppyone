@@ -1,6 +1,6 @@
 //! `ui/activity/agent-tool-steps.ts`: classifies tool calls into user-level
-//! step kinds and folds consecutive settled runs according to [`FoldingPolicy`].
-use super::folding_policy::{FoldBucket, FoldingPolicy, StepGroupKind};
+//! step kinds and folds adjacent runs according to [`FoldingPolicy`].
+use super::folding_policy::{FoldingPolicy, StepGroupKind};
 use crate::agent::contract::activity_semantics::is_tool_activity;
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::{
@@ -23,7 +23,7 @@ pub enum AgentToolStepKind {
 }
 
 /// One visible entry in a tool group: either a single step line or a folded
-/// [`StepGroupKind`] summary row (`Explored` or `Ran N commands`).
+/// [`StepGroupKind`] summary row (`N steps · …`, `Explored` or `N steps done`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentToolStepSegment {
     Step {
@@ -37,7 +37,17 @@ pub enum AgentToolStepSegment {
     },
 }
 
-const ACTIVE_STATUSES: &[&str] = &["running", "pending", "in-progress"];
+/// Unfinished work: progressive verbs, and its run folds into one
+/// `N steps · …` summary.
+const ACTIVE_STATUSES: &[&str] = &[
+    "queued",
+    "running",
+    "pending",
+    "in-progress",
+    "waiting-for-user",
+];
+/// Steps that need the user's attention never hide inside a fold.
+const VISIBLE_STATUSES: &[&str] = &["failed", "warning", "blocked", "waiting-for-user"];
 
 /// `isActiveToolStatus(status)`.
 pub fn is_active_tool_status(status: &str) -> bool {
@@ -70,7 +80,6 @@ pub fn agent_tool_step_kind(activity: &Part) -> AgentToolStepKind {
 }
 
 /// `isExplorationStep(kind)`.
-#[allow(dead_code)] // Not wired up yet (or only used by tests).
 pub fn is_exploration_step(kind: AgentToolStepKind) -> bool {
     matches!(
         kind,
@@ -83,92 +92,75 @@ pub fn agent_tool_step_segments(parts: &[Arc<Part>]) -> Vec<AgentToolStepSegment
     agent_tool_step_segments_with(parts, FoldingPolicy::DEFAULT)
 }
 
-/// Folds consecutive settled runs of each [`FoldBucket`] under `policy`.
-/// Running work and non-foldable steps (edits, writes, fetches, generic tools)
-/// always stay on their own visible line.
+/// One disclosure per adjacent run, whatever its mix of unfinished and
+/// settled steps: the latest unfinished step belongs in the run's summary,
+/// not on a separate line between two folds. A settled run reads as one
+/// `Explored` or `N steps done` line. Failures and user waits always keep
+/// their own line so nothing that needs attention hides in a fold. Folding
+/// is presentation only and never infers successful completion.
 pub fn agent_tool_step_segments_with(
     parts: &[Arc<Part>],
     policy: FoldingPolicy,
 ) -> Vec<AgentToolStepSegment> {
     let mut segments = Vec::new();
-    let mut pending_bucket: Option<FoldBucket> = None;
     let mut run: Vec<Arc<Part>> = Vec::new();
 
-    let flush = |bucket: &mut Option<FoldBucket>,
-                 run: &mut Vec<Arc<Part>>,
-                 segments: &mut Vec<AgentToolStepSegment>| {
-        let Some(current) = bucket.take() else {
+    let flush = |run: &mut Vec<Arc<Part>>, segments: &mut Vec<AgentToolStepSegment>| {
+        let Some(first) = run.first() else {
             return;
         };
-        if run.len() >= policy.min_for(current) {
-            let first_id = run[0].id.clone();
-            let (prefix, kind) = match current {
-                FoldBucket::Explore => {
-                    let (folders, files, searches) = exploration_counts(run);
-                    (
-                        "explored",
-                        StepGroupKind::Explored {
-                            folders,
-                            files,
-                            searches,
-                        },
-                    )
-                }
-                FoldBucket::Command => ("commands", StepGroupKind::Commands { count: run.len() }),
-            };
-            segments.push(AgentToolStepSegment::Group {
-                id: format!("{prefix}:{first_id}"),
+        let id = format!("tools:{}", first.id);
+        let kind = if run.iter().any(|part| is_active_tool_status(&part.status)) {
+            Some(StepGroupKind::Working { steps: run.len() })
+        } else if run.len() >= policy.explore_fold_min
+            && run
+                .iter()
+                .all(|part| is_exploration_step(agent_tool_step_kind(part)))
+        {
+            let (folders, files, searches) = exploration_counts(run);
+            Some(StepGroupKind::Explored {
+                folders,
+                files,
+                searches,
+            })
+        } else if run.len() >= policy.settled_fold_min || agent_activity_tool_id(&**first) == "tool"
+        {
+            // A lone tool the provider never named says nothing on its own line.
+            Some(StepGroupKind::Settled { steps: run.len() })
+        } else {
+            None
+        };
+        match kind {
+            Some(kind) => segments.push(AgentToolStepSegment::Group {
+                id,
                 kind,
                 parts: std::mem::take(run),
-            });
-        } else {
-            for part in run.drain(..) {
-                segments.push(AgentToolStepSegment::Step {
-                    id: part.id.clone(),
-                    part,
-                });
-            }
+            }),
+            None => segments.extend(run.drain(..).map(|part| AgentToolStepSegment::Step {
+                id: part.id.clone(),
+                part,
+            })),
         }
     };
 
     for part in parts {
-        let next_bucket = fold_bucket(part, policy);
-        if next_bucket.is_some() && next_bucket == pending_bucket {
+        if is_tool_activity(&**part) && !keeps_own_line(&part.status) {
             run.push(part.clone());
             continue;
         }
-        flush(&mut pending_bucket, &mut run, &mut segments);
-        if let Some(bucket) = next_bucket {
-            pending_bucket = Some(bucket);
-            run.push(part.clone());
-        } else {
-            segments.push(AgentToolStepSegment::Step {
-                id: part.id.clone(),
-                part: part.clone(),
-            });
-        }
+        flush(&mut run, &mut segments);
+        segments.push(AgentToolStepSegment::Step {
+            id: part.id.clone(),
+            part: part.clone(),
+        });
     }
-    flush(&mut pending_bucket, &mut run, &mut segments);
+    flush(&mut run, &mut segments);
     segments
 }
 
-fn fold_bucket(part: &Part, policy: FoldingPolicy) -> Option<FoldBucket> {
-    if !is_tool_activity(part) {
-        return None;
-    }
-    if policy.never_fold_active && is_active_tool_status(&part.status) {
-        return None;
-    }
-    match agent_tool_step_kind(part) {
-        AgentToolStepKind::List | AgentToolStepKind::Read | AgentToolStepKind::Search => {
-            Some(FoldBucket::Explore)
-        }
-        AgentToolStepKind::Command => Some(FoldBucket::Command),
-        AgentToolStepKind::Edit
-        | AgentToolStepKind::Write
-        | AgentToolStepKind::Fetch
-        | AgentToolStepKind::Generic => None,
-    }
+/// Failures and user waits always keep their own visible line.
+fn keeps_own_line(status: &str) -> bool {
+    VISIBLE_STATUSES.contains(&status)
 }
 
 fn exploration_counts(parts: &[Arc<Part>]) -> (usize, usize, usize) {
