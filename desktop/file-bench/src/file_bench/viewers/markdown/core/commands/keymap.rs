@@ -3,7 +3,7 @@
 //!   `Delete`, `Enter`, `CharLeft`, `LineStart`, `Tab`, `BackTab`).
 //! - `run_format`: handles Markdown formatting commands (`TA-10`, owned by
 //!   `file_bench::viewers::markdown` rather than `file_bench::engines::view`).
-use super::{block, change, edit, handled, inline, insert};
+use super::{block, change, edit, handled, highlight, inline, insert, selection};
 use crate::file_bench::{
     viewers::markdown::core::{plans::Plan, state::PreviewState, syntax::Syntax},
     engines::text::{
@@ -35,6 +35,10 @@ pub enum FormatCommand {
     HorizontalRule,
     Footnote,
     ReferenceLink,
+    /// The selection toolbar's block-type choice.
+    BlockType(selection::BlockType),
+    /// The selection toolbar's highlight colour (`None` removes it).
+    Highlight(Option<highlight::HighlightColor>),
 }
 
 pub struct Cx<'a> {
@@ -113,6 +117,10 @@ pub fn run_format(cmd: FormatCommand, cx: &Cx) -> Option<Transaction> {
         FormatCommand::HorizontalRule => insert::rule(cx),
         FormatCommand::Footnote => insert::footnote(cx),
         FormatCommand::ReferenceLink => insert::reference_link(cx),
+        FormatCommand::BlockType(kind) => selection::can_format(cx.state, cx.syntax, cx.plans, false)
+            .then(|| selection::set_block_type(cx.state, cx.syntax, kind))
+            .flatten(),
+        FormatCommand::Highlight(color) => highlight::apply(cx.state, cx.syntax, cx.plans, color),
     }
 }
 

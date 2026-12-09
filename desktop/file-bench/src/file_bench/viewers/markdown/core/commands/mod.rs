@@ -3,14 +3,19 @@
 //! `markdownEditingKeymap` entry point for the view's edit intents.
 mod block;
 pub mod block_move;
+pub mod highlight;
 mod inline;
 pub mod insert;
 mod keymap;
+pub mod selection;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod unit_tests;
 
 pub use keymap::{Cx, FormatCommand, intercept, run_format};
+
+/// The feature id of Markdown formatting commands.
+pub const FORMAT_FEATURE_ID: &str = "markdown.format";
 
 use crate::file_bench::engines::text::{
     change::{Change, ChangeSet},
@@ -43,6 +48,16 @@ pub(super) fn change(range: Range<usize>, insert: impl Into<String>) -> Change {
         range,
         insert: insert.into(),
     }
+}
+
+/// The sources of the blocks a feature renders as a widget.
+pub(super) fn plans_blocks(
+    plans: &[crate::file_bench::viewers::markdown::core::plans::Plan],
+) -> impl Iterator<Item = Range<usize>> + '_ {
+    plans
+        .iter()
+        .filter(|p| p.embed().is_some())
+        .map(|p| p.source.clone())
 }
 
 /// A handled key that changes nothing (the format owns it).

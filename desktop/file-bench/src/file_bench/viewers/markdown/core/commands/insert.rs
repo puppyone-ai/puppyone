@@ -5,7 +5,7 @@
 //! formatting removes only the selected formats. Every command is one
 //! transaction and refuses to write structural markup into code, raw HTML,
 //! a rendered block or front matter, where it would become literal text.
-use super::{Cx, change, edit};
+use super::{Cx, change, edit, plans_blocks};
 use crate::file_bench::{
     engines::text::{
         change::{Assoc, Change, ChangeSet},
@@ -32,12 +32,7 @@ fn protected_blocks<'a>(cx: &'a Cx) -> impl Iterator<Item = Range<usize>> + 'a {
         .iter()
         .chain(cx.syntax.html_blocks.iter())
         .cloned()
-        .chain(
-            cx.plans
-                .iter()
-                .filter(|p| p.embed().is_some())
-                .map(|p| p.source.clone()),
-        )
+        .chain(plans_blocks(cx.plans))
 }
 
 /// `canInsertAtSelection`.

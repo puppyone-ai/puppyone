@@ -31,7 +31,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-pub const FORMAT_FEATURE_ID: &str = "markdown.format";
+pub use super::core::commands::FORMAT_FEATURE_ID;
 pub const KEY_CONTEXT: &str = "MarkdownEditor";
 
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
