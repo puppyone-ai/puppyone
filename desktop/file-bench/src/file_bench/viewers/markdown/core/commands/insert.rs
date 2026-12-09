@@ -314,10 +314,10 @@ pub fn clear_formatting(cx: &Cx) -> Option<Transaction> {
             boundaries.push((to, open_text, order));
         }
         if element.kind == Kind::InlineCode {
-            let segments = if partial {
-                vec![content.start..from, from..to, to..content.end]
+            let segments: [Range<usize>; 3] = if partial {
+                [content.start..from, from..to, to..content.end]
             } else {
-                vec![from..to]
+                [from..to, to..to, to..to]
             };
             for segment in segments.into_iter().filter(|r| !r.is_empty()) {
                 let escaped = escape_literal(&doc.slice_cow(segment.clone()));
