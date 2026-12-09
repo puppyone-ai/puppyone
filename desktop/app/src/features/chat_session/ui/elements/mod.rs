@@ -16,6 +16,12 @@ pub type OpenFile = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 /// borderless): strictly two sizes across Tools — 13px for step rows, 12px for
 /// all expanded details, diffs, search results, prose, and metadata.
 pub const TOOL_ICON: f32 = 14.;
+/// Every tool glyph (and the step rows' left icon column): one size and one
+/// fine stroke for every state.
+pub const TOOL_GLYPH: f32 = 16.;
+/// 1.25px on screen, as the product's non-scaling glyph stroke; Lucide
+/// strokes are in its 24-unit view box.
+pub const TOOL_GLYPH_STROKE: f32 = 1.25 * 24. / TOOL_GLYPH;
 pub const ROW_PADDING: f32 = 6.;
 pub const STEP_OUTER_MARGIN: f32 = 4.;
 pub const GROUP_NEST_INDENT: f32 = 22.;

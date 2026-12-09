@@ -41,8 +41,9 @@ pub struct AgentTheme {
     pub inline_code_surface: Rgba,
     pub row_hover: Rgba,
     pub tool_action: Rgba,
+    /// An unfinished step's verb (its glyph keeps the one glyph tone).
     pub tool_active: Rgba,
-    /// One step line: the quiet glyph and the readable object.
+    /// One step line: the quiet glyph, in every state, and the readable object.
     pub tool_glyph: Rgba,
     pub tool_subject: Rgba,
     /// Borderless quiet detail surface & inline step status tones.
