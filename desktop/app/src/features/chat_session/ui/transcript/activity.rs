@@ -3,7 +3,8 @@
 //! one folded summary per run (`N steps · Running …`, `Explored`,
 //! `N steps done`), and borderless 12px expanded detail blocks.
 use super::super::activity::agent_activity_views::{
-    ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view, working_summary,
+    ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view, explored_summary,
+    settled_label, working_summary,
 };
 use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
 use super::super::activity::folding_policy::StepGroupKind;
@@ -18,7 +19,7 @@ use super::super::elements::{
 };
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
-use crate::localization::{Arg, format_number, t, tf};
+use crate::localization::t;
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -378,17 +379,9 @@ impl TranscriptModel {
                                     .then(|| subject_element(&StepSubject::Text(summary), &a)),
                             )
                         }
-                        StepGroupKind::Settled { steps } => (
-                            settled_icon(&a),
-                            tf(
-                                "agent.toolStep.settled",
-                                &[
-                                    ("count", Arg::Number(steps as i64)),
-                                    ("value", Arg::Text(format_number(steps as i64))),
-                                ],
-                            ),
-                            None,
-                        ),
+                        StepGroupKind::Settled { steps } => {
+                            (settled_icon(&a), settled_label(steps), None)
+                        }
                     };
                     let (toggle, splice) = (key.clone(), row_id.to_string());
                     let line = step_line(
@@ -470,40 +463,4 @@ impl TranscriptModel {
         }
         group.into_any_element()
     }
-}
-
-fn explored_summary(folders: usize, files: usize, searches: usize) -> String {
-    let items: Vec<String> = [
-        (folders > 0).then(|| {
-            tf(
-                "agent.toolStep.folders",
-                &[
-                    ("count", Arg::Number(folders as i64)),
-                    ("value", Arg::Text(format_number(folders as i64))),
-                ],
-            )
-        }),
-        (files > 0).then(|| {
-            tf(
-                "agent.toolStep.files",
-                &[
-                    ("count", Arg::Number(files as i64)),
-                    ("value", Arg::Text(format_number(files as i64))),
-                ],
-            )
-        }),
-        (searches > 0).then(|| {
-            tf(
-                "agent.toolStep.searches",
-                &[
-                    ("count", Arg::Number(searches as i64)),
-                    ("value", Arg::Text(format_number(searches as i64))),
-                ],
-            )
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    items.join(t("agent.toolStep.listSep"))
 }

@@ -29,11 +29,11 @@ use std::sync::LazyLock;
 mod command;
 mod file_change;
 mod file_query;
+mod folds;
 mod generic;
 mod plan;
 mod reasoning;
 mod system;
-mod working;
 
 use command::*;
 use file_change::*;
@@ -43,7 +43,7 @@ use generic::*;
 use plan::*;
 use reasoning::*;
 use system::*;
-pub use working::working_summary;
+pub use folds::{explored_summary, settled_label, working_summary};
 /// `AgentToolGlyph`'s kind (`agentToolGlyphKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentToolGlyphKind {
