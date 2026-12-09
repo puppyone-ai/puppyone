@@ -4,9 +4,12 @@
 Mirrors `scripts/desktop/dev/open-with.mjs` for the native GPUI build:
 - Declares the File Mode document types (Markdown, CSV, HTML) with `LSHandlerRank = Alternate`.
 - When chosen from Finder's "Open With" menu, forwards the selected file(s) over
-  `~/Library/Application Support/PuppyOne GPUI/cli/control.sock` (`puppyone open` protocol).
+  this checkout's development profile
+  (`~/Library/Application Support/PuppyOne GPUI Dev/<profile>/cli/control.sock`,
+  `puppyone open` protocol), never to the installed app.
 - If no running `puppy-one-rust` instance answers on the socket, starts the local
   `target/debug/puppy-one-rust` (or `target/release/puppy-one-rust`) binary with the file.
+- Reinstall it from another checkout to target that one instead.
 
 Usage:
   python3 tools/open-with.py           # install or refresh
@@ -14,10 +17,12 @@ Usage:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -44,19 +49,42 @@ def file_mode_extensions(root: Path) -> list[str]:
     return sorted(e for e in extensions if not covered(e))
 
 
-def control_endpoint() -> Path:
-    data_dir = Path(
-        os.environ.get(
-            "PUPPYONE_RUST_DATA_DIR",
-            str(Path.home() / "Library/Application Support/PuppyOne GPUI"),
-        )
+DEVELOPMENT_PROFILE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def development_profile(root: Path, environ=os.environ) -> str:
+    """`platform::paths::development_profile_id`: `PUPPYONE_DESKTOP_DEV_PROFILE`,
+    or `worktree-<hash>` of the checkout's canonical path."""
+    explicit = environ.get("PUPPYONE_DESKTOP_DEV_PROFILE")
+    if explicit:
+        if not DEVELOPMENT_PROFILE.fullmatch(explicit):
+            raise SystemExit(
+                "PUPPYONE_DESKTOP_DEV_PROFILE must be 1–32 lowercase letters, digits or hyphens."
+            )
+        return explicit
+    canonical = os.path.realpath(root)
+    return "worktree-" + hashlib.sha256(os.fsencode(canonical)).hexdigest()[:12]
+
+
+def data_dir(root: Path, environ=os.environ, home: Path | None = None) -> Path:
+    """Where a source build of `root` keeps its state (`platform::paths::profile`)."""
+    custom = environ.get("PUPPYONE_RUST_DATA_DIR")
+    if custom:
+        return Path(custom)
+    home = home or Path.home()
+    return (
+        home
+        / "Library/Application Support/PuppyOne GPUI Dev"
+        / development_profile(root, environ)
     )
-    preferred = data_dir / "cli/control.sock"
+
+
+def control_endpoint(root: Path, environ=os.environ) -> Path:
+    directory = data_dir(root, environ)
+    preferred = directory / "cli/control.sock"
     if len(os.fsencode(preferred)) <= 103:
         return preferred
-    import hashlib
-
-    digest = hashlib.sha256(os.fsencode(data_dir)).hexdigest()[:16]
+    digest = hashlib.sha256(os.fsencode(directory)).hexdigest()[:16]
     return Path(f"/tmp/puppyone-cli-{os.getuid()}/{digest}.sock")
 
 
@@ -200,8 +228,11 @@ def remove_opener(applications_dir: Path | None = None) -> bool:
     return True
 
 
-def stop_stale_gui_processes() -> list[int]:
-    """Stops running `puppy-one-rust` GUI instances so `control.sock` isn't held by an older build."""
+def stop_stale_gui_processes(root: Path) -> list[int]:
+    """Stops this checkout's running `puppy-one-rust` GUI instances so
+    `control.sock` isn't held by an older build. An installed app, or another
+    checkout's build, is never touched."""
+    own = str(root / "target") + os.sep
     out = subprocess.run(
         ["/bin/ps", "-ax", "-o", "pid=,command="],
         capture_output=True,
@@ -214,7 +245,11 @@ def stop_stale_gui_processes() -> list[int]:
         if len(parts) != 2:
             continue
         pid_str, cmd = parts
-        if "puppy-one-rust" not in cmd or "--puppyone-host" in cmd:
+        if (
+            "puppy-one-rust" not in cmd
+            or "--puppyone-host" in cmd
+            or not cmd.startswith(own)
+        ):
             continue
         try:
             pid = int(pid_str)
@@ -228,7 +263,7 @@ def stop_stale_gui_processes() -> list[int]:
 def install_opener(root: Path, applications_dir: Path | None = None) -> Path:
     target = opener_path(applications_dir)
     assert_replaceable(target)
-    endpoint = control_endpoint()
+    endpoint = control_endpoint(root)
     with tempfile.TemporaryDirectory(prefix="puppyone-rust-open-with-") as tmp:
         staging = Path(tmp)
         script_path = staging / "open-with.applescript"
@@ -277,7 +312,7 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     command = sys.argv[1] if len(sys.argv) > 1 else "install"
     if command == "install":
-        stopped = stop_stale_gui_processes()
+        stopped = stop_stale_gui_processes(root)
         if stopped:
             print(f"Stopped running puppy-one-rust process(es): {stopped}")
         target = install_opener(root)
