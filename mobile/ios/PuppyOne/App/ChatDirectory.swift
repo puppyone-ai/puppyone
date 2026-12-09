@@ -1,0 +1,98 @@
+import Foundation
+import Observation
+
+/// Observable catalog of computers, spaces, chats, folded sections, and per-computer presence.
+@MainActor @Observable
+final class ChatDirectory {
+    var computers: [Computer]
+    var spaces: [SpaceInfo] = []
+    var chatsById: [String: ChatModel] = [:]
+    var chatOrder: [String] = []
+    var presence: [String: Presence] = [:]
+    var folded: Set<String>
+
+    init(computers: [Computer], chats: [ChatModel], folded: Set<String>) {
+        self.computers = computers
+        self.folded = folded
+        setChats(chats)
+    }
+
+    func computer(_ id: String) -> Computer? {
+        computers.first { $0.id == id }
+    }
+
+    func chat(_ id: String) -> ChatModel? {
+        chatsById[id]
+    }
+
+    var allChats: [ChatModel] {
+        chatOrder.compactMap { chatsById[$0] }
+    }
+
+    func chats(on cid: String) -> [ChatModel] {
+        chatOrder.compactMap { chatsById[$0] }.filter { $0.c == cid }
+    }
+
+    func isBusy(_ cid: String) -> Bool {
+        presence[cid]?.hasWorking == true
+    }
+
+    func setChats(_ list: [ChatModel]) {
+        if !ChatModel.matchesByIdentity(chatsById, list) {
+            chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        }
+        let nextOrder = list.map(\.id)
+        if nextOrder != chatOrder {
+            chatOrder = nextOrder
+        }
+    }
+
+    func insertChatAtTop(_ ch: ChatModel) {
+        chatsById[ch.id] = ch
+        chatOrder.removeAll { $0 == ch.id }
+        chatOrder.insert(ch.id, at: 0)
+    }
+
+    func removeChats(where shouldRemove: (ChatModel) -> Bool) {
+        let removedIds = Set(chatsById.values.filter(shouldRemove).map(\.id))
+        guard !removedIds.isEmpty else { return }
+        for id in removedIds {
+            chatsById[id] = nil
+        }
+        chatOrder.removeAll { removedIds.contains($0) }
+    }
+
+    func updateComputers(_ next: [Computer], spaces: [SpaceInfo], canDecide: (String) -> Bool) {
+        self.spaces = spaces
+        computers = next
+        let ids = Set(next.map(\.id))
+        removeChats { !ids.contains($0.c) }
+        recomputePresence(canDecide: canDecide)
+    }
+
+    func mergeSessions(
+        computerId cid: String,
+        rows: [SessionInfo],
+        openIds: Set<String>,
+        canDecide: (String) -> Bool
+    ) {
+        let merged = ChatModel.mergeSessions(
+            computerId: cid,
+            rows: rows,
+            existing: allChats,
+            byId: chatsById,
+            openIds: openIds,
+            computerName: computer(cid)?.name
+        )
+        setChats(merged)
+        recomputePresence(canDecide: canDecide)
+    }
+
+    func reset() {
+        computers = []
+        spaces = []
+        chatsById = [:]
+        chatOrder = []
+        presence = [:]
+    }
+}

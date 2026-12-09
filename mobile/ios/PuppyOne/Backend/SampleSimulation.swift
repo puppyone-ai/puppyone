@@ -1,0 +1,214 @@
+import Foundation
+
+/// Scripted chat simulator used exclusively by `SampleBackend`.
+extension SampleBackend {
+    func sendMessage(handle: SampleChatHandle, text: String, attachments: [String]) {
+        guard let c = computer(handle.computerId) else { return }
+        var turn = Turn(u: text)
+        turn.attachments = attachments
+        if handle.turns.isEmpty || handle.title == "New chat" { handle.title = String(text.prefix(28)) }
+        if c.status == .offline {
+            turn.queued = true
+            turn.startedAt = nil
+            handle.turns.append(turn)
+            handle.state = .queued
+            return
+        }
+        handle.turns.append(turn)
+        handle.state = .working
+        handle.timeLabel = "Now"
+        let script = genericScript(handle: handle, text: text)
+        if c.status == .asleep || c.status == .waking {
+            wake(computerId: c.id)
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                self.run(handle.id, script)
+            }
+        } else {
+            run(handle.id, script)
+        }
+    }
+
+    func stopChat(handle: SampleChatHandle) {
+        guard handle.state == .working, var t = handle.turns.last else { return }
+        for s in t.steps.indices where t.steps[s].live == true {
+            t.steps[s].live = false
+            t.steps[s].m = "stopped"
+        }
+        t.a.append(Block(t: "note", text: "Stopped."))
+        t.worked = elapsed(t)
+        handle.turns[handle.turns.count - 1] = t
+        handle.state = .done
+        handle.timeLabel = nowLabel
+        running.remove(handle.id)
+    }
+
+    func approveChat(handle: SampleChatHandle, decision: Decision) {
+        guard handle.state == .approval, let ask = handle.turns.last?.ask else { return }
+        handle.turns[handle.turns.count - 1].ask = nil
+        if decision == .always { handle.alwaysAllow = true }
+        if decision == .deny {
+            handle.turns[handle.turns.count - 1].a.append(
+                Block(t: "p", text: "好，没推。分支还在 `fix/windows-build`，想推的时候再叫我。")
+            )
+            handle.state = .done
+            handle.timeLabel = nowLabel
+            return
+        }
+        handle.state = .working
+        run(handle.id, [
+            .step(Step(k: .run, v: "Ran", o: ask.cmd, out: "To github.com:puppyone/puppyone.git\n * [new branch]      fix/windows-build -> fix/windows-build"), 2.4),
+            .think(1.2),
+            .answer([Block(t: "p", text: "推上去了：`fix/windows-build` 已经在 GitHub 上，别人现在能看到这个分支。")]),
+        ])
+    }
+
+    func startSampleWork() {
+        for h in handles.values where h.state == .working && !h.turns.isEmpty {
+            let n = h.turns.count - 1
+            let total = h.turns[n].total ?? 60
+            h.turns[n].startedAt = Date.now.addingTimeInterval(-total)
+            let id = h.id
+            sink?.backendDidChangeChat(id, immediate: true)
+            running.insert(id)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(14))
+                guard running.contains(id), let h = self.handles[id], h.state == .working, !h.turns.isEmpty else { return }
+                let n = h.turns.count - 1
+                if let s = h.turns[n].steps.lastIndex(where: { $0.live == true }) {
+                    h.turns[n].steps[s].live = false
+                    h.turns[n].steps[s].v = "Ran"
+                    h.turns[n].steps[s].m = "\(Int(self.elapsed(h.turns[n]) - 24)) s"
+                    h.turns[n].steps[s].out = "vite v6.0.3 building for production…\n✓ 38 modules transformed.\ndist/index.html   1.2 kB\n✓ built in 2.1 s"
+                    self.sink?.backendDidChangeChat(id, immediate: true)
+                }
+                self.run(id, [
+                    .think(3),
+                    .answer([Block(t: "p", text: "网页做好了：`健身/我的健身.html` 现在按周画出训练量，最近 8 周从 **40 kg** 涨到 **82 kg**。打开 Files 里的这个文件就能看。")]),
+                ])
+            }
+        }
+    }
+
+    private func run(_ chatId: String, _ script: [Sim]) {
+        running.insert(chatId)
+        Task { @MainActor in
+            for ev in script {
+                guard running.contains(chatId), let h = handles[chatId], !h.turns.isEmpty else { return }
+                let n = h.turns.count - 1
+                let t0 = elapsed(h.turns[n])
+                switch ev {
+                case .think(let s):
+                    try? await Task.sleep(for: .seconds(s))
+                    appendSpan(chatId, Span(kind: "think", start: t0, end: t0 + s, label: "Thinking"))
+                case .step(var st, let s):
+                    st.live = true
+                    if st.v == "Ran" { st.v = "Running" }
+                    h.turns[n].steps.append(st)
+                    let at = h.turns[n].steps.count - 1
+                    sink?.backendDidChangeChat(chatId, immediate: true)
+                    try? await Task.sleep(for: .seconds(s))
+                    guard running.contains(chatId), let h2 = handles[chatId], n < h2.turns.count else { return }
+                    h2.turns[n].steps[at].live = false
+                    if h2.turns[n].steps[at].v == "Running" { h2.turns[n].steps[at].v = "Ran" }
+                    if h2.turns[n].steps[at].m == nil { h2.turns[n].steps[at].m = fmtSeconds((s * 10).rounded() / 10) }
+                    appendSpan(chatId, Span(kind: st.k.rawValue, start: t0, end: t0 + s, label: "\(st.v) \(st.o)"))
+                    sink?.backendDidChangeChat(chatId, immediate: true)
+                case .answer(let blocks):
+                    h.turns[n].a += blocks
+                    sink?.backendDidChangeChat(chatId, immediate: true)
+                case .ask(let ask):
+                    if h.alwaysAllow { continue }
+                    h.turns[n].ask = ask
+                    h.state = .approval
+                    running.remove(chatId)
+                    sink?.backendDidChangeChat(chatId, immediate: true)
+                    return
+                }
+            }
+            guard let h = handles[chatId], !h.turns.isEmpty else { return }
+            let n = h.turns.count - 1
+            h.turns[n].worked = (elapsed(h.turns[n]) * 10).rounded() / 10
+            h.turns[n].live = nil
+            h.state = .done
+            h.timeLabel = nowLabel
+            running.remove(chatId)
+            sink?.backendDidChangeChat(chatId, immediate: true)
+        }
+    }
+
+    private func genericScript(handle: SampleChatHandle, text: String) -> [Sim] {
+        let c = computer(handle.computerId)
+        let folder = handle.folder.flatMap { fileNode(computerId: handle.computerId, path: $0.split(separator: "/").map(String.init)) }
+        let kids = folder?.kids ?? rootFolders(computerId: handle.computerId)
+        let files = kids.filter { !$0.isFolder }.count, dirs = kids.filter(\.isFolder).count
+        let listing = kids.map { $0.isFolder ? "\($0.n)/" : $0.n }.joined(separator: "\n")
+        return [
+            .think(1.4),
+            .step(Step(k: .explore, v: "Listed", o: "/" + (handle.folder ?? "~")), 0.5),
+            .step(Step(k: .run, v: "Ran", o: "ls", out: listing.isEmpty ? "(empty)" : listing), 0.9),
+            .think(1.2),
+            .answer([
+                Block(t: "p", text: "收到：「\(text)」"),
+                Block(t: "p", text: "我在 **\(c?.name ?? "")** 的 `\(handle.folderName)` 里看了一下：\(files) 个文件、\(dirs) 个文件夹。接下来从哪个开始？"),
+            ]),
+        ]
+    }
+
+    private func appendSpan(_ chatId: String, _ span: Span) {
+        guard let h = handles[chatId], !h.turns.isEmpty else { return }
+        h.turns[h.turns.count - 1].tl.append(span)
+    }
+
+    private func elapsed(_ t: Turn) -> Double { t.startedAt.map { Date.now.timeIntervalSince($0) } ?? (t.worked ?? 0) }
+}
+
+@MainActor
+final class SampleChatHandle: ChatHandle {
+    let id: String
+    let computerId: String
+    var folder: String?
+    var title: String
+    var timeLabel: String
+    var state: ChatState
+    var turns: [Turn]
+    var alwaysAllow: Bool
+    private weak var backend: SampleBackend?
+
+    var folderName: String { folder.map { String($0.split(separator: "/").last ?? "") } ?? "Home folder" }
+
+    init(chat: ChatModel, backend: SampleBackend) {
+        self.id = chat.id
+        self.computerId = chat.c
+        self.folder = chat.f
+        self.title = chat.t
+        self.timeLabel = chat.tm
+        self.state = chat.st
+        self.turns = chat.turns
+        self.alwaysAllow = chat.alwaysAllow
+        self.backend = backend
+    }
+
+    func syncFromModel(_ chat: ChatModel) {
+        title = chat.t
+        timeLabel = chat.tm
+        state = chat.st
+        turns = chat.turns
+        alwaysAllow = chat.alwaysAllow
+    }
+
+    func snapshot() async -> ChatSnapshot {
+        ChatSnapshot(
+            turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: nil
+        )
+    }
+
+    func send(text: String, attachments: [String]) throws {
+        backend?.sendMessage(handle: self, text: text, attachments: attachments)
+    }
+
+    func stop() { backend?.stopChat(handle: self) }
+    func approve(requestId: String, decision: Decision) { backend?.approveChat(handle: self, decision: decision) }
+    func leave() {}
+}

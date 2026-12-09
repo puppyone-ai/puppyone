@@ -1,0 +1,109 @@
+import Foundation
+
+/// What views may ask of the account, chats, computers and screens. Views call these instead of
+/// reaching into `backend`. Each action whose service may be missing is behind a `capabilities`
+/// flag derived from that same service, so a visible control always has something behind it.
+extension AppStore {
+    // MARK: Loading, files and agents
+
+    func reload() {
+        backend.directory.refresh()
+        for c in directory.computers {
+            backend.directory.loadSessions(computerId: c.id)
+        }
+    }
+
+    func cancelSignIn() {
+        signInURL = nil
+        backend.account.cancelSignIn()
+    }
+
+    func openFiles(_ cid: String, again: Bool = false) {
+        if let files = backend.files {
+            filesState[cid] = files.openFiles(computerId: cid, again: again)
+        }
+    }
+
+    func agents(on cid: String?) -> [AgentKind] {
+        backend.chats.availableAgents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) })
+    }
+
+    func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
+        computerAgents[cid] ?? backend.agents?.agentsInfo(
+            computerId: cid,
+            computerName: directory.computer(cid)?.name ?? "Cloud Computer"
+        )
+    }
+
+    func deleteComputer(_ cid: String) {
+        backend.admin?.deleteComputer(computerId: cid)
+        navigator.removeComputerRoutes(cid)
+    }
+
+    // MARK: Account
+
+    func signIn() {
+        backend.account.signIn()
+    }
+
+    func signOut() {
+        backend.account.signOut()
+    }
+
+    // MARK: Chats
+
+    /// Whether an empty chat fetches its turns from a remote session (show a spinner, not a blank page).
+    var syncsRemoteHistory: Bool {
+        backend.chats.syncsRemoteHistory
+    }
+
+    func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool {
+        backend.chats.shouldAutoFocusEmptyChat(chat)
+    }
+
+    // MARK: Computers (`capabilities.computerActions`)
+
+    func wakeComputer(_ cid: String) {
+        backend.admin?.wake(computerId: cid)
+    }
+
+    func sleepComputer(_ cid: String) {
+        backend.admin?.sleep(computerId: cid)
+    }
+
+    func restartComputer(_ cid: String) {
+        backend.admin?.restart(computerId: cid)
+    }
+
+    func renameComputer(_ cid: String, to name: String) {
+        backend.admin?.renameComputer(computerId: cid, to: name)
+    }
+
+    func setLook(_ cid: String, shape: String, color: String) {
+        backend.admin?.setLook(computerId: cid, shape: shape, color: color)
+    }
+
+    func setSleepAfter(_ cid: String, _ value: String) {
+        backend.admin?.setSleepAfter(computerId: cid, value)
+    }
+
+    // MARK: New computers (`capabilities.createComputer`)
+
+    func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String? {
+        backend.provisioning?.createComputer(name: name, shape: shape, color: color, size: size, region: region)
+    }
+
+    /// Set-up progress of a computer that is being created, when the backend knows it.
+    func createProgress(_ cid: String) -> Double? {
+        backend.provisioning?.createProgress(computerId: cid)
+    }
+
+    // MARK: Screens (`capabilities.liveScreen`)
+
+    /// Starts (or rejoins) the live screen of a cloud computer. Opening a screen wakes a sleeping
+    /// computer, so only call this when the user asked to see it.
+    func attachScreen(_ cid: String) {
+        guard let service = backend.screen else { return }
+        ensureScreen(cid).attach(service)
+    }
+}

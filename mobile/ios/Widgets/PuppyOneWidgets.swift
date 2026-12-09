@@ -119,7 +119,11 @@ private struct Mark: View {
 }
 
 private func agentColor(_ a: String) -> Color {
-    switch a { case "claude": hex("#F29C7C"); case "codex": hex("#9DB4FF"); default: hex("#F4C26B") }
+    switch a {
+    case "claude": hex("#F29C7C")
+    case "codex": hex("#9DB4FF")
+    default: hex("#F4C26B")
+    }
 }
 
 private func hex(_ s: String) -> Color {
