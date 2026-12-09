@@ -110,7 +110,7 @@ if [[ "$RUN_STRESS" -eq 1 ]]; then
     sleep 1
     xcrun simctl launch "$SIM_ID" ai.puppyone.mobile \
       -PuppyOneSampleData -PuppyOneRenderLog -PuppyOneOpen "$open_arg" "$@" >/dev/null
-    sleep 20
+    sleep 22
     xcrun simctl terminate "$SIM_ID" ai.puppyone.mobile >/dev/null 2>&1 || true
     kill "$log_pid" >/dev/null 2>&1 || true
     wait "$log_pid" >/dev/null 2>&1 || true

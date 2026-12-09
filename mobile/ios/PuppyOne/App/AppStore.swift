@@ -142,12 +142,15 @@ final class AppStore: BackendSink {
 
     func applySnapshot(_ snap: ChatSnapshot, for id: String, generation: UInt64) {
         guard snapshotGate.isCurrent(generation, for: id), let ch = chat(id) else { return }
-        let before = ch.activityDigest
-        let was = ch.st
-        ch.apply(snap, computerName: computer(ch.c)?.name)
-        if was == .working && ch.st == .done { Notifications.notifyDone(ch, enabled: notifyFinish) }
-        if was != .approval && ch.st == .approval { Notifications.notifyNeedsYou(ch, enabled: notifyNeedsMe) }
-        if before != ch.activityDigest { recomputePresence(); LiveActivities.sync(self) }
+        ChatSignpost.measureMainRefresh {
+            let before = ch.activityDigest
+            let was = ch.st
+            let compName = computer(ch.c)?.name
+            ChatSignpost.measureChatApply { ch.apply(snap, computerName: compName) }
+            if was == .working && ch.st == .done { Notifications.notifyDone(ch, enabled: notifyFinish) }
+            if was != .approval && ch.st == .approval { Notifications.notifyNeedsYou(ch, enabled: notifyNeedsMe) }
+            if before != ch.activityDigest { recomputePresence(); LiveActivities.sync(self) }
+        }
     }
 
     @discardableResult

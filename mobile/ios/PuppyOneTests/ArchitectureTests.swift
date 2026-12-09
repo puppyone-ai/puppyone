@@ -259,4 +259,31 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(store.chat("c1")?.st, .done)
         XCTAssertEqual(store.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
     }
+
+    // MARK: - StressChatHandle & Signpost Stats (B3)
+
+    #if DEBUG
+    func testStressChatHandleSynthesizesLongChatAndReusesUnchangedTurns() async {
+        let handle = StressChatHandle(title: "Long Chat", completedTurnCount: 51)
+        let snap1 = await handle.snapshot()
+        XCTAssertEqual(snap1.turns.count, 52)
+        XCTAssertFalse(snap1.turns[0].mdBlocks.isEmpty)
+
+        await handle.appendCharacter("A")
+        let snap2 = await handle.snapshot()
+        XCTAssertEqual(snap2.turns.count, 52)
+        XCTAssertEqual(snap1.turns[0], snap2.turns[0])
+        XCTAssertEqual(snap1.turns[50], snap2.turns[50])
+        XCTAssertNotEqual(snap1.turns[51], snap2.turns[51])
+    }
+
+    func testLatencySummaryComputesP50AndP95() {
+        let samples = (1...100).map(Double.init)
+        let summary = LatencySummary.compute(samplesMs: samples)
+        XCTAssertEqual(summary.count, 100)
+        XCTAssertEqual(summary.p50Ms, 50.0, accuracy: 0.001)
+        XCTAssertEqual(summary.p95Ms, 95.0, accuracy: 0.001)
+        XCTAssertEqual(summary.maxMs, 100.0, accuracy: 0.001)
+    }
+    #endif
 }

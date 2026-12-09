@@ -10,8 +10,10 @@ actor CoreChatReader {
 
     func readSnapshot() -> ChatSnapshot {
         dispatchPrecondition(condition: .notOnQueue(.main))
-        let info = live.info()
-        let turns = turnCache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
+        let info = ChatSignpost.measureBridgeRead { live.info() }
+        let turns = ChatSignpost.measureTurnMerge {
+            turnCache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
+        }
         let state: ChatState = info.approval != nil
             ? .approval
             : (info.running || info.submitting || info.pendingPrompt != nil) ? .working : .done
