@@ -184,7 +184,14 @@ pub(super) fn is_alive(pid: u32) -> bool {
     }
 }
 
-pub(super) fn terminate_pid(pid: u32, _grouped: bool, _force: bool) -> bool {
+pub(super) fn terminate_pid(pid: u32, grouped: bool, _force: bool) -> bool {
+    // A Windows process group is not a signal target, so a grouped request
+    // (the analogue of Unix `kill(-pid)`) reaches the tree through its parent
+    // links. Do it before the leader goes: a leader-only kill would orphan
+    // descendants that still hold the pipes and files of the work.
+    if grouped {
+        terminate_descendants(pid);
+    }
     // SAFETY: opens the process with terminate right and closes the handle.
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
@@ -277,17 +284,7 @@ pub(super) fn terminate_descendants(root_pid: u32) {
         }
         let _ = CloseHandle(snapshot);
     }
-    let mut stack = vec![root_pid];
-    let mut descendants = Vec::new();
-    while let Some(parent) = stack.pop() {
-        for &(ppid, pid) in &edges {
-            if ppid == parent && pid != root_pid && !descendants.contains(&pid) {
-                descendants.push(pid);
-                stack.push(pid);
-            }
-        }
-    }
-    for pid in descendants.into_iter().rev() {
+    for pid in super::process_tree_kill_order(&edges, root_pid) {
         let _ = terminate_pid(pid, false, true);
     }
 }

@@ -244,6 +244,25 @@ pub(crate) fn terminate_descendants(root_pid: u32) {
     windows::terminate_descendants(root_pid);
 }
 
+/// The descendants of `root` in a `(parent, child)` process snapshot, deepest
+/// first, so no process outlives the parent that would otherwise reap or
+/// respawn it. `root` itself is excluded and cycles from PID reuse end.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn process_tree_kill_order(edges: &[(u32, u32)], root: u32) -> Vec<u32> {
+    let mut stack = vec![root];
+    let mut descendants = Vec::new();
+    while let Some(parent) = stack.pop() {
+        for &(ppid, pid) in edges {
+            if ppid == parent && pid != root && !descendants.contains(&pid) {
+                descendants.push(pid);
+                stack.push(pid);
+            }
+        }
+    }
+    descendants.reverse();
+    descendants
+}
+
 /// The Node name of a POSIX terminating signal (`"SIGTERM"`).
 pub fn signal_name(signal: i32) -> String {
     #[cfg(unix)]
@@ -862,3 +881,37 @@ pub fn spawn_sleep_for_test(seconds: u64) -> std::io::Result<std::process::Child
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    /// `terminates a Windows process tree`: every descendant goes, children
+    /// before their parents, and nothing outside the tree is touched.
+    #[test]
+    fn process_tree_kill_order_is_deepest_first_and_scoped_to_the_tree() {
+        // 10 -> 11 -> 12 -> 13, 10 -> 14; 20 is a sibling tree; 13 -> 10 is a
+        // stale parent link from PID reuse.
+        let edges = [
+            (1, 10),
+            (10, 11),
+            (11, 12),
+            (12, 13),
+            (10, 14),
+            (1, 20),
+            (20, 21),
+            (13, 10),
+        ];
+        let order = process_tree_kill_order(&edges, 10);
+        assert_eq!(order.len(), 4);
+        for (parent, child) in [(10, 11), (11, 12), (12, 13), (10, 14)] {
+            let child_at = order.iter().position(|pid| *pid == child).unwrap();
+            if parent != 10 {
+                let parent_at = order.iter().position(|pid| *pid == parent).unwrap();
+                assert!(child_at < parent_at, "{order:?}");
+            }
+        }
+        assert!(!order.contains(&10) && !order.contains(&20) && !order.contains(&21));
+        assert!(process_tree_kill_order(&edges, 99).is_empty());
+    }
+}
