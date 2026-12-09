@@ -112,7 +112,7 @@ struct CommitView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    if let chatId = k.chat, let ch = store.chat(chatId) {
+                    if let chatId = k.chat, let ch = store.directory.chat(chatId) {
                         NavigationLink(value: Route.chat(chatId)) { Label(ch.t, systemImage: "bubble.left").lineLimit(1) }
                     }
                 }
@@ -128,7 +128,10 @@ struct CommitView: View {
             .navigationTitle(k.tm)
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Go back to before “\(k.msg)”?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Go Back") { store.backend.localContent?.restoreCommit(computerId: cid, commitId: id); dismiss() }
+                Button("Go Back") {
+                    store.backend.localContent?.restoreCommit(computerId: cid, commitId: id)
+                    dismiss()
+                }
             } message: { Text("This saves a new version that undoes it. Nothing is lost.") }
         }
     }

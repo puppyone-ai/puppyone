@@ -31,4 +31,7 @@ enum Appearance: String, CaseIterable { case system = "System", light = "Light",
 enum Decision: Sendable { case once, always, deny }
 
 /// Where a new chat will work: a computer and, optionally, one of its folders.
-struct Place: Hashable { var cid: String; var folder: String? }
+struct Place: Hashable {
+    var cid: String
+    var folder: String?
+}

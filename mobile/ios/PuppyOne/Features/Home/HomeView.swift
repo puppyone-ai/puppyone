@@ -13,7 +13,7 @@ struct HomeView: View {
         Group {
             if !query.isEmpty {
                 List { SearchResults(query: query) }.listStyle(.insetGrouped)
-            } else if store.computers.isEmpty {
+            } else if store.directory.computers.isEmpty {
                 List { empty }.listStyle(.insetGrouped)
             } else {
                 ScrollView { grid }
@@ -26,13 +26,13 @@ struct HomeView: View {
         .safeAreaInset(edge: .bottom) { if query.isEmpty { ApprovalPin() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { store.path.append(.settings) } label: { Avatar(name: store.user.name, size: 34) }
+                Button { store.navigator.path.append(.settings) } label: { Avatar(name: store.user.name, size: 34) }
                     .buttonStyle(.plain)
             }
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
             ToolbarSpacer(.fixed, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
-                Button { store.showNewChat = true } label: { Image(systemName: "square.and.pencil") }
+                Button { store.navigator.showNewChat = true } label: { Image(systemName: "square.and.pencil") }
                     .accessibilityLabel("New chat")
             }
         }
@@ -57,7 +57,8 @@ struct HomeView: View {
     }
 
     private var grid: some View {
-        let cloud = store.computers.filter(\.isCloud), own = store.computers.filter { !$0.isCloud }
+        let cloud = store.directory.computers.filter(\.isCloud)
+        let own = store.directory.computers.filter { !$0.isCloud }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
         return VStack(alignment: .leading, spacing: 0) {
             GroupHeader(title: "In the Cloud")
@@ -103,7 +104,7 @@ private struct ComputerTile: View {
                     .zoomSource(c.id, in: zoom)
                 Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                     .padding(.top, 2)
-                PresenceLine(p: store.presence[c.id] ?? .empty, short: true).font(.footnote)
+                PresenceLine(p: store.directory.presence[c.id] ?? .empty, short: true).font(.footnote)
             }
             .padding(.top, 8).padding(.bottom, 12).padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
@@ -111,10 +112,10 @@ private struct ComputerTile: View {
         }
         .buttonStyle(TileStyle())
         .contextMenu {
-            Button { store.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
-            Button { store.computerTab[c.id] = .files; store.path.append(.computerDetails(c.id)) } label: { Label("Files", systemImage: "folder") }
+            Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            Button { store.navigator.openComputerDetails(c.id, tab: .files) } label: { Label("Files", systemImage: "folder") }
             if c.isCloud {
-                Button { store.computerTab[c.id] = .screen; store.path.append(.computerDetails(c.id)) } label: { Label("Screen", systemImage: "play.display") }
+                Button { store.navigator.openComputerDetails(c.id, tab: .screen) } label: { Label("Screen", systemImage: "play.display") }
             }
         }
     }
@@ -127,7 +128,7 @@ private struct AddTile: View {
     var route: Route
 
     var body: some View {
-        Button { store.path.append(route) } label: {
+        Button { store.navigator.path.append(route) } label: {
             VStack(spacing: 2) {
                 NewComputerSlot(size: 92)
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).padding(.top, 2)
@@ -159,7 +160,7 @@ struct ApprovalPin: View {
     var body: some View {
         if let hit = approvalHit, let chatId = hit.presence.chatId, let agent = hit.presence.agent {
             let c = hit.computer
-            Button { store.path.append(.chat(chatId)) } label: {
+            Button { store.navigator.path.append(.chat(chatId)) } label: {
                 HStack(spacing: 10) {
                     AgentMark(kind: agent, size: 24)
                     VStack(alignment: .leading, spacing: 1) {
@@ -188,11 +189,11 @@ struct ApprovalPin: View {
 
     private var approvalHit: (computer: Computer, presence: Presence)? {
         if let on {
-            guard let c = store.computer(on), let p = store.presence[on], p.tone == .need else { return nil }
+            guard let c = store.directory.computer(on), let p = store.directory.presence[on], p.tone == .need else { return nil }
             return (c, p)
         }
-        for c in store.computers {
-            if let p = store.presence[c.id], p.tone == .need { return (c, p) }
+        for c in store.directory.computers {
+            if let p = store.directory.presence[c.id], p.tone == .need { return (c, p) }
         }
         return nil
     }
@@ -210,8 +211,11 @@ struct ChatRow: View {
             switch chat.st {
             case .working: ProgressView()
             case .approval:
-                HStack(spacing: 6) { Circle().fill(Color.accentColor).frame(width: 8, height: 8); Text("Needs you") }
-                    .font(.subheadline).foregroundStyle(Color.accentColor)
+                HStack(spacing: 6) {
+                    Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                    Text("Needs you")
+                }
+                .font(.subheadline).foregroundStyle(Color.accentColor)
             case .queued: Text("Waiting").font(.subheadline).foregroundStyle(.secondary)
             default: Text(chat.tm).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -227,8 +231,8 @@ private struct SearchResults: View {
 
     var body: some View {
         let q = query.lowercased()
-        let chats = store.allChats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
-        let files = store.computers.flatMap { c in flatten(c.id, store.backend.localContent?.rootFolders(computerId: c.id) ?? [], []).filter { $0.node.n.lowercased().contains(q) } }
+        let chats = store.directory.allChats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
+        let files = store.directory.computers.flatMap { c in flatten(c.id, store.backend.localContent?.rootFolders(computerId: c.id) ?? [], []).filter { $0.node.n.lowercased().contains(q) } }
         Section("Chats") {
             if chats.isEmpty { Text("No chats").foregroundStyle(.secondary) }
             ForEach(chats) { ch in NavigationLink(value: Route.chat(ch.id)) { ChatRow(chat: ch) } }
@@ -241,7 +245,7 @@ private struct SearchResults: View {
                         FileIcon(node: f.node)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.node.n)
-                            Text("\(store.computer(f.cid)?.name ?? "") · \(f.path.dropLast().joined(separator: "/"))").font(.footnote).foregroundStyle(.secondary)
+                            Text("\(store.directory.computer(f.cid)?.name ?? "") · \(f.path.dropLast().joined(separator: "/"))").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -249,7 +253,12 @@ private struct SearchResults: View {
         }
     }
 
-    struct Hit { var cid: String; var path: [String]; var node: FileNode; var key: String { cid + ":" + path.joined(separator: "/") } }
+    struct Hit {
+        var cid: String
+        var path: [String]
+        var node: FileNode
+        var key: String { cid + ":" + path.joined(separator: "/") }
+    }
     private func flatten(_ cid: String, _ nodes: [FileNode], _ base: [String]) -> [Hit] {
         nodes.flatMap { n in [Hit(cid: cid, path: base + [n.n], node: n)] + flatten(cid, n.kids ?? [], base + [n.n]) }
     }
@@ -268,14 +277,22 @@ private struct EmptyComputers: View {
         }
         Section {
             if store.capabilities.createComputer {
-                Button { store.path.append(.newComputer) } label: {
-                    Label { VStack(alignment: .leading) { Text("A new cloud computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
-                        icon: { Image(systemName: "cloud") }
+                Button { store.navigator.path.append(.newComputer) } label: {
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text("A new cloud computer")
+                            Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "cloud") }
                 }
             }
-            Button { store.path.append(.useOwnComputer) } label: {
-                Label { VStack(alignment: .leading) { Text("Your own computer"); Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary) } }
-                    icon: { Image(systemName: "laptopcomputer") }
+            Button { store.navigator.path.append(.useOwnComputer) } label: {
+                Label {
+                    VStack(alignment: .leading) {
+                        Text("Your own computer")
+                        Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary)
+                    }
+                } icon: { Image(systemName: "laptopcomputer") }
             }
         }
     }
@@ -296,8 +313,11 @@ struct WelcomeView: View {
                 Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if state == .signingIn {
-                HStack(spacing: 10) { ProgressView(); Text("Finish signing in on the page that opened") }
-                    .font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Finish signing in on the page that opened")
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
                 Button("Cancel") { store.cancelSignIn() }.controlSize(.large)
             } else {
                 Button { store.backend.account.signIn() } label: { Text("Sign In").frame(maxWidth: .infinity) }

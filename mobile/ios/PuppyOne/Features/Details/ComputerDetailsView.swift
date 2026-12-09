@@ -20,7 +20,7 @@ struct ComputerView: View {
     }
 
     var body: some View {
-        if let c = store.computer(cid) {
+        if let c = store.directory.computer(cid) {
             let tabs = ComputerTab.tabs(for: c)
             let sel = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? .files
             let at = pos ?? CGFloat(tabs.firstIndex(of: sel) ?? 0)
@@ -45,12 +45,15 @@ struct ComputerView: View {
                 PageTabs(tabs: tabs, pos: at, title: { $0.title(c) }) { t in withAnimation(.snappy) { tab = t } }
             }
             .sensoryFeedback(.selection, trigger: tab)
-            .onChange(of: tab) { _, t in if let t { store.computerTab[cid] = t } }
+            .onChange(of: tab) { _, t in if let t { store.navigator.computerTab[cid] = t } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        HStack(spacing: 6) { ComputerMark(c, size: 18, busy: store.isBusy(cid)); Text(c.name).font(.headline).lineLimit(1) }
+                        HStack(spacing: 6) {
+                            ComputerMark(c, size: 18, busy: store.directory.isBusy(cid))
+                            Text(c.name).font(.headline).lineLimit(1)
+                        }
                         Text(sel.title(c)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -104,7 +107,10 @@ struct ComputerView: View {
         .listSectionSpacing(18)
     }
 
-    private func startRename() { newName = store.computer(cid)?.name ?? ""; renaming = true }
+    private func startRename() {
+        newName = store.directory.computer(cid)?.name ?? ""
+        renaming = true
+    }
 }
 
 extension ComputerTab {

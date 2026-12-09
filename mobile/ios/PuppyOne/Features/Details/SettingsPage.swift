@@ -32,7 +32,12 @@ struct SettingsTab: View {
                     }
                 } footer: { Text("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.") }
                 Section {
-                    LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
+                    LabeledContent("Status") {
+                        HStack(spacing: 6) {
+                            StatusDot(status: c.status)
+                            Text(c.status.label)
+                        }
+                    }
                     if c.status == .asleep { Button("Wake") { store.backend.admin?.wake(computerId: c.id) } }
                     else { Button("Sleep Now") { store.backend.admin?.sleep(computerId: c.id) }.disabled(!c.status.isUp) }
                     Button("Restart…", action: restart).disabled(!c.status.isUp)
@@ -42,7 +47,12 @@ struct SettingsTab: View {
                 Section {
                     if let size = c.size, !size.isEmpty { LabeledContent("Size", value: size) }
                     if let region = c.region, !region.isEmpty { LabeledContent("Region", value: region) }
-                    LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
+                    LabeledContent("Status") {
+                        HStack(spacing: 6) {
+                            StatusDot(status: c.status)
+                            Text(c.status.label)
+                        }
+                    }
                 } footer: {
                     Text("Rename, sleep or delete it in PuppyOne on your Mac or PC.")
                 }
@@ -79,11 +89,19 @@ struct LookPicker: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(role: .confirm) { store.backend.admin?.setLook(computerId: cid, shape: shape, color: color); dismiss() }
+                        Button(role: .confirm) {
+                            store.backend.admin?.setLook(computerId: cid, shape: shape, color: color)
+                            dismiss()
+                        }
                     }
                 }
         }
-        .onAppear { if let c = store.computer(cid) { shape = c.shape; color = c.color } }
+        .onAppear {
+            if let c = store.directory.computer(cid) {
+                shape = c.shape
+                color = c.color
+            }
+        }
     }
 }
 

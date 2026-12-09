@@ -23,8 +23,16 @@ struct SampleData: Decodable {
     }
 }
 
-struct UserInfo: Decodable { var name: String; var email: String }
-struct PlanInfo: Decodable { var name: String; var used: Double; var resets: String }
+struct UserInfo: Decodable {
+    var name: String
+    var email: String
+}
+
+struct PlanInfo: Decodable {
+    var name: String
+    var used: Double
+    var resets: String
+}
 
 struct AgentInfo: Decodable {
     var name: String

@@ -139,6 +139,11 @@ private struct StepRow: View {
     }
 
     private var symbol: String {
-        switch step.k { case .explore: "safari"; case .run: "apple.terminal"; case .edit: "pencil"; case .think: "brain" }
+        switch step.k {
+        case .explore: "safari"
+        case .run: "apple.terminal"
+        case .edit: "pencil"
+        case .think: "brain"
+        }
     }
 }

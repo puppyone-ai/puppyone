@@ -18,10 +18,10 @@ struct ComputerPage: View {
 
     var body: some View {
         let sel = current ?? cid
-        let here = store.computer(sel)
+        let here = store.directory.computer(sel)
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(store.computers) { c in
+                ForEach(store.directory.computers) { c in
                     ComputerChats(c: c)
                         .containerRelativeFrame(.horizontal)
                         .id(c.id)
@@ -41,7 +41,7 @@ struct ComputerPage: View {
             if let here {
                 ChatStarter(place: Place(cid: here.id, folder: here.folders.first), showPlace: false,
                             placeholder: String(localized: "Message \(here.name)")) { id in
-                    store.path.append(.chat(id))
+                    store.navigator.path.append(.chat(id))
                 }
             }
         }
@@ -49,7 +49,7 @@ struct ComputerPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                ComputersCarousel(pos: pos ?? CGFloat(store.computers.firstIndex { $0.id == sel } ?? 0), current: sel) { id in
+                ComputersCarousel(pos: pos ?? CGFloat(store.directory.computers.firstIndex { $0.id == sel } ?? 0), current: sel) { id in
                     withAnimation(.snappy) { current = id }
                 }
             }
@@ -71,7 +71,7 @@ private struct ComputerChats: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputerChats")
         #endif
-        let chats = store.chats(on: c.id)
+        let chats = store.directory.chats(on: c.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
@@ -132,7 +132,7 @@ private struct ComputerChats: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Files, Screen, History and Settings")
-                PresenceLine(p: store.presence[c.id] ?? .empty).font(.subheadline)
+                PresenceLine(p: store.directory.presence[c.id] ?? .empty).font(.subheadline)
             }
             .layoutPriority(1)
             Spacer(minLength: 4)
@@ -147,8 +147,7 @@ private struct ComputerChats: View {
     }
 
     private func open(_ tab: ComputerTab) {
-        store.computerTab[c.id] = tab
-        store.path.append(.computerDetails(c.id))
+        store.navigator.openComputerDetails(c.id, tab: tab)
     }
 }
 

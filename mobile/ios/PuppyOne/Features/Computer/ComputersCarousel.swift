@@ -15,7 +15,7 @@ struct ComputersCarousel: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputersCarousel")
         #endif
-        let list = store.computers
+        let list = store.directory.computers
         ZStack {
             Capsule().fill(.clear)
                 .frame(width: 56, height: 42)
@@ -27,7 +27,7 @@ struct ComputersCarousel: View {
                     Button { select(c.id) } label: {
                         BigComputer(c, size: 32, face: .plain, badge: false)
                             .overlay(alignment: .topTrailing) {
-                                if store.presence[c.id]?.tone == .need {
+                                if store.directory.presence[c.id]?.tone == .need {
                                     Circle().fill(Color.accentColor).frame(width: 8, height: 8)
                                         .overlay(Circle().strokeBorder(.white, lineWidth: 1.5).padding(-1.5))
                                 }

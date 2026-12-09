@@ -6,8 +6,8 @@ struct AgentPicker: View {
     var chatId: String
 
     var body: some View {
-        @Bindable var store = store
-        let ch = store.chat(chatId)
+        @Bindable var preferences = store.preferences
+        let ch = store.directory.chat(chatId)
         let cid = ch?.c
         let info = cid.flatMap { store.agentsInfo(for: $0) }
         let selectedCli = (ch != nil && ch!.agent != .puppy) ? info?.clis.first(where: { $0.id == ch!.a }) : nil
@@ -111,7 +111,7 @@ struct AgentPicker: View {
                     }
                 }
                 Section {
-                    Toggle("Ask before running commands", isOn: $store.askBeforeCommands)
+                    Toggle("Ask before running commands", isOn: $preferences.askBeforeCommands)
                 } footer: {
                     Text("Commands that change things outside the folder (push, delete, install) wait for you.")
                 }

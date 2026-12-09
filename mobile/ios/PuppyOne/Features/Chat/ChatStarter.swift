@@ -75,7 +75,9 @@ struct ChatStarter: View {
     private func demoExpandedAgentMenu(_ info: ComputerAgentsInfo) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                agent = .puppy; model = nil; effort = nil
+                agent = .puppy
+                model = nil
+                effort = nil
                 if let cid = place?.cid { store.backend.agents?.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
             } label: {
                 HStack(spacing: 10) {
@@ -161,7 +163,7 @@ struct ChatStarter: View {
                 .focused($typing)
                 .padding(.horizontal, 6)
             HStack(spacing: 8) {
-                if showPlace, let p = place, let c = store.computer(p.cid) {
+                if showPlace, let p = place, let c = store.directory.computer(p.cid) {
                     HStack(spacing: 6) {
                         ComputerMark(c, size: 16)
                         Text(p.folder ?? c.name).lineLimit(1)
@@ -193,20 +195,30 @@ struct ChatStarter: View {
                     if k.models.count > 1 {
                         Menu {
                             ForEach(k.models, id: \.self) { m in
-                                Button { agent = k; model = m; effort = nil } label: {
+                                Button {
+                                    agent = k
+                                    model = m
+                                    effort = nil
+                                } label: {
                                     if agent == k && (model ?? k.models.first) == m { Label(m, systemImage: "checkmark") } else { Text(m) }
                                 }
                             }
                         } label: { Label(k.name, image: k.asset) }
                     } else {
-                        Button { agent = k; model = nil; effort = nil } label: {
+                        Button {
+                            agent = k
+                            model = nil
+                            effort = nil
+                        } label: {
                             if k.hasAsset { Label(k.name, image: k.asset) } else { Label(k.name, systemImage: "terminal") }
                         }
                     }
                 }
             } else {
                 Button {
-                    agent = .puppy; model = nil; effort = nil
+                    agent = .puppy
+                    model = nil
+                    effort = nil
                     if let cid = place?.cid { store.backend.agents?.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
                 } label: {
                     if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }

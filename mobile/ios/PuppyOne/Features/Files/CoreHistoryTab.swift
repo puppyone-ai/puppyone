@@ -54,7 +54,11 @@ struct CoreHistoryTab: View {
                 if list.hasMore {
                     Section {
                         Button { Task { await load(more: true) } } label: {
-                            HStack { Text("Show Older Versions"); Spacer(); if loadingMore { ProgressView() } }
+                            HStack {
+                                Text("Show Older Versions")
+                                Spacer()
+                                if loadingMore { ProgressView() }
+                            }
                         }
                         .disabled(loadingMore)
                     }
@@ -80,8 +84,12 @@ struct CoreHistoryTab: View {
         guard let files = store.backend.files else { return }
         loadingMore = more
         defer { loadingMore = false }
-        do { list = try await files.versions(computerId: c.id, more: more); error = nil }
-        catch { if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription } }
+        do {
+            list = try await files.versions(computerId: c.id, more: more)
+            error = nil
+        } catch {
+            if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
+        }
     }
 }
 

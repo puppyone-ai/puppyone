@@ -12,9 +12,17 @@ struct ComputerMark: View {
     var off = false
 
     init(_ c: Computer, size: CGFloat = 22, busy: Bool = false) {
-        shape = c.shape; color = c.color; self.size = size; self.busy = busy; off = c.status == .offline
+        shape = c.shape
+        color = c.color
+        self.size = size
+        self.busy = busy
+        off = c.status == .offline
     }
-    init(shape: String, color: String, size: CGFloat = 22) { self.shape = shape; self.color = color; self.size = size }
+    init(shape: String, color: String, size: CGFloat = 22) {
+        self.shape = shape
+        self.color = color
+        self.size = size
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -109,7 +117,12 @@ struct Ribbon: View {
     static func runs(_ spans: [Span]) -> [Span] {
         var out: [Span] = []
         for s in spans {
-            if var last = out.last, last.kind == s.kind { last.end = s.end; out[out.count - 1] = last } else { out.append(s) }
+            if var last = out.last, last.kind == s.kind {
+                last.end = s.end
+                out[out.count - 1] = last
+            } else {
+                out.append(s)
+            }
         }
         return out
     }

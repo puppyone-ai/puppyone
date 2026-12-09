@@ -18,7 +18,8 @@ struct Composer: View {
                     HStack {
                         ForEach(attachments, id: \.self) { a in
                             HStack(spacing: 4) {
-                                Image(systemName: "paperclip"); Text(a)
+                                Image(systemName: "paperclip")
+                                Text(a)
                                 Button { attachments.removeAll { $0 == a } } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary)
                             }
                             .font(.footnote).padding(.horizontal, 10).padding(.vertical, 6)

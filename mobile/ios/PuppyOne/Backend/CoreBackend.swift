@@ -151,7 +151,10 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSignIn") {
-            Task { try? await Task.sleep(for: .seconds(2)); self.signIn() }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                self.signIn()
+            }
         }
         #endif
     }

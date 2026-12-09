@@ -107,7 +107,7 @@ if [[ "$RUN_STRESS" -eq 1 ]]; then
     sleep 1
     xcrun simctl spawn "$SIM_ID" log stream --style compact --predicate 'subsystem == "ai.puppyone.mobile"' >"$log_file" 2>&1 &
     local log_pid=$!
-    sleep 1
+    sleep 2
     xcrun simctl launch "$SIM_ID" ai.puppyone.mobile \
       -PuppyOneSampleData -PuppyOneRenderLog -PuppyOneOpen "$open_arg" "$@" >/dev/null
     sleep 22

@@ -33,18 +33,20 @@ struct RootView: View {
         .fullScreenCover(item: $store.signInURL) { url in
             SignInPage(url: url) { store.cancelSignIn() }.ignoresSafeArea()
         }
-        .preferredColorScheme(store.appearance == .system ? nil : store.appearance == .dark ? .dark : .light)
+        .preferredColorScheme(
+            store.preferences.appearance == .system ? nil : store.preferences.appearance == .dark ? .dark : .light
+        )
     }
 
     private var mainStack: some View {
-        @Bindable var store = store
-        return NavigationStack(path: $store.path) {
+        @Bindable var navigator = store.navigator
+        return NavigationStack(path: $navigator.path) {
             HomeView()
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .chat(let id): ChatView(id: id)
                     case .computer(let cid): ComputerPage(cid: cid)
-                    case .computerDetails(let cid): ComputerView(cid: cid, start: store.computerTab[cid] ?? .files)
+                    case .computerDetails(let cid): ComputerView(cid: cid, start: store.navigator.computerTab[cid] ?? .files)
                     case .folder(let cid, let path):
                         if store.backend.files != nil {
                             CoreFolderView(cid: cid, path: path)
@@ -76,9 +78,9 @@ struct RootView: View {
         #if DEBUG
         .task { await openFromLaunchArguments() }
         #endif
-        .sheet(isPresented: $store.showNewChat) { NewChatSheet() }
+        .sheet(isPresented: $navigator.showNewChat) { NewChatSheet() }
         .overlay(alignment: .top) { IslandScreen() }
-        .statusBarHidden(store.islandChat != nil && store.islandExpanded)
+        .statusBarHidden(store.islandChat != nil && store.navigator.islandExpanded)
     }
 }
 

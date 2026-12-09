@@ -6,18 +6,22 @@ struct ComputersView: View {
 
     var body: some View {
         List {
-            if !store.computers.isEmpty {
+            if !store.directory.computers.isEmpty {
                 Section {
-                    ForEach(store.computers) { c in
+                    ForEach(store.directory.computers) { c in
                         NavigationLink(value: Route.computer(c.id)) {
                             HStack(spacing: 12) {
-                                ComputerMark(c, size: 30, busy: store.isBusy(c.id))
+                                ComputerMark(c, size: 30, busy: store.directory.isBusy(c.id))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.name).lineLimit(1)
                                     Text(c.isCloud ? "Cloud · \(c.region ?? "")" : c.hw ?? "Your computer").font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                HStack(spacing: 5) { StatusDot(status: c.status); Text(c.status.label) }.font(.subheadline).foregroundStyle(.secondary)
+                                HStack(spacing: 5) {
+                                    StatusDot(status: c.status)
+                                    Text(c.status.label)
+                                }
+                                .font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -26,13 +30,21 @@ struct ComputersView: View {
             Section("Add") {
                 if store.capabilities.createComputer {
                     NavigationLink(value: Route.newComputer) {
-                        Label { VStack(alignment: .leading, spacing: 2) { Text("New Cloud Computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
-                            icon: { Image(systemName: "cloud") }
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("New Cloud Computer")
+                                Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "cloud") }
                     }
                 }
                 NavigationLink(value: Route.useOwnComputer) {
-                    Label { VStack(alignment: .leading, spacing: 2) { Text("Your Own Computer"); Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary) } }
-                        icon: { Image(systemName: "laptopcomputer") }
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Your Own Computer")
+                            Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "laptopcomputer") }
                 }
             }
         }
@@ -75,8 +87,8 @@ struct NewComputerView: View {
                 if store.capabilities.createComputer {
                     Button("Create") {
                         if let id = store.backend.admin?.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region) {
-                            store.path.removeAll { $0 == .newComputer || $0 == .computers }
-                            store.path.append(.computer(id))
+                            store.navigator.path.removeAll { $0 == .newComputer || $0 == .computers }
+                            store.navigator.path.append(.computer(id))
                         }
                     }
                     .buttonStyle(.glassProminent)
@@ -85,9 +97,9 @@ struct NewComputerView: View {
         }
         .onAppear {
             guard shape.isEmpty else { return }
-            let used = Set(store.computers.map(\.shape))
+            let used = Set(store.directory.computers.map(\.shape))
             shape = store.shapeOrder.first { !used.contains($0) } ?? store.shapeOrder.randomElement() ?? "macbook"
-            let usedC = Set(store.computers.map(\.color))
+            let usedC = Set(store.directory.computers.map(\.color))
             color = store.quietColors.first { !usedC.contains($0) } ?? store.quietColors.first ?? "#5F6670"
         }
     }

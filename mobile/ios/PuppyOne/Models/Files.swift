@@ -8,7 +8,10 @@ struct FileNode: Decodable, Hashable, Identifiable {
     var id: String { n }
     var isFolder: Bool { kids != nil }
     var ext: String { n.contains(".") ? String(n.split(separator: ".").last!).lowercased() : "" }
-    var itemCount: String { let c = kids?.count ?? 0; return "\(c) item\(c == 1 ? "" : "s")" }
+    var itemCount: String {
+        let c = kids?.count ?? 0
+        return "\(c) item\(c == 1 ? "" : "s")"
+    }
 }
 
 struct FileChange: Decodable, Hashable {
@@ -16,11 +19,18 @@ struct FileChange: Decodable, Hashable {
     var path: String
     var add: Int
     var del: Int
-    init(st: String, path: String, add: Int, del: Int) { self.st = st; self.path = path; self.add = add; self.del = del }
+    init(st: String, path: String, add: Int, del: Int) {
+        self.st = st
+        self.path = path
+        self.add = add
+        self.del = del
+    }
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
-        st = try c.decode(String.self); path = try c.decode(String.self)
-        add = try c.decode(Int.self); del = try c.decode(Int.self)
+        st = try c.decode(String.self)
+        path = try c.decode(String.self)
+        add = try c.decode(Int.self)
+        del = try c.decode(Int.self)
     }
 }
 
@@ -37,10 +47,14 @@ struct Commit: Decodable, Hashable, Identifiable {
 struct DiffLine: Decodable, Hashable {
     var kind: String           // "@", " ", "+", "-"
     var text: String
-    init(kind: String, text: String) { self.kind = kind; self.text = text }
+    init(kind: String, text: String) {
+        self.kind = kind
+        self.text = text
+    }
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
-        kind = try c.decode(String.self); text = try c.decode(String.self)
+        kind = try c.decode(String.self)
+        text = try c.decode(String.self)
     }
     static func generic(path: String, add: Int, del: Int) -> [DiffLine] {
         var out = [DiffLine(kind: "@", text: "@@ -1,\(max(del, 1)) +1,\(max(add, 1)) @@")]

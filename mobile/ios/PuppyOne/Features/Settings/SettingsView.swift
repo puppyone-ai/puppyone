@@ -6,7 +6,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
 
     var body: some View {
-        @Bindable var store = store
+        @Bindable var preferences = store.preferences
         List {
             Section {
                 HStack(spacing: 14) {
@@ -21,28 +21,32 @@ struct SettingsView: View {
             if let plan = store.plan {
                 Section("Plan") {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack { Text(plan.name); Spacer(); Text("Resets \(plan.resets)").font(.subheadline).foregroundStyle(.secondary) }
+                        HStack {
+                            Text(plan.name)
+                            Spacer()
+                            Text("Resets \(plan.resets)").font(.subheadline).foregroundStyle(.secondary)
+                        }
                         ProgressView(value: plan.used)
                         Text("\(Int(plan.used * 100))% of this month’s credits used").font(.footnote).foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 4)
                 }
             }
-            if !store.spaces.isEmpty {
+            if !store.directory.spaces.isEmpty {
                 Section("Spaces") {
-                    ForEach(store.spaces, id: \.id) { sp in
-                        LabeledContent(sp.name, value: "\(store.computers.filter { $0.space == sp.name }.count)")
+                    ForEach(store.directory.spaces, id: \.id) { sp in
+                        LabeledContent(sp.name, value: "\(store.directory.computers.filter { $0.space == sp.name }.count)")
                     }
                 }
             }
             Section("Tell me when") {
-                Toggle("An Agent finishes", isOn: $store.notifyFinish)
-                Toggle("An Agent needs me", isOn: $store.notifyNeedsMe)
-                Toggle("A computer sleeps or wakes", isOn: $store.notifySleepWake)
+                Toggle("An Agent finishes", isOn: $preferences.notifyFinish)
+                Toggle("An Agent needs me", isOn: $preferences.notifyNeedsMe)
+                Toggle("A computer sleeps or wakes", isOn: $preferences.notifySleepWake)
             }
             Section {
-                Picker("Appearance", selection: $store.appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) } }
-                NavigationLink(value: Route.computers) { LabeledContent("Computers", value: "\(store.computers.count)") }
+                Picker("Appearance", selection: $preferences.appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) } }
+                NavigationLink(value: Route.computers) { LabeledContent("Computers", value: "\(store.directory.computers.count)") }
             }
             Section {
                 Button("Sign Out", role: .destructive) { confirmSignOut = true }

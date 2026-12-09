@@ -28,7 +28,7 @@ enum StressFeed {
     }
 
     static func start(on store: AppStore) {
-        guard let chatId = targetChatId, let ch = store.chat(chatId) else { return }
+        guard let chatId = targetChatId, let ch = store.directory.chat(chatId) else { return }
         let completedCount = longChatCompletedTurns
         let handle = StressChatHandle(title: ch.t, completedTurnCount: completedCount)
         store.open[chatId] = handle

@@ -183,7 +183,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             out += parts.dropFirst().first == "log"
                 ? (commitsByComputer[computerId] ?? []).prefix(5).map { "\($0.id)  \($0.msg)" }
                 : ["On branch main", "nothing to commit, working tree clean"]
-        case "clear": terminalLogs[computerId] = []; return
+        case "clear":
+            terminalLogs[computerId] = []
+            return
         case "help": out += ["ls  pwd  cd  echo  git status  git log  date  whoami  clear"]
         default: out += ["\(parts[0]): command not found"]
         }
@@ -198,12 +200,18 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         publishComputers()
         Task {
             try? await Task.sleep(for: .seconds(6))
-            if let i = cidx(computerId) { computers[i].status = .running; publishComputers() }
+            if let i = cidx(computerId) {
+                computers[i].status = .running
+                publishComputers()
+            }
         }
     }
 
     func sleep(computerId: String) {
-        if let i = cidx(computerId), computers[i].isCloud { computers[i].status = .asleep; publishComputers() }
+        if let i = cidx(computerId), computers[i].isCloud {
+            computers[i].status = .asleep
+            publishComputers()
+        }
     }
 
     func restart(computerId: String) {
@@ -216,12 +224,18 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         }
         Task {
             try? await Task.sleep(for: .seconds(4))
-            if let i = cidx(computerId) { computers[i].status = .running; publishComputers() }
+            if let i = cidx(computerId) {
+                computers[i].status = .running
+                publishComputers()
+            }
         }
     }
 
     func renameComputer(computerId: String, to name: String) {
-        if let i = cidx(computerId), !name.isEmpty { computers[i].name = name; publishComputers() }
+        if let i = cidx(computerId), !name.isEmpty {
+            computers[i].name = name
+            publishComputers()
+        }
     }
 
     func setLook(computerId: String, shape: String, color: String) {
@@ -232,7 +246,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     }
 
     func setSleepAfter(computerId: String, _ value: String) {
-        if let i = cidx(computerId) { computers[i].sleepAfter = value; publishComputers() }
+        if let i = cidx(computerId) {
+            computers[i].sleepAfter = value
+            publishComputers()
+        }
     }
 
     func deleteComputer(computerId: String) {
@@ -256,7 +273,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
                 try? await Task.sleep(for: .milliseconds(650))
                 self.createProgressByComputer[id] = p
             }
-            if let i = self.cidx(id) { self.computers[i].status = .running; self.publishComputers() }
+            if let i = self.cidx(id) {
+                self.computers[i].status = .running
+                self.publishComputers()
+            }
             self.createProgressByComputer[id] = nil
         }
         return id
@@ -264,13 +284,19 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func createProgress(computerId: String) -> Double? { createProgressByComputer[computerId] }
     func renameChat(_ chatId: String, to name: String) { handles[chatId]?.title = name }
-    func deleteChat(_ chatId: String) { running.remove(chatId); handles[chatId] = nil }
+    func deleteChat(_ chatId: String) {
+        running.remove(chatId)
+        handles[chatId] = nil
+    }
 
     // MARK: Helpers
 
     func computer(_ cid: String) -> Computer? { computers.first { $0.id == cid } }
     private func cidx(_ cid: String) -> Int? { computers.firstIndex { $0.id == cid } }
-    private func nextId(_ prefix: String) -> String { counter += 1; return "\(prefix)\(counter)" }
+    private func nextId(_ prefix: String) -> String {
+        counter += 1
+        return "\(prefix)\(counter)"
+    }
     var nowLabel: String { Date.now.formatted(date: .omitted, time: .shortened) }
     private func publishComputers() { sink?.backendDidUpdateComputers(computers, spaces: [], loadState: .ready) }
 }

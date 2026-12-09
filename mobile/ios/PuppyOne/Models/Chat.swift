@@ -35,7 +35,11 @@ struct Span: Decodable, Hashable, Sendable {
     var label: String
     var flag: String?
     init(kind: String, start: Double, end: Double, label: String, flag: String? = nil) {
-        self.kind = kind; self.start = start; self.end = end; self.label = label; self.flag = flag
+        self.kind = kind
+        self.start = start
+        self.end = end
+        self.label = label
+        self.flag = flag
     }
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
@@ -65,7 +69,12 @@ struct Turn: Decodable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey { case u, worked, live, total, steps, a, ask, tl }
     init(u: String, steps: [Step] = [], a: [Block] = [], mdBlocks: [MdBlockInfo] = [], tl: [Span] = [], startedAt: Date? = .now) {
-        self.u = u; self.steps = steps; self.a = a; self.mdBlocks = mdBlocks; self.tl = tl; self.startedAt = startedAt
+        self.u = u
+        self.steps = steps
+        self.a = a
+        self.mdBlocks = mdBlocks
+        self.tl = tl
+        self.startedAt = startedAt
     }
 }
 

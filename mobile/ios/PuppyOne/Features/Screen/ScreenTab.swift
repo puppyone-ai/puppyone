@@ -31,19 +31,19 @@ struct ScreenTab: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else {
-                let mine = store.tookOver.contains(c.id)
+                let mine = store.navigator.tookOver.contains(c.id)
                 VStack(spacing: 14) {
                     ScreenWithControl(cid: c.id).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     HStack(spacing: 6) {
                         Circle().fill(mine ? Color.orange : Color.green).frame(width: 7, height: 7)
                         Text(mine ? "You’re in control. Drag to move the pointer." :
-                                store.isBusy(c.id) ? "An Agent is using it. Take over to use it yourself." : "Idle")
+                                store.directory.isBusy(c.id) ? "An Agent is using it. Take over to use it yourself." : "Idle")
                             .font(.footnote).foregroundStyle(.secondary)
                         Spacer()
                     }
                     HStack(spacing: 10) {
                         Button {
-                            if mine { store.tookOver.remove(c.id) } else { store.tookOver.insert(c.id) }
+                            store.navigator.toggleTakeOver(c.id)
                         } label: {
                             Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").frame(maxWidth: .infinity)
                         }

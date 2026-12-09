@@ -13,7 +13,7 @@ struct TerminalView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Connected to \(store.computer(cid)?.name ?? ""). Type help.").foregroundStyle(.gray)
+                    Text("Connected to \(store.directory.computer(cid)?.name ?? ""). Type help.").foregroundStyle(.gray)
                     ForEach(Array(log.enumerated()), id: \.offset) { i, l in
                         Text(l).foregroundStyle(l.contains(" $ ") ? .green : .white).textSelection(.enabled).id(i)
                     }
@@ -32,14 +32,18 @@ struct TerminalView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .foregroundStyle(.white)
                     .focused($typing)
-                    .onSubmit { store.backend.localContent?.runTerminal(computerId: cid, folder: folder, line: line); line = ""; typing = true }
+                    .onSubmit {
+                        store.backend.localContent?.runTerminal(computerId: cid, folder: folder, line: line)
+                        line = ""
+                        typing = true
+                    }
             }
             .font(.system(.body, design: .monospaced))
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background(Color(hex: "#1B1C1F"))
         }
         .navigationTitle("Terminal")
-        .navigationSubtitle("\(store.computer(cid)?.name ?? "") · \(folder ?? "~")")
+        .navigationSubtitle("\(store.directory.computer(cid)?.name ?? "") · \(folder ?? "~")")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .environment(\.colorScheme, .dark)

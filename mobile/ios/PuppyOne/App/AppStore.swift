@@ -1,16 +1,28 @@
 import Foundation
 import Observation
 
-/// The app's observable state and action router, backed by a pluggable `Backend`.
+/// Root coordinator composing `Navigator`, `Preferences`, `ChatDirectory`, and routing `Backend` events.
 @MainActor @Observable
 final class AppStore: BackendSink {
-    static func live() -> AppStore { AppStore(backend: CoreBackend()) }
-    static func sample() -> AppStore { AppStore(backend: SampleBackend()) }
+    static func live() -> AppStore {
+        AppStore(backend: CoreBackend(), preferences: Preferences())
+    }
+
+    static func sample() -> AppStore {
+        AppStore(backend: SampleBackend(), preferences: Preferences.ephemeral())
+    }
+
     #if DEBUG
-    static func byoDemo(mode: String) -> AppStore { AppStore(backend: CoreBackend.byoDemo(mode: mode)) }
+    static func byoDemo(mode: String) -> AppStore {
+        AppStore(backend: CoreBackend.byoDemo(mode: mode), preferences: Preferences.ephemeral())
+    }
     #endif
 
     @ObservationIgnored let backend: any Backend
+    @ObservationIgnored let navigator: Navigator
+    @ObservationIgnored let preferences: Preferences
+    @ObservationIgnored let directory: ChatDirectory
+
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored var snapshotGate = SnapshotGate()
     @ObservationIgnored lazy var chatCoalescer = Coalescer<String>(window: .milliseconds(50)) { [weak self] id in
@@ -21,7 +33,6 @@ final class AppStore: BackendSink {
     var account: AccountInfo?
     var signInURL: URL?
     var loadState: LoadState
-    var spaces: [SpaceInfo] = []
     var startError: String?
     var signedIn: Bool
     var user: UserInfo
@@ -30,27 +41,21 @@ final class AppStore: BackendSink {
     var shapeOrder: [String]
     var quietColors: [String]
 
-    var computers: [Computer]
-    var chatsById: [String: ChatModel] = [:]
-    var chatOrder: [String] = []
-    var presence: [String: Presence] = [:]
     var filesState: [String: FilesState] = [:]
     var screens: [String: ScreenFeed] = [:]
     var computerAgents: [String: ComputerAgentsInfo] = [:]
     var copiedDeviceCode: String?
 
-    var path: [Route] = []
-    var showNewChat = false; var newChatPlace: Place?; var newChatText = ""
-    var folded: Set<String>
-    var appearance: Appearance = .system
-    var notifyFinish = true; var notifyNeedsMe = true; var notifySleepWake = false
-    var askBeforeCommands = true
-    var tookOver: Set<String> = []; var islandExpanded = false
-    var computerTab: [String: ComputerTab] = [:]
-
-    init(backend: any Backend) {
+    init(backend: any Backend, preferences: Preferences? = nil) {
         self.backend = backend
+        self.navigator = Navigator()
+        self.preferences = preferences ?? Preferences()
         let initial = backend.initialState
+        self.directory = ChatDirectory(
+            computers: initial.computers,
+            chats: initial.chats,
+            folded: initial.foldedComputers
+        )
         self.startError = initial.startError
         self.loadState = initial.loadState
         self.signedIn = initial.signedIn
@@ -60,9 +65,6 @@ final class AppStore: BackendSink {
         self.shapes = initial.shapes
         self.shapeOrder = initial.shapeOrder
         self.quietColors = initial.quietColors
-        self.computers = initial.computers
-        self.folded = initial.foldedComputers
-        setChats(initial.chats)
         recomputePresence()
         backend.attach(sink: self)
         #if DEBUG
@@ -71,48 +73,50 @@ final class AppStore: BackendSink {
             return
         }
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneNewChat") {
-            Task { try? await Task.sleep(for: .seconds(3)); self.showNewChat = true }
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                self.navigator.showNewChat = true
+            }
         }
         #endif
         backend.start()
     }
 
-    // MARK: Lookups
+    // MARK: Derived
 
-    func computer(_ id: String) -> Computer? { computers.first { $0.id == id } }
-    func chat(_ id: String) -> ChatModel? { chatsById[id] }
-    var allChats: [ChatModel] { chatOrder.compactMap { chatsById[$0] } }
-    func chats(on cid: String) -> [ChatModel] { chatOrder.compactMap { chatsById[$0] }.filter { $0.c == cid } }
-    func isBusy(_ cid: String) -> Bool { presence[cid]?.hasWorking == true }
-    func shape(_ key: String) -> ShapeInfo? { shapes[key] }
-    var askForNotifications: Bool { backend.account.shouldRequestNotifications(account: account, loadState: loadState) }
+    func shape(_ key: String) -> ShapeInfo? {
+        shapes[key]
+    }
+
+    var askForNotifications: Bool {
+        backend.account.shouldRequestNotifications(account: account, loadState: loadState)
+    }
 
     var islandChat: ChatModel? {
-        guard case .chat(let id)? = path.last, let ch = chat(id), let c = computer(ch.c), c.isCloud, c.status != .creating else { return nil }
+        guard case .chat(let id)? = navigator.path.last,
+              let ch = directory.chat(id),
+              let c = directory.computer(ch.c),
+              c.isCloud,
+              c.status != .creating else {
+            return nil
+        }
         return ch
     }
 
-    func setChats(_ list: [ChatModel]) {
-        if !ChatModel.matchesByIdentity(chatsById, list) { chatsById = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) }) }
-        let nextOrder = list.map(\.id)
-        if nextOrder != chatOrder { chatOrder = nextOrder }
-    }
-    func insertChatAtTop(_ ch: ChatModel) {
-        chatsById[ch.id] = ch; chatOrder.removeAll { $0 == ch.id }; chatOrder.insert(ch.id, at: 0)
-    }
-    func removeChats(where shouldRemove: (ChatModel) -> Bool) {
-        let removedIds = Set(chatsById.values.filter(shouldRemove).map(\.id))
-        guard !removedIds.isEmpty else { return }
-        for id in removedIds { chatsById[id] = nil }
-        chatOrder.removeAll { removedIds.contains($0) }
+    func recomputePresence() {
+        directory.recomputePresence { [weak self] chatId in
+            self?.canDecide(chatId) ?? false
+        }
     }
 
     // MARK: Chats
 
     func openChat(_ id: String) {
-        guard open[id] == nil, let ch = chat(id) else { return }
+        guard open[id] == nil, let ch = directory.chat(id) else { return }
         do {
-            open[id] = try backend.chats.openChat(chat: ch) { [weak self] in self?.chatCoalescer.schedule(id) }
+            open[id] = try backend.chats.openChat(chat: ch) { [weak self] in
+                self?.chatCoalescer.schedule(id)
+            }
             refreshChat(id)
         } catch {
             ch.error = error.localizedDescription
@@ -121,7 +125,7 @@ final class AppStore: BackendSink {
 
     func closeChat(_ id: String) {
         guard let live = open[id] else { return }
-        let st = chat(id)?.st
+        let st = directory.chat(id)?.st
         guard st != .working && st != .approval else { return }
         chatCoalescer.cancel(id)
         snapshotGate.invalidate(for: id)
@@ -130,7 +134,9 @@ final class AppStore: BackendSink {
     }
 
     func refreshChat(_ id: String) {
-        Task { [weak self] in await self?.refreshChatAsync(id) }
+        Task { [weak self] in
+            await self?.refreshChatAsync(id)
+        }
     }
 
     func refreshChatAsync(_ id: String) async {
@@ -141,93 +147,168 @@ final class AppStore: BackendSink {
     }
 
     func applySnapshot(_ snap: ChatSnapshot, for id: String, generation: UInt64) {
-        guard snapshotGate.isCurrent(generation, for: id), let ch = chat(id) else { return }
+        guard snapshotGate.isCurrent(generation, for: id), let ch = directory.chat(id) else { return }
         ChatSignpost.measureMainRefresh {
             let before = ch.activityDigest
             let was = ch.st
-            let compName = computer(ch.c)?.name
-            ChatSignpost.measureChatApply { ch.apply(snap, computerName: compName) }
-            if was == .working && ch.st == .done { Notifications.notifyDone(ch, enabled: notifyFinish) }
-            if was != .approval && ch.st == .approval { Notifications.notifyNeedsYou(ch, enabled: notifyNeedsMe) }
-            if before != ch.activityDigest { recomputePresence(); LiveActivities.sync(self) }
+            let compName = directory.computer(ch.c)?.name
+            ChatSignpost.measureChatApply {
+                ch.apply(snap, computerName: compName)
+            }
+            if was == .working && ch.st == .done {
+                Notifications.notifyDone(ch, enabled: preferences.notifyFinish)
+            }
+            if was != .approval && ch.st == .approval {
+                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe)
+            }
+            if before != ch.activityDigest {
+                recomputePresence()
+                LiveActivities.sync(self)
+            }
         }
     }
 
     @discardableResult
-    func newChat(on cid: String, folder: String?, agent: AgentKind, model: String?, effort: String? = nil, text: String) -> String {
+    func newChat(
+        on cid: String,
+        folder: String?,
+        agent: AgentKind,
+        model: String?,
+        effort: String? = nil,
+        text: String
+    ) -> String {
         let id = backend.chats.makeNewChatId()
-        let ch = ChatModel(id: id, c: cid, f: folder, a: agent.rawValue, model: model, effort: effort,
-                           t: text.isEmpty ? "New chat" : String(text.prefix(28)), tm: "Now", st: .draft,
-                           turns: [], computerName: computer(cid)?.name)
-        insertChatAtTop(ch)
+        let ch = ChatModel(
+            id: id,
+            c: cid,
+            f: folder,
+            a: agent.rawValue,
+            model: model,
+            effort: effort,
+            t: text.isEmpty ? "New chat" : String(text.prefix(28)),
+            tm: "Now",
+            st: .draft,
+            turns: [],
+            computerName: directory.computer(cid)?.name
+        )
+        directory.insertChatAtTop(ch)
         recomputePresence()
-        if !text.isEmpty { send(id, text: text) }
+        if !text.isEmpty {
+            send(id, text: text)
+        }
         return id
     }
 
     func send(_ chatId: String, text: String, attachments: [String] = []) {
-        if let ch = chat(chatId) {
-            if ch.turns.isEmpty || ch.t == "New chat" { ch.t = String(text.prefix(40)) }
-            ch.updated = .now; ch.tm = Chat.compactTime(.now)
+        if let ch = directory.chat(chatId) {
+            if ch.turns.isEmpty || ch.t == "New chat" {
+                ch.t = String(text.prefix(40))
+            }
+            ch.updated = .now
+            ch.tm = Chat.compactTime(.now)
         }
         openChat(chatId)
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return }
-        do { try live.send(text: text, attachments: attachments) } catch { chat(chatId)?.error = error.localizedDescription }
+        do {
+            try live.send(text: text, attachments: attachments)
+        } catch {
+            directory.chat(chatId)?.error = error.localizedDescription
+        }
         refreshChat(chatId)
     }
 
-    func stop(_ chatId: String) { (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop(); refreshChat(chatId) }
-    func canDecide(_ chatId: String) -> Bool { chat(chatId).map { backend.chats.canDecideApproval(chat: $0, isOpen: open[chatId] != nil) } ?? false }
+    func stop(_ chatId: String) {
+        (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop()
+        refreshChat(chatId)
+    }
+
+    func canDecide(_ chatId: String) -> Bool {
+        directory.chat(chatId).map {
+            backend.chats.canDecideApproval(chat: $0, isOpen: open[chatId] != nil)
+        } ?? false
+    }
+
     func decide(_ chatId: String, _ d: Decision) {
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
-              let req = chat(chatId)?.approvalId else { return }
+              let req = directory.chat(chatId)?.approvalId else {
+            return
+        }
         live.approve(requestId: req, decision: d)
         refreshChat(chatId)
     }
 
-    func startNewChat(_ cid: String, folder: String?, text: String = "") {
-        newChatPlace = Place(cid: cid, folder: folder); newChatText = text; showNewChat = true
-    }
-
     func renameChat(_ id: String, to name: String) {
-        guard capabilities.chatEdits, let ch = chat(id), !name.isEmpty else { return }
-        ch.t = name; backend.admin?.renameChat(id, to: name); recomputePresence()
+        guard capabilities.chatEdits, let ch = directory.chat(id), !name.isEmpty else { return }
+        ch.t = name
+        backend.admin?.renameChat(id, to: name)
+        recomputePresence()
     }
 
     func deleteChat(_ id: String) {
         guard capabilities.chatEdits else { return }
-        backend.admin?.deleteChat(id); removeChats { $0.id == id }; path.removeAll { $0 == .chat(id) }
-        recomputePresence(); LiveActivities.sync(self)
+        backend.admin?.deleteChat(id)
+        directory.removeChats { $0.id == id }
+        navigator.removeChatRoutes(id)
+        recomputePresence()
+        LiveActivities.sync(self)
     }
 
     func setAgent(_ id: String, _ agent: AgentKind, model: String?, effort: String? = nil) {
-        guard let ch = chat(id) else { return }
-        ch.a = agent.rawValue; ch.model = model; ch.effort = effort
-        ch.recomputePreview(computerName: computer(ch.c)?.name)
-        backend.agents?.selectPersonalAgent(computerId: ch.c, cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort)
+        guard let ch = directory.chat(id) else { return }
+        ch.a = agent.rawValue
+        ch.model = model
+        ch.effort = effort
+        ch.recomputePreview(computerName: directory.computer(ch.c)?.name)
+        backend.agents?.selectPersonalAgent(
+            computerId: ch.c,
+            cliId: agent == .puppy ? nil : agent.rawValue,
+            model: model,
+            effort: effort
+        )
     }
 
     // MARK: Actions
 
-    func reload() { backend.directory.refresh(); for c in computers { backend.directory.loadSessions(computerId: c.id) } }
-    func cancelSignIn() { signInURL = nil; backend.account.cancelSignIn() }
-    func openFiles(_ cid: String, again: Bool = false) {
-        if let files = backend.files { filesState[cid] = files.openFiles(computerId: cid, again: again) }
+    func reload() {
+        backend.directory.refresh()
+        for c in directory.computers {
+            backend.directory.loadSessions(computerId: c.id)
+        }
     }
-    func agents(on cid: String?) -> [AgentKind] { backend.chats.availableAgents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) }) }
+
+    func cancelSignIn() {
+        signInURL = nil
+        backend.account.cancelSignIn()
+    }
+
+    func openFiles(_ cid: String, again: Bool = false) {
+        if let files = backend.files {
+            filesState[cid] = files.openFiles(computerId: cid, again: again)
+        }
+    }
+
+    func agents(on cid: String?) -> [AgentKind] {
+        backend.chats.availableAgents(on: cid, cached: cid.flatMap { agentsInfo(for: $0) })
+    }
+
     func agentsInfo(for cid: String) -> ComputerAgentsInfo? {
-        computerAgents[cid] ?? backend.agents?.agentsInfo(computerId: cid, computerName: computer(cid)?.name ?? "Cloud Computer")
+        computerAgents[cid] ?? backend.agents?.agentsInfo(
+            computerId: cid,
+            computerName: directory.computer(cid)?.name ?? "Cloud Computer"
+        )
     }
 
     func deleteComputer(_ cid: String) {
         backend.admin?.deleteComputer(computerId: cid)
-        path.removeAll { $0.computerId == cid }
+        navigator.removeComputerRoutes(cid)
     }
 
     // MARK: BackendSink
 
     func backendDidUpdateAccount(_ a: AccountInfo, signedIn nextSignedIn: Bool) {
-        let wasIn = signedIn; account = a; signedIn = nextSignedIn
+        let wasIn = signedIn
+        account = a
+        signedIn = nextSignedIn
         if let email = a.email {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             user = UserInfo(name: local.prefix(1).uppercased() + local.dropFirst(), email: email)
@@ -235,31 +316,54 @@ final class AppStore: BackendSink {
         guard !signedIn && wasIn && a.state != .restoring else { return }
         chatCoalescer.cancelAll()
         snapshotGate.invalidateAll()
-        open.values.forEach { $0.leave() }; open = [:]
-        screens.values.forEach { $0.close() }; screens = [:]
-        path = []; computers = []; chatsById = [:]; chatOrder = []; spaces = []
-        filesState = [:]; computerAgents = [:]; presence = [:]; copiedDeviceCode = nil
+        open.values.forEach { $0.leave() }
+        open = [:]
+        screens.values.forEach { $0.close() }
+        screens = [:]
+        navigator.reset()
+        directory.reset()
+        filesState = [:]
+        computerAgents = [:]
+        copiedDeviceCode = nil
     }
 
-    func backendDidOpenSignInURL(_ url: URL?) { signInURL = url }
+    func backendDidOpenSignInURL(_ url: URL?) {
+        signInURL = url
+    }
 
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
-        self.loadState = loadState; self.spaces = spaces; computers = next
-        let ids = Set(next.map(\.id)); removeChats { !ids.contains($0.c) }; recomputePresence()
+        self.loadState = loadState
+        directory.updateComputers(next, spaces: spaces) { [weak self] id in
+            self?.canDecide(id) ?? false
+        }
     }
 
     func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {
-        let merged = ChatModel.mergeSessions(
-            computerId: cid, rows: rows, existing: allChats, byId: chatsById,
-            openIds: Set(open.keys), computerName: computer(cid)?.name
-        )
-        setChats(merged); recomputePresence()
+        directory.mergeSessions(
+            computerId: cid,
+            rows: rows,
+            openIds: Set(open.keys)
+        ) { [weak self] id in
+            self?.canDecide(id) ?? false
+        }
     }
 
-    func backendDidUpdateFilesState(computerId cid: String, state: FilesState) { filesState[cid] = state }
-    func backendDidChangeChat(_ chatId: String, immediate: Bool) { if immediate { refreshChat(chatId) } else { chatCoalescer.schedule(chatId) } }
+    func backendDidUpdateFilesState(computerId cid: String, state: FilesState) {
+        filesState[cid] = state
+    }
+
+    func backendDidChangeChat(_ chatId: String, immediate: Bool) {
+        if immediate {
+            refreshChat(chatId)
+        } else {
+            chatCoalescer.schedule(chatId)
+        }
+    }
+
     func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {
-        if let copiedCode { copiedDeviceCode = copiedCode }
+        if let copiedCode {
+            copiedDeviceCode = copiedCode
+        }
         computerAgents[cid] = info
     }
 }

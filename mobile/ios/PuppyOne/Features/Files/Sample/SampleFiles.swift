@@ -19,7 +19,13 @@ struct FilesTab: View {
                     let isOpen = opened.contains(top.n) || (top.n == roots.first?.n && !closed.contains(top.n))
                     Button {
                         withAnimation {
-                            if isOpen { opened.remove(top.n); closed.insert(top.n) } else { opened.insert(top.n); closed.remove(top.n) }
+                            if isOpen {
+                                opened.remove(top.n)
+                                closed.insert(top.n)
+                            } else {
+                                opened.insert(top.n)
+                                closed.remove(top.n)
+                            }
                         }
                     } label: {
                         HStack(spacing: 12) {
@@ -75,15 +81,15 @@ struct FolderView: View {
             }
         }
         .navigationTitle(path.last ?? "")
-        .navigationSubtitle(store.computer(cid)?.name ?? "")
+        .navigationSubtitle(store.directory.computer(cid)?.name ?? "")
         .toolbar {
             if store.capabilities.terminal {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { store.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
+                    Button { store.navigator.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
                 }
             }
             ToolbarItem(placement: .bottomBar) {
-                Button { store.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
+                Button { store.navigator.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
                     Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
                 }
             }
@@ -137,7 +143,7 @@ struct FileView: View {
                     ShareLink(item: (body?.lines ?? body?.blocks?.map(\.text) ?? [path.joined(separator: "/")]).joined(separator: "\n")) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
-                    Button { store.path.append(.folder(cid, Array(path.dropLast()))) } label: { Label("Show in Folder", systemImage: "folder") }
+                    Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: { Label("Show in Folder", systemImage: "folder") }
                         .disabled(path.count < 2)
                 } label: { Image(systemName: "ellipsis") }
             }
@@ -145,7 +151,7 @@ struct FileView: View {
     }
 
     private func askAbout(_ node: FileNode?) {
-        store.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(node?.n ?? "")：")
+        store.navigator.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(node?.n ?? "")：")
     }
 }
 

@@ -11,7 +11,10 @@ struct TimelineSheet: View {
             let spans = turn?.tl ?? []
             let total = max(spans.last?.end ?? 1, 1)
             List {
-                Picker("View", selection: $asList) { Text("Lanes").tag(false); Text("List").tag(true) }
+                Picker("View", selection: $asList) {
+                    Text("Lanes").tag(false)
+                    Text("List").tag(true)
+                }
                     .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 if asList {
                     ForEach(Array(spans.enumerated()), id: \.offset) { _, s in

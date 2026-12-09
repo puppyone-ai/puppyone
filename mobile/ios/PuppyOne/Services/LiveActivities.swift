@@ -10,9 +10,9 @@ enum LiveActivities {
     static func sync(_ store: AppStore) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let live = Activity<AgentActivityAttributes>.activities
-        for ch in store.allChats {
+        for ch in store.directory.allChats {
             let existing = live.first { $0.attributes.chatId == ch.id }
-            guard let c = store.computer(ch.c) else { continue }
+            guard let c = store.directory.computer(ch.c) else { continue }
             let turn = ch.turns.last
             switch ch.st {
             case .working, .approval:
@@ -44,7 +44,7 @@ enum LiveActivities {
                 Task { await a.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(.now.addingTimeInterval(60 * 10))) }
             }
         }
-        for a in live where store.chat(a.attributes.chatId) == nil {
+        for a in live where store.directory.chat(a.attributes.chatId) == nil {
             Task { await a.end(nil, dismissalPolicy: .immediate) }
         }
     }

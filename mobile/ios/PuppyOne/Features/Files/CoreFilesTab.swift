@@ -198,10 +198,10 @@ struct CoreFolderView: View {
             }
         }
         .navigationTitle(path.last ?? "")
-        .navigationSubtitle(store.computer(cid)?.name ?? "")
+        .navigationSubtitle(store.directory.computer(cid)?.name ?? "")
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
-                Button { store.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
+                Button { store.navigator.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
                     Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
                 }
             }
@@ -210,7 +210,11 @@ struct CoreFolderView: View {
 
     private func load() async {
         guard let files = store.backend.files else { return }
-        do { rows = try await files.listFiles(computerId: cid, path: path.joined(separator: "/")); error = nil }
-        catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
+        do {
+            rows = try await files.listFiles(computerId: cid, path: path.joined(separator: "/"))
+            error = nil
+        } catch {
+            self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
+        }
     }
 }

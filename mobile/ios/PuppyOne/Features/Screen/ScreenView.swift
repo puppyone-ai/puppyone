@@ -16,8 +16,8 @@ struct IslandScreen: View {
     static var panelHeight: CGFloat { 44 + (panelWidth - 24) * 10 / 16 + 12 + 44 + 10 + 5 + 10 }
 
     var body: some View {
-        if let ch = store.islandChat, let c = store.computer(ch.c) {
-            let expanded = store.islandExpanded
+        if let ch = store.islandChat, let c = store.directory.computer(ch.c) {
+            let expanded = store.navigator.islandExpanded
             let p: CGFloat = expanded ? max(0, min(1, 1 + min(0, drag) / 240)) : min(1, max(0, drag) / 240)
             let w = Self.earsWidth + (Self.panelWidth - Self.earsWidth) * p
             let h = Island.height + (Self.panelHeight - Island.height) * p
@@ -48,7 +48,7 @@ struct IslandScreen: View {
                     .onEnded { v in
                         let end = v.predictedEndTranslation.height
                         withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
-                            store.islandExpanded = expanded ? end > -90 : end > 70
+                            store.navigator.islandExpanded = expanded ? end > -90 : end > 70
                             drag = 0
                         }
                     }
@@ -63,8 +63,8 @@ struct IslandScreen: View {
         }
     }
 
-    private func open() { withAnimation(.spring(duration: 0.45, bounce: 0.15)) { store.islandExpanded = true } }
-    private func collapse() { withAnimation(.spring(duration: 0.45, bounce: 0.15)) { store.islandExpanded = false } }
+    private func open() { withAnimation(.spring(duration: 0.45, bounce: 0.15)) { store.navigator.islandExpanded = true } }
+    private func collapse() { withAnimation(.spring(duration: 0.45, bounce: 0.15)) { store.navigator.islandExpanded = false } }
 }
 
 struct IdentifiedString: Identifiable { var id: String }
@@ -75,7 +75,7 @@ private struct IslandEars: View {
     var computer: Computer
     var body: some View {
         HStack {
-            ComputerMark(computer, size: 20, busy: store.isBusy(computer.id))
+            ComputerMark(computer, size: 20, busy: store.directory.isBusy(computer.id))
             Spacer()
             Group {
                 if store.backend.screen == nil { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
@@ -98,14 +98,14 @@ private struct IslandPanel: View {
     var collapse: () -> Void
 
     var body: some View {
-        let mine = store.tookOver.contains(computer.id)
+        let mine = store.navigator.tookOver.contains(computer.id)
         VStack(spacing: 0) {
             HStack {
-                ComputerMark(computer, size: 16, busy: store.isBusy(computer.id))
+                ComputerMark(computer, size: 16, busy: store.directory.isBusy(computer.id))
                 Text(computer.name).font(.footnote.weight(.semibold))
                 Spacer()
                 Circle().fill(mine ? Color.orange : Color.green).frame(width: 7, height: 7)
-                Text(mine ? "You’re in control" : store.isBusy(computer.id) ? "\(chat.agent.name) is using it" : computer.status.label)
+                Text(mine ? "You’re in control" : store.directory.isBusy(computer.id) ? "\(chat.agent.name) is using it" : computer.status.label)
                     .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.6))
             }
             .padding(.horizontal, 10)
@@ -114,7 +114,7 @@ private struct IslandPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             HStack(spacing: 10) {
                 Button {
-                    if mine { store.tookOver.remove(computer.id) } else { store.tookOver.insert(computer.id) }
+                    store.navigator.toggleTakeOver(computer.id)
                 } label: {
                     Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill")
                         .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
@@ -148,16 +148,16 @@ struct ScreenWithControl: View {
         if store.backend.screen == nil {
             sample
         } else {
-            LiveScreenView(cid: cid, interactive: store.tookOver.contains(cid))
+            LiveScreenView(cid: cid, interactive: store.navigator.tookOver.contains(cid))
                 .overlay {
-                    if store.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
+                    if store.navigator.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
                 }
         }
     }
 
     private var sample: some View {
-        let c = store.computer(cid)
-        let mine = store.tookOver.contains(cid)
+        let c = store.directory.computer(cid)
+        let mine = store.navigator.tookOver.contains(cid)
         return RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
             .overlay {
                 if mine { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
@@ -245,7 +245,10 @@ struct RemoteScreen: View {
             win("site — index.html", x: 0.08, y: 0.1, ww: 0.76, wh: 0.76, w: w, h: h) { lines([70, 52, 84, 40, 66, 74, 30, 58], w: w) }
         case "issues":
             win("github.com · puppy-issues", x: 0.1, y: 0.1, ww: 0.7, wh: 0.78, w: w, h: h) {
-                VStack(alignment: .leading, spacing: 0) { Text("Issues").font(.system(size: w * 0.032, weight: .bold)); lines([80, 64, 72, 58, 76, 50], w: w) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Issues").font(.system(size: w * 0.032, weight: .bold))
+                    lines([80, 64, 72, 58, 76, 50], w: w)
+                }
             }
         default:
             win("Finder", x: 0.12, y: 0.14, ww: 0.64, wh: 0.66, w: w, h: h) { lines([60, 45, 70], w: w) }
@@ -303,23 +306,26 @@ struct FullScreenView: View {
     @State private var typing = false
 
     var body: some View {
-        let mine = store.tookOver.contains(cid)
+        let mine = store.navigator.tookOver.contains(cid)
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
             if mine && typing && store.backend.screen != nil, let feed = store.screenFeed(cid) {
-                VStack { Spacer(); ScreenKeyboard(feed: feed, name: store.computer(cid)?.name ?? "").padding(16) }
+                VStack {
+                    Spacer()
+                    ScreenKeyboard(feed: feed, name: store.directory.computer(cid)?.name ?? "").padding(16)
+                }
             }
             HStack(spacing: 12) {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
                     .buttonStyle(.glass).buttonBorderShape(.circle)
-                Text(store.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
+                Text(store.directory.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
                 Spacer()
                 if mine {
                     Button { typing.toggle() } label: { Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 40, height: 40) }
                         .buttonStyle(.glass).buttonBorderShape(.circle)
                 }
-                Button { if mine { store.tookOver.remove(cid) } else { store.tookOver.insert(cid) } } label: {
+                Button { store.navigator.toggleTakeOver(cid) } label: {
                     Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
                 }
                 .buttonStyle(.glass)

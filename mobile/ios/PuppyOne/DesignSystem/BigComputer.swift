@@ -20,7 +20,10 @@ struct BigComputer: View {
     }
 
     init(_ c: Computer, size: CGFloat, face: Face = .auto, badge: Bool = true) {
-        self.c = c; self.size = size; self.face = face; self.badge = badge
+        self.c = c
+        self.size = size
+        self.face = face
+        self.badge = badge
     }
 
     /// Corner radius of each shape's screen, and where its feet touch the floor (24-unit box).
@@ -40,7 +43,7 @@ struct BigComputer: View {
         let scr: CGRect? = s.flatMap { $0.count >= 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
         let radius = (Self.screenRadius[c.shape] ?? 0.8) * k
         let foot = (Self.foot[c.shape] ?? 21.6) * k
-        let p = store.presence[c.id] ?? .empty
+        let p = store.directory.presence[c.id] ?? .empty
         ZStack(alignment: .topLeading) {
             Ellipse()
                 .fill(EllipticalGradient(colors: [.black.opacity(0.17), .black.opacity(0)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5))
@@ -145,7 +148,10 @@ private struct TerminalFace: View {
         .allowsHitTesting(false)
     }
 
-    private struct Line { var text: String; var color: Color }
+    private struct Line {
+        var text: String
+        var color: Color
+    }
     private static let muted = Color(hex: "#79818C"), ink = Color(hex: "#D6DDD6"), ask = Color(hex: "#5AB0FF")
 
     private var lines: [Line] {
@@ -200,8 +206,10 @@ struct NewComputerSlot: View {
                 .offset(x: size * 0.08, y: size * 0.76 - size * 0.055)
             Path { p in
                 p.addRoundedRect(in: CGRect(x: 3.4 * k, y: 3 * k, width: 17.2 * k, height: 12.2 * k), cornerSize: CGSize(width: 1.6 * k, height: 1.6 * k))
-                p.move(to: CGPoint(x: 9 * k, y: 15.2 * k)); p.addLine(to: CGPoint(x: 8.3 * k, y: 18.2 * k))
-                p.addLine(to: CGPoint(x: 15.7 * k, y: 18.2 * k)); p.addLine(to: CGPoint(x: 15 * k, y: 15.2 * k))
+                p.move(to: CGPoint(x: 9 * k, y: 15.2 * k))
+                p.addLine(to: CGPoint(x: 8.3 * k, y: 18.2 * k))
+                p.addLine(to: CGPoint(x: 15.7 * k, y: 18.2 * k))
+                p.addLine(to: CGPoint(x: 15 * k, y: 15.2 * k))
             }
             .stroke(Color(.tertiaryLabel), style: StrokeStyle(lineWidth: 0.3 * k, dash: [0.7 * k, 0.55 * k]))
             Image(systemName: "plus").font(.system(size: 5.4 * k, weight: .medium)).foregroundStyle(.secondary)

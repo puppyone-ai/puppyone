@@ -38,7 +38,7 @@ struct CoreFileView: View {
                     if case .text(let text, _, _) = content {
                         ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
-                    Button { store.path.append(.folder(cid, Array(path.dropLast()))) } label: { Label("Show in Folder", systemImage: "folder") }
+                    Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: { Label("Show in Folder", systemImage: "folder") }
                         .disabled(path.count < 2)
                 } label: { Image(systemName: "ellipsis") }
             }
@@ -81,12 +81,16 @@ struct CoreFileView: View {
 
     private func load() async {
         guard let files = store.backend.files else { return }
-        do { content = try await files.readFile(computerId: cid, path: path.joined(separator: "/")); error = nil }
-        catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
+        do {
+            content = try await files.readFile(computerId: cid, path: path.joined(separator: "/"))
+            error = nil
+        } catch {
+            self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
+        }
     }
 
     private func askAbout() {
-        store.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(path.last ?? "")：")
+        store.navigator.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(path.last ?? "")：")
     }
 }
 

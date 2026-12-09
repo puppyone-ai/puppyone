@@ -151,17 +151,17 @@ final class CoreSyncTests: XCTestCase {
 
     func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() async {
         let store = AppStore.sample()
-        XCTAssertEqual(store.presence["todo"]?.tone, .live)
-        XCTAssertEqual(store.presence["mac"]?.tone, .need)
-        XCTAssertEqual(store.presence["bondi"]?.tone, .asleep)
+        XCTAssertEqual(store.directory.presence["todo"]?.tone, .live)
+        XCTAssertEqual(store.directory.presence["mac"]?.tone, .need)
+        XCTAssertEqual(store.directory.presence["bondi"]?.tone, .asleep)
 
         store.backend.admin?.sleep(computerId: "todo")
         // Working chat takes precedence over asleep unless computer is waking/restarting/creating,
         // while stopping the working chat exposes asleep.
         store.stop("c2")
         await store.refreshChatAsync("c2")
-        XCTAssertEqual(store.presence["todo"]?.tone, .asleep)
-        XCTAssertFalse(store.isBusy("todo"))
+        XCTAssertEqual(store.directory.presence["todo"]?.tone, .asleep)
+        XCTAssertFalse(store.directory.isBusy("todo"))
     }
 
     // MARK: - ChatModel & TurnView

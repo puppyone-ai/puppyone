@@ -12,7 +12,12 @@ enum AgentKind: String, CaseIterable, Identifiable {
         case .copilot: "GitHub Copilot"
         }
     }
-    var models: [String] { switch self { case .claude: ["Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]; default: ["Default"] } }
+    var models: [String] {
+        switch self {
+        case .claude: ["Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]
+        default: ["Default"]
+        }
+    }
     var asset: String { "agent-\(rawValue)" }
     var hasAsset: Bool { self != .copilot }
 }
@@ -27,8 +32,13 @@ enum ComputerStatus: String, Codable {
     case running, online, asleep, offline, waking, restarting, creating
     var label: String {
         switch self {
-        case .running: "Running"; case .online: "Online"; case .asleep: "Asleep"; case .offline: "Offline"
-        case .waking: "Waking…"; case .restarting: "Restarting…"; case .creating: "Setting up…"
+        case .running: "Running"
+        case .online: "Online"
+        case .asleep: "Asleep"
+        case .offline: "Offline"
+        case .waking: "Waking…"
+        case .restarting: "Restarting…"
+        case .creating: "Setting up…"
         }
     }
     var isUp: Bool { self == .running || self == .online }

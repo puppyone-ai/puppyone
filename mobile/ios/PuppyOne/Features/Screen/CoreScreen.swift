@@ -40,7 +40,11 @@ final class ScreenFeed {
 
     func close() {
         if let image { poster = image }
-        live?.leave(); live = nil; listener = nil; image = nil; users = 0
+        live?.leave()
+        live = nil
+        listener = nil
+        image = nil
+        users = 0
     }
 
     func retry(wake: Bool) { live?.retry(wake: wake) }
@@ -229,7 +233,12 @@ struct ScreenKeyboard: View {
             TextField("Type on \(name)", text: $text)
                 .focused($focused)
                 .submitLabel(.return)
-                .onSubmit { feed.type(text); feed.press("enter"); text = ""; focused = true }
+                .onSubmit {
+                    feed.type(text)
+                    feed.press("enter")
+                    text = ""
+                    focused = true
+                }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 14).frame(height: 40)

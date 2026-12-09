@@ -11,7 +11,7 @@ struct NewChatSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(store.computers.filter { $0.status != .creating }) { c in
+                ForEach(store.directory.computers.filter { $0.status != .creating }) { c in
                     Section {
                         if c.folders.isEmpty {
                             Button { selectPlace(Place(cid: c.id, folder: nil)) } label: {
@@ -44,7 +44,7 @@ struct NewChatSheet: View {
                         }
                     } header: {
                         HStack(spacing: 10) {
-                            ComputerMark(c, size: 22, busy: store.isBusy(c.id))
+                            ComputerMark(c, size: 22, busy: store.directory.isBusy(c.id))
                             Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Spacer()
                             if let note = note(c) { Text(note).font(.footnote).foregroundStyle(.secondary) }
@@ -63,25 +63,26 @@ struct NewChatSheet: View {
             .safeAreaInset(edge: .bottom) { bottomBar }
         }
         .onAppear {
-            if let p = store.newChatPlace { place = Place(cid: p.cid, folder: p.folder ?? store.computer(p.cid)?.folders.first) }
-            else if let c = store.computers.first(where: { $0.status.isUp && $0.isCloud }) ?? store.computers.first {
+            if let p = store.navigator.newChatPlace {
+                place = Place(cid: p.cid, folder: p.folder ?? store.directory.computer(p.cid)?.folders.first)
+            } else if let c = store.directory.computers.first(where: { $0.status.isUp && $0.isCloud }) ?? store.directory.computers.first {
                 place = Place(cid: c.id, folder: c.folders.first)
             }
         }
-        .onChange(of: store.computers) { _, next in
+        .onChange(of: store.directory.computers) { _, next in
             if place == nil, let c = next.first(where: { $0.status.isUp && $0.isCloud }) ?? next.first {
                 selectPlace(Place(cid: c.id, folder: c.folders.first))
             }
         }
-        .onDisappear { store.newChatPlace = nil; store.newChatText = "" }
+        .onDisappear { store.navigator.clearNewChatDraft() }
     }
 
     private func selectPlace(_ next: Place) { place = next }
 
     private var bottomBar: some View {
-        ChatStarter(place: place, initialText: store.newChatText, demoOpenAgentMenu: demoOpenAgentMenu) { id in
+        ChatStarter(place: place, initialText: store.navigator.newChatText, demoOpenAgentMenu: demoOpenAgentMenu) { id in
             dismiss()
-            store.path.append(.chat(id))
+            store.navigator.path.append(.chat(id))
         }
     }
 

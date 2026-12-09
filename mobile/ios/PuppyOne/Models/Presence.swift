@@ -21,9 +21,9 @@ struct Presence: Equatable {
     static let empty = Presence(tone: .on, text: "", short: "")
 }
 
-extension AppStore {
+extension ChatDirectory {
     /// Recomputes `presence` for every computer; skips publishing when unchanged.
-    func recomputePresence() {
+    func recomputePresence(canDecide: (String) -> Bool) {
         var byComputer: [String: [ChatModel]] = [:]
         for ch in allChats {
             byComputer[ch.c, default: []].append(ch)
@@ -31,14 +31,14 @@ extension AppStore {
         var next: [String: Presence] = [:]
         next.reserveCapacity(computers.count)
         for c in computers {
-            next[c.id] = computePresence(for: c, chats: byComputer[c.id] ?? [])
+            next[c.id] = computePresence(for: c, chats: byComputer[c.id] ?? [], canDecide: canDecide)
         }
         if next != presence {
             presence = next
         }
     }
 
-    private func computePresence(for c: Computer, chats mine: [ChatModel]) -> Presence {
+    private func computePresence(for c: Computer, chats mine: [ChatModel], canDecide: (String) -> Bool) -> Presence {
         let hasWorking = mine.contains { $0.st == .working }
         switch c.status {
         case .creating, .waking, .restarting:

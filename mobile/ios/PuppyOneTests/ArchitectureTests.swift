@@ -16,9 +16,10 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertNotNil(backend.localContent)
         XCTAssertFalse(backend.chats.syncsRemoteHistory)
 
-        let store = AppStore(backend: backend)
+        let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
         XCTAssertEqual(store.loadState, .ready)
-        XCTAssertFalse(store.computers.isEmpty)
+        XCTAssertFalse(store.directory.computers.isEmpty)
+        XCTAssertEqual(store.directory.folded, ["p44", "issues"])
     }
 
     #if DEBUG
@@ -38,7 +39,7 @@ final class ArchitectureTests: XCTestCase {
 
     func testDecideDoesNothingWithoutApprovalId() {
         let store = AppStore.sample()
-        guard let chat = store.chat("c3") else {
+        guard let chat = store.directory.chat("c3") else {
             return XCTFail("Expected sample approval chat c3")
         }
         XCTAssertEqual(chat.st, .approval)
@@ -54,18 +55,18 @@ final class ArchitectureTests: XCTestCase {
 
     func testSampleApprovalAllowsAndDeniesWithRealApprovalId() async {
         let storeAllow = AppStore.sample()
-        XCTAssertNotNil(storeAllow.chat("c3")?.approvalId)
+        XCTAssertNotNil(storeAllow.directory.chat("c3")?.approvalId)
         storeAllow.decide("c3", .once)
         await storeAllow.refreshChatAsync("c3")
-        XCTAssertEqual(storeAllow.chat("c3")?.st, .working)
-        XCTAssertNil(storeAllow.chat("c3")?.turns.last?.ask)
+        XCTAssertEqual(storeAllow.directory.chat("c3")?.st, .working)
+        XCTAssertNil(storeAllow.directory.chat("c3")?.turns.last?.ask)
 
         let storeDeny = AppStore.sample()
-        XCTAssertNotNil(storeDeny.chat("c3")?.approvalId)
+        XCTAssertNotNil(storeDeny.directory.chat("c3")?.approvalId)
         storeDeny.decide("c3", .deny)
         await storeDeny.refreshChatAsync("c3")
-        XCTAssertEqual(storeDeny.chat("c3")?.st, .done)
-        XCTAssertNil(storeDeny.chat("c3")?.turns.last?.ask)
+        XCTAssertEqual(storeDeny.directory.chat("c3")?.st, .done)
+        XCTAssertNil(storeDeny.directory.chat("c3")?.turns.last?.ask)
     }
 
     // MARK: - In-Place Session Merge (B4)
@@ -156,16 +157,16 @@ final class ArchitectureTests: XCTestCase {
             SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
         ]
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
-        guard let chatA = store.chat("sess-a") else {
+        guard let chatA = store.directory.chat("sess-a") else {
             return XCTFail("Expected sess-a")
         }
 
         let invalidated = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
-            _ = store.computers
-            _ = store.presence
-            _ = store.chatOrder
-            _ = store.chatsById
+            _ = store.directory.computers
+            _ = store.directory.presence
+            _ = store.directory.chatOrder
+            _ = store.directory.chatsById
             _ = chatA.t
             _ = chatA.tm
             _ = chatA.previewText
@@ -175,7 +176,7 @@ final class ArchitectureTests: XCTestCase {
 
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
         XCTAssertFalse(invalidated.withLock { $0 })
-        XCTAssertTrue(store.chat("sess-a") === chatA)
+        XCTAssertTrue(store.directory.chat("sess-a") === chatA)
     }
 
     // MARK: - Out-of-Order Async Snapshots (B2)
@@ -249,15 +250,15 @@ final class ArchitectureTests: XCTestCase {
         // Newer snapshot completes BEFORE stale snapshot.
         handle.resolve(at: 1, snapshot: newerSnap)
         await newerTask.value
-        XCTAssertEqual(store.chat("c1")?.t, "Newer Title")
-        XCTAssertEqual(store.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
+        XCTAssertEqual(store.directory.chat("c1")?.t, "Newer Title")
+        XCTAssertEqual(store.directory.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
 
         // Stale snapshot completes AFTER newer snapshot and MUST be discarded.
         handle.resolve(at: 0, snapshot: staleSnap)
         await staleTask.value
-        XCTAssertEqual(store.chat("c1")?.t, "Newer Title")
-        XCTAssertEqual(store.chat("c1")?.st, .done)
-        XCTAssertEqual(store.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
+        XCTAssertEqual(store.directory.chat("c1")?.t, "Newer Title")
+        XCTAssertEqual(store.directory.chat("c1")?.st, .done)
+        XCTAssertEqual(store.directory.chat("c1")?.turns.last?.a.last?.text, "Newer answer")
     }
 
     // MARK: - StressChatHandle & Signpost Stats (B3)
@@ -286,4 +287,57 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(summary.maxMs, 100.0, accuracy: 0.001)
     }
     #endif
+
+    // MARK: - Split Store & Persisted Preferences (B5)
+
+    func testPreferencesPersistsAllFieldsAcrossInstances() {
+        let suiteName = "ai.puppyone.mobile.tests.prefs.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Unable to create isolated UserDefaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = Preferences(defaults: defaults)
+        XCTAssertEqual(first.appearance, .system)
+        XCTAssertTrue(first.notifyFinish)
+        XCTAssertTrue(first.notifyNeedsMe)
+        XCTAssertFalse(first.notifySleepWake)
+        XCTAssertTrue(first.askBeforeCommands)
+
+        first.appearance = .dark
+        first.notifyFinish = false
+        first.notifyNeedsMe = false
+        first.notifySleepWake = true
+        first.askBeforeCommands = false
+
+        let reloaded = Preferences(defaults: defaults)
+        XCTAssertEqual(reloaded.appearance, .dark)
+        XCTAssertFalse(reloaded.notifyFinish)
+        XCTAssertFalse(reloaded.notifyNeedsMe)
+        XCTAssertTrue(reloaded.notifySleepWake)
+        XCTAssertFalse(reloaded.askBeforeCommands)
+    }
+
+    func testNavigatorTracksRoutesSheetsAndReset() {
+        let nav = Navigator()
+        nav.openComputerDetails("todo", tab: .screen)
+        nav.startNewChat("todo", folder: "docs", text: "Hello")
+        nav.toggleTakeOver("todo")
+        nav.islandExpanded = true
+
+        XCTAssertEqual(nav.computerTab["todo"], .screen)
+        XCTAssertEqual(nav.path, [.computerDetails("todo")])
+        XCTAssertTrue(nav.showNewChat)
+        XCTAssertEqual(nav.newChatPlace, Place(cid: "todo", folder: "docs"))
+        XCTAssertEqual(nav.newChatText, "Hello")
+        XCTAssertTrue(nav.tookOver.contains("todo"))
+
+        nav.reset()
+        XCTAssertTrue(nav.path.isEmpty)
+        XCTAssertFalse(nav.showNewChat)
+        XCTAssertNil(nav.newChatPlace)
+        XCTAssertEqual(nav.newChatText, "")
+        XCTAssertFalse(nav.islandExpanded)
+        XCTAssertTrue(nav.tookOver.isEmpty)
+    }
 }

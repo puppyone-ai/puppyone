@@ -14,14 +14,17 @@ struct ChatView: View {
     @State private var confirmDelete = false
     @FocusState private var typing: Bool
 
-    enum ChatSheet: String, Identifiable { case agent, attach, timeline; var id: String { rawValue } }
+    enum ChatSheet: String, Identifiable {
+        case agent, attach, timeline
+        var id: String { rawValue }
+    }
 
     var body: some View {
         #if DEBUG
         let _ = RenderCount.tick("ChatView")
         #endif
-        if let ch = store.chat(id), let c = store.computer(ch.c) {
-            let expanded = store.islandExpanded && c.isCloud
+        if let ch = store.directory.chat(id), let c = store.directory.computer(ch.c) {
+            let expanded = store.navigator.islandExpanded && c.isCloud
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if ch.turns.isEmpty && store.backend.chats.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
@@ -38,7 +41,7 @@ struct ChatView: View {
                             computerName: c.name,
                             expandedSteps: ch.expandedKeys(forTurn: ti),
                             onToggleStep: { key in ch.toggleStep(key) },
-                            onOpenDiff: { cid, commit, path in store.path.append(.diff(cid, commit, path)) },
+                            onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
                             showTimeline: { sheet = .timeline }
                         )
                         .equatable()
@@ -115,7 +118,7 @@ struct ChatView: View {
             }
             .onDisappear {
                 store.closeChat(id)
-                if store.islandChat == nil { store.islandExpanded = false }
+                if store.islandChat == nil { store.navigator.islandExpanded = false }
             }
         }
     }
@@ -124,17 +127,20 @@ struct ChatView: View {
     private func menu(_ ch: ChatModel, _ c: Computer) -> some View {
         Menu {
             if store.capabilities.chatEdits {
-                Button { newName = ch.t; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                Button {
+                    newName = ch.t
+                    renaming = true
+                } label: { Label("Rename", systemImage: "pencil") }
             }
             if store.capabilities.terminal {
-                Button { store.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
+                Button { store.navigator.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
             }
             Button {
-                if ch.f == nil { store.computerTab[c.id] = .files }
-                store.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computerDetails(c.id))
+                if ch.f == nil { store.navigator.computerTab[c.id] = .files }
+                store.navigator.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computerDetails(c.id))
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
-                Button { withAnimation(.spring(duration: 0.45)) { store.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
+                Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
             }
             Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
             if store.capabilities.chatEdits {
@@ -156,7 +162,7 @@ private struct ExpandedHeader<M: View>: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: IslandScreen.panelHeight - Island.safeTop + Island.top + 6)
             HStack {
-                Button { store.path.removeLast() } label: { Image(systemName: "chevron.backward").font(.body.weight(.medium)).frame(width: 44, height: 44) }
+                Button { store.navigator.path.removeLast() } label: { Image(systemName: "chevron.backward").font(.body.weight(.medium)).frame(width: 44, height: 44) }
                     .buttonStyle(.glass).buttonBorderShape(.circle)
                 Spacer()
                 VStack(spacing: 1) {

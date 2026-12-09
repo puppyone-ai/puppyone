@@ -20,7 +20,10 @@ extension SampleBackend {
         let script = genericScript(handle: handle, text: text)
         if c.status == .asleep || c.status == .waking {
             wake(computerId: c.id)
-            Task { try? await Task.sleep(for: .seconds(6)); self.run(handle.id, script) }
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                self.run(handle.id, script)
+            }
         } else {
             run(handle.id, script)
         }
@@ -28,7 +31,10 @@ extension SampleBackend {
 
     func stopChat(handle: SampleChatHandle) {
         guard handle.state == .working, var t = handle.turns.last else { return }
-        for s in t.steps.indices where t.steps[s].live == true { t.steps[s].live = false; t.steps[s].m = "stopped" }
+        for s in t.steps.indices where t.steps[s].live == true {
+            t.steps[s].live = false
+            t.steps[s].m = "stopped"
+        }
         t.a.append(Block(t: "note", text: "Stopped."))
         t.worked = elapsed(t)
         handle.turns[handle.turns.count - 1] = t
@@ -184,7 +190,11 @@ final class SampleChatHandle: ChatHandle {
     }
 
     func syncFromModel(_ chat: ChatModel) {
-        title = chat.t; timeLabel = chat.tm; state = chat.st; turns = chat.turns; alwaysAllow = chat.alwaysAllow
+        title = chat.t
+        timeLabel = chat.tm
+        state = chat.st
+        turns = chat.turns
+        alwaysAllow = chat.alwaysAllow
     }
 
     func snapshot() async -> ChatSnapshot {
