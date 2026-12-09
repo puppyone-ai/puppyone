@@ -126,6 +126,17 @@ impl<'a> RecordRef<'a> {
             .map(Value::as_str)
             .collect()
     }
+    /// Whether `record[key]` is text encoding a JSON object or list (one too
+    /// long to read counts as encoded): arguments, not a command a shell
+    /// would run. Shell blocks and tests (`{ echo; }`, `[ -f x ]`) are not.
+    pub fn is_encoded_json(&self, key: &str) -> bool {
+        let Some(raw) = self.text(key).map(text::trim) else {
+            return false;
+        };
+        (raw.starts_with('{') || raw.starts_with('['))
+            && (text::len16(raw) > MAX_ENCODED_ARGUMENTS
+                || serde_json::from_str::<serde::de::IgnoredAny>(raw).is_ok())
+    }
     /// `record[key]` read as a tool's arguments, which providers send
     /// structured or as a completed JSON string (`inputForActivity`): the
     /// object itself, the object a JSON string encodes, or the one inside

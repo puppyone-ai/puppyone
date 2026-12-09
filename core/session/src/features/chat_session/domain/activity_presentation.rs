@@ -191,18 +191,16 @@ pub fn command_for_activity<A: ActivityFields + ?Sized>(activity: &A) -> String 
     let input = input_for_activity(activity);
     let input = input.view();
     let metadata = detail.record("metadata").unwrap_or_else(RecordRef::empty);
-    // Arguments encoded as JSON are not themselves an executable command;
-    // shell blocks and test expressions (`{ echo; }`, `[ -f x ]`) stay
-    // literal commands.
-    let raw = detail.text("input").map(text::trim).unwrap_or_default();
-    let encoded = (raw.starts_with('{') || raw.starts_with('['))
-        && (text::len16(raw) > 64 * 1024 || serde_json::from_str::<serde_json::Value>(raw).is_ok());
+    // Arguments encoded as JSON are not themselves an executable command.
+    let raw = (!detail.view().is_encoded_json("input"))
+        .then(|| detail.text("input"))
+        .flatten();
     first_text(&[
         detail.text("command"),
         input.text("command"),
         input.text("cmd"),
         metadata.text("command"),
-        (!encoded).then_some(raw),
+        raw,
     ])
 }
 
