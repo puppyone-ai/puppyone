@@ -5,6 +5,7 @@
 //! [`super::sandbox::SandboxTarget`].
 pub mod keys;
 pub mod rfb;
+#[cfg(feature = "screen-webrtc")]
 pub mod webrtc;
 
 /// A decoded CPU BGRA8 desktop frame (`[B, G, R, 0xff]`).

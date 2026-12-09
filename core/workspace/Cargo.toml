@@ -37,7 +37,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
-webrtc = "0.17"
+webrtc = { version = "0.17", optional = true }
 zeroize = "1"
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -53,3 +53,4 @@ dev-capture = ["po-platform/dev-capture"]
 test-support = ["po-platform/test-support"]
 native-probes = ["dev-capture", "po-platform/native-probes"]
 live-tests = ["test-support"]
+screen-webrtc = ["dep:webrtc"]
