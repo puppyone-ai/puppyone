@@ -78,8 +78,8 @@ python3 tools/verify-ui-assets.py --binary /path/to/dev-capture/puppy-one-rust -
 | `po-contracts` | `core/contracts` | UTF-16 文本、时钟、Wake、几何、文件格式与类型、树模型、资产目录、Workspace provider 契约、Agent 契约（`agent::contract`） | — |
 | `po-platform` | `core/platform` | OS 适配（进程、文件、Git、存储、遥测、PDF、Office、主题、Agent CLI 活动）、本地化 | contracts |
 | `po-workspace` | `core/workspace` | Workspace facade、端口与本地 / Cloud provider；Cloud 客户端（登录 broker、首次发布） | platform |
+| `po-agent` | `core/agent` | 各家 Agent CLI：provider runtime 与协议适配器（Claude Code、Codex、Copilot、Cursor、OpenCode、Pi、WorkBuddy…）、transport（本机进程与云电脑 execd）、Agent 宿主、domain、application、persistence；不依赖 gpui，手机一样链接 | workspace |
 | `po-session` | `core/session` | 聊天逻辑：`chat_session/{domain,session}`（策略、时间线、展示模型、会话控制器）；Cloud hosted、Cloud BYO、远程主机与内存的会话端口；Agent 路由偏好 | workspace |
-| `po-agent` | `desktop/agent` | 本机 Agent 宿主：domain、application、provider runtime 与协议、transport、persistence、进程内 host | workspace |
 | `po-ui` | `desktop/ui` | 组件库、theme、typography、内置资产 | workspace |
 | `po-file-bench` | `desktop/file-bench` | 文档会话、编辑内核（Markdown / CSV / 代码 / 表格）、viewer、Web 内容宿主 | ui |
 | `po-app`（二进制叫 `puppy-one-rust`） | `desktop/app` | `app/`（窗口组合）、`features/`（含聊天界面与本机会话端口 `session_ports/local`）、截图与 lab | 以上全部 |

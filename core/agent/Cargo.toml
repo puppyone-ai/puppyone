@@ -9,9 +9,9 @@ publish = false
 doctest = false
 
 [dependencies]
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-workspace = { path = "../../core/workspace" }
+po-contracts = { path = "../contracts" }
+po-platform = { path = "../platform" }
+po-workspace = { path = "../workspace" }
 base64 = "0.22"
 blake3 = "1.8"
 cap-std = "3.4"

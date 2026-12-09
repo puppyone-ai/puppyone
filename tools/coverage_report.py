@@ -6,7 +6,7 @@ from pathlib import Path
 def domain(path):
     if path.startswith(('desktop/file-bench/src/file_bench/', 'desktop/file-bench/src/documents/',)):
         return 'editor'
-    if path.startswith(('desktop/agent/src/agent/', 'core/contracts/src/agent/', 'desktop/app/src/features/desktop_agent/',)):
+    if path.startswith(('core/agent/src/agent/', 'core/contracts/src/agent/', 'desktop/app/src/features/desktop_agent/',)):
         return 'agent'
     if path.startswith(('desktop/app/src/app/', 'desktop/app/src/features/agent_bench/', 'desktop/app/src/features/desktop_terminal/',)):
         return 'workbench'
