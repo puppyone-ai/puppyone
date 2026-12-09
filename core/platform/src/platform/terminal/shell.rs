@@ -92,6 +92,11 @@ impl ShellHost {
             vec![]
         };
         let mut bootstrap_input = agent.map(|a| serialize(a, platform, &file)).transpose()?;
+        // The Agent command is typed into cmd: never run AutoRun hooks or
+        // expand `!name!` delayed variables inside its arguments.
+        if agent.is_some() && platform == "win32" && shell.eq_ignore_ascii_case("cmd.exe") {
+            args = vec!["/d".into(), "/v:off".into()];
+        }
         if captured.is_some() {
             args = match shell {
                 "bash" => vec!["--noprofile".into(), "--norc".into()],
@@ -128,7 +133,8 @@ impl ShellHost {
                 ),
             ]);
         }
-        let login_shell = captured.is_none() && !args.is_empty();
+        // Windows shells have no login mode; `/d /v:off` are not one.
+        let login_shell = platform != "win32" && captured.is_none() && !args.is_empty();
         let display_shell = agent
             .and_then(|a| a.display_name.clone())
             .unwrap_or_else(|| shell.into());
@@ -164,6 +170,14 @@ fn quote_batch(value: &str) -> Result<String, String> {
         return Err("This Windows batch entrypoint cannot preserve the requested argument. Use a native executable.".into());
     }
     Ok(format!("\"{value}\""))
+}
+/// cmd expansion and quote breaks are refused before CRT-compatible quoting
+/// preserves spaces and trailing backslashes for a native executable.
+fn quote_cmd(value: &str) -> Result<String, String> {
+    if value.contains(['"', '%', '\r', '\n', '\0']) {
+        return Err("This Windows command processor cannot preserve the requested argument. Use PowerShell.".into());
+    }
+    Ok(quote_windows(value))
 }
 fn quote_windows(value: &str) -> String {
     let mut quoted = String::from("\"");
@@ -226,13 +240,7 @@ pub fn serialize(agent: &AgentCommand, platform: &str, shell: &str) -> Result<St
     }
     let words = command
         .iter()
-        .map(|v| {
-            if batch {
-                quote_batch(v)
-            } else {
-                Ok(quote_windows(v))
-            }
-        })
+        .map(|v| if batch { quote_batch(v) } else { quote_cmd(v) })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(format!("{}\r", words.join(" ")))
 }
