@@ -17,9 +17,12 @@ blake3 = "1.8"
 cap-std = "3.4"
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
 encoding_rs = "=0.8.42"
+# The screen's RFB client: zlib streams and Tight JPEG rectangles.
+flate2 = "1.1"
 futures-util = "0.3"
 getrandom = "0.3"
 httparse = "1"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
 regex = "1.13.1"
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }

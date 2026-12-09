@@ -1,6 +1,7 @@
 //! Aspect-fit screen geometry, GPUI keyboard/mouse translation to X11 keysyms
 //! & button masks, and pointer-move coalescing.
 use super::transport::ScreenCommand;
+use crate::workspace::cloud::screen::keys::{named_keysym, unicode_to_keysym};
 use gpui::{Bounds, Keystroke, Modifiers, MouseButton, Pixels, Point};
 use std::time::{Duration, Instant};
 
@@ -203,39 +204,6 @@ pub(super) fn keysym_for_stroke(stroke: &Keystroke) -> Option<u32> {
     Some(unicode_to_keysym(ch))
 }
 
-fn named_keysym(key: &str) -> Option<u32> {
-    match key {
-        "backspace" => Some(0xff08),
-        "tab" => Some(0xff09),
-        "enter" | "return" => Some(0xff0d),
-        "escape" => Some(0xff1b),
-        "space" => Some(0x0020),
-        "delete" => Some(0xffff),
-        "insert" => Some(0xff63),
-        "home" => Some(0xff50),
-        "left" => Some(0xff51),
-        "up" => Some(0xff52),
-        "right" => Some(0xff53),
-        "down" => Some(0xff54),
-        "pageup" => Some(0xff55),
-        "pagedown" => Some(0xff56),
-        "end" => Some(0xff57),
-        "f1" => Some(0xffbe),
-        "f2" => Some(0xffbf),
-        "f3" => Some(0xffc0),
-        "f4" => Some(0xffc1),
-        "f5" => Some(0xffc2),
-        "f6" => Some(0xffc3),
-        "f7" => Some(0xffc4),
-        "f8" => Some(0xffc5),
-        "f9" => Some(0xffc6),
-        "f10" => Some(0xffc7),
-        "f11" => Some(0xffc8),
-        "f12" => Some(0xffc9),
-        _ => None,
-    }
-}
-
 fn shifted_ascii(ch: char) -> char {
     if ch.is_ascii_lowercase() {
         return ch.to_ascii_uppercase();
@@ -263,15 +231,6 @@ fn shifted_ascii(ch: char) -> char {
         '/' => '?',
         '`' => '~',
         other => other,
-    }
-}
-
-fn unicode_to_keysym(ch: char) -> u32 {
-    let code = ch as u32;
-    if (0x20..=0x7e).contains(&code) || (0xa0..=0xff).contains(&code) {
-        code
-    } else {
-        0x0100_0000 | code
     }
 }
 

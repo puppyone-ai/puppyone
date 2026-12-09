@@ -3,20 +3,13 @@
 //! Keeps session lifecycle, input mapping, and UI presentation decoupled from
 //! wire protocols so accelerated RFB (`transport::rfb`) and WebRTC H.264
 //! (`transport::webrtc`) share one clean command & frame boundary.
-pub(super) mod rfb;
 pub(super) mod webrtc;
+/// The RFB client and the frame/input types live in core, shared with the phone apps.
+pub(super) use crate::workspace::cloud::screen::{ScreenCommand, ScreenFrame, TransportError, rfb};
 
 #[cfg(target_os = "macos")]
 use super::video::videotoolbox::HardwarePixelBuffer;
 use std::sync::{Arc, Mutex};
-
-/// A decoded CPU BGRA8 desktop frame (`[B, G, R, 0xff]`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ScreenFrame {
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-}
 
 /// Decoded frame payload handed from any background transport to GPUI.
 #[derive(Clone)]
@@ -24,21 +17,6 @@ pub(super) enum FramePayload {
     Cpu(ScreenFrame),
     #[cfg(target_os = "macos")]
     Hardware(HardwarePixelBuffer),
-}
-
-/// Transport-agnostic user input and display control commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ScreenCommand {
-    Pointer { mask: u8, x: u16, y: u16 },
-    Key { down: bool, keysym: u32 },
-    Resize { width: u16, height: u16 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TransportError {
-    Closed,
-    Protocol,
-    Auth,
 }
 
 /// Live transport quality telemetry (bitrate, loss, encoder FPS) for HUD diagnostics.
@@ -91,5 +69,11 @@ impl FrameSlot {
 
     pub fn take(&self) -> Option<FramePayload> {
         self.latest.lock().unwrap().take()
+    }
+}
+
+impl crate::workspace::cloud::screen::FrameSink for FrameSlot {
+    fn publish(&self, frame: ScreenFrame) {
+        FrameSlot::publish(self, frame);
     }
 }

@@ -1,13 +1,13 @@
 //! Pure RFB 3.8 client (`RFC 6143` + TigerVNC `Tight/JPEG`, `ContinuousUpdates`,
 //! `Fence`, `Cursor`, and `ExtendedDesktopSize`) over a ticketed [`ScreenSocket`].
 //!
-//! Decodes directly into GPUI's native BGRA8 pixel layout (`[B, G, R, 0xff]`) and
+//! Decodes directly into BGRA8 (`[B, G, R, 0xff]`, GPUI's native layout) and
 //! strictly isolates the remote clipboard.
 mod framebuffer;
 mod tight;
 mod zrle;
 
-use super::{FrameSlot, ScreenCommand, TransportError};
+use super::{FrameSink, ScreenCommand, TransportError};
 use crate::cloud::auth::{ScreenReceiver, ScreenSender, ScreenSocket};
 use flate2::Decompress;
 use framebuffer::Framebuffer;
@@ -133,11 +133,11 @@ impl ByteReader {
     }
 }
 
-pub(in crate::features::cloud::screen) async fn run_session(
+pub async fn run_session(
     socket: ScreenSocket,
     commands: async_channel::Receiver<ScreenCommand>,
     on_connected: impl FnOnce(),
-    frames: FrameSlot,
+    frames: impl FrameSink,
 ) -> Result<(), TransportError> {
     let (tx, rx) = socket.into_split();
     let mut reader = ByteReader::new(rx);
@@ -340,7 +340,7 @@ async fn read_loop(
     tx: ScreenSender,
     mut reader: ByteReader,
     fb: &mut Framebuffer,
-    frames: FrameSlot,
+    frames: impl FrameSink,
     resize_state: Arc<Mutex<DesktopResizeState>>,
 ) -> Result<(), TransportError> {
     let mut zlib = Decompress::new(true);
@@ -535,6 +535,22 @@ mod unit_tests {
         out
     }
 
+    /// The latest frame and a wake, like desktop's frame slot.
+    #[derive(Clone)]
+    struct TestSlot(Arc<Mutex<Option<super::super::ScreenFrame>>>, async_channel::Sender<()>);
+    impl TestSlot {
+        fn pair() -> (Self, async_channel::Receiver<()>) {
+            let (wake, rx) = async_channel::bounded(1);
+            (Self(Arc::default(), wake), rx)
+        }
+    }
+    impl FrameSink for TestSlot {
+        fn publish(&self, frame: super::super::ScreenFrame) {
+            *self.0.lock().unwrap() = Some(frame);
+            let _ = self.1.try_send(());
+        }
+    }
+
     fn block_on<F: std::future::Future>(fut: F) -> F::Output {
         struct ThreadWaker(std::thread::Thread);
         impl std::task::Wake for ThreadWaker {
@@ -557,7 +573,7 @@ mod unit_tests {
     fn rfb_session_handles_continuous_updates_fence_tight_cursor_zrle_copyrect_resize_and_input() {
         let (client_sock, server_sock) = ScreenSocket::pair();
         let (cmd_tx, cmd_rx) = async_channel::unbounded();
-        let (slot, wake_rx) = FrameSlot::pair();
+        let (slot, wake_rx) = TestSlot::pair();
 
         let server = std::thread::spawn(move || {
             block_on(async move {
