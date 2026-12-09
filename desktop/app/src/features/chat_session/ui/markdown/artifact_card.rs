@@ -304,7 +304,9 @@ fn render_svg_stage(
     path: &str,
     a: &super::super::theme::AgentTheme,
 ) -> AnyElement {
-    let Some(image_source) = decode_inline_svg(source) else {
+    let image_source = decode_inline_svg(source);
+    super::media::release_media(cx.window, cx.app);
+    let Some(image_source) = image_source else {
         return code_block("svg", source, cx, path);
     };
     let open_cb = cx.on_open_file.clone();

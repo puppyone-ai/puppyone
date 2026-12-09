@@ -15,7 +15,7 @@ use crate::{
     workspace::Workspace,
 };
 use base64::Engine as _;
-use gpui::{App, ImageSource, RenderImage};
+use gpui::{App, ImageSource, RenderImage, Window};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -389,7 +389,7 @@ pub fn decode_activity_media(media: &ActivityMedia) -> Option<ImageSource> {
 
     let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
     if let Ok(mut guard) = cache.lock() {
-        let _ = guard.insert(key, decoded.clone(), resident);
+        let_go(guard.insert(key, decoded.clone(), resident));
     }
     decoded.map(|img| img.to_image_source())
 }
@@ -423,7 +423,7 @@ pub fn decode_inline_svg(svg_source: &str) -> Option<ImageSource> {
     let decoded = decode_cached_image("image/svg+xml", trimmed.as_bytes());
     let resident = decoded.as_ref().map_or(64, |img| img.bytes.max(1));
     if let Ok(mut guard) = cache.lock() {
-        let _ = guard.insert(key, decoded.clone(), resident);
+        let_go(guard.insert(key, decoded.clone(), resident));
     }
     decoded.map(|img| img.to_image_source())
 }
@@ -623,6 +623,40 @@ fn inline_media_cache() -> &'static Mutex<ByteBudgetLru<String, Option<CachedIma
             MAX_INLINE_CACHE_BYTES,
         ))
     })
+}
+
+/// Pictures the inline cache let go of. GPUI keeps a painted picture in the
+/// atlas until `drop_image`, so they wait here for [`release_media`].
+static RELEASED: Mutex<Vec<Arc<RenderImage>>> = Mutex::new(Vec::new());
+
+fn let_go(gone: impl IntoIterator<Item = Option<CachedImage>>) {
+    let images: Vec<_> = gone.into_iter().flatten().map(|img| img.image).collect();
+    if !images.is_empty()
+        && let Ok(mut released) = RELEASED.lock()
+    {
+        released.extend(images);
+    }
+}
+
+/// Hands a picture shown from a replaced source back to GPUI later.
+pub fn let_go_source(source: Option<ImageSource>) {
+    if let Some(ImageSource::Render(image)) = source
+        && let Ok(mut released) = RELEASED.lock()
+    {
+        released.push(image);
+    }
+}
+
+/// Hands the pictures the inline caches let go of back to GPUI, in every
+/// window (`window` is the one being drawn, which GPUI keeps out of its list).
+pub fn release_media(window: &mut Window, cx: &mut App) {
+    let released = match RELEASED.lock() {
+        Ok(mut released) if !released.is_empty() => std::mem::take(&mut *released),
+        _ => return,
+    };
+    for image in released {
+        cx.drop_image(image, Some(&mut *window));
+    }
 }
 
 #[cfg(test)]

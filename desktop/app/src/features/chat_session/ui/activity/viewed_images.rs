@@ -5,6 +5,7 @@
 //! ([`crate::render_service::html_snapshot`]), and inline [`ActivityMedia`].
 use super::super::markdown::media::{
     MediaLoadState, WorkspaceMediaSource, decode_activity_media, decode_activity_media_bytes,
+    release_media,
     get_workspace_image, materialize_inline_preview_file, normalize_workspace_html_path,
     normalize_workspace_media_path,
 };
@@ -293,7 +294,9 @@ pub fn render_viewed_images_strip(
     }
 
     for (idx, (media_key, media)) in inline_media.into_iter().enumerate() {
-        let Some(image_source) = decode_activity_media(&media) else {
+        let image_source = decode_activity_media(&media);
+        release_media(window, cx);
+        let Some(image_source) = image_source else {
             continue;
         };
         let id = SharedString::from(format!("{scope_key}:inline-media:{idx}:{media_key}"));

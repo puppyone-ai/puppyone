@@ -5,7 +5,7 @@ use super::state::{StagedAttachment, StagedAttachmentKind, same_root, workspace_
 use super::*;
 use crate::agent::contract::reference_input::classify_agent_attachment;
 use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
-use crate::features::chat_session::{AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, mention_chip, mime_for};
+use crate::features::chat_session::{AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, attachment_thumbnail, mention_chip, mime_for};
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
@@ -43,56 +43,31 @@ fn is_image_path(path: &std::path::Path, display_name: &str) -> (String, bool) {
     (mime, is_image)
 }
 
-fn visual_image_source(attachment: &StagedAttachment) -> Option<ImageSource> {
-    match &attachment.kind {
-        StagedAttachmentKind::PastedImage {
-            mime,
-            format,
-            bytes,
-        } => {
-            if mime == "image/svg+xml"
-                || attachment
-                    .display_name
-                    .to_ascii_lowercase()
-                    .ends_with(".svg")
-            {
-                let raster = crate::platform::svg::rasterize_svg(bytes, 2.0).ok()?;
-                let buf = image::RgbaImage::from_raw(
-                    raster.pixel_width,
-                    raster.pixel_height,
-                    raster.bgra,
-                )?;
-                return Some(ImageSource::Render(Arc::new(RenderImage::new(vec![
-                    image::Frame::new(buf),
-                ]))));
-            }
-            Some(ImageSource::from(Arc::new(Image::from_bytes(
-                *format,
-                (**bytes).clone(),
-            ))))
+/// The attachment's card picture, decoded small and kept by the shared
+/// thumbnail cache (never the full-size picture).
+fn visual_image_source(attachment: &StagedAttachment, cx: &mut App) -> Option<ImageSource> {
+    let image = match &attachment.kind {
+        StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
+            let hint = if attachment.display_name.to_ascii_lowercase().ends_with(".svg") {
+                attachment.display_name.as_str()
+            } else {
+                mime.as_str()
+            };
+            let load = || Some((**bytes).clone());
+            attachment_thumbnail(hash_of(&**bytes), hint, load, cx)?
         }
         StagedAttachmentKind::WorkspacePath { path, .. }
         | StagedAttachmentKind::ExternalFile { path, .. } => {
-            let is_svg = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-            if is_svg {
-                let bytes = std::fs::read(path).ok()?;
-                let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-                let buf = image::RgbaImage::from_raw(
-                    raster.pixel_width,
-                    raster.pixel_height,
-                    raster.bgra,
-                )?;
-                Some(ImageSource::Render(Arc::new(RenderImage::new(vec![
-                    image::Frame::new(buf),
-                ]))))
-            } else {
-                Some(ImageSource::from(path.clone()))
-            }
+            let hint = path.to_string_lossy();
+            attachment_thumbnail(hash_of(path), &hint, || std::fs::read(path).ok(), cx)?
         }
-    }
+    };
+    Some(ImageSource::Render(image))
+}
+
+fn hash_of(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }
 
 impl AgentBenchLauncher {
@@ -794,7 +769,7 @@ impl AgentBenchLauncher {
         for attachment in images {
             let id = attachment.id.clone();
             let name = attachment.display_name.clone();
-            let image = visual_image_source(&attachment);
+            let image = visual_image_source(&attachment, cx);
             let group = SharedString::from(format!("launcher-visual-attachment-{key_id}-{id}"));
             let remove_label = tf(
                 "agent.reference.remove",

@@ -6,6 +6,8 @@
 //! editor and what it last showed of the draft.
 mod attachments;
 mod commands;
+mod thumbnail;
+pub use thumbnail::attachment_thumbnail;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod component_tests;

@@ -6,7 +6,7 @@ pub(super) mod videotoolbox;
 
 use super::transport::{FramePayload, ScreenFrame};
 use crate::geometry::Rect;
-use gpui::{App, Bounds, Canvas, Corners, RenderImage, canvas, point, px, size};
+use gpui::{App, Bounds, Canvas, Corners, Pixels, RenderImage, canvas, point, px, size};
 use image::{Frame as ImageFrame, RgbaImage};
 use std::sync::Arc;
 
@@ -50,17 +50,28 @@ impl ScreenSurface {
         }
     }
 
-    pub fn preview_render_image(&self) -> Option<(Arc<RenderImage>, (u32, u32))> {
-        match self {
-            Self::Cpu { image, dims } => Some((image.clone(), *dims)),
-            #[cfg(target_os = "macos")]
-            Self::Hardware(buf) => {
-                let pb = buf.pixel_buffer();
-                let (w, h, bgra) = videotoolbox::pixel_buffer_to_pixels(&pb, true)?;
-                let img = RgbaImage::from_raw(w, h, bgra)?;
-                Some((Arc::new(RenderImage::new(vec![ImageFrame::new(img)])), (w, h)))
-            }
-        }
+    /// Paints the whole surface centred inside the element's own bounds (the
+    /// Header's Computer peek). It draws the frame already on the GPU: the
+    /// session's texture or the decoder's IOSurface, never a copy.
+    pub fn paint_contained(&self, radius: f32) -> Canvas<()> {
+        let surface = self.clone();
+        let dims = self.dims();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let Some(shown) = contain(bounds, dims) else {
+                    return;
+                };
+                match &surface {
+                    Self::Cpu { image, .. } => {
+                        let corners = Corners::all(px(radius));
+                        let _ = window.paint_image(bounds, shown, corners, image.clone(), 0, false);
+                    }
+                    #[cfg(target_os = "macos")]
+                    Self::Hardware(buf) => window.paint_surface(shown, buf.pixel_buffer()),
+                }
+            },
+        )
     }
 
     pub fn drop_gpu_resources(self, cx: &mut App) {
@@ -141,5 +152,46 @@ impl ScreenSurface {
                 )
             }
         }
+    }
+}
+
+/// `frame` shown whole inside `bounds`, centred.
+fn contain(bounds: Bounds<Pixels>, (fw, fh): (u32, u32)) -> Option<Bounds<Pixels>> {
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (fw, fh) = (fw as f32, fh as f32);
+    if fw <= 0. || fh <= 0. || w <= 0. || h <= 0. {
+        return None;
+    }
+    let scale = (w / fw).min(h / fh);
+    let size = size(px(fw * scale), px(fh * scale));
+    Some(Bounds {
+        origin: point(
+            bounds.origin.x + (bounds.size.width - size.width) / 2.,
+            bounds.origin.y + (bounds.size.height - size.height) / 2.,
+        ),
+        size,
+    })
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    /// The preview shows the whole desktop at its own shape, centred.
+    #[test]
+    fn the_preview_shows_the_whole_desktop_centred() {
+        let bounds = Bounds {
+            origin: point(px(10.), px(20.)),
+            size: size(px(272.), px(170.)),
+        };
+        let wide = contain(bounds, (4, 2)).unwrap();
+        assert_eq!(wide.size.width, px(272.));
+        assert_eq!(wide.size.height, px(136.));
+        assert_eq!(wide.origin.y, px(37.));
+        let square = contain(bounds, (100, 100)).unwrap();
+        assert_eq!(square.size, size(px(170.), px(170.)));
+        assert_eq!(square.origin.x, px(61.));
+        assert!(contain(bounds, (0, 10)).is_none());
     }
 }

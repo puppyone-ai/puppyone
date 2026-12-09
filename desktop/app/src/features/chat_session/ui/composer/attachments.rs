@@ -1,6 +1,7 @@
 //! `AgentVisualAttachmentList`: the draft's image references on the 40px
 //! shelf, each with its status and a remove control.
 use super::super::theme::AgentTheme;
+use super::thumbnail::attachment_thumbnail as thumbnail;
 use super::{ComposerEvent, ComposerView};
 use crate::agent::contract::dto::{DraftReference, ReferenceStatus};
 use crate::localization::{Arg, t, tf};
@@ -94,58 +95,27 @@ impl ComposerView {
             let id = reference.id.clone();
             let name = reference.display_name.clone();
             let preview = self.data.previews.get(&id).cloned();
+            // The card's picture, decoded small and kept by the shared
+            // thumbnail cache: an image the machine handed over inline
+            // (`data:`), or a file on this computer.
             let image: Option<ImageSource> = preview.and_then(|url| {
-                // An image the machine handed over inline (`data:`), or a
-                // file on this computer.
-                if let Some(rest) = url.strip_prefix("data:")
+                let key = hash_of(&url);
+                let image = if let Some(rest) = url.strip_prefix("data:")
                     && let Some((mime_part, b64)) = rest.split_once(";base64,")
                 {
                     use base64::Engine as _;
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(b64.trim().as_bytes())
-                        .ok()?;
                     let mime = mime_part.trim().to_ascii_lowercase();
-                    if mime == "image/svg+xml" {
-                        let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-                        let buf = image::RgbaImage::from_raw(
-                            raster.pixel_width,
-                            raster.pixel_height,
-                            raster.bgra,
-                        )?;
-                        return Some(ImageSource::Render(std::sync::Arc::new(
-                            RenderImage::new(vec![image::Frame::new(buf)]),
-                        )));
-                    }
-                    let format = match mime.as_str() {
-                        "image/jpeg" => ImageFormat::Jpeg,
-                        "image/gif" => ImageFormat::Gif,
-                        "image/webp" => ImageFormat::Webp,
-                        _ => ImageFormat::Png,
+                    let load = || {
+                        base64::engine::general_purpose::STANDARD
+                            .decode(b64.trim().as_bytes())
+                            .ok()
                     };
-                    return Some(ImageSource::from(std::sync::Arc::new(Image::from_bytes(
-                        format, bytes,
-                    ))));
-                }
-                let path = PathBuf::from(url);
-                let is_svg = reference.mime.as_deref() == Some("image/svg+xml")
-                    || path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
-                if is_svg {
-                    let bytes = std::fs::read(&path).ok()?;
-                    let raster = crate::platform::svg::rasterize_svg(&bytes, 2.0).ok()?;
-                    let buf = image::RgbaImage::from_raw(
-                        raster.pixel_width,
-                        raster.pixel_height,
-                        raster.bgra,
-                    )?;
-                    Some(ImageSource::Render(std::sync::Arc::new(RenderImage::new(
-                        vec![image::Frame::new(buf)],
-                    ))))
+                    thumbnail(key, &mime, load, cx)?
                 } else {
-                    Some(ImageSource::from(path))
-                }
+                    let hint = reference.mime.clone().unwrap_or_else(|| url.to_string());
+                    thumbnail(key, &hint, || std::fs::read(PathBuf::from(&*url)).ok(), cx)?
+                };
+                Some(ImageSource::Render(image))
             });
             let group = SharedString::from(format!("panel-visual-attachment-{id}"));
             let failed = reference.status == ReferenceStatus::Error;
@@ -231,4 +201,9 @@ impl ComposerView {
         }
         Some(shelf.into_any_element())
     }
+}
+
+fn hash_of(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }

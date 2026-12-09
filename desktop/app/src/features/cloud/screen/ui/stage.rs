@@ -16,7 +16,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 /// A stage button: label key, icon, primary, and what it does.
 type StageAction = (&'static str, &'static str, bool, Box<dyn Fn(&mut App)>);
@@ -96,12 +96,14 @@ impl CloudScreen {
         self.operator.as_ref()
     }
 
-    /// The latest picture of the desktop and its size, while it streams.
-    pub fn preview_frame(&self, cx: &App) -> Option<(Arc<RenderImage>, (u32, u32))> {
+    /// The latest picture of the desktop, whole and centred in its box, while
+    /// it streams.
+    pub fn preview_picture(&self, radius: f32, cx: &App) -> Option<AnyElement> {
         if !self.live(cx) {
             return None;
         }
-        self.surface.as_ref()?.preview_render_image()
+        let surface = self.surface.as_ref()?;
+        Some(surface.paint_contained(radius).into_any_element())
     }
 
     /// The live screen (or powered-off sleeping monitor) where it is this frame:

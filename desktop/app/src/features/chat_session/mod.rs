@@ -112,7 +112,8 @@ pub use domain::view_model::{AgentChatRuntime, AgentChatViewModel, derive_agent_
 
 // Reusable GPUI chat UI primitives
 pub use ui::composer::{
-    ComposerEvent, ComposerInput, ComposerView, CustomSessionPicker, can_submit, mime_for,
+    ComposerEvent, ComposerInput, ComposerView, CustomSessionPicker, attachment_thumbnail,
+    can_submit, mime_for,
 };
 #[allow(unused_imports)]
 pub use ui::docks::{DockEvent, DocksInput, DocksView};

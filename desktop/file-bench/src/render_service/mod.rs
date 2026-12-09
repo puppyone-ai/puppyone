@@ -291,6 +291,8 @@ struct Service {
     /// Short-lived cooldown per `(window, key)` after an async host timeout or
     /// snapshot failure; never stored in `cache` so retries succeed.
     cooldowns: HashMap<(WindowId, u64), Instant>,
+    /// Drawings let go of by the cache, handed back to GPUI by `release_drawn`.
+    released: Vec<Arc<RenderImage>>,
 }
 
 impl Service {
@@ -346,7 +348,8 @@ impl Service {
     }
 
     fn invalidate_key(&mut self, key: u64) {
-        self.cache.remove(&key);
+        let gone = self.cache.remove(&key);
+        self.let_go(gone);
         self.cooldowns.retain(|&(_, k), _| k != key);
         for host in self.hosts.values_mut() {
             host.jobs.cancel_queued_key(key);
@@ -361,12 +364,14 @@ impl Service {
     fn settle_key(&mut self, key: u64, state: State, bytes: usize) {
         // Never permanently cache `Unavailable` (`TA-50`, `TODO-34`).
         if matches!(state, State::Unavailable) {
-            self.cache.remove(&key);
+            let gone = self.cache.remove(&key);
+            self.let_go(gone);
             return;
         }
         self.clock += 1;
         let used = self.clock;
-        self.cache.insert(key, Cached { state, used, bytes });
+        let replaced = self.cache.insert(key, Cached { state, used, bytes });
+        self.let_go(replaced);
         // Evict least-recently-used settled entries, never one still drawing.
         while self.cache.len() > MAX_ENTRIES
             || self.cache.values().map(|c| c.bytes).sum::<usize>() > MAX_BYTES
@@ -380,13 +385,35 @@ impl Service {
             else {
                 break;
             };
-            self.cache.remove(&oldest);
+            let gone = self.cache.remove(&oldest);
+            self.let_go(gone);
+        }
+    }
+
+    /// GPUI keeps a painted drawing in the atlas until `drop_image`, so one
+    /// the cache lets go of waits here to be handed back.
+    fn let_go(&mut self, gone: Option<Cached>) {
+        if let Some(Cached {
+            state: State::Ready(drawn),
+            ..
+        }) = gone
+        {
+            self.released.push(drawn.image);
         }
     }
 }
 
 thread_local! {
     static SERVICE: RefCell<Service> = RefCell::new(Service::default());
+}
+
+/// Hands the drawings the cache let go of back to GPUI, in every window
+/// (`window` is the one being drawn, which GPUI keeps out of its list).
+fn release_drawn(mut window: Option<&mut Window>, cx: &mut App) {
+    let released = SERVICE.with(|s| std::mem::take(&mut s.borrow_mut().released));
+    for image in released {
+        cx.drop_image(image, window.as_deref_mut());
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -475,6 +502,7 @@ pub fn get_for_slot(
 
 /// The drawing for `request`, starting it the first time it is asked for.
 pub fn get(request: &Request, window: &mut Window, cx: &mut App) -> State {
+    release_drawn(Some(&mut *window), cx);
     let key = key(request);
     let window_id = window.window_handle().window_id();
     let cached = SERVICE.with(|s| {
@@ -745,6 +773,7 @@ fn finish(window_id: WindowId, key: u64, state: State, bytes: usize, cx: &mut Ap
             host.jobs.busy = None;
         }
     });
+    release_drawn(None, cx);
     cx.refresh_windows();
     pump(window_id, cx);
 }

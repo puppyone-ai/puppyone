@@ -78,7 +78,9 @@ pub struct PanePreview {
     size: Size<f32>,
     /// Where the pointer held the handle: GPUI draws the view there.
     offset: Point<Pixels>,
-    snapshot: Option<Arc<Image>>,
+    /// The pane's bitmap, decoded here and handed back to GPUI when the
+    /// drag ends (an `img(Image)` would stay in its asset cache for good).
+    snapshot: Option<Arc<RenderImage>>,
 }
 
 impl PanePreview {
@@ -92,20 +94,43 @@ impl PanePreview {
     ) -> Entity<Self> {
         let pane = drag.resolved_pane().unwrap_or_default();
         let size = preview_size(f32::from(pane.size.width), f32::from(pane.size.height));
-        let preview = cx.new(|_| Self {
-            size,
-            offset,
-            snapshot: None,
+        let preview = cx.new(|cx| {
+            cx.on_release(|preview: &mut Self, cx| {
+                if let Some(image) = preview.snapshot.take() {
+                    cx.drop_image(image, None);
+                }
+            })
+            .detach();
+            Self {
+                size,
+                offset,
+                snapshot: None,
+            }
         });
         if let Some(job) = capture(window, pane, cx) {
             let weak = preview.downgrade();
+            let svg = cx.svg_renderer();
             cx.spawn(async move |cx| {
-                if let Some(png) = job.await {
-                    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
-                    let _ = weak.update(cx, |p, cx| {
-                        p.snapshot = Some(image);
+                let Some(png) = job.await else {
+                    return;
+                };
+                let decoded = cx
+                    .background_executor()
+                    .spawn(async move {
+                        Image::from_bytes(ImageFormat::Png, png)
+                            .to_image_data(svg)
+                            .ok()
+                    })
+                    .await;
+                if let Some(image) = decoded {
+                    let kept = weak.update(cx, |p, cx| {
+                        p.snapshot = Some(image.clone());
                         cx.notify();
                     });
+                    if kept.is_err() {
+                        // The drag ended before the bitmap came.
+                        cx.update(|cx| cx.drop_image(image, None));
+                    }
                 }
             })
             .detach();
@@ -184,7 +209,7 @@ impl Render for PanePreview {
             .opacity(0.88)
             .map(|d| match self.snapshot.clone() {
                 Some(image) => d.child(
-                    img(image)
+                    img(ImageSource::Render(image))
                         .debug_selector(|| "pane-move-preview-image".into())
                         .size_full()
                         .object_fit(ObjectFit::Cover),

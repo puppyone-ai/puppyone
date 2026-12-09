@@ -9,14 +9,11 @@ use crate::workspace::cloud::livery::{
     LiveryFamily, LiveryPaintOptions, LiverySpec, LiveryStarMember, rasterize_livery,
 };
 use gpui::{prelude::*, *};
-use std::{
-    cell::RefCell,
-    collections::VecDeque,
-    sync::Arc,
-    time::Duration,
-};
+use crate::ui::media::DrawnImages;
+use std::{cell::RefCell, sync::Arc, time::Duration};
 
-const MAX_CACHE_ENTRIES: usize = 128;
+const MAX_CACHE_ENTRIES: usize = 48;
+const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Convert `[r, g, b]` + `alpha` into a GPUI `Rgba`.
 pub fn livery_rgba(rgb: [u8; 3], alpha: f32) -> Rgba {
@@ -69,44 +66,11 @@ pub fn livery_plate(dark: bool) -> LiveryPlate {
     }
 }
 
-#[derive(Clone)]
-struct CachedLivery {
-    image: Arc<RenderImage>,
-}
-
-struct LiveryCache {
-    order: VecDeque<(String, CachedLivery)>,
-}
-
-impl LiveryCache {
-    fn new() -> Self {
-        Self {
-            order: VecDeque::with_capacity(MAX_CACHE_ENTRIES),
-        }
-    }
-
-    fn get_or_insert(
-        &mut self,
-        key: String,
-        build: impl FnOnce() -> CachedLivery,
-    ) -> CachedLivery {
-        if let Some(pos) = self.order.iter().position(|(k, _)| k == &key) {
-            let entry = self.order.remove(pos).unwrap();
-            let val = entry.1.clone();
-            self.order.push_back(entry);
-            return val;
-        }
-        let val = build();
-        self.order.push_back((key, val.clone()));
-        while self.order.len() > MAX_CACHE_ENTRIES {
-            self.order.pop_front();
-        }
-        val
-    }
-}
-
 thread_local! {
-    static CACHE: RefCell<LiveryCache> = RefCell::new(LiveryCache::new());
+    /// Drawn liveries for reuse; the ones it lets go of go back to GPUI on the
+    /// next paint (`DrawnImages`).
+    static CACHE: RefCell<DrawnImages<String>> =
+        RefCell::new(DrawnImages::new(MAX_CACHE_ENTRIES, MAX_CACHE_BYTES));
 }
 
 fn quantized_width(w: f32) -> u32 {
@@ -173,7 +137,7 @@ fn render_cached(
     free_span: Option<(f32, f32)>,
     preview_mode: bool,
     edge_scrim: bool,
-) -> Option<CachedLivery> {
+) -> Option<Arc<RenderImage>> {
     let key = cache_key(
         spec,
         logical_w,
@@ -186,7 +150,7 @@ fn render_cached(
     );
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        Some(cache.get_or_insert(key, || {
+        cache.get_or_draw(key, || {
             let opt = LiveryPaintOptions {
                 members,
                 activity_buckets,
@@ -199,11 +163,9 @@ fn render_cached(
                 raster.pixel_width,
                 raster.pixel_height,
                 raster.bgra,
-            )
-            .expect("valid livery BGRA buffer");
-            let image = Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
-            CachedLivery { image }
-        }))
+            )?;
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+        })
     })
 }
 
@@ -350,7 +312,7 @@ impl RenderOnce for LiverySurface {
 
         let paint = canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |bounds, _, window, cx| {
                 let w = f32::from(bounds.size.width);
                 let h = f32::from(bounds.size.height);
                 if w < 1.0 || h < 1.0 {
@@ -373,11 +335,12 @@ impl RenderOnce for LiverySurface {
                         bounds,
                         bounds,
                         corners.to_gpui(),
-                        cached.image,
+                        cached,
                         0,
                         false,
                     );
                 }
+                CACHE.with(|cache| cache.borrow_mut().release(Some(window), cx));
             },
         )
         .size_full();
@@ -446,5 +409,43 @@ impl RenderOnce for LiverySurface {
             );
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use gpui::TestAppContext;
+
+    struct Banner;
+    impl Render for Banner {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(LiverySurface::new(LiverySpec {
+                family: LiveryFamily::Topo,
+                seed: 7,
+            }))
+        }
+    }
+
+    /// Dragging a window through many widths draws a livery per width; the
+    /// ones the cache lets go of go back to GPUI instead of staying in the
+    /// atlas for the life of the app.
+    #[gpui::test]
+    fn liveries_drawn_while_resizing_are_released(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|_, _| Banner);
+        let widths = (0..80).map(|step| 120. + 16. * step as f32);
+        for width in widths {
+            cx.simulate_resize(size(px(width), px(40.)));
+            cx.run_until_parked();
+        }
+        let (kept, waiting) = CACHE.with(|cache| {
+            let cache = cache.borrow();
+            (cache.len(), cache.waiting())
+        });
+        // 80 widths drawn, so some were let go of.
+        assert!(kept > 0 && kept < 80 && kept <= MAX_CACHE_ENTRIES, "kept {kept}");
+        assert_eq!(waiting, 0, "every livery let go of was handed back");
     }
 }

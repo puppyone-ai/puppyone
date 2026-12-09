@@ -15,7 +15,7 @@ use crate::features::cloud::ScreenState;
 use crate::localization::t as tr;
 use crate::ui::components::{Button, ButtonVariant, Icon, SurfaceFrame};
 use gpui_kit::base::{Positioner, Selectable as _, h_flex};
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// Where the Header's Computer button is: its preview hangs under it.
 pub(super) type ComputerAnchor = Rc<Cell<Bounds<Pixels>>>;
@@ -24,39 +24,6 @@ const PEEK_DELAY: Duration = Duration::from_millis(300);
 const PEEK_WIDTH: f32 = 288.;
 const PEEK_PAD: f32 = 8.;
 const PEEK_RADIUS: f32 = 6.;
-
-/// `frame` shown whole inside `bounds`, centred.
-fn contain(bounds: Bounds<Pixels>, (fw, fh): (u32, u32)) -> Option<Bounds<Pixels>> {
-    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let (fw, fh) = (fw as f32, fh as f32);
-    if fw <= 0. || fh <= 0. || w <= 0. || h <= 0. {
-        return None;
-    }
-    let scale = (w / fw).min(h / fh);
-    let size = size(px(fw * scale), px(fh * scale));
-    Some(Bounds {
-        origin: point(
-            bounds.origin.x + (bounds.size.width - size.width) / 2.,
-            bounds.origin.y + (bounds.size.height - size.height) / 2.,
-        ),
-        size,
-    })
-}
-
-/// The desktop's latest picture, whole and centred in its box.
-fn picture(image: Arc<RenderImage>, frame: (u32, u32)) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            if let Some(shown) = contain(bounds, frame) {
-                let corners = Corners::all(px(PEEK_RADIUS));
-                let _ = window.paint_image(bounds, shown, corners, image, 0, false);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
 
 impl WindowCloud {
     /// The Header's Computer button, while there is a computer screen to
@@ -175,8 +142,8 @@ impl WindowCloud {
         let height = (inner * 0.625).round();
         let state = screen.state(cx);
         let status = screen.status_line(cx);
-        let frame: AnyElement = match screen.preview_frame(cx) {
-            Some((image, dims)) => picture(image, dims).into_any_element(),
+        let frame: AnyElement = match screen.preview_picture(PEEK_RADIUS, cx) {
+            Some(picture) => div().absolute().inset_0().child(picture).into_any_element(),
             None => div()
                 .absolute()
                 .inset_0()
@@ -246,28 +213,5 @@ impl WindowCloud {
             .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
             .into_any_element(),
         )
-    }
-}
-
-#[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    /// The preview shows the whole desktop at its own shape, centred.
-    #[test]
-    fn the_preview_shows_the_whole_desktop_centred() {
-        let bounds = Bounds {
-            origin: point(px(10.), px(20.)),
-            size: size(px(272.), px(170.)),
-        };
-        let wide = contain(bounds, (4, 2)).unwrap();
-        assert_eq!(wide.size.width, px(272.));
-        assert_eq!(wide.size.height, px(136.));
-        assert_eq!(wide.origin.y, px(37.));
-        let square = contain(bounds, (100, 100)).unwrap();
-        assert_eq!(square.size, size(px(170.), px(170.)));
-        assert_eq!(square.origin.x, px(61.));
-        assert!(contain(bounds, (0, 10)).is_none());
     }
 }

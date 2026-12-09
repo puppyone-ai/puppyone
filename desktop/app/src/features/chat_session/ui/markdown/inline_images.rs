@@ -295,6 +295,14 @@ struct CachedImage {
     source: Option<ImageSource>,
 }
 
+impl Drop for CachedImage {
+    /// The message scrolled away for good: its picture goes back to GPUI on
+    /// the next render (`release_media`).
+    fn drop(&mut self) {
+        super::media::let_go_source(self.source.take());
+    }
+}
+
 fn load_cached_image(path: &Path, cx: &mut Context<'_>, node_path: &str) -> Option<ImageSource> {
     let stamp = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let key = SharedString::from(format!("{}:{node_path}:img-cache", cx.key));
@@ -309,11 +317,13 @@ fn load_cached_image(path: &Path, cx: &mut Context<'_>, node_path: &str) -> Opti
     };
     if needs_load {
         let source = build_image_source(path);
-        slot.update(cx.app, |cur, _| {
+        let replaced = slot.update(cx.app, |cur, _| {
             cur.path = path.to_path_buf();
             cur.stamp = stamp;
-            cur.source = source;
+            std::mem::replace(&mut cur.source, source)
         });
+        super::media::let_go_source(replaced);
+        super::media::release_media(cx.window, cx.app);
     }
     slot.read(cx.app).source.clone()
 }

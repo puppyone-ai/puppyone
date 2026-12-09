@@ -284,6 +284,8 @@ struct Service {
     next_id: u64,
     hosts: HashMap<WindowId, Host>,
     cooldowns: HashMap<(WindowId, u64), Instant>,
+    /// Drawings let go of by the cache, handed back to GPUI by `release_drawn`.
+    released: Vec<Arc<RenderImage>>,
 }
 
 impl Service {
@@ -312,12 +314,14 @@ impl Service {
 
     fn settle_key(&mut self, key: u64, state: HtmlSnapshotState, bytes: usize) {
         if matches!(state, HtmlSnapshotState::Unavailable) {
-            self.cache.remove(&key);
+            let gone = self.cache.remove(&key);
+            self.let_go(gone);
             return;
         }
         self.clock += 1;
         let used = self.clock;
-        self.cache.insert(key, Cached { state, used, bytes });
+        let replaced = self.cache.insert(key, Cached { state, used, bytes });
+        self.let_go(replaced);
         while self.cache.len() > MAX_ENTRIES
             || self.cache.values().map(|c| c.bytes).sum::<usize>() > MAX_BYTES
         {
@@ -330,13 +334,35 @@ impl Service {
             else {
                 break;
             };
-            self.cache.remove(&oldest);
+            let gone = self.cache.remove(&oldest);
+            self.let_go(gone);
+        }
+    }
+
+    /// GPUI keeps a painted drawing in the atlas until `drop_image`, so one
+    /// the cache lets go of waits here to be handed back.
+    fn let_go(&mut self, gone: Option<Cached>) {
+        if let Some(Cached {
+            state: HtmlSnapshotState::Ready(drawn),
+            ..
+        }) = gone
+        {
+            self.released.push(drawn.image);
         }
     }
 }
 
 thread_local! {
     static SERVICE: RefCell<Service> = RefCell::new(Service::default());
+}
+
+/// Hands the drawings the cache let go of back to GPUI, in every window
+/// (`window` is the one being drawn, which GPUI keeps out of its list).
+fn release_drawn(mut window: Option<&mut Window>, cx: &mut App) {
+    let released = SERVICE.with(|s| std::mem::take(&mut s.borrow_mut().released));
+    for image in released {
+        cx.drop_image(image, window.as_deref_mut());
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -402,6 +428,7 @@ fn job_payload(id: u64, request: &HtmlSnapshotRequest) -> String {
 /// Returns the cached snapshot for `request`, lazily scheduling an offscreen
 /// sandboxed WebView snapshot on first sight and refreshing windows when ready.
 pub fn get(request: &HtmlSnapshotRequest, window: &mut Window, cx: &mut App) -> HtmlSnapshotState {
+    release_drawn(Some(&mut *window), cx);
     let key = cache_key(request);
     let window_id = window.window_handle().window_id();
     let cached = SERVICE.with(|s| {
@@ -664,6 +691,7 @@ fn finish(
             host.busy = None;
         }
     });
+    release_drawn(None, cx);
     cx.refresh_windows();
     pump(window_id, cx);
 }

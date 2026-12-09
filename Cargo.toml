@@ -17,6 +17,14 @@ license = "Apache-2.0"
 debug = 0
 incremental = false
 
+# Every dependency (GPUI, taffy, text shaping, image codecs, hashing) is
+# built optimised in dev: a window frame costs ~3 ms instead of ~10 ms
+# (`perf-bench` `ade_and_ide_resize_frame_cost`), so the dev app keeps up
+# with the display. Workspace crates stay at opt-level 0, so rebuilding
+# after an edit is as fast as before; only the first build is slower.
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = "thin"
