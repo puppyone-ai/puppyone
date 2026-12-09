@@ -5,9 +5,15 @@
 //! - Windows: `%LOCALAPPDATA%\PuppyOne GPUI` (Electron user data in `%APPDATA%`)
 //! - Linux: `$XDG_DATA_HOME/puppyone-gpui` / `$XDG_CONFIG_HOME/puppyone-gpui` / `$XDG_CACHE_HOME/puppyone-gpui`
 //!
-//! `PUPPYONE_RUST_DATA_DIR` always overrides [`data_dir`] (isolating tests and captures).
+//! Which of them a process uses is its [`profile`]: `PUPPYONE_RUST_DATA_DIR`
+//! always wins (isolating tests and captures); a source build run from its
+//! checkout (`cargo run`) keeps everything under a development profile of
+//! its own, so it runs beside the installed app without touching its data;
+//! a packaged or release-stamped build uses the directories above.
 use super::build_identity::Channel;
+use std::ffi::OsString;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::sync::OnceLock;
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
@@ -35,6 +41,9 @@ mod imp {
     pub(super) fn logs_dir() -> PathBuf {
         data_dir().join("logs")
     }
+    pub(super) fn development_profiles_dir() -> PathBuf {
+        super::home_dir().join(".puppyone-gpui-dev")
+    }
     pub(super) fn electron_user_data_under(base: &Path, channel: Channel) -> PathBuf {
         super::pick_electron_dir(base, channel)
     }
@@ -43,36 +52,174 @@ mod imp {
     }
 }
 
-/// The native product's data directory, separate from the Electron product's
-/// (`PUPPYONE_RUST_DATA_DIR` isolates tests and captures).
+/// Names one directory for all of a process's local state.
+pub const DATA_DIR_VARIABLE: &str = "PUPPYONE_RUST_DATA_DIR";
+/// Pins a source build's development profile, e.g. across checkout moves
+/// (1–32 lowercase letters, digits or hyphens). Packaged builds ignore it.
+pub const DEVELOPMENT_PROFILE_VARIABLE: &str = "PUPPYONE_DESKTOP_DEV_PROFILE";
+
+/// Where a process keeps its local state: data, configuration, caches,
+/// logs, its single-instance lock and control sockets, and the account of
+/// its saved sign-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// A packaged or release-stamped build: the product's standard
+    /// directories, exactly as installed users have them.
+    Standard,
+    /// `PUPPYONE_RUST_DATA_DIR`: one directory (tests, captures, tools).
+    Custom(PathBuf),
+    /// A source build run from its checkout: `<development profiles>/<id>`,
+    /// where `id` is `PUPPYONE_DESKTOP_DEV_PROFILE` or `worktree-<hash>` of
+    /// the checkout. It starts empty and never imports another profile.
+    Development { id: String, root: PathBuf },
+}
+
+impl Profile {
+    /// The one directory holding all of an isolated profile's state.
+    pub fn isolated_root(&self) -> Option<&Path> {
+        match self {
+            Self::Standard => None,
+            Self::Custom(root) | Self::Development { root, .. } => Some(root),
+        }
+    }
+    fn data_dir(&self) -> PathBuf {
+        self.isolated_root()
+            .map_or_else(imp::data_dir, Path::to_path_buf)
+    }
+    fn config_dir(&self) -> PathBuf {
+        self.isolated_root()
+            .map_or_else(imp::config_dir, Path::to_path_buf)
+    }
+    fn cache_dir(&self) -> PathBuf {
+        self.isolated_root()
+            .map_or_else(imp::cache_dir, |root| root.join("cache"))
+    }
+    fn logs_dir(&self) -> PathBuf {
+        self.isolated_root()
+            .map_or_else(imp::logs_dir, |root| root.join("logs"))
+    }
+}
+
+/// This process's profile (see [`Profile`]).
+pub fn profile() -> Profile {
+    select_profile(
+        std::env::var_os(DATA_DIR_VARIABLE),
+        super::build_identity::source_checkout(),
+        || {
+            let id = development_profile_id(
+                std::env::var(DEVELOPMENT_PROFILE_VARIABLE).ok().as_deref(),
+                checkout_profile_id_cached,
+            )
+            .unwrap_or_else(|_| checkout_profile_id_cached());
+            let root = imp::development_profiles_dir().join(&id);
+            (id, root)
+        },
+    )
+}
+
+fn select_profile(
+    custom: Option<OsString>,
+    source_checkout: bool,
+    development: impl FnOnce() -> (String, PathBuf),
+) -> Profile {
+    if let Some(dir) = custom.filter(|v| !v.is_empty()) {
+        return Profile::Custom(PathBuf::from(dir));
+    }
+    if !source_checkout {
+        return Profile::Standard;
+    }
+    let (id, root) = development();
+    Profile::Development { id, root }
+}
+
+/// Why a source build refuses to start: a `PUPPYONE_DESKTOP_DEV_PROFILE`
+/// that is not a profile name. `None` for any other build.
+pub fn development_profile_error() -> Option<String> {
+    if !matches!(profile(), Profile::Development { .. }) {
+        return None;
+    }
+    development_profile_id(
+        std::env::var(DEVELOPMENT_PROFILE_VARIABLE).ok().as_deref(),
+        checkout_profile_id_cached,
+    )
+    .err()
+}
+
+/// The profile named `explicit` (`PUPPYONE_DESKTOP_DEV_PROFILE`), or the
+/// checkout's own ([`checkout_profile_id`]).
+pub fn development_profile_id(
+    explicit: Option<&str>,
+    checkout: impl FnOnce() -> String,
+) -> Result<String, String> {
+    match explicit.filter(|v| !v.is_empty()) {
+        Some(name) if valid_profile_name(name) => Ok(name.to_owned()),
+        Some(_) => Err(format!(
+            "{DEVELOPMENT_PROFILE_VARIABLE} must be 1–32 lowercase letters, digits or hyphens."
+        )),
+        None => Ok(checkout()),
+    }
+}
+
+fn valid_profile_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes[0] != b'-'
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// `worktree-` and the first 12 hex digits of the SHA-256 of `checkout`'s
+/// canonical path (symlinks resolved; case folded on Windows), as
+/// `tools/open-with.py` computes it.
+pub fn checkout_profile_id(checkout: &Path) -> String {
+    use sha2::Digest as _;
+    let canonical = canonical_user_path_or_self(checkout);
+    #[cfg(windows)]
+    let key = canonical.to_string_lossy().to_lowercase().into_bytes();
+    #[cfg(not(windows))]
+    let key = canonical.as_os_str().as_encoded_bytes().to_vec();
+    let digest = sha2::Sha256::digest(&key);
+    let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("worktree-{hex}")
+}
+
+fn checkout_profile_id_cached() -> String {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| checkout_profile_id(&source_checkout_root()))
+        .clone()
+}
+
+/// The checkout this source build was compiled from: the repository root,
+/// two levels above this crate's manifest (`core/platform`).
+pub fn source_checkout_root() -> PathBuf {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    manifest
+        .ancestors()
+        .nth(2)
+        .unwrap_or(manifest)
+        .to_path_buf()
+}
+
+/// The native product's data directory, separate from the Electron
+/// product's (see [`profile`]).
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("PUPPYONE_RUST_DATA_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(imp::data_dir)
+    profile().data_dir()
 }
 
 /// Per-user configuration directory.
 pub fn config_dir() -> PathBuf {
-    if let Some(override_dir) = std::env::var_os("PUPPYONE_RUST_DATA_DIR").filter(|v| !v.is_empty())
-    {
-        return PathBuf::from(override_dir);
-    }
-    imp::config_dir()
+    profile().config_dir()
 }
 
 /// Per-user cache directory (update downloads, staging, transient caches).
 pub fn cache_dir() -> PathBuf {
-    if let Some(override_dir) = std::env::var_os("PUPPYONE_RUST_DATA_DIR").filter(|v| !v.is_empty())
-    {
-        return PathBuf::from(override_dir).join("cache");
-    }
-    imp::cache_dir()
+    profile().cache_dir()
 }
 
 /// Per-user logs directory.
 pub fn logs_dir() -> PathBuf {
-    imp::logs_dir()
+    profile().logs_dir()
 }
 
 /// The Electron product's userData directory for `channel`, or `PUPPYONE_ELECTRON_DATA_DIR`.

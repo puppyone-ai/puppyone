@@ -24,6 +24,26 @@ cargo run --release --locked -- --workspace /path/to/project --file README.md
 
 `--file` 必须是所选目录内的相对路径。默认不再展示虚构文件树；旧视觉 fixture 需显式设置 `PUPPYONE_FIXTURE=1`，或进入截图模式。
 
+### 与已安装的 App 并行运行
+
+源码构建（`cargo run`：没有 `PUPPYONE_BUILD_CHANNEL` 打包戳、也不在 `.app` 包里）自动使用本 checkout 专属的开发 profile，可以和已安装的 PuppyOne / PuppyOne Internal 同时运行，互不转发、互不读写：
+
+| | 已安装 / 任何打包构建（含 `--channel dev`） | 源码构建（每个 checkout 一个 profile） |
+| --- | --- | --- |
+| 数据 / 配置 | `~/Library/Application Support/PuppyOne GPUI` | `~/Library/Application Support/PuppyOne GPUI Dev/<profile>` |
+| 缓存 / 日志 | `~/Library/Caches/PuppyOne GPUI`、`~/Library/Logs/PuppyOne GPUI` | 同一 profile 目录下的 `cache/`、`logs/` |
+| 单实例锁、`puppyone open` socket、Host 状态 | 数据目录内 | profile 目录内 |
+| 登录凭据（Keychain 账户） | `session-v1/default` | 按 profile 目录派生的独立账户 |
+| 开机启动 Host（LaunchAgent） | 可开启 | 不提供，不会覆盖已安装 App 的登录项 |
+| Dock 名称 / bundle id | 渠道名 | `PuppyOne Rust Dev [<profile>]` / `local.puppyone.gpui.…` |
+
+- `<profile>` 默认为 `worktree-<checkout 真实路径 SHA-256 前 12 位>`，同一 checkout（含经符号链接打开）始终相同；启动时 stderr 打印 `Development profile <profile>: <目录>`。
+- 新 profile 从空开始：不导入已安装 App 或 Electron 产品的数据，需要重新登录、重新打开文件夹。要导入 Electron 数据请显式设置 `PUPPYONE_ELECTRON_DATA_DIR`。
+- 固定 profile（例如 checkout 搬家后沿用原数据）：`PUPPYONE_DESKTOP_DEV_PROFILE=agent-call-exp cargo run --release --locked`，名称为 1–32 位小写字母、数字或连字符，不合法时拒绝启动。打包构建忽略此变量。
+- `PUPPYONE_RUST_DATA_DIR=/path` 优先于以上一切，把全部状态放进该目录（测试、截图、工具使用）。
+- 清理某个 checkout 的数据：退出它后删除对应的 `PuppyOne GPUI Dev/<profile>` 目录。`python3 tools/open-with.py` 安装的 Finder「打开方式」助手同样指向安装它的那个 checkout 的 profile。
+- 个人 dev 包可用 `python3 tools/release/package-macos.py --channel dev --display-name "puppyone herb"` 换一个本地显示名：只改 `.app` 名、菜单与窗口标题，bundle id、数据目录与 Keychain 账户仍是 dev 渠道的；Internal / Stable 拒绝显示名。
+
 验证平台：**macOS 26.5 / Apple Silicon，Rust 1.97.1**。Windows / Linux 未构建、打包或实机验证。需要 Rust 和系统原生构建工具；构建 / 运行不需要 Node。GPUI Kit 固定为 crates.io `0.8.0`，使用其配套 GPUI/平台后端；macOS 使用 Metal。首次构建需下载 Cargo 依赖。
 
 ## GPUI Kit 复用范围

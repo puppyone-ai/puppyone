@@ -30,8 +30,8 @@ fn spawn(directory: Option<PathBuf>) -> Started {
     let (tx, rx) = mpsc::channel::<Write>();
     let (events, out) = async_channel::unbounded();
     let explicit = directory.is_some();
-    let isolated =
-        directory.or_else(|| std::env::var_os("PUPPYONE_RUST_DATA_DIR").map(PathBuf::from));
+    // `PUPPYONE_RUST_DATA_DIR` or a source build's development profile.
+    let isolated = directory.or_else(|| super::paths::profile().isolated_root().map(PathBuf::from));
     let base = isolated.clone().unwrap_or_else(super::data_dir);
     let path = base.join("preferences.json");
     // `initial-theme.js`: saved preferences are read before the first window
@@ -43,8 +43,8 @@ fn spawn(directory: Option<PathBuf>) -> Started {
         let read = (!early).then(|| super::ui_state_store::read(&path));
         let loaded = match read {
             None => None,
-            // An isolated data directory (tests, captures) imports only from
-            // an explicitly named product directory.
+            // An isolated data directory (tests, captures, a development
+            // profile) imports only from an explicitly named product directory.
             Some(Ok(None)) => Some(Event::Fresh(
                 (!explicit
                     && (isolated.is_none()

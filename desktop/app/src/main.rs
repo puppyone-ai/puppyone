@@ -85,6 +85,13 @@ fn main() {
         po_platform::outputln!("{}", platform::build_identity::current().json());
         return;
     }
+    // A source build runs beside the installed app on its checkout's own
+    // development profile; a mistyped `PUPPYONE_DESKTOP_DEV_PROFILE` stops
+    // it rather than guessing which profile was meant.
+    if let Some(error) = platform::paths::development_profile_error() {
+        po_platform::diagnosticln!("{error}");
+        std::process::exit(2);
+    }
     // PuppyOne Host: no windows, its own state and lock; it keeps sharing
     // this computer's folders after the App quits. In Phase 1, Channel 1
     // (`puppyone-agent-session`) is forwarded over the local agent bridge
@@ -116,6 +123,9 @@ fn main() {
         Some(platform::app_link::SingleInstance::Forwarded)
     ) {
         return;
+    }
+    if let platform::paths::Profile::Development { id, root } = platform::paths::profile() {
+        po_platform::diagnosticln!("Development profile {id}: {}", root.display());
     }
     platform::text_rendering::match_product_font_smoothing();
     let application = gpui_kit::application().with_assets(assets::Assets);

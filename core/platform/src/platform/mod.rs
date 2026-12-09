@@ -72,7 +72,8 @@ pub mod window;
 pub mod window_capture;
 
 /// The native product's data directory, separate from the Electron product's
-/// (`PUPPYONE_RUST_DATA_DIR` isolates tests and captures).
+/// (`PUPPYONE_RUST_DATA_DIR` isolates tests and captures; a source build
+/// uses its checkout's development profile, see [`paths::profile`]).
 pub fn data_dir() -> std::path::PathBuf {
     paths::data_dir()
 }

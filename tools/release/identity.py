@@ -126,10 +126,31 @@ def update_feed(value):
     return value.rstrip('/')
 
 
-def build_environment(release, feed=None, target_os='mac', arch='x64'):
+LOCAL_DISPLAY_NAME_FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]')
+
+
+def local_display_name(channel, display_name):
+    """`resolveLocalDisplayName`: a dev package's local label (what its bundle,
+    menus and windows say), or `None`. It never changes the bundle
+    identifier, data directory or keychain accounts, so it exists only for
+    `dev`, whose identity no installed release shares."""
+    if display_name is None:
+        return None
+    policy(channel)
+    if channel != 'dev':
+        raise ValueError('A local display name is only supported for dev builds.')
+    if (not isinstance(display_name, str) or display_name != display_name.strip()
+            or not 1 <= len(display_name) <= 64 or display_name.startswith('.')
+            or LOCAL_DISPLAY_NAME_FORBIDDEN.search(display_name)):
+        raise ValueError(f'Invalid local display name: {display_name!r}')
+    return display_name
+
+
+def build_environment(release, feed=None, target_os='mac', arch='x64', display_name=None):
     """The `PUPPYONE_BUILD_*` stamps `platform::build_identity` reads, and
     the update feed `platform::updates` reads (defaults to the channel's
-    production feed URL for `target_os`; never stamped for dev)."""
+    production feed URL for `target_os`; never stamped for dev), and a dev
+    package's local display name."""
     os_key = normalize_target_os(target_os)
     stamps = {
         'PUPPYONE_BUILD_CHANNEL': release['channel'],
@@ -143,6 +164,9 @@ def build_environment(release, feed=None, target_os='mac', arch='x64'):
         stamps['MACOSX_DEPLOYMENT_TARGET'] = MINIMUM_SYSTEM_VERSION
     if os_key == 'linux' and release['channel'] != 'dev':
         stamps['PUPPYONE_LINUX_RELEASE_MARKER'] = f'release:{release["channel"]}:{release["version"]}'
+    label = local_display_name(release['channel'], display_name)
+    if label is not None:
+        stamps['PUPPYONE_BUILD_DISPLAY_NAME'] = label
     effective_feed = platform_feed(release['channel'], os_key, arch=arch) if feed is None else feed
     if effective_feed and release['channel'] != 'dev':
         stamps['PUPPYONE_UPDATE_FEED_URL'] = update_feed(effective_feed)
@@ -172,22 +196,24 @@ def cloud_configuration(api, web):
     return {'schemaVersion': 1, 'apiBase': api.rstrip('/'), 'webOrigin': origin}
 
 
-def info_plist(release, document_types, cli_declaration):
-    """The bundle's Info.plist (`applyMacosBuilderConfig`, `protocols`)."""
+def info_plist(release, document_types, cli_declaration, display_name=None):
+    """The bundle's Info.plist (`applyMacosBuilderConfig`, `protocols`). A dev
+    package's local display name relabels it; its identifier stays."""
     identity = policy(release['channel'])
+    name = local_display_name(release['channel'], display_name) or identity['name']
     return {
         'CFBundleDocumentTypes': document_types,
         **cli_declaration,
         'CFBundleExecutable': 'puppy-one-rust',
         'CFBundleIdentifier': identity['id'],
-        'CFBundleName': identity['name'],
-        'CFBundleDisplayName': identity['name'],
+        'CFBundleName': name,
+        'CFBundleDisplayName': name,
         'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': release['baseVersion'],
         'CFBundleVersion': release['buildId'] if release['channel'] != 'dev' else release['baseVersion'],
         'CFBundleIconFile': 'icon.icns',
         'CFBundleURLTypes': [{
-            'CFBundleURLName': f'Open {identity["name"]}',
+            'CFBundleURLName': f'Open {name}',
             'CFBundleURLSchemes': [identity['scheme']],
             'CFBundleTypeRole': 'Viewer',
         }],

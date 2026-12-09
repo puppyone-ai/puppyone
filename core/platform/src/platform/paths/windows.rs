@@ -27,6 +27,14 @@ pub(super) fn logs_dir() -> PathBuf {
     data_dir().join("Logs")
 }
 
+/// `%LOCALAPPDATA%\PuppyOne GPUI Dev`: one folder per source checkout.
+pub(super) fn development_profiles_dir() -> PathBuf {
+    let base = dirs::data_local_dir()
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .unwrap_or_else(|| home_dir().join("AppData").join("Local"));
+    base.join("PuppyOne GPUI Dev")
+}
+
 /// Electron stores Windows userData under `%APPDATA%\<channel>` (`AppData\Roaming`).
 pub(super) fn electron_user_data_under(home: &Path, channel: Channel) -> PathBuf {
     pick_electron_dir(&home.join("AppData").join("Roaming"), channel)
