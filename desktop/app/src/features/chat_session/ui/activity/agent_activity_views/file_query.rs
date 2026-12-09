@@ -14,17 +14,40 @@ pub(super) fn file_query_shell(activity: &Part) -> ActivityShell {
         collect_agent_tool_result_lines(&output, 80, AGENT_TOOL_EVIDENCE_LIMITS.max_line_chars);
     let searchable = ["grep", "glob", "search", "list"].contains(&tool.as_str());
     let step_kind = agent_tool_step_kind(activity);
+    let detail = activity.detail.view();
+    let output_paths: Option<Vec<String>> = detail
+        .texts("outputPaths")
+        .map(|paths| paths.into_iter().map(str::to_string).collect());
+    // Older find/ls records hold query-relative text without navigation
+    // evidence.
+    let requires_output_paths = detail
+        .text("tool")
+        .is_some_and(|tool| matches!(tool.to_lowercase().as_str(), "find" | "ls"));
+    let reported_count = detail
+        .record("metadata")
+        .and_then(|metadata| metadata.finite("resultCount"))
+        .filter(|count| *count >= 0.0 && count.fract() == 0.0 && *count <= 9_007_199_254_740_991.0)
+        .map(|count| count as usize);
     // Line counts are only meaningful for local match listings, not web
     // search prose.
     let countable =
-        (tool == "grep" || tool == "glob") && !is_active_tool_status(&status) && !output.is_empty();
-    let result_count = countable.then(|| {
-        if NO_RESULTS.is_match(text::trim(&output)) {
-            0
-        } else {
-            results.total_lines
-        }
-    });
+        (tool == "grep" || tool == "glob") && status == "completed" && !output.is_empty();
+    let result_count = if !countable {
+        None
+    } else if let (Some(_), Some(count)) = (&output_paths, reported_count) {
+        Some(count)
+    } else if requires_output_paths {
+        None
+    } else if NO_RESULTS.is_match(text::trim(&output)) {
+        Some(0)
+    } else {
+        Some(results.total_lines)
+    };
+    let links = match output_paths {
+        Some(paths) => ResultLinks::Reported(paths),
+        None if requires_output_paths => ResultLinks::Disabled,
+        None => ResultLinks::Inferred,
+    };
     let kind = if step_kind == AgentToolStepKind::Generic {
         "search"
     } else {
@@ -36,7 +59,7 @@ pub(super) fn file_query_shell(activity: &Part) -> ActivityShell {
         vec![EvidenceNode {
             marker: None,
             tone: None,
-            content: EvidenceContent::SearchResults(results),
+            content: EvidenceContent::SearchResults(results, links),
         }]
     } else {
         vec![EvidenceNode::text(output)]

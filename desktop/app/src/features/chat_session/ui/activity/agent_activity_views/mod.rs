@@ -229,6 +229,32 @@ pub enum StepMetadata {
     },
 }
 
+/// Which `SearchResults` lines open a file (`SearchResults`' `outputPaths`
+/// and `onOpenFile`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResultLinks {
+    /// Each line that names a file ([`result_path`]).
+    Inferred,
+    /// Only lines that are one of the workspace paths the runtime reported.
+    Reported(Vec<String>),
+    /// None: an older query record whose lines are relative to the query.
+    Disabled,
+}
+
+impl ResultLinks {
+    /// The file `line` opens, if any.
+    pub fn path_for(&self, line: &str) -> Option<String> {
+        match self {
+            Self::Inferred => result_path(line),
+            Self::Reported(paths) => paths
+                .iter()
+                .any(|path| path == line)
+                .then(|| line.to_string()),
+            Self::Disabled => None,
+        }
+    }
+}
+
 /// `AgentToolEvidenceNode`'s tone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceTone {
@@ -243,8 +269,8 @@ pub enum EvidenceContent {
     Text(String),
     /// `.desktop-agent-tool-file-path`: opens the file when navigable.
     FilePath(String),
-    /// `SearchResults`: each line may open the file it names.
-    SearchResults(AgentToolResultLines),
+    /// `SearchResults`: result lines, and which of them may open a file.
+    SearchResults(AgentToolResultLines, ResultLinks),
     /// `.desktop-agent-tool-empty`.
     Empty(String),
 }
