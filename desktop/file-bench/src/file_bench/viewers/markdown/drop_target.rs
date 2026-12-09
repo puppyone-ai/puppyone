@@ -21,8 +21,7 @@ impl DocumentDrop for ImageDropTarget {
     }
 
     fn clear_insert_preview(&self, cx: &mut App) {
-        self.editor
-            .update(cx, |view, cx| image_drop::clear(view, cx));
+        self.editor.update(cx, image_drop::clear);
     }
 
     fn capture_insert(&self, at: Point<Pixels>, cx: &mut App) -> Option<usize> {
