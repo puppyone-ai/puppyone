@@ -32,9 +32,11 @@ extension Store {
         }
     }
 
-    /// The chat left the screen; one that is still working keeps being followed.
+    /// The chat left the screen; one that is still working or waiting for approval keeps being followed.
     func closeChat(_ id: String) {
-        guard let live = open[id], chat(id)?.st != .working else { return }
+        guard let live = open[id] else { return }
+        let st = chat(id)?.st
+        guard st != .working && st != .approval else { return }
         live.leave()
         open[id] = nil
     }

@@ -85,6 +85,7 @@ extension RootView {
             case "chat": store.path.append(.chat(kv[1]))
             case "files": store.computerTab[kv[1]] = .files; store.path.append(.computerDetails(kv[1]))
             case "screen": store.computerTab[kv[1]] = .screen; store.path.append(.computerDetails(kv[1]))
+            case "settings": store.computerTab[kv[1]] = .settings; store.path.append(.computerDetails(kv[1]))
             case "new": store.startNewChat(kv[1], folder: nil)
             default: continue
             }
@@ -173,7 +174,9 @@ struct HomeView: View {
             GroupHeader(title: "In the Cloud")
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(cloud) { ComputerTile(c: $0) }
-                AddTile(title: "New", route: .newComputer)
+                if store.capabilities.createComputer {
+                    AddTile(title: "New", route: .newComputer)
+                }
             }
             .padding(.horizontal, 12)
             GroupHeader(title: "Your Own")
@@ -363,9 +366,11 @@ private struct EmptyComputers: View {
             .listRowBackground(Color.clear)
         }
         Section {
-            Button { store.path.append(.newComputer) } label: {
-                Label { VStack(alignment: .leading) { Text("A new cloud computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
-                    icon: { Image(systemName: "cloud") }
+            if store.capabilities.createComputer {
+                Button { store.path.append(.newComputer) } label: {
+                    Label { VStack(alignment: .leading) { Text("A new cloud computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
+                        icon: { Image(systemName: "cloud") }
+                }
             }
             Button { store.path.append(.useOwnComputer) } label: {
                 Label { VStack(alignment: .leading) { Text("Your own computer"); Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary) } }

@@ -91,7 +91,9 @@ private struct ComputerChats: View {
                             }
                             .buttonStyle(RowStyle())
                             .contextMenu {
-                                Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                                if store.capabilities.chatEdits {
+                                    Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                                }
                             }
                             if i < chats.count - 1 { Divider().padding(.leading, 60) }
                         }

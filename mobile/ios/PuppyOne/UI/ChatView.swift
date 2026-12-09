@@ -114,8 +114,12 @@ struct ChatView: View {
     @ViewBuilder
     private func menu(_ ch: Chat, _ c: Computer) -> some View {
         Menu {
-            Button { newName = ch.t; renaming = true } label: { Label("Rename", systemImage: "pencil") }
-            Button { store.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
+            if store.capabilities.chatEdits {
+                Button { newName = ch.t; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+            }
+            if store.capabilities.terminal {
+                Button { store.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
+            }
             Button {
                 if ch.f == nil { store.computerTab[c.id] = .files }
                 store.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computerDetails(c.id))
@@ -124,8 +128,10 @@ struct ChatView: View {
                 Button { withAnimation(.spring(duration: 0.45)) { store.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
             }
             Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
-            Divider()
-            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+            if store.capabilities.chatEdits {
+                Divider()
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+            }
         } label: { Image(systemName: "ellipsis") }
     }
 }
@@ -327,8 +333,10 @@ private struct Composer: View {
                 .focused(typing)
                 .padding(.horizontal, 6)
             HStack(spacing: 8) {
-                Button(action: attach) { Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 36, height: 36) }
-                    .buttonStyle(.plain).background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
+                if store.capabilities.attachments {
+                    Button(action: attach) { Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 36, height: 36) }
+                        .buttonStyle(.plain).background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
+                }
                 Spacer()
                 Button(action: pickAgent) {
                     HStack(spacing: 6) {
@@ -391,7 +399,9 @@ private struct StatusBanner: View {
                 Image(systemName: "moon.zzz").foregroundStyle(.secondary)
                 Text("\(computer.name) is asleep. Sending wakes it (about 10 s).").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
-                Button("Wake Now") { store.wake(computer.id) }.font(.footnote.weight(.semibold))
+                if store.capabilities.computerActions {
+                    Button("Wake Now") { store.wake(computer.id) }.font(.footnote.weight(.semibold))
+                }
             }
             .padding(.horizontal, 20)
         case .waking, .restarting:

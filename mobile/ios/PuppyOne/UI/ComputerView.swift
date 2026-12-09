@@ -232,8 +232,10 @@ struct FolderView: View {
         .navigationTitle(path.last ?? "")
         .navigationSubtitle(store.computer(cid)?.name ?? "")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { store.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
+            if store.capabilities.terminal {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { store.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
+                }
             }
             ToolbarItem(placement: .bottomBar) {
                 Button { store.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
@@ -364,7 +366,9 @@ private struct ScreenTab: View {
                 ContentUnavailableView {
                     Label("\(c.name) is asleep", systemImage: "moon.zzz")
                 } description: { Text("It wakes in a few seconds.") } actions: {
-                    Button("Wake") { store.wake(c.id) }.buttonStyle(.glassProminent)
+                    if store.capabilities.computerActions {
+                        Button("Wake") { store.wake(c.id) }.buttonStyle(.glassProminent)
+                    }
                 }
             } else if !c.status.isUp {
                 VStack(spacing: 12) {
@@ -588,34 +592,56 @@ private struct SettingsTab: View {
     var delete: () -> Void
 
     var body: some View {
+        let canAct = store.capabilities.computerActions
         Section {
-            Button(action: rename) { LabeledContent("Name", value: c.name) }.tint(.primary)
-            Button(action: look) {
+            if canAct {
+                Button(action: rename) { LabeledContent("Name", value: c.name) }.tint(.primary)
+                Button(action: look) {
+                    LabeledContent("Look") { ComputerMark(c, size: 26) }
+                }
+                .tint(.primary)
+            } else {
+                LabeledContent("Name", value: c.name)
                 LabeledContent("Look") { ComputerMark(c, size: 26) }
             }
-            .tint(.primary)
         }
         if c.isCloud {
-            Section {
-                LabeledContent("Size", value: c.size ?? "")
-                LabeledContent("Region", value: c.region ?? "")
-                Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.setSleepAfter(c.id, $0) })) {
-                    ForEach(["15 minutes", "1 hour", "4 hours", "Never"], id: \.self) { Text($0) }
+            if canAct {
+                Section {
+                    LabeledContent("Size", value: c.size ?? "")
+                    LabeledContent("Region", value: c.region ?? "")
+                    Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.setSleepAfter(c.id, $0) })) {
+                        ForEach(["15 minutes", "1 hour", "4 hours", "Never"], id: \.self) { Text($0) }
+                    }
+                } footer: { Text("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.") }
+                Section {
+                    LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
+                    if c.status == .asleep { Button("Wake") { store.wake(c.id) } }
+                    else { Button("Sleep Now") { store.sleep(c.id) }.disabled(!c.status.isUp) }
+                    Button("Restart…", action: restart).disabled(!c.status.isUp)
                 }
-            } footer: { Text("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.") }
-            Section {
-                LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
-                if c.status == .asleep { Button("Wake") { store.wake(c.id) } }
-                else { Button("Sleep Now") { store.sleep(c.id) }.disabled(!c.status.isUp) }
-                Button("Restart…", action: restart).disabled(!c.status.isUp)
+                Section { Button("Delete Computer…", role: .destructive, action: delete) }
+            } else {
+                Section {
+                    if let size = c.size, !size.isEmpty { LabeledContent("Size", value: size) }
+                    if let region = c.region, !region.isEmpty { LabeledContent("Region", value: region) }
+                    LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
+                } footer: {
+                    Text("Rename, sleep or delete it in PuppyOne on your Mac or PC.")
+                }
             }
-            Section { Button("Delete Computer…", role: .destructive, action: delete) }
         } else {
             Section {
                 LabeledContent("System", value: c.hw ?? "")
                 LabeledContent("Status", value: c.statusText)
-            } footer: { Text("Your own computer. Agents work on it while PuppyOne is open there.") }
-            Section { Button("Remove from PuppyOne…", role: .destructive, action: delete) }
+            } footer: {
+                Text(canAct
+                    ? "Your own computer. Agents work on it while PuppyOne is open there."
+                    : "Rename, sleep or delete it in PuppyOne on your Mac or PC.")
+            }
+            if canAct {
+                Section { Button("Remove from PuppyOne…", role: .destructive, action: delete) }
+            }
         }
     }
 }

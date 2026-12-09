@@ -29,6 +29,20 @@ enum Decision { case once, always, deny }
 /// Where a new chat will work: a computer and, optionally, one of its folders.
 struct Place: Hashable { var cid: String; var folder: String? }
 
+/// Actions the active backend supports; views hide buttons whose capability is false.
+struct Capabilities: Equatable {
+    /// Rename, look, sleep, wake, restart, delete, and Sleep After on a computer.
+    var computerActions: Bool
+    var createComputer: Bool
+    var terminal: Bool
+    /// Rename and delete chats.
+    var chatEdits: Bool
+    var attachments: Bool
+
+    static let all = Capabilities(computerActions: true, createComputer: true, terminal: true, chatEdits: true, attachments: true)
+    static let real = Capabilities(computerActions: false, createComputer: false, terminal: false, chatEdits: false, attachments: false)
+}
+
 /// The app's state and every action. The app reads the shared Rust core (the same account, computers and
 /// sessions as desktop); previews run on the sample data, worked by a small simulation.
 @MainActor @Observable
@@ -46,6 +60,7 @@ final class Store {
     /// The core; `nil` when this store runs on the sample data.
     @ObservationIgnored let core: Mobile?
     let isSample: Bool
+    let capabilities: Capabilities
     var account: AccountInfo?
     /// The sign-in page to show while the core waits for its callback.
     var signInURL: URL?
@@ -99,6 +114,12 @@ final class Store {
 
     private init(sample: Bool) {
         self.isSample = sample
+        #if DEBUG
+        let realCaps = ProcessInfo.processInfo.arguments.contains("-PuppyOneRealCaps")
+        self.capabilities = (sample && !realCaps) ? .all : .real
+        #else
+        self.capabilities = sample ? .all : .real
+        #endif
         let d = SampleData.load()
         shapes = d.shapes; shapeOrder = d.shapeOrder; quietColors = d.quietColors
         if sample {
@@ -141,6 +162,7 @@ final class Store {
     #if DEBUG
     private init(byoDemoMode: String) {
         self.isSample = false
+        self.capabilities = .real
         let d = SampleData.load()
         shapes = d.shapes; shapeOrder = d.shapeOrder; quietColors = d.quietColors
         core = nil
@@ -379,8 +401,12 @@ final class Store {
         showNewChat = true
     }
 
-    func renameChat(_ id: String, to name: String) { if let i = idx(id), !name.isEmpty { chats[i].t = name } }
+    func renameChat(_ id: String, to name: String) {
+        guard capabilities.chatEdits else { return }
+        if let i = idx(id), !name.isEmpty { chats[i].t = name }
+    }
     func deleteChat(_ id: String) {
+        guard capabilities.chatEdits else { return }
         chats.removeAll { $0.id == id }
         path.removeAll { $0 == .chat(id) }
         LiveActivities.sync(self)

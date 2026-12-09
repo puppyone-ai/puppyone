@@ -24,9 +24,11 @@ struct ComputersView: View {
                 }
             }
             Section("Add") {
-                NavigationLink(value: Route.newComputer) {
-                    Label { VStack(alignment: .leading, spacing: 2) { Text("New Cloud Computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
-                        icon: { Image(systemName: "cloud") }
+                if store.capabilities.createComputer {
+                    NavigationLink(value: Route.newComputer) {
+                        Label { VStack(alignment: .leading, spacing: 2) { Text("New Cloud Computer"); Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary) } }
+                            icon: { Image(systemName: "cloud") }
+                    }
                 }
                 NavigationLink(value: Route.useOwnComputer) {
                     Label { VStack(alignment: .leading, spacing: 2) { Text("Your Own Computer"); Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary) } }
@@ -70,12 +72,14 @@ struct NewComputerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") {
-                    let id = store.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region)
-                    store.path.removeAll { $0 == .newComputer || $0 == .computers }
-                    store.path.append(.computer(id))
+                if store.capabilities.createComputer {
+                    Button("Create") {
+                        let id = store.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region)
+                        store.path.removeAll { $0 == .newComputer || $0 == .computers }
+                        store.path.append(.computer(id))
+                    }
+                    .buttonStyle(.glassProminent)
                 }
-                .buttonStyle(.glassProminent)
             }
         }
         .onAppear {
