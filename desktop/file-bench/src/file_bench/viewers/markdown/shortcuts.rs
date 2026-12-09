@@ -26,7 +26,9 @@ pub struct MarkdownShortcut {
 impl MarkdownShortcut {
     /// The GPUI keystrokes bound on this platform, primary first.
     pub fn keys(&self) -> &'static [&'static str] {
-        if crate::platform::os::Os::current().is_macos() && !self.mac.is_empty() {
+        if crate::platform::conventions::Conventions::current().markdown_option_shortcuts
+            && !self.mac.is_empty()
+        {
             self.mac
         } else {
             self.keys

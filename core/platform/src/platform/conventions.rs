@@ -93,6 +93,11 @@ pub struct Conventions {
     /// Whether text editors install Emacs-style `Ctrl+A`/`Ctrl+E`/`Ctrl+D` line
     /// navigation bindings (standard on macOS, where `Ctrl` is separate from `Cmd`).
     pub emacs_line_bindings: bool,
+    /// Whether the Markdown editor's insertion shortcuts and list / quote
+    /// alternates use `Cmd+Option` (macOS, where several `Cmd+Shift` chords
+    /// belong to the system) instead of `Ctrl+Shift` (the product's
+    /// `MARKDOWN_SHORTCUT_DEFINITIONS` `mac` keys).
+    pub markdown_option_shortcuts: bool,
     /// Whether the Explorer deletes with `Cmd+Backspace` besides plain
     /// `Delete` (macOS, whose keycaps say Delete on the Backspace key).
     pub delete_with_primary_backspace: bool,
@@ -155,6 +160,7 @@ impl Conventions {
                 last_window_close_quits: false,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: true,
+                markdown_option_shortcuts: true,
                 delete_with_primary_backspace: true,
                 terminal_clipboard_uses_platform_modifier: true,
                 has_macos_app_visibility_shortcuts: true,
@@ -190,6 +196,7 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                markdown_option_shortcuts: false,
                 delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,
@@ -225,6 +232,7 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                markdown_option_shortcuts: false,
                 delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,

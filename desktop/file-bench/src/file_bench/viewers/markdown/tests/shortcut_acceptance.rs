@@ -5,7 +5,7 @@
 use super::{MarkdownExtension, setup};
 use crate::{
     file_bench::{engines::text::selection::Selection, viewers::markdown::MARKDOWN_SHORTCUTS},
-    platform::os::Os,
+    platform::conventions::Conventions,
 };
 use gpui::{KeyBinding, TestAppContext, actions};
 use std::{cell::Cell, rc::Rc};
@@ -67,7 +67,7 @@ fn insertion_shortcuts_write_the_product_markup(cx: &mut TestAppContext) {
     ] {
         assert_eq!(after(cx, "hello", all, key(id)), expected, "{id}");
     }
-    if Os::current().is_macos() {
+    if Conventions::current().markdown_option_shortcuts {
         for (chord, expected) in [
             ("secondary-alt-o", "1. hello"),
             ("secondary-alt-u", "- hello"),
