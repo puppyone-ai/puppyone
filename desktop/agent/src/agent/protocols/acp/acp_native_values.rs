@@ -160,6 +160,26 @@ pub fn safe_id(value: &str) -> Option<String> {
     SAFE_ID.is_match(value).then(|| value.to_string())
 }
 
+const TOOL_ID_HASH_PREFIX: &str = "acp-tool-sha256:";
+
+/// `acpToolItemId(value)`: native ACP tool call ids are opaque strings
+/// (Cursor's can contain newlines). Keep one identity across partial
+/// updates, permissions and history replay within the stricter canonical
+/// id contract: a safe id stays itself, any other id becomes its digest.
+/// The digest namespace is reserved, so a native id shaped like a digest
+/// cannot alias another call.
+pub fn acp_tool_item_id(value: Option<&Value>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let value = value?.as_str().filter(|value| !value.is_empty())?;
+    safe_id(value)
+        .filter(|id| !id.starts_with(TOOL_ID_HASH_PREFIX))
+        .or_else(|| {
+            let digest = Sha256::digest(value.as_bytes());
+            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            Some(format!("{TOOL_ID_HASH_PREFIX}{hex}"))
+        })
+}
+
 /// `safeId(value)` of an optional JSON value.
 pub fn safe_id_value(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).and_then(safe_id)
