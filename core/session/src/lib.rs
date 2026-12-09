@@ -47,6 +47,17 @@ pub mod features {
         };
     }
 
+    /// `crate::features::create_new` (`src/features/create_new`): pure menu
+    /// entry registry, name normalizer, and layout settings persisted inside
+    /// preferences.
+    pub mod create_new {
+        pub mod create_entry_draft;
+        pub mod create_entry_menu_registry;
+        mod menu_preferences;
+
+        pub use create_entry_menu_registry::{Entry, MenuSettings, Placement};
+    }
+
     /// `crate::features::hosts` (`src/features/hosts`): remote-host agent
     /// executor wiring `po-workspace`'s `HostAgentExecutor` to `po-agent`.
     pub mod hosts {
@@ -79,18 +90,21 @@ pub mod features {
     /// `crate::features::session_transport` (`src/features/session_transport`).
     pub mod session_transport;
 
-    /// `crate::features::settings` (`src/features/settings`): the
-    /// preferences the chat reads.
+    /// `crate::features::settings` (`src/features/settings`): preference
+    /// models, routing preferences, and `.puppyone/workspace.json` config.
     pub mod settings {
         pub mod agent_routing_preferences;
+        pub mod preference_types;
+        pub mod workspace_config;
 
         pub use agent_routing_preferences::AgentRoutePreference;
+        pub use preference_types::Preferences;
     }
 }
 
 // The modules below this crate, under the names the sources use.
 // `agent` is po-agent's: its `contract` is po-contracts' own.
 pub(crate) use po_agent::agent;
-pub(crate) use po_contracts::{clock, text, wake};
+pub(crate) use po_contracts::{clock, file_kind, model, text, ui_preferences, wake};
 pub(crate) use po_platform::{localization, platform};
 pub(crate) use po_workspace::{cloud, workspace};

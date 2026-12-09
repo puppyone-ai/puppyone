@@ -6,7 +6,9 @@
 //! GPUI projection — which of these families are installed, and the cascade
 //! list built from the rest — lives in `ui::fonts`.
 use super::Scale;
-use serde::{Deserialize, Serialize};
+pub use po_contracts::ui_preferences::{
+    ContentFont, Selection, font_ids as ids, retired_font_id as retired, valid_font_id,
+};
 use serde_json::Value;
 
 /// `TYPOGRAPHY_PREFERENCE_VERSION`.
@@ -49,18 +51,6 @@ impl Entry {
     pub fn serves(&self, role: Role) -> bool {
         self.roles.contains(&role)
     }
-}
-
-/// `BUILTIN_FONT_IDS`.
-pub mod ids {
-    pub const SYSTEM_SANS: &str = "builtin:system-sans";
-    pub const SYSTEM_SERIF: &str = "builtin:system-serif";
-    pub const SYSTEM_MONO: &str = "builtin:system-mono";
-    pub const TERMINAL_SYSTEM_MONO: &str = "builtin:terminal-system-mono";
-    /// Retired with the bundled Geist faces: a stored preference naming one
-    /// reads as the system face of its role.
-    pub const GEIST_SANS: &str = "builtin:geist-sans";
-    pub const GEIST_MONO: &str = "builtin:geist-mono";
 }
 
 /// The built-in catalog, in catalog order. The families are the faces of
@@ -126,67 +116,6 @@ fn product_font(role: Role) -> &'static str {
     }
 }
 
-/// `ContentFontPreference`: the editor content follows the Sub Theme unless
-/// the user picked a catalog font.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "kebab-case")]
-pub enum ContentFont {
-    #[default]
-    FollowTheme,
-    Explicit {
-        #[serde(rename = "fontId")]
-        font_id: String,
-    },
-}
-
-/// The font half of `TypographyPreferences` (the scale is `text_scale`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Selection {
-    pub content_font: ContentFont,
-    pub code_font_id: String,
-    pub terminal_font_id: String,
-}
-impl Selection {
-    /// `normalizeFontId` on a stored selection: a syntactically invalid id
-    /// is the role's default; a valid unknown id is kept (resolution falls
-    /// back, so an imported font that returns is honoured again).
-    pub fn normalized(&self) -> Self {
-        let id = |value: &str, default: &str| {
-            let value = value.trim();
-            if valid_font_id(value) && !retired(value) {
-                value.to_owned()
-            } else {
-                default.to_owned()
-            }
-        };
-        let defaults = Self::default();
-        Self {
-            content_font: match &self.content_font {
-                ContentFont::Explicit { font_id }
-                    if valid_font_id(font_id.trim()) && !retired(font_id.trim()) =>
-                {
-                    ContentFont::Explicit {
-                        font_id: font_id.trim().to_owned(),
-                    }
-                }
-                _ => ContentFont::FollowTheme,
-            },
-            code_font_id: id(&self.code_font_id, &defaults.code_font_id),
-            terminal_font_id: id(&self.terminal_font_id, &defaults.terminal_font_id),
-        }
-    }
-}
-impl Default for Selection {
-    fn default() -> Self {
-        Self {
-            content_font: ContentFont::FollowTheme,
-            code_font_id: ids::SYSTEM_MONO.into(),
-            terminal_font_id: ids::TERMINAL_SYSTEM_MONO.into(),
-        }
-    }
-}
-
 /// Where the editor content font came from (`ResolvedContentFontDecision`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentSource {
@@ -247,20 +176,6 @@ fn for_role(requested: &str, role: Role) -> &'static Entry {
 }
 
 /// `FONT_ID_PATTERN`: `/^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/`.
-pub fn valid_font_id(id: &str) -> bool {
-    let Some((scheme, name)) = id.split_once(':') else {
-        return false;
-    };
-    let mut s = scheme.chars();
-    let mut n = name.chars();
-    s.next().is_some_and(|c| c.is_ascii_lowercase())
-        && scheme.len() <= 32
-        && s.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && n.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && name.len() <= 128
-        && n.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
-
 /// `parseTypographyPreferences`: the stored `puppyone.desktop.typography`
 /// value, with every legacy shape migrated. Anything unreadable is the
 /// default.
@@ -343,10 +258,6 @@ fn normalize_font_id(value: Option<&Value>, role: Role) -> String {
 }
 
 /// The built-in ids of the bundled faces the app no longer ships.
-fn retired(id: &str) -> bool {
-    id == ids::GEIST_SANS || id == ids::GEIST_MONO
-}
-
 fn parse_scale(parsed: &Value) -> Scale {
     let normalize = |v: Option<&Value>| match v.and_then(Value::as_str) {
         Some("small") => Scale::Small,

@@ -1113,7 +1113,7 @@ pub fn pack_id() -> String {
     active().id.clone()
 }
 /// The built-in Sub Theme used until preferences load (`default.neutral`).
-pub const DEFAULT_PACK: &str = "default.neutral";
+pub use po_contracts::ui_preferences::DEFAULT_PACK;
 /// Built-in `(id, name)` in built-in order.
 pub fn pack_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
     packs().iter().map(|p| (p.id.as_str(), p.name.as_str()))
@@ -1643,11 +1643,11 @@ pub mod document_page {
     }
 }
 pub mod pane {
-    pub const DEFAULT_EXPLORER_WIDTH: f32 = 320.;
-    pub const MIN_EXPLORER_WIDTH: f32 = 220.;
+    pub use po_contracts::ui_preferences::pane::{
+        DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH,
+        MIN_RIGHT_SIDEBAR_WIDTH,
+    };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
-    pub const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 560.;
-    pub const MIN_RIGHT_SIDEBAR_WIDTH: f32 = 320.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;
     pub const EXPLORER_RESIZE_GUTTER_WIDTH: f32 = 8.;
     /// `EXPLORER_COLLAPSE_THRESHOLD` / `RIGHT_SIDEBAR_COLLAPSE_THRESHOLD`:

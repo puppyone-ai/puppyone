@@ -279,10 +279,14 @@ pub struct Experimental {
     pub payments: bool,
     pub puppy_flow_files: bool,
 }
+/// `VITE_HOST_DEVICES_ENABLED`: whether a build offers the owner's other
+/// computers out of the box (the Settings switch can still turn them on).
+pub const HOST_DEVICES_BUILD: bool = option_env!("PUPPYONE_HOST_DEVICES_ENABLED").is_some();
+
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            host_devices: crate::features::flags::HOST_DEVICES_BUILD,
+            host_devices: HOST_DEVICES_BUILD,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,
@@ -318,8 +322,8 @@ pub struct SubThemeIds {
 impl Default for SubThemeIds {
     fn default() -> Self {
         Self {
-            light: crate::theme::DEFAULT_PACK.into(),
-            dark: crate::theme::DEFAULT_PACK.into(),
+            light: crate::ui_preferences::DEFAULT_PACK.into(),
+            dark: crate::ui_preferences::DEFAULT_PACK.into(),
         }
     }
 }
@@ -337,7 +341,8 @@ impl SubThemeIds {
     /// Retired ids map to their successors; an invalid id is the default.
     pub fn normalized(self) -> Self {
         let fix = |id: String| {
-            normalize_sub_theme_id(&id).unwrap_or_else(|| crate::theme::DEFAULT_PACK.into())
+            normalize_sub_theme_id(&id)
+                .unwrap_or_else(|| crate::ui_preferences::DEFAULT_PACK.into())
         };
         Self {
             light: fix(self.light),
@@ -433,10 +438,10 @@ pub struct Preferences {
     /// mode (`default.neutral`, an installed `local.user.*`, …). An id that is
     /// missing or incompatible stays requested; the Neutral theme paints.
     pub sub_theme_ids: SubThemeIds,
-    pub text_scale: crate::typography::Scale,
+    pub text_scale: crate::ui_preferences::Scale,
     /// The font half of `puppyone.desktop.typography` (no picker in the
     /// product; legacy and imported preferences still select).
-    pub fonts: crate::typography::fonts::Selection,
+    pub fonts: crate::ui_preferences::Selection,
     pub file_icon_theme: String,
     pub show_file_icons: bool,
     pub git_sidebar_layout: GitSidebarLayout,
@@ -565,7 +570,7 @@ impl Default for Preferences {
             dark: true,
             theme_mode: ThemeMode::System,
             sub_theme_ids: SubThemeIds::default(),
-            text_scale: crate::typography::Scale::Medium,
+            text_scale: crate::ui_preferences::Scale::Medium,
             fonts: Default::default(),
             file_icon_theme: "default".into(),
             show_file_icons: true,
@@ -574,9 +579,9 @@ impl Default for Preferences {
             header_changes: true,
             header_terminal: true,
             project_switcher_rail: false,
-            explorer_width: crate::theme::pane::DEFAULT_EXPLORER_WIDTH,
+            explorer_width: crate::ui_preferences::pane::DEFAULT_EXPLORER_WIDTH,
             sidebar_collapsed: false,
-            right_sidebar_width: crate::theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
+            right_sidebar_width: crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
             right_sidebar_surface: RightSidebarSurface::Chat,
             create_new: MenuSettings::default(),
             files: FilesVisibility::default(),
@@ -645,13 +650,13 @@ impl Preferences {
         // pixels, never below the pane's minimum.
         p.explorer_width = stored_width(
             p.explorer_width,
-            crate::theme::pane::MIN_EXPLORER_WIDTH,
-            crate::theme::pane::DEFAULT_EXPLORER_WIDTH,
+            crate::ui_preferences::pane::MIN_EXPLORER_WIDTH,
+            crate::ui_preferences::pane::DEFAULT_EXPLORER_WIDTH,
         );
         p.right_sidebar_width = stored_width(
             p.right_sidebar_width,
-            crate::theme::pane::MIN_RIGHT_SIDEBAR_WIDTH,
-            crate::theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
+            crate::ui_preferences::pane::MIN_RIGHT_SIDEBAR_WIDTH,
+            crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
         );
         // Strip legacy Windows verbatim (`\\?\`) prefixes and deduplicate
         // `recent_projects` using canonical path identity.

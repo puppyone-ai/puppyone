@@ -1,7 +1,5 @@
 //! Port of features/create-new/createEntryMenuRegistry.ts. No UI or storage.
 use serde::{Deserialize, Serialize};
-#[path = "menu_preferences.rs"]
-mod preferences;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Entry {
@@ -137,7 +135,7 @@ impl MenuSettings {
             Placement::Hidden => &self.hidden,
         }
     }
-    fn group_mut(&mut self, p: Placement) -> &mut Vec<Entry> {
+    pub(super) fn group_mut(&mut self, p: Placement) -> &mut Vec<Entry> {
         match p {
             Placement::Main => &mut self.main,
             Placement::Submenu => &mut self.submenu,

@@ -53,9 +53,6 @@ pub fn cloud_computer_settings_enabled(preferences: &Entity<PreferencesStore>, c
 pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     preferences.read(cx).state.experimental.computer_mode
 }
-/// `VITE_HOST_DEVICES_ENABLED`: whether a build offers the owner's other
-/// computers out of the box (the Settings switch can still turn them on).
-pub const HOST_DEVICES_BUILD: bool = option_env!("PUPPYONE_HOST_DEVICES_ENABLED").is_some();
 /// `useHostDevicesAvailable`: the release gate is independent of a saved
 /// experiment choice.
 pub fn host_devices_available(cx: &App) -> bool {

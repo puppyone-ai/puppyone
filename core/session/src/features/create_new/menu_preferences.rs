@@ -1,5 +1,5 @@
 //! The product's v2-v5 persisted menu layouts, converted at first launch.
-use super::{Entry, MenuSettings, Placement};
+use super::create_entry_menu_registry::{Entry, MenuSettings, Placement};
 use serde_json::Value;
 
 fn entry(value: &Value) -> Option<Entry> {
