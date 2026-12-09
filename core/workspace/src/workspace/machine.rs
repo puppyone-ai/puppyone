@@ -14,6 +14,7 @@
 //! Serialization uses compact string keys (`"local"`, `"cloud:<id>"`,
 //! `"remote:<id>"`) so existing v1/v2 ADE session libraries storing `"local"`
 //! deserialize losslessly without migration loss.
+use crate::workspace::cloud::{catalog::CloudEntry, machines::CloudMachine};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -143,6 +144,80 @@ impl MachineId {
         }
         Self::Local
     }
+
+    /// Resolves the [`MachineId`] owning a session from its target identifiers
+    /// (Cloud project ID, remote host device ID, or local fallback).
+    pub fn from_session_target(
+        cloud_project: Option<&str>,
+        remote_device: Option<&str>,
+    ) -> Self {
+        if let Some(project_id) = cloud_project.filter(|id| !id.is_empty()) {
+            Self::cloud(project_id)
+        } else if let Some(device_id) = remote_device.filter(|id| !id.is_empty()) {
+            Self::remote(device_id)
+        } else {
+            Self::Local
+        }
+    }
+
+    /// Classifies this [`MachineId`] into one of the four product machine
+    /// ownership categories (`ThisComputer`, `PersonalCloud`, `TeamCloud`,
+    /// `OtherComputer`) when the owning Cloud Machine is known.
+    ///
+    /// A [`MachineId::Cloud`] key may name either a Cloud Machine (`org_id`)
+    /// directly or a Cloud Project (`project_id`) resolved via `cloud_entries`.
+    /// Returns `None` only when a Cloud ID cannot yet be matched to any entry
+    /// in `cloud_machines`.
+    pub fn classify_known(
+        &self,
+        cloud_entries: &[CloudEntry],
+        cloud_machines: &[CloudMachine],
+    ) -> Option<MachineKind> {
+        match self {
+            Self::Local => Some(MachineKind::ThisComputer),
+            Self::Remote(_) => Some(MachineKind::OtherComputer),
+            Self::Cloud(id) => {
+                if let Some(machine) = cloud_machines.iter().find(|m| m.id == *id) {
+                    return Some(machine.kind());
+                }
+                let org_id = cloud_entries
+                    .iter()
+                    .find(|entry| entry.id == *id)
+                    .and_then(|entry| entry.org.as_deref())?;
+                cloud_machines
+                    .iter()
+                    .find(|m| m.id == org_id)
+                    .map(CloudMachine::kind)
+            }
+        }
+    }
+
+    /// Classifies this [`MachineId`] into its product-level [`MachineKind`]
+    /// (`ThisComputer`, `PersonalCloud`, `TeamCloud`, or `OtherComputer`).
+    ///
+    /// Unmatched Cloud IDs fall back to [`MachineKind::TeamCloud`] so only an
+    /// explicitly default personal space is classified as
+    /// [`MachineKind::PersonalCloud`].
+    pub fn classify(
+        &self,
+        cloud_entries: &[CloudEntry],
+        cloud_machines: &[CloudMachine],
+    ) -> MachineKind {
+        self.classify_known(cloud_entries, cloud_machines)
+            .unwrap_or(MachineKind::TeamCloud)
+    }
+
+    /// Classifies a session directly from its target identifiers into
+    /// [`MachineKind`].
+    pub fn classify_session(
+        cloud_project: Option<&str>,
+        remote_device: Option<&str>,
+        cloud_entries: &[CloudEntry],
+        cloud_machines: &[CloudMachine],
+    ) -> MachineKind {
+        Self::from_session_target(cloud_project, remote_device)
+            .classify(cloud_entries, cloud_machines)
+    }
 }
 
 impl fmt::Display for MachineId {
@@ -222,6 +297,96 @@ mod unit_tests {
         assert_eq!(
             MachineId::from_tab_root(&remote_root),
             MachineId::remote("dev-a")
+        );
+    }
+
+    #[test]
+    fn machine_and_session_classification_covers_all_four_ownership_kinds() {
+        let machines = vec![
+            CloudMachine {
+                id: "org-personal".into(),
+                name: "Personal".into(),
+                is_default: true,
+                ..Default::default()
+            },
+            CloudMachine {
+                id: "org-team".into(),
+                name: "Acme Team".into(),
+                is_default: false,
+                ..Default::default()
+            },
+        ];
+        let entries = vec![
+            CloudEntry {
+                id: "proj-personal".into(),
+                name: "My Cloud Mac".into(),
+                org: Some("org-personal".into()),
+                ..Default::default()
+            },
+            CloudEntry {
+                id: "proj-team".into(),
+                name: "Team Studio".into(),
+                org: Some("org-team".into()),
+                ..Default::default()
+            },
+        ];
+
+        assert_eq!(
+            MachineId::Local.classify(&entries, &machines),
+            MachineKind::ThisComputer
+        );
+        assert_eq!(
+            MachineId::remote("dev-mac-mini").classify(&entries, &machines),
+            MachineKind::OtherComputer
+        );
+        // Organization-keyed Cloud Machine IDs resolve directly.
+        assert_eq!(
+            MachineId::cloud("org-personal").classify(&entries, &machines),
+            MachineKind::PersonalCloud
+        );
+        assert_eq!(
+            MachineId::cloud("org-team").classify(&entries, &machines),
+            MachineKind::TeamCloud
+        );
+        // Project-keyed Cloud Machine IDs resolve via CloudEntry.org.
+        assert_eq!(
+            MachineId::cloud("proj-personal").classify(&entries, &machines),
+            MachineKind::PersonalCloud
+        );
+        assert_eq!(
+            MachineId::cloud("proj-team").classify(&entries, &machines),
+            MachineKind::TeamCloud
+        );
+        // Unknown Cloud IDs return None for classify_known and TeamCloud for classify.
+        assert_eq!(
+            MachineId::cloud("proj-unknown").classify_known(&entries, &machines),
+            None
+        );
+        assert_eq!(
+            MachineId::cloud("proj-unknown").classify(&entries, &machines),
+            MachineKind::TeamCloud
+        );
+
+        // Session target helpers resolve to the same four kinds.
+        assert_eq!(
+            MachineId::classify_session(None, None, &entries, &machines),
+            MachineKind::ThisComputer
+        );
+        assert_eq!(
+            MachineId::classify_session(Some("proj-personal"), None, &entries, &machines),
+            MachineKind::PersonalCloud
+        );
+        assert_eq!(
+            MachineId::classify_session(Some("proj-team"), None, &entries, &machines),
+            MachineKind::TeamCloud
+        );
+        assert_eq!(
+            MachineId::classify_session(None, Some("dev-mac-mini"), &entries, &machines),
+            MachineKind::OtherComputer
+        );
+        assert_eq!(
+            MachineId::from_session_target(Some(""), Some("")),
+            MachineId::Local
         );
     }
 }

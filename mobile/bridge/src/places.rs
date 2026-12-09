@@ -17,7 +17,7 @@ use po_session::features::session_ports::cloud_hosted::storage_dir;
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{agent, catalog, machines, services};
-use po_workspace::workspace::computer_identity::{ComputerIdentity, cloud_defaults};
+use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};
 
 use crate::{Change, Shared};
 
@@ -204,20 +204,12 @@ fn build_computers(
     machines: &[machines::CloudMachine],
 ) -> Vec<ComputerInfo> {
     // The look each computer saved, then desktop's defaults for the rest.
-    let own: HashMap<String, ComputerIdentity> = projects
-        .iter()
-        .filter_map(|p| {
-            let appearance = p.appearance.as_ref()?;
-            Some((p.id.clone(), ComputerIdentity::from_cloud_appearance(&p.id, appearance, None)))
-        })
-        .collect();
-    let defaults = cloud_defaults(projects.iter().map(|p| p.id.as_str()), &own);
+    let identities = resolve_cloud_entries(&projects);
     let mut computers: Vec<ComputerInfo> = projects
         .into_iter()
         .map(|p| {
-            let identity = own
+            let identity = identities
                 .get(&p.id)
-                .or_else(|| defaults.get(&p.id))
                 .cloned()
                 .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(&p.id));
             let space = p.org.as_deref().and_then(|org| machines.iter().find(|m| m.id == org));

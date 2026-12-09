@@ -3,9 +3,10 @@
 //! from the quiet palette and a composer banner — and how a Cloud Computer's
 //! look round-trips through `projects.appearance`. Pure data: desktop paints
 //! it (`po-ui` `ComputerMark`), the phone apps draw the same marks.
+use crate::workspace::cloud::catalog::CloudEntry;
 use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec, resolve_machine_livery};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// The 12 Hall-of-Fame computer silhouettes in unified flat style (`v1.html` B).
@@ -575,4 +576,160 @@ fn first_unused<T: Copy + Eq + std::hash::Hash>(palette: &[T], preferred: T, use
         .unwrap_or(preferred);
     used.insert(pick);
     pick
+}
+
+/// Normalizes a user-edited [`ComputerIdentity`] before persistence by trimming
+/// its optional display alias and dropping blank aliases.
+pub fn normalize_identity(mut identity: ComputerIdentity) -> ComputerIdentity {
+    identity.name = identity
+        .name
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty());
+    identity
+}
+
+/// Hydrates cloud-persisted visual identities (`projects.appearance`) into
+/// `identities`, queues local-only looks for manageable machines in `unsynced`,
+/// and recomputes collision-free `defaults` for uncustomised Cloud Computers.
+///
+/// Cloud is the source of truth whenever `entry.appearance` is present, except
+/// for an entry still listed in `unsynced`; local display aliases (`name`) are
+/// preserved.
+pub fn sync_cloud_appearances(
+    identities: &mut HashMap<String, ComputerIdentity>,
+    unsynced: &mut BTreeSet<String>,
+    defaults: &mut HashMap<String, ComputerIdentity>,
+    entries: &[CloudEntry],
+) -> bool {
+    let mut changed = false;
+    for entry in entries {
+        if unsynced.contains(&entry.id) {
+            continue;
+        }
+        let Some(appearance) = entry.appearance.as_ref() else {
+            if entry.can_rename && identities.contains_key(&entry.id) {
+                unsynced.insert(entry.id.clone());
+                changed = true;
+            }
+            continue;
+        };
+        let existing = identities.get(&entry.id);
+        let hydrated = ComputerIdentity::from_cloud_appearance(&entry.id, appearance, existing);
+        if existing != Some(&hydrated) {
+            identities.insert(entry.id.clone(), hydrated);
+            changed = true;
+        }
+    }
+    let next_defaults = cloud_defaults(entries.iter().map(|e| e.id.as_str()), identities);
+    if next_defaults != *defaults {
+        *defaults = next_defaults;
+        changed = true;
+    }
+    changed
+}
+
+/// Resolves the [`ComputerIdentity`] for `"local"` and every visible Cloud
+/// Computer ID using:
+/// 1. Persisted / cloud-synced identity in `identities`.
+/// 2. Collision-free default in `defaults`.
+/// 3. Deterministic order-independent hash fallback (`cloud_deterministic(id)`).
+pub fn resolve_identities(
+    identities: &HashMap<String, ComputerIdentity>,
+    defaults: &HashMap<String, ComputerIdentity>,
+    cloud_ids: &[&str],
+) -> HashMap<String, ComputerIdentity> {
+    let local = identities
+        .get("local")
+        .cloned()
+        .unwrap_or_else(ComputerIdentity::local_default);
+    let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
+    resolved.insert("local".to_owned(), local);
+    for id in cloud_ids {
+        let identity = identities
+            .get(*id)
+            .or_else(|| defaults.get(*id))
+            .cloned()
+            .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(id));
+        resolved.insert((*id).to_owned(), identity);
+    }
+    resolved
+}
+
+/// Stateless cloud-entry resolution for surfaces without local identity
+/// persistence (such as the mobile bridge): hydrates each entry's saved cloud
+/// appearance and assigns collision-free defaults to the rest.
+pub fn resolve_cloud_entries(entries: &[CloudEntry]) -> HashMap<String, ComputerIdentity> {
+    let mut own = HashMap::new();
+    let mut unsynced = BTreeSet::new();
+    let mut defaults = HashMap::new();
+    sync_cloud_appearances(&mut own, &mut unsynced, &mut defaults, entries);
+    let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    let mut resolved = resolve_identities(&own, &defaults, &ids);
+    resolved.remove("local");
+    resolved
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::workspace::cloud::services::ProjectAppearance;
+    use core::prelude::v1::test;
+
+    fn entry(id: &str, can_rename: bool, color: Option<u32>) -> CloudEntry {
+        CloudEntry {
+            id: id.into(),
+            name: id.into(),
+            can_rename,
+            appearance: color.map(|c| ProjectAppearance {
+                version: 1,
+                shape: Some("macpro13".into()),
+                color: Some(format!("#{c:06X}")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sync_and_resolve_identities_respect_unsynced_and_assign_distinct_defaults() {
+        let mut own = HashMap::new();
+        let mut unsynced = BTreeSet::new();
+        let mut defaults = HashMap::new();
+
+        own.insert(
+            "mine".into(),
+            normalize_identity(ComputerIdentity {
+                name: Some("  Studio  ".into()),
+                color: COMPUTER_COLORS[5],
+                ..ComputerIdentity::cloud_deterministic("mine")
+            }),
+        );
+        assert_eq!(own["mine"].name.as_deref(), Some("Studio"));
+        unsynced.insert("mine".into());
+
+        let entries = vec![
+            entry("mine", true, Some(COMPUTER_COLORS[3])),
+            entry("saved", true, Some(COMPUTER_COLORS[4])),
+            entry("fresh-a", true, None),
+            entry("fresh-b", true, None),
+        ];
+
+        assert!(sync_cloud_appearances(&mut own, &mut unsynced, &mut defaults, &entries));
+        // Unsynced local choice is preserved even when the server still has an older color.
+        assert_eq!(own["mine"].color, COMPUTER_COLORS[5]);
+        assert_eq!(own["saved"].color, COMPUTER_COLORS[4]);
+        assert_eq!(own["saved"].shape, ComputerShape::MacPro13);
+
+        let resolved = resolve_identities(&own, &defaults, &["mine", "saved", "fresh-a", "fresh-b"]);
+        assert!(resolved.contains_key("local"));
+        assert_eq!(resolved["mine"].color, COMPUTER_COLORS[5]);
+        assert_ne!(resolved["fresh-a"].color, resolved["fresh-b"].color);
+
+        // Stateless helper resolves saved appearances and collision-free defaults identically.
+        let stateless = resolve_cloud_entries(&entries);
+        assert!(!stateless.contains_key("local"));
+        assert_eq!(stateless["mine"].color, COMPUTER_COLORS[3]);
+        assert_eq!(stateless["saved"].color, COMPUTER_COLORS[4]);
+        assert_ne!(stateless["fresh-a"].color, stateless["fresh-b"].color);
+    }
 }
