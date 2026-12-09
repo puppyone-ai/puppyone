@@ -4,7 +4,7 @@ import SwiftUI
 /// BYO CLI + model + effort), and send. The new-chat sheet puts it under its place list; a computer's page
 /// puts it at the bottom, already pointed at that computer, so there is no "where does it run" step.
 struct ChatStarter: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var place: Place?
     /// Show the computer and folder in the composer (the sheet does; a computer's page already says it).
     var showPlace = true
@@ -42,8 +42,9 @@ struct ChatStarter: View {
     /// The Agent this computer last used (core remembers it per computer).
     private func pickAgentForPlace() {
         guard let cid = place?.cid else { return }
-        if !store.isSample {
-            store.probeAgents(cid)
+        switch store.backend.agentCatalogMode {
+        case .dynamic:
+            store.backend.probeAgents(computerId: cid)
             if let info = store.agentsInfo(for: cid), let sel = info.selectedCli {
                 agent = AgentKind(agentId: sel)
                 let cli = info.clis.first { $0.id == sel }
@@ -54,13 +55,15 @@ struct ChatStarter: View {
                 model = nil
                 effort = nil
             }
-        } else if !store.agents(on: cid).contains(agent) {
-            agent = store.agents(on: cid).first ?? .puppy
+        case .staticList:
+            if !store.agents(on: cid).contains(agent) {
+                agent = store.agents(on: cid).first ?? .puppy
+            }
         }
     }
 
     private var agentsInfo: ComputerAgentsInfo? {
-        guard !store.isSample, let cid = place?.cid else { return nil }
+        guard let cid = place?.cid else { return nil }
         return store.agentsInfo(for: cid)
     }
 
@@ -76,7 +79,7 @@ struct ChatStarter: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 agent = .puppy; model = nil; effort = nil
-                if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil) }
+                if let cid = place?.cid { store.backend.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
             } label: {
                 HStack(spacing: 10) {
                     AgentMark(kind: .puppy, size: 18)
@@ -188,7 +191,8 @@ struct ChatStarter: View {
 
     private var agentMenu: some View {
         Menu {
-            if store.isSample {
+            switch store.backend.agentCatalogMode {
+            case .staticList:
                 ForEach(store.agents(on: place?.cid)) { k in
                     if k.models.count > 1 {
                         Menu {
@@ -204,10 +208,10 @@ struct ChatStarter: View {
                         }
                     }
                 }
-            } else {
+            case .dynamic:
                 Button {
                     agent = .puppy; model = nil; effort = nil
-                    if let cid = place?.cid { store.selectPersonalAgent(cid, cliId: nil) }
+                    if let cid = place?.cid { store.backend.selectPersonalAgent(computerId: cid, cliId: nil, model: nil, effort: nil) }
                 } label: {
                     if agent == .puppy { Label(AgentKind.puppy.name, systemImage: "checkmark") }
                     else { Text(AgentKind.puppy.name) }
@@ -257,7 +261,7 @@ struct ChatStarter: View {
                 }
                 Divider()
                 Button(role: .destructive) {
-                    if let cid = place?.cid { store.logoutCli(cid, cliId: cli.id) }
+                    if let cid = place?.cid { store.backend.logoutCli(computerId: cid, cliId: cli.id) }
                 } label: { Label("Sign out \(cli.label)", systemImage: "rectangle.portrait.and.arrow.right") }
             } label: {
                 if agent == kind { Label(cli.label, systemImage: "checkmark") }
@@ -279,12 +283,12 @@ struct ChatStarter: View {
         model = m
         effort = e
         if let cid = place?.cid {
-            store.selectPersonalAgent(cid, cliId: cliId, model: m, effort: e)
+            store.backend.selectPersonalAgent(computerId: cid, cliId: cliId, model: m, effort: e)
         }
     }
 
     private var byoBlocked: Bool {
-        guard !store.isSample, agent != .puppy else { return false }
+        guard store.backend.agentCatalogMode == .dynamic, agent != .puppy else { return false }
         return !(selectedCliInfo?.loggedIn ?? false)
     }
 

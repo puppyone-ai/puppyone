@@ -4,7 +4,7 @@ import WebKit
 /// What's on one computer, as pages you swipe between: Files, Screen (cloud computers), History and Settings.
 /// A floating glass tab bar at the bottom names them; its lens follows your finger.
 struct ComputerView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     @State private var tab: ComputerTab?
     /// Where the pager is, in pages, as it moves.
@@ -59,11 +59,11 @@ struct ComputerView: View {
             .alert("Rename Computer", isPresented: $renaming) {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
-                Button("Rename") { store.renameComputer(cid, to: newName) }
+                Button("Rename") { store.backend.renameComputer(computerId: cid, to: newName) }
             }
             .sheet(isPresented: $lookPicker) { LookPicker(cid: cid).presentationDetents([.medium, .large]) }
             .confirmationDialog("Restart \(c.name)?", isPresented: $confirmRestart, titleVisibility: .visible) {
-                Button("Restart") { store.restart(cid) }
+                Button("Restart") { store.backend.restart(computerId: cid) }
             } message: { Text("Agents working on it stop. Files stay.") }
             .confirmationDialog("Delete \(c.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(c.isCloud ? "Delete Computer" : "Remove", role: .destructive) { store.deleteComputer(cid) }
@@ -80,11 +80,18 @@ struct ComputerView: View {
     private func page(_ t: ComputerTab, _ c: Computer, near: Bool) -> some View {
         List {
             switch t {
-            case .files: if store.isSample { FilesTab(c: c) } else { CoreFilesTab(c: c) }
+            case .files:
+                switch store.backend.filesPresentation {
+                case .local: FilesTab(c: c)
+                case .remote: CoreFilesTab(c: c)
+                }
             case .screen:
                 if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
             case .history:
-                if !store.isSample { CoreHistoryTab(c: c) } else if c.isCloud { HistoryTab(c: c) } else { ChangesTab(c: c) }
+                switch store.backend.filesPresentation {
+                case .remote: CoreHistoryTab(c: c)
+                case .local: if c.isCloud { HistoryTab(c: c) } else { ChangesTab(c: c) }
+                }
             case .settings: SettingsTab(c: c, rename: startRename, look: { lookPicker = true },
                                         restart: { confirmRestart = true }, delete: { confirmDelete = true })
             }
@@ -158,7 +165,7 @@ struct PageTabs: View {
 // MARK: files
 
 private struct FilesTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     @State private var opened: Set<String> = []
     @State private var closed: Set<String> = []
@@ -167,11 +174,12 @@ private struct FilesTab: View {
         if c.status == .offline {
             Section { ContentUnavailableView("\(c.name) is offline", systemImage: "wifi.slash", description: Text("Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")) }
         } else if c.status == .creating {
-            Section { ProgressView(value: store.createProgress[c.id] ?? 0) { Text("Setting up \(c.name)…") } }
+            Section { ProgressView(value: store.backend.createProgress(computerId: c.id) ?? 0) { Text("Setting up \(c.name)…") } }
         } else {
             Section {
-                ForEach(store.rootFolders(c.id)) { top in
-                    let isOpen = opened.contains(top.n) || (top.n == store.rootFolders(c.id).first?.n && !closed.contains(top.n))
+                let roots = store.backend.rootFolders(computerId: c.id)
+                ForEach(roots) { top in
+                    let isOpen = opened.contains(top.n) || (top.n == roots.first?.n && !closed.contains(top.n))
                     Button {
                         withAnimation {
                             if isOpen { opened.remove(top.n); closed.insert(top.n) } else { opened.insert(top.n); closed.remove(top.n) }
@@ -214,12 +222,12 @@ struct FileRow: View {
 
 /// A folder anywhere below a computer's top folders.
 struct FolderView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
 
     var body: some View {
-        let n = store.node(cid, path)
+        let n = store.backend.fileNode(computerId: cid, path: path)
         List {
             if let kids = n?.kids, !kids.isEmpty {
                 ForEach(kids) { k in
@@ -248,13 +256,13 @@ struct FolderView: View {
 
 /// A file: web pages render, Markdown reads, code shows its lines.
 struct FileView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
 
     var body: some View {
-        let node = store.node(cid, path)
-        let body = store.bodies["\(cid):\(path.joined(separator: "/"))"]
+        let node = store.backend.fileNode(computerId: cid, path: path)
+        let body = store.backend.fileBody(computerId: cid, path: path)
         Group {
             switch body?.kind {
             case "html": WebPage(html: FitnessPage.html).ignoresSafeArea(edges: .bottom)
@@ -347,7 +355,7 @@ enum FitnessPage {
 // MARK: screen
 
 private struct ScreenTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     @State private var full = false
     @State private var publishNote = false
@@ -367,7 +375,7 @@ private struct ScreenTab: View {
                     Label("\(c.name) is asleep", systemImage: "moon.zzz")
                 } description: { Text("It wakes in a few seconds.") } actions: {
                     if store.capabilities.computerActions {
-                        Button("Wake") { store.wake(c.id) }.buttonStyle(.glassProminent)
+                        Button("Wake") { store.backend.wake(computerId: c.id) }.buttonStyle(.glassProminent)
                     }
                 }
             } else if !c.status.isUp {
@@ -413,11 +421,11 @@ private struct ScreenTab: View {
 // MARK: history
 
 private struct HistoryTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
 
     var body: some View {
-        let all = store.commits[c.id] ?? []
+        let all = store.backend.sampleCommits(computerId: c.id)
         if all.isEmpty {
             Section { ContentUnavailableView("No versions yet", systemImage: "clock.arrow.circlepath", description: Text("Every time an Agent finishes, a version is saved here.")) }
         }
@@ -448,7 +456,7 @@ private struct CommitRow: View {
 }
 
 struct Author: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var a: String
     var size: CGFloat
     var body: some View {
@@ -469,10 +477,10 @@ struct Counts: View {
 }
 
 private struct ChangesTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     var body: some View {
-        let ch = store.changes[c.id] ?? []
+        let ch = store.backend.sampleChanges(computerId: c.id)
         Section {
             if ch.isEmpty { Text("Nothing changed since the last save").foregroundStyle(.secondary) }
             ForEach(ch, id: \.path) { f in
@@ -506,14 +514,14 @@ struct ChangeRow: View {
 
 /// One saved version: which chat made it, what it touched, and a way back.
 struct CommitView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var cid: String
     var id: String
     @State private var confirm = false
 
     var body: some View {
-        if let k = store.commits[cid]?.first(where: { $0.id == id }) {
+        if let k = store.backend.sampleCommits(computerId: cid).first(where: { $0.id == id }) {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -540,21 +548,21 @@ struct CommitView: View {
             .navigationTitle(k.tm)
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Go back to before “\(k.msg)”?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Go Back") { store.restore(cid, id); dismiss() }
+                Button("Go Back") { store.backend.restoreCommit(computerId: cid, commitId: id); dismiss() }
             } message: { Text("This saves a new version that undoes it. Nothing is lost.") }
         }
     }
 }
 
 struct DiffView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var commit: String?
     var path: String
 
     var body: some View {
-        let f = (commit.flatMap { c in store.commits[cid]?.first { $0.id == c }?.files } ?? store.changes[cid] ?? []).first { $0.path == path }
-        let lines = store.diff(for: path, add: f?.add ?? 3, del: f?.del ?? 1)
+        let f = (commit.flatMap { c in store.backend.sampleCommits(computerId: cid).first { $0.id == c }?.files } ?? store.backend.sampleChanges(computerId: cid)).first { $0.path == path }
+        let lines = store.backend.sampleDiff(path: path, add: f?.add ?? 3, del: f?.del ?? 1)
         ScrollView([.vertical, .horizontal]) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in DiffRow(line: l) }
@@ -584,7 +592,7 @@ private struct DiffRow: View {
 // MARK: settings
 
 private struct SettingsTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     var rename: () -> Void
     var look: () -> Void
@@ -610,14 +618,14 @@ private struct SettingsTab: View {
                 Section {
                     LabeledContent("Size", value: c.size ?? "")
                     LabeledContent("Region", value: c.region ?? "")
-                    Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.setSleepAfter(c.id, $0) })) {
+                    Picker("Sleep After", selection: Binding(get: { c.sleepAfter ?? "1 hour" }, set: { store.backend.setSleepAfter(computerId: c.id, $0) })) {
                         ForEach(["15 minutes", "1 hour", "4 hours", "Never"], id: \.self) { Text($0) }
                     }
                 } footer: { Text("It sleeps when no Agent has worked on it for this long. Sending a message wakes it.") }
                 Section {
                     LabeledContent("Status") { HStack(spacing: 6) { StatusDot(status: c.status); Text(c.status.label) } }
-                    if c.status == .asleep { Button("Wake") { store.wake(c.id) } }
-                    else { Button("Sleep Now") { store.sleep(c.id) }.disabled(!c.status.isUp) }
+                    if c.status == .asleep { Button("Wake") { store.backend.wake(computerId: c.id) } }
+                    else { Button("Sleep Now") { store.backend.sleep(computerId: c.id) }.disabled(!c.status.isUp) }
                     Button("Restart…", action: restart).disabled(!c.status.isUp)
                 }
                 Section { Button("Delete Computer…", role: .destructive, action: delete) }
@@ -648,7 +656,7 @@ private struct SettingsTab: View {
 
 /// Shape and colour: twelve computers, twelve quiet colours.
 struct LookPicker: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var cid: String
     @State private var shape = ""
@@ -662,7 +670,7 @@ struct LookPicker: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(role: .confirm) { store.setLook(cid, shape: shape, color: color); dismiss() }
+                        Button(role: .confirm) { store.backend.setLook(computerId: cid, shape: shape, color: color); dismiss() }
                     }
                 }
         }
@@ -671,7 +679,7 @@ struct LookPicker: View {
 }
 
 struct LookGrid: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Binding var shape: String
     @Binding var color: String
 

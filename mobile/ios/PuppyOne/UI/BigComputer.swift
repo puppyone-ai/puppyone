@@ -24,7 +24,7 @@ struct Presence: Equatable {
     static let empty = Presence(tone: .on, text: "", short: "")
 }
 
-extension Store {
+extension AppStore {
     /// Recomputes `presence` for every computer; skips publishing when unchanged.
     func recomputePresence() {
         var byComputer: [String: [ChatModel]] = [:]
@@ -49,7 +49,7 @@ extension Store {
         default: break
         }
         if let ask = mine.first(where: { $0.st == .approval }) {
-            let canDecideNow = isSample || (open[ask.id] != nil && ask.approvalId != nil)
+            let canDecideNow = canDecide(ask.id)
             return Presence(
                 tone: .need,
                 text: String(localized: "\(ask.agent.name) needs you"),
@@ -116,7 +116,7 @@ struct PresenceLine: View {
 
 /// A computer, big: body, highlight, the floor under it, and a real screen.
 struct BigComputer: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     var size: CGFloat
     var face: Face = .auto
@@ -203,7 +203,7 @@ struct BigComputer: View {
 
 /// What shows in the screen cut-out.
 private struct ScreenFace: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     var face: BigComputer.Face
     var presence: Presence
@@ -213,13 +213,13 @@ private struct ScreenFace: View {
             Color(hex: "#101114")
             switch c.status {
             case .creating, .waking, .restarting:
-                BootFace(progress: c.status == .creating ? store.createProgress[c.id] : nil)
+                BootFace(progress: c.status == .creating ? store.backend.createProgress(computerId: c.id) : nil)
             case .asleep, .offline:
                 LinearGradient(colors: [Color(hex: "#1D1E22"), Color(hex: "#121316")], startPoint: .topLeading, endPoint: .bottomTrailing)
             default:
                 if face == .plain {
                     EmptyView()
-                } else if c.isCloud && store.isSample {
+                } else if c.isCloud && store.backend.screenPresentation == .simulated {
                     GeometryReader { g in
                         RemoteScreen(cid: c.id).frame(width: max(g.size.width, g.size.height * 1.6), height: max(g.size.height, g.size.width / 1.6))
                             .frame(width: g.size.width, height: g.size.height)
@@ -325,7 +325,7 @@ struct NewComputerSlot: View {
 /// The computers in the bar of a computer's page, as a wheel: the current one sits in a glass lens in the
 /// middle, its neighbours slide in and out beside it as you page, fading towards the edges. Tap one to go there.
 struct ComputersCarousel: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     /// The pager's position, in pages (fractional while you swipe).
     var pos: CGFloat
     var current: String

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The app's root: sign-in, or the stack that starts at your computers.
 struct RootView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Namespace private var zoom
 
     var body: some View {
@@ -46,11 +46,20 @@ struct RootView: View {
                             case .computer(let cid): ComputerPage(cid: cid)
                             case .computerDetails(let cid): ComputerView(cid: cid, start: store.computerTab[cid] ?? .files)
                             case .folder(let cid, let path):
-                                if store.isSample { FolderView(cid: cid, path: path) } else { CoreFolderView(cid: cid, path: path) }
+                                switch store.backend.filesPresentation {
+                                case .local: FolderView(cid: cid, path: path)
+                                case .remote: CoreFolderView(cid: cid, path: path)
+                                }
                             case .file(let cid, let path):
-                                if store.isSample { FileView(cid: cid, path: path) } else { CoreFileView(cid: cid, path: path) }
+                                switch store.backend.filesPresentation {
+                                case .local: FileView(cid: cid, path: path)
+                                case .remote: CoreFileView(cid: cid, path: path)
+                                }
                             case .commit(let cid, let id):
-                                if store.isSample { CommitView(cid: cid, id: id) } else { CoreVersionView(cid: cid, id: id) }
+                                switch store.backend.filesPresentation {
+                                case .local: CommitView(cid: cid, id: id)
+                                case .remote: CoreVersionView(cid: cid, id: id)
+                                }
                             case .diff(let cid, let commit, let path): DiffView(cid: cid, commit: commit, path: path)
                             case .computers: ComputersView()
                             case .newComputer: NewComputerView()
@@ -114,7 +123,7 @@ extension View {
 /// Home: all your computers. Each one shows what is on its screen (or what its Agent is doing); tap one to
 /// go into it. Whatever needs you is pinned at the bottom, answerable from here.
 struct HomeView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @State private var query = ""
 
     var body: some View {
@@ -160,7 +169,7 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
                 .listRowBackground(Color.clear)
             }
-        } else if !store.isSample && store.loadState != .ready {
+        } else if store.loadState != .ready {
             Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40).listRowBackground(Color.clear) }
         } else {
             EmptyComputers()
@@ -200,7 +209,7 @@ private struct GroupHeader: View {
 
 /// One computer on Home: the object itself, its name, and one short line.
 private struct ComputerTile: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.zoomSpace) private var zoom
     var c: Computer
 
@@ -233,7 +242,7 @@ private struct ComputerTile: View {
 
 /// The free place after the computers: get a new one.
 private struct AddTile: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var title: LocalizedStringKey
     var route: Route
 
@@ -264,7 +273,7 @@ struct TileStyle: ButtonStyle {
 
 /// Whatever needs you, pinned above the bottom bar: answer it here, or tap through to the chat.
 struct ApprovalPin: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var on: String?
 
     var body: some View {
@@ -333,13 +342,13 @@ struct ChatRow: View {
 
 /// Chats and files, in two sections.
 private struct SearchResults: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var query: String
 
     var body: some View {
         let q = query.lowercased()
         let chats = store.allChats.filter { $0.t.lowercased().contains(q) || $0.turns.contains { $0.u.lowercased().contains(q) } }
-        let files = store.computers.flatMap { c in flatten(c.id, store.rootFolders(c.id), []).filter { $0.node.n.lowercased().contains(q) } }
+        let files = store.computers.flatMap { c in flatten(c.id, store.backend.rootFolders(computerId: c.id), []).filter { $0.node.n.lowercased().contains(q) } }
         Section("Chats") {
             if chats.isEmpty { Text("No chats").foregroundStyle(.secondary) }
             ForEach(chats) { ch in NavigationLink(value: Route.chat(ch.id)) { ChatRow(chat: ch) } }
@@ -367,7 +376,7 @@ private struct SearchResults: View {
 }
 
 private struct EmptyComputers: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var body: some View {
         Section {
             VStack(spacing: 8) {
@@ -394,7 +403,7 @@ private struct EmptyComputers: View {
 
 /// First launch: one way in. The sign-in page itself offers Apple, Google, GitHub and email, as on desktop.
 struct WelcomeView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var body: some View {
         let state = store.account?.state
         VStack(spacing: 14) {
@@ -411,7 +420,7 @@ struct WelcomeView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("Cancel") { store.cancelSignIn() }.controlSize(.large)
             } else {
-                Button { store.signIn() } label: { Text("Sign In").frame(maxWidth: .infinity) }
+                Button { store.backend.signIn() } label: { Text("Sign In").frame(maxWidth: .infinity) }
                     .buttonStyle(.glassProminent).controlSize(.large)
                     .disabled(store.startError != nil || state == .blocked)
             }

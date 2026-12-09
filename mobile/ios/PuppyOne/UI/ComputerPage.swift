@@ -4,7 +4,7 @@ import SwiftUI
 /// and what it's doing, then its chats. Swipe sideways, or tap another in the row, to go to the next computer.
 /// Typing at the bottom starts a new chat right here, so there is no "where does it run" step.
 struct ComputerPage: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.zoomSpace) private var zoom
     let cid: String
     @State private var current: String?
@@ -64,7 +64,7 @@ struct ComputerPage: View {
 /// One computer's page in the pager: the computer, its name (which opens its menu) and line, Screen and
 /// Files beside it, then its chats.
 private struct ComputerChats: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
 
     var body: some View {

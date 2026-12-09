@@ -17,7 +17,7 @@ enum StressFeed {
         return value.isEmpty || value.hasPrefix("-") ? nil : value
     }
 
-    static func start(on store: Store) {
+    static func start(on store: AppStore) {
         guard let chatId = targetChatId else { return }
         // Keep working chats' clocks consistent without letting the sample script finish mid-stress.
         for ch in store.allChats where ch.st == .working {

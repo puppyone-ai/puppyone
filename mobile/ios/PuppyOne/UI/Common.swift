@@ -29,7 +29,7 @@ struct ComputerMark: View {
 }
 
 private struct BusyLight: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var shape: String
     var color: String
     var size: CGFloat

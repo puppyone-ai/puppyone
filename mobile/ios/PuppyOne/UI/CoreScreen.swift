@@ -19,12 +19,12 @@ final class ScreenFeed {
 
     init(cid: String) { self.cid = cid }
 
-    func attach(_ core: Mobile) {
+    func attach(_ backend: any Backend) {
         users += 1
         guard live == nil else { return }
         let l = ScreenListener(feed: self)
         listener = l
-        live = try? core.openScreen(computerId: cid, rgba: false, events: l)
+        live = try? backend.openScreen(computerId: cid, rgba: false, events: l)
         l.live = live
         if let live { state = live.state() } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
@@ -98,7 +98,7 @@ final class ScreenListener: ScreenEvents, @unchecked Sendable {
     }
 }
 
-extension Store {
+extension AppStore {
     /// Read-only lookup of a computer's live screen feed (safe to call from `body`).
     func screenFeed(_ cid: String) -> ScreenFeed? { screens[cid] }
 
@@ -113,7 +113,7 @@ extension Store {
 
 /// The live picture; once you've taken over, drag moves the pointer and a tap clicks.
 struct LiveScreenView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var interactive = false
     /// The island's thumbnail: the picture only, no words.
@@ -151,7 +151,7 @@ struct LiveScreenView: View {
         }
         .onAppear {
             let f = store.ensureScreen(cid)
-            if let core = store.core { f.attach(core) }
+            f.attach(store.backend)
         }
         .onDisappear { store.screenFeed(cid)?.detach() }
     }

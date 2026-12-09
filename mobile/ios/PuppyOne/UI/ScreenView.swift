@@ -7,7 +7,7 @@ import UIKit
 /// Collapsed: the island grows two ears (the computer, a live thumbnail). Pulled down: it grows into the screen.
 /// This is the app's own drawing matched to the island's shape; the system island API cannot show video.
 struct IslandScreen: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @State private var drag: CGFloat = 0
     @State private var fullScreen: String?
 
@@ -70,7 +70,7 @@ struct IslandScreen: View {
 struct IdentifiedString: Identifiable { var id: String }
 
 private struct IslandEars: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
     var body: some View {
@@ -78,7 +78,7 @@ private struct IslandEars: View {
             ComputerMark(computer, size: 20, busy: store.isBusy(computer.id))
             Spacer()
             Group {
-                if store.isSample { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
+                if store.backend.screenPresentation == .simulated { RemoteScreen(cid: computer.id, off: !computer.status.isUp) }
                 // Live only while its Agent works (the computer is awake then); a glance never wakes it.
                 else if chat.st == .working { LiveScreenView(cid: computer.id, compact: true) }
                 else { Image(systemName: "display").font(.system(size: 15)).foregroundStyle(.white.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -91,7 +91,7 @@ private struct IslandEars: View {
 }
 
 private struct IslandPanel: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
     var fullScreen: () -> Void
@@ -140,12 +140,15 @@ private struct IslandPanel: View {
 
 /// The screen, plus the pointer you drive after taking over (drag moves it, tap clicks).
 struct ScreenWithControl: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     @State private var pointer: CGPoint?
 
     var body: some View {
-        if store.isSample { sample } else {
+        switch store.backend.screenPresentation {
+        case .simulated:
+            sample
+        case .live:
             LiveScreenView(cid: cid, interactive: store.tookOver.contains(cid))
                 .overlay {
                     if store.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
@@ -295,7 +298,7 @@ struct RemoteScreen: View {
 // MARK: full screen
 
 struct FullScreenView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var cid: String
     @State private var typing = false
@@ -305,7 +308,7 @@ struct FullScreenView: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if mine && typing && !store.isSample, let feed = store.screenFeed(cid) {
+            if mine && typing && store.backend.screenPresentation == .live, let feed = store.screenFeed(cid) {
                 VStack { Spacer(); ScreenKeyboard(feed: feed, name: store.computer(cid)?.name ?? "").padding(16) }
             }
             HStack(spacing: 12) {

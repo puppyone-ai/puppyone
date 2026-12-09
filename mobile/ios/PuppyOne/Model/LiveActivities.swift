@@ -7,7 +7,7 @@ import Foundation
 enum LiveActivities {
     private static var last: [String: AgentActivityAttributes.ContentState] = [:]
 
-    static func sync(_ store: Store) {
+    static func sync(_ store: AppStore) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let live = Activity<AgentActivityAttributes>.activities
         for ch in store.allChats {

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// All computers, and the two ways to add one.
 struct ComputersView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         List {
@@ -42,7 +42,7 @@ struct ComputersView: View {
 
 /// A new cloud computer: how it looks, what it's called, how big, where.
 struct NewComputerView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @State private var shape = ""
     @State private var color = ""
     @State private var name = ""
@@ -74,9 +74,10 @@ struct NewComputerView: View {
             ToolbarItem(placement: .confirmationAction) {
                 if store.capabilities.createComputer {
                     Button("Create") {
-                        let id = store.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region)
-                        store.path.removeAll { $0 == .newComputer || $0 == .computers }
-                        store.path.append(.computer(id))
+                        if let id = store.backend.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region) {
+                            store.path.removeAll { $0 == .newComputer || $0 == .computers }
+                            store.path.append(.computer(id))
+                        }
                     }
                     .buttonStyle(.glassProminent)
                 }
@@ -96,7 +97,7 @@ struct NewComputerView: View {
 
 /// Your own Mac or PC: install PuppyOne there and sign in with the same account.
 struct UseOwnComputerView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         List {
@@ -134,7 +135,7 @@ struct UseOwnComputerView: View {
 
 /// Account, plan, notifications, appearance, computers, sign out.
 struct SettingsView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @State private var confirmSignOut = false
 
     var body: some View {
@@ -182,21 +183,21 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { store.signOut() }
+            Button("Sign Out", role: .destructive) { store.backend.signOut() }
         } message: { Text("Agents on your computers keep working.") }
     }
 }
 
 /// A shell on the computer, in the chat's folder.
 struct TerminalView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var folder: String?
     @State private var line = ""
     @FocusState private var typing: Bool
 
     var body: some View {
-        let log = store.terminal[cid] ?? []
+        let log = store.backend.terminalLog(computerId: cid)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -219,7 +220,7 @@ struct TerminalView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .foregroundStyle(.white)
                     .focused($typing)
-                    .onSubmit { store.runTerminal(cid, folder: folder, line); line = ""; typing = true }
+                    .onSubmit { store.backend.runTerminal(computerId: cid, folder: folder, line: line); line = ""; typing = true }
             }
             .font(.system(.body, design: .monospaced))
             .padding(.horizontal, 16).padding(.vertical, 12)

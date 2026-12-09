@@ -4,15 +4,6 @@ import SwiftUI
 // A computer's files and saved versions through the shared core, read the way desktop reads them:
 // files live from its Cloud Workspace (opening them may wake it), saved versions from the Control Plane.
 
-extension Store {
-    /// Opens the computer's files unless they're open; `again` reopens them.
-    func openFiles(_ cid: String, again: Bool = false) {
-        guard let core else { return }
-        core.openFiles(computerId: cid, again: again)
-        filesState[cid] = core.filesState(computerId: cid)
-    }
-}
-
 /// Folder, then kind, as the format registry names it.
 func fileSymbol(kind: String) -> String {
     switch kind {
@@ -56,7 +47,7 @@ struct EntryRow: View {
 
 /// Opening the computer's files: desktop's stage line, its failure and a retry.
 private struct OpeningState: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var body: some View {
         switch store.filesState[cid] ?? .closed {
@@ -80,7 +71,7 @@ private struct OpeningState: View {
 
 /// The Files tab: the computer's top level; its folders open in place.
 struct CoreFilesTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     @State private var root: [FileEntry]?
     @State private var kids: [String: [FileEntry]] = [:]
@@ -153,9 +144,8 @@ struct CoreFilesTab: View {
     }
 
     private func load() async {
-        guard let core = store.core else { return }
         do {
-            let rows = try await core.listFiles(computerId: c.id, path: "")
+            let rows = try await store.backend.listFiles(computerId: c.id, path: "")
             root = rows
             error = nil
             // The first folder starts open, as on the sample.
@@ -170,24 +160,13 @@ struct CoreFilesTab: View {
     }
 
     private func loadKids(_ path: String) async {
-        guard let core = store.core else { return }
-        if let rows = try? await core.listFiles(computerId: c.id, path: path) { kids[path] = rows }
-    }
-}
-
-extension MobileError {
-    var text: String {
-        switch self {
-        case .Configuration: String(localized: "This build has no account service.")
-        case .SecureStorage: String(localized: "No secure storage for the sign-in on this device.")
-        case .Failed(let reason): reason
-        }
+        if let rows = try? await store.backend.listFiles(computerId: c.id, path: path) { kids[path] = rows }
     }
 }
 
 /// A folder anywhere below the top level.
 struct CoreFolderView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
     @State private var rows: [FileEntry]?
@@ -229,15 +208,14 @@ struct CoreFolderView: View {
     }
 
     private func load() async {
-        guard let core = store.core else { return }
-        do { rows = try await core.listFiles(computerId: cid, path: path.joined(separator: "/")); error = nil }
+        do { rows = try await store.backend.listFiles(computerId: cid, path: path.joined(separator: "/")); error = nil }
         catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
     }
 }
 
 /// A file: Markdown reads, web pages render, images and PDFs show, code shows its lines.
 struct CoreFileView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
     @State private var content: FileContent?
@@ -314,8 +292,7 @@ struct CoreFileView: View {
     }
 
     private func load() async {
-        guard let core = store.core else { return }
-        do { content = try await core.readFile(computerId: cid, path: path.joined(separator: "/")); error = nil }
+        do { content = try await store.backend.readFile(computerId: cid, path: path.joined(separator: "/")); error = nil }
         catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
     }
 
@@ -390,7 +367,7 @@ private struct WhoMark: View {
 
 /// The History tab: every saved version, newest first, by day.
 struct CoreHistoryTab: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var c: Computer
     @State private var list: VersionList?
     @State private var error: String?
@@ -435,10 +412,9 @@ struct CoreHistoryTab: View {
     private func days(_ vs: [VersionInfo]) -> [String] { vs.map(\.day).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
     private func load(more: Bool) async {
-        guard let core = store.core else { return }
         loadingMore = more
         defer { loadingMore = false }
-        do { list = try await core.versions(computerId: c.id, more: more); error = nil }
+        do { list = try await store.backend.versions(computerId: c.id, more: more); error = nil }
         catch { if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription } }
     }
 }
@@ -464,7 +440,7 @@ private struct VersionRow: View {
 
 /// One saved version: who saved it and which files it changed.
 struct CoreVersionView: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var cid: String
     var id: String
     @State private var v: VersionInfo?
@@ -503,8 +479,7 @@ struct CoreVersionView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
-            guard let core = store.core else { return }
-            do { v = try await core.version(computerId: cid, versionId: id) }
+            do { v = try await store.backend.version(computerId: cid, versionId: id) }
             catch { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
         }
     }

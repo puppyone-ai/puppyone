@@ -6,20 +6,20 @@ import UserNotifications
 struct PuppyOneApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
-    private let store: Store = {
+    private let store: AppStore = {
         #if DEBUG
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-            return Store.sample()
+            return AppStore.sample()
         }
         if let mode = ByoDemoLaunch.mode {
-            return Store.byoDemo(mode: mode)
+            return AppStore.byoDemo(mode: mode)
         }
         // `-PuppyOneSampleData`: the design's sample computers and chats, no account (screenshots).
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleData") {
-            return Store.sample()
+            return AppStore.sample()
         }
         #endif
-        return Store.shared
+        return AppStore.live()
     }()
 
     init() {

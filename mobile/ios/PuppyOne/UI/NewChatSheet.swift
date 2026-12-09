@@ -4,7 +4,7 @@ import SwiftUI
 /// Agent and says what to do.
 struct NewChatSheet: View {
     var demoOpenAgentMenu = false
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var place: Place?
 

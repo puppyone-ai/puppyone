@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct ChatView: View {
     let id: String
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var attachments: [String] = []
@@ -26,7 +26,7 @@ struct ChatView: View {
             let expanded = store.islandExpanded && c.isCloud
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if ch.turns.isEmpty && !store.isSample && !ch.id.hasPrefix("new-") {
+                    if ch.turns.isEmpty && store.backend.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
                     } else if ch.turns.isEmpty { EmptyChat(chat: ch, computer: c).padding(.top, 120) }
                     ForEach(Array(ch.turns.enumerated()), id: \.element.id) { ti, turn in
@@ -57,7 +57,7 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     StatusBanner(chat: ch, computer: c)
-                    if !store.isSample, ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
+                    if ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
                         AgentSetupCard(computerId: c.id, status: status)
                             .padding(.horizontal, 12)
                     }
@@ -113,7 +113,7 @@ struct ChatView: View {
             .onChange(of: ch.st) { _, st in if st == .approval { approvalHidden = false } }
             .onAppear {
                 store.openChat(id)
-                if ch.turns.isEmpty && ch.sessionId == nil && (ch.id.hasPrefix("new-") || store.isSample) { typing = true }
+                if store.backend.shouldAutoFocusEmptyChat(ch) { typing = true }
             }
             .onDisappear {
                 store.closeChat(id)
@@ -149,7 +149,7 @@ struct ChatView: View {
 
 /// When the screen hangs open from the island, the navigation bar hides; this row sits under the screen instead.
 private struct ExpandedHeader<M: View>: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
     var menu: () -> M
@@ -333,7 +333,7 @@ private struct StepRow: View {
 // MARK: composer
 
 private struct Composer: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
     @Binding var draft: String
@@ -419,7 +419,7 @@ private struct Composer: View {
 
 /// One line above the composer when the computer is asleep, waking or offline.
 private struct StatusBanner: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
 
@@ -431,7 +431,7 @@ private struct StatusBanner: View {
                 Text("\(computer.name) is asleep. Sending wakes it (about 10 s).").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 if store.capabilities.computerActions {
-                    Button("Wake Now") { store.wake(computer.id) }.font(.footnote.weight(.semibold))
+                    Button("Wake Now") { store.backend.wake(computerId: computer.id) }.font(.footnote.weight(.semibold))
                 }
             }
             .padding(.horizontal, 20)
@@ -454,7 +454,7 @@ private struct StatusBanner: View {
 // MARK: sheets
 
 private struct ApprovalSheet: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     var chat: ChatModel
     var computer: Computer
 
@@ -487,7 +487,7 @@ private struct ApprovalSheet: View {
 }
 
 private struct AgentPicker: View {
-    @Environment(Store.self) private var store
+    @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var chatId: String
 
@@ -495,7 +495,7 @@ private struct AgentPicker: View {
         @Bindable var store = store
         let ch = store.chat(chatId)
         let cid = ch?.c
-        let info = (!store.isSample && cid != nil) ? store.agentsInfo(for: cid!) : nil
+        let info = cid.flatMap { store.agentsInfo(for: $0) }
         let selectedCli = (ch != nil && ch!.agent != .puppy) ? info?.clis.first(where: { $0.id == ch!.a }) : nil
         NavigationStack {
             List {
@@ -507,7 +507,8 @@ private struct AgentPicker: View {
                     }
                 }
                 Section("Agent") {
-                    if store.isSample {
+                    switch store.backend.agentCatalogMode {
+                    case .staticList:
                         ForEach(store.agents(on: cid)) { k in
                             Button { store.setAgent(chatId, k, model: k.models.first) } label: {
                                 HStack(spacing: 12) {
@@ -518,7 +519,7 @@ private struct AgentPicker: View {
                                 }
                             }
                         }
-                    } else {
+                    case .dynamic:
                         Button { store.setAgent(chatId, .puppy, model: nil, effort: nil) } label: {
                             HStack(spacing: 12) {
                                 AgentMark(kind: .puppy, size: 22)
@@ -549,7 +550,7 @@ private struct AgentPicker: View {
                         }
                     }
                 }
-                if store.isSample, let ch, ch.agent.models.count > 1 {
+                if store.backend.agentCatalogMode == .staticList, let ch, ch.agent.models.count > 1 {
                     Section("Model") {
                         ForEach(ch.agent.models, id: \.self) { m in
                             Button { store.setAgent(chatId, ch.agent, model: m) } label: {
@@ -590,7 +591,7 @@ private struct AgentPicker: View {
                     }
                     if let cid {
                         Section {
-                            Button(role: .destructive) { store.logoutCli(cid, cliId: cli.id) } label: {
+                            Button(role: .destructive) { store.backend.logoutCli(computerId: cid, cliId: cli.id) } label: {
                                 Text("Sign out \(cli.label)")
                             }
                         }
@@ -606,7 +607,7 @@ private struct AgentPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Image(systemName: "checkmark") } } }
             .onAppear {
-                if let cid, !store.isSample { store.probeAgents(cid) }
+                if let cid { store.backend.probeAgents(computerId: cid) }
             }
         }
     }

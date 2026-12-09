@@ -181,6 +181,71 @@ final class ChatModel: Identifiable {
     private static func plain(_ s: String) -> String {
         s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
     }
+
+    var activityDigest: ChatActivityDigest {
+        ChatActivityDigest(
+            state: st,
+            title: t,
+            lastStep: turns.last?.steps.last.map { "\($0.v) \($0.o)" },
+            approvalCmd: st == .approval ? turns.last?.ask?.cmd : nil
+        )
+    }
+
+    /// Applies a refreshed `ChatSnapshot` in place without mutating `AppStore`'s chat collections.
+    func apply(_ snap: ChatSnapshot, computerName: String?) {
+        turns = snap.turns
+        approvalId = snap.approvalId
+        canAllowAlways = snap.canAllowAlways
+        st = snap.state
+        if let sid = snap.sessionId, sessionId == nil, id != sid { sessionId = sid }
+        if let title = snap.title, !title.isEmpty { t = title }
+        if let timeLabel = snap.timeLabel, !timeLabel.isEmpty { tm = timeLabel }
+        teammate = snap.teammate
+        error = snap.error
+        recomputePreview(computerName: computerName)
+    }
+
+    /// Merges fetched `SessionInfo` rows for one computer with existing local and open chats.
+    static func mergeSessions(
+        computerId cid: String,
+        rows: [SessionInfo],
+        existing: [ChatModel],
+        byId existingById: [String: ChatModel],
+        openIds: Set<String>,
+        computerName: String?
+    ) -> [ChatModel] {
+        let rowsById = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let local = existing.filter { $0.c == cid && ($0.sessionId != nil || $0.id.hasPrefix("new-")) }
+        let claimed = Set(local.compactMap(\.sessionId))
+        var fresh: [ChatModel] = []
+        for row in rows where !claimed.contains(row.id) {
+            if let openChat = existingById[row.id], openIds.contains(openChat.id) {
+                let updated = Chat.parseDate(row.updatedAt)
+                if openChat.t.isEmpty { openChat.t = row.title }
+                openChat.updated = updated
+                openChat.tm = updated.map(Chat.compactTime) ?? openChat.tm
+                fresh.append(openChat)
+            } else {
+                fresh.append(ChatModel(session: row, computerName: computerName))
+            }
+        }
+        for ch in local {
+            if let sid = ch.sessionId, let row = rowsById[sid] {
+                ch.updated = Chat.parseDate(row.updatedAt)
+                ch.tm = ch.updated.map(Chat.compactTime) ?? ch.tm
+            }
+        }
+        let others = existing.filter { $0.c != cid }
+        return (others + local + fresh).sorted { ($0.updated ?? .now) > ($1.updated ?? .now) }
+    }
+}
+
+/// Compact fingerprint of chat fields that affect Presence and Live Activities.
+struct ChatActivityDigest: Equatable {
+    var state: ChatState
+    var title: String
+    var lastStep: String?
+    var approvalCmd: String?
 }
 
 private extension MdBlockInfo {

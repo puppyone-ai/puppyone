@@ -149,12 +149,12 @@ final class CoreSyncTests: XCTestCase {
     // MARK: - Presence Cache
 
     func testPresenceCacheReflectsWorkingApprovalAndSleepTransitions() {
-        let store = Store.sample()
+        let store = AppStore.sample()
         XCTAssertEqual(store.presence["todo"]?.tone, .live)
         XCTAssertEqual(store.presence["mac"]?.tone, .need)
         XCTAssertEqual(store.presence["bondi"]?.tone, .asleep)
 
-        store.sleep("todo")
+        store.backend.sleep(computerId: "todo")
         // Working chat takes precedence over asleep unless computer is waking/restarting/creating,
         // while stopping the working chat exposes asleep.
         store.stop("c2")
@@ -238,5 +238,60 @@ final class CoreSyncTests: XCTestCase {
         XCTAssertEqual(v1, v1Same)
         XCTAssertNotEqual(v1, v2ChangedTurn)
         XCTAssertNotEqual(v1, v2ChangedExpanded)
+    }
+
+    // MARK: - Backend & Session Merge
+
+    func testSampleBackendUsesLocalPresentationsAndAllCapabilitiesByDefault() {
+        let backend = SampleBackend(capabilities: .all)
+        XCTAssertEqual(backend.capabilities, .all)
+        XCTAssertEqual(backend.filesPresentation, .local)
+        XCTAssertEqual(backend.screenPresentation, .simulated)
+        XCTAssertEqual(backend.agentCatalogMode, .staticList)
+        XCTAssertFalse(backend.syncsRemoteHistory)
+
+        let store = AppStore(backend: backend)
+        XCTAssertEqual(store.loadState, .ready)
+        XCTAssertFalse(store.computers.isEmpty)
+    }
+
+    func testChatModelMergeSessionsPreservesOpenTurnsAndDeduplicatesClaimedLocalChats() {
+        let openChat = ChatModel(
+            id: "s1",
+            c: "c1",
+            a: "puppy",
+            t: "",
+            tm: "",
+            st: .working,
+            turns: [Turn(u: "Still running", startedAt: nil)]
+        )
+        let localChat = ChatModel(
+            id: "new-1",
+            c: "c1",
+            a: "claude",
+            t: "Local",
+            tm: "Now",
+            st: .done,
+            turns: [Turn(u: "Local prompt", startedAt: nil)],
+            sessionId: "s2"
+        )
+        let rows = [
+            SessionInfo(id: "s1", computerId: "c1", title: "Fetched Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
+            SessionInfo(id: "s2", computerId: "c1", title: "Server S2", agentId: "claude", ownerName: nil, updatedAt: "2026-12-10T01:05:00Z", shared: false),
+            SessionInfo(id: "s3", computerId: "c1", title: "Other Chat", agentId: "codex", ownerName: nil, updatedAt: "2026-12-10T00:50:00Z", shared: false),
+        ]
+
+        let merged = ChatModel.mergeSessions(
+            computerId: "c1",
+            rows: rows,
+            existing: [openChat, localChat],
+            byId: ["s1": openChat, "new-1": localChat],
+            openIds: ["s1"],
+            computerName: "Box"
+        )
+
+        XCTAssertEqual(merged.map { $0.id }, ["new-1", "s1", "s3"])
+        XCTAssertEqual(merged[1].turns.count, 1)
+        XCTAssertEqual(merged[1].t, "Fetched Title")
     }
 }
