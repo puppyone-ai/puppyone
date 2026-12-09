@@ -252,6 +252,7 @@ impl CloudAgents {
         self.drive(fx, cx);
     }
 
+    #[cfg(test)]
     fn attach(&mut self, scope: Option<AgentsScope>, cx: &mut Context<Self>) {
         let fx = self.core.attach(scope);
         self.drive(fx, cx);

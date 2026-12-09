@@ -56,7 +56,7 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
     rt.spawn(async move {
         let mut was_in = false;
         loop {
-            let status = updates.borrow_and_update().status.clone();
+            let status = updates.borrow_and_update().status;
             let signed_in = matches!(status, Status::Authenticated | Status::Refreshing | Status::Offline);
             if status != Status::SigningIn {
                 s.events.changed(Change::CloseBrowser);

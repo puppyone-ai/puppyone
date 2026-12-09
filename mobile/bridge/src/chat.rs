@@ -126,10 +126,13 @@ pub struct ChatInfo {
     pub teammate: bool,
 }
 
+/// A chat with one of the user's own CLIs: the app, its computer, and its port.
+type ByoChat = (Arc<Shared>, String, Arc<CloudByoSessionPort>);
+
 #[derive(uniffi::Object)]
 pub struct LiveChat {
     controller: UnifiedSessionController,
-    byo: Option<(Arc<Shared>, String, Arc<CloudByoSessionPort>)>,
+    byo: Option<ByoChat>,
     closed: Arc<AtomicBool>,
 }
 
@@ -150,7 +153,7 @@ pub(crate) fn open(
     let parsed_effort = effort.as_deref().and_then(reasoning_effort_from_str);
     let is_byo_restore = session_id.as_deref().is_some_and(byo_store::is_byo_session_id);
 
-    let (port, byo): (Arc<dyn AgentSessionPort>, Option<(Arc<Shared>, String, Arc<CloudByoSessionPort>)>) =
+    let (port, byo): (Arc<dyn AgentSessionPort>, Option<ByoChat>) =
         if is_byo_restore {
             let sid = session_id.as_deref().unwrap();
             let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
@@ -184,7 +187,7 @@ pub(crate) fn open(
             });
             let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
             // Receipts of messages on their way out persist per chat, as desktop's tabs do.
-            let key = format!("mobile:{}", session_id.clone().unwrap_or_else(|| uuid_like()));
+            let key = format!("mobile:{}", session_id.clone().unwrap_or_else(uuid_like));
             let port = CloudHostedSessionPort::new(hub, &key, saved, shared_session)
                 .map_err(|reason| MobileError::Failed { reason })?;
             (Arc::new(port), None)

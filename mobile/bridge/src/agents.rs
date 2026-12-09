@@ -343,7 +343,7 @@ impl AgentsCore {
                 label: cli_label(cli),
                 icon_key: cli_icon_key(cli),
                 installed: discovered.is_some_and(|d| d.installed),
-                installable: discovered.map_or(true, |d| d.installable),
+                installable: discovered.is_none_or(|d| d.installable),
                 logged_in: discovered.is_some_and(|d| d.is_logged_in()),
                 supports_device_code,
                 selected: project.selected_agent == Some(cli),
