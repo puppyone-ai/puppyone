@@ -166,11 +166,10 @@ fn explorer_drop_reuses_visible_views_and_places_new_documents_at_the_requested_
     open(&mut r, "a.md");
     let first = r.active_slot();
     let pane = r.state().unwrap().layout.active.clone();
-    r.open_at_edge(
+    r.open_dropped(
         "b.md".into(),
         &pane,
-        Direction::Vertical,
-        Placement::First,
+        Some((Direction::Vertical, Placement::First)),
         &Wake::default(),
     );
     wait(&mut r, |r| {
@@ -179,22 +178,20 @@ fn explorer_drop_reuses_visible_views_and_places_new_documents_at_the_requested_
     });
     assert_eq!(r.visible_slots(), vec![r.active_slot(), first]);
     let layout = r.state().unwrap().layout.clone();
-    r.open_at_edge(
+    r.open_dropped(
         "b.md".into(),
         &pane,
-        Direction::Horizontal,
-        Placement::Second,
+        Some((Direction::Horizontal, Placement::Second)),
         &Wake::default(),
     );
     assert_eq!(r.state().unwrap().layout, layout);
     r.state_mut().unwrap().split(Direction::Horizontal);
     let empty = r.state().unwrap().layout.active.clone();
     let count = r.state().unwrap().layout.root.panes().len();
-    r.open_at_edge(
+    r.open_dropped(
         "c.md".into(),
         &empty,
-        Direction::Horizontal,
-        Placement::First,
+        Some((Direction::Horizontal, Placement::First)),
         &Wake::default(),
     );
     wait(&mut r, |r| {
@@ -203,6 +200,55 @@ fn explorer_drop_reuses_visible_views_and_places_new_documents_at_the_requested_
     });
     assert_eq!(r.state().unwrap().layout.root.panes().len(), count);
     assert_eq!(r.state().unwrap().layout.active, empty);
+}
+/// `onOpenInPane`: a release outside every split card shows the file in the
+/// pane it landed on, focused, without splitting; a file already visible in
+/// another pane only takes the focus there.
+#[test]
+fn a_drop_outside_the_split_cards_opens_in_the_pane_without_splitting() {
+    use super::super::layout::Direction;
+    let root = tempfile::tempdir().unwrap();
+    for name in ["a.md", "b.md", "c.md"] {
+        std::fs::write(root.path().join(name), name).unwrap();
+    }
+    let mut r = Runtime::default();
+    open_root(&mut r, root.path());
+    open(&mut r, "a.md");
+    r.state_mut().unwrap().split(Direction::Horizontal);
+    open(&mut r, "b.md");
+    let panes: Vec<String> = r
+        .state()
+        .unwrap()
+        .layout
+        .root
+        .panes()
+        .iter()
+        .map(|(id, _)| (*id).to_owned())
+        .collect();
+    assert_eq!(r.state().unwrap().layout.active, panes[1]);
+    r.open_dropped("c.md".into(), &panes[0], None, &Wake::default());
+    wait(&mut r, |r| {
+        r.state()
+            .unwrap()
+            .layout
+            .root
+            .panes()
+            .first()
+            .and_then(|(_, editor)| *editor)
+            .is_some_and(|key| key.ends_with("c.md"))
+    });
+    let layout = r.state().unwrap().layout.clone();
+    assert_eq!(layout.root.panes().len(), 2, "no split");
+    assert_eq!(layout.active, panes[0]);
+    assert_eq!(
+        r.state().unwrap().catalog.editors.len(),
+        3,
+        "a.md stays open behind it"
+    );
+    r.open_dropped("b.md".into(), &panes[0], None, &Wake::default());
+    let after = r.state().unwrap().layout.clone();
+    assert_eq!(after.root, layout.root, "an existing view is not moved");
+    assert_eq!(after.active, panes[1]);
 }
 #[test]
 fn delayed_drop_cannot_attach_to_a_removed_and_recreated_pane_id() {
@@ -213,11 +259,10 @@ fn delayed_drop_cannot_attach_to_a_removed_and_recreated_pane_id() {
     open_root(&mut r, root.path());
     r.state_mut().unwrap().split(Direction::Horizontal);
     let target = r.state().unwrap().layout.active.clone();
-    r.open_at_edge(
+    r.open_dropped(
         "a.md".into(),
         &target,
-        Direction::Horizontal,
-        Placement::Second,
+        Some((Direction::Horizontal, Placement::Second)),
         &Wake::default(),
     );
     r.state_mut().unwrap().close_pane(&target);
@@ -249,20 +294,18 @@ fn drop_read_failure_does_not_create_a_pane_and_a_resize_does_not_cancel_admissi
     r.state_mut().unwrap().split(Direction::Horizontal);
     let target = r.state().unwrap().layout.active.clone();
     let layout = r.state().unwrap().layout.clone();
-    r.open_at_edge(
+    r.open_dropped(
         "missing.md".into(),
         &target,
-        Direction::Horizontal,
-        Placement::Second,
+        Some((Direction::Horizontal, Placement::Second)),
         &Wake::default(),
     );
     wait(&mut r, |r| r.error.is_some());
     assert_eq!(r.state().unwrap().layout, layout);
-    r.open_at_edge(
+    r.open_dropped(
         "a.md".into(),
         &target,
-        Direction::Horizontal,
-        Placement::Second,
+        Some((Direction::Horizontal, Placement::Second)),
         &Wake::default(),
     );
     r.state_mut().unwrap().layout.resize("editor-split-1", 0.7);

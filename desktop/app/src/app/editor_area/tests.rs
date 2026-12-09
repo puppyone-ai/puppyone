@@ -253,8 +253,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });
@@ -300,8 +299,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });

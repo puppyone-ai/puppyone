@@ -70,8 +70,11 @@ pub(super) enum EditorEvent {
 pub(super) struct PendingExternalDrop {
     pub path: std::path::PathBuf,
     pub pane: String,
-    pub direction: crate::file_bench::workbench::layout::Direction,
-    pub placement: crate::file_bench::workbench::layout::Placement,
+    /// The split card it was released on; `None` opens it in the pane.
+    pub split: Option<(
+        crate::file_bench::workbench::layout::Direction,
+        crate::file_bench::workbench::layout::Placement,
+    )>,
 }
 
 pub(super) struct EditorArea {
@@ -307,7 +310,7 @@ impl EditorArea {
                     e.entry_created(std::path::Path::new(""), listing, &imported, cx);
                 });
                 self.docs.update(cx, |d, _| {
-                    d.open_at_edge(imported, &drop.pane, drop.direction, drop.placement);
+                    d.open_dropped(imported, &drop.pane, drop.split);
                 });
                 self.sync(window, cx);
                 cx.emit(EditorEvent::Pump);

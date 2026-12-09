@@ -6,7 +6,7 @@ use super::*;
 use crate::file_bench::{
     host::DocumentEditor,
     workbench::{
-        layout::{Direction, Placement},
+        layout::{Direction, Placement, SplitCard},
         pane::Action,
     },
 };
@@ -538,7 +538,22 @@ fn drop_preview(
             .read(cx)
             .drop
             .as_ref()
-            .map(|d| (d.pane.clone(), d.direction, d.placement))
+            .and_then(|d| {
+                d.split
+                    .map(|(direction, placement)| (d.pane.clone(), direction, placement))
+            })
+    })
+}
+
+/// The pane whose split cards show.
+fn split_cards(view: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |s, cx| {
+        s.editor
+            .read(cx)
+            .drop
+            .as_ref()
+            .filter(|d| d.cards)
+            .map(|d| d.pane.clone())
     })
 }
 
@@ -674,14 +689,16 @@ fn a_pane_moves_by_its_handle_and_escape_cancels_the_move(cx: &mut TestAppContex
     });
 }
 
-/// `opens one Explorer file at the nearest pane edge on drop`, `clears an
+/// `FILE_SPLIT_CARDS`, `fileSplitDropEdge`, `onOpenInPane`, `clears an
 /// Explorer split preview when the window loses the drag session`: an
-/// Explorer file dragged over a pane previews the nearest edge, leaving
-/// the window clears it, and a drop opens the file there.
+/// Explorer file over a pane shows its four split cards; only a card
+/// previews and makes a split (the pane's edge outside a card does not),
+/// leaving the window clears them, and a release anywhere else in a pane
+/// opens the file there without splitting.
 #[gpui::test]
-fn an_explorer_file_drops_at_the_nearest_pane_edge(cx: &mut TestAppContext) {
+fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    for name in ["a.md", "b.md"] {
+    for name in ["a.md", "b.md", "c.md"] {
         std::fs::write(temp.path().join(name), name).unwrap();
     }
     let (view, cx) = setup(cx);
@@ -689,51 +706,93 @@ fn an_explorer_file_drops_at_the_nearest_pane_edge(cx: &mut TestAppContext) {
     begin(&view, cx, Intent::OpenFolder(temp.path().into()));
     settle(&view, cx, &|s, cx| {
         s.files(cx).state().is_some()
-            && s.explorer
-                .session
-                .read(cx)
-                .tree()
-                .rows
-                .iter()
-                .any(|r| r.path == std::path::Path::new("b.md"))
+            && ["b.md", "c.md"].iter().all(|name| {
+                s.explorer
+                    .session
+                    .read(cx)
+                    .tree()
+                    .rows
+                    .iter()
+                    .any(|r| r.path == std::path::Path::new(name))
+            })
     });
     begin(&view, cx, Intent::OpenFile("a.md".into()));
     settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
     let (pane, _) = panes(&view, cx)[0].clone();
     let bounds = pane_bounds(&view, cx, &pane);
-    let edge = point(bounds.right() - px(12.), bounds.center().y);
-    let row = cx.debug_bounds("tree-row-name:b.md").unwrap().center();
-    cx.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_move(
-        point(row.x + px(8.), row.y + px(4.)),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    draw(cx);
-    let hover = |cx: &mut VisualTestContext| {
-        cx.simulate_mouse_move(edge, Some(MouseButton::Left), Modifiers::default());
-        draw(cx);
-        assert_eq!(
-            drop_preview(&view, cx),
-            Some((pane.clone(), Direction::Horizontal, Placement::Second))
-        );
+    let card = |bounds: Bounds<Pixels>, card: SplitCard| {
+        let frame = card.frame(f32::from(bounds.size.width), f32::from(bounds.size.height));
+        bounds.origin + point(px(frame.x + frame.w / 2.), px(frame.y + frame.h / 2.))
     };
-    hover(cx);
-    cx.deactivate_window();
-    draw(cx);
+    let right = card(bounds, SplitCard::Right);
+    let drag = |cx: &mut VisualTestContext, name: &str| {
+        let selector: &'static str = Box::leak(format!("tree-row-name:{name}").into_boxed_str());
+        let row = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            point(row.x + px(8.), row.y + px(4.)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        draw(cx);
+    };
+    let hover = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        draw(cx);
+    };
+    drag(cx, "b.md");
+    hover(cx, bounds.center());
+    assert_eq!(split_cards(&view, cx), Some(pane.clone()));
+    assert!(cx.debug_bounds("editor-split-cards").is_some());
+    assert_eq!(drop_preview(&view, cx), None, "the centre makes no split");
+    hover(cx, point(bounds.right() - px(4.), bounds.center().y));
     assert_eq!(
         drop_preview(&view, cx),
         None,
-        "leaving the window clears it"
+        "the pane's edge outside a card makes no split"
+    );
+    hover(cx, right);
+    assert_eq!(
+        drop_preview(&view, cx),
+        Some((pane.clone(), Direction::Horizontal, Placement::Second))
+    );
+    assert!(cx.debug_bounds("editor-drop-preview").is_some());
+    cx.deactivate_window();
+    draw(cx);
+    assert_eq!(
+        (drop_preview(&view, cx), split_cards(&view, cx)),
+        (None, None),
+        "leaving the window clears them"
     );
     cx.update(|w, _| w.activate_window());
-    hover(cx);
-    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
+    hover(cx, right);
+    cx.simulate_mouse_up(right, MouseButton::Left, Modifiers::default());
     settle(&view, cx, &|s, cx| s.files(cx).visible_slots().len() == 2);
     let after = panes(&view, cx);
     assert_eq!(after[0].0, pane);
     assert!(after[1].1.ends_with("b.md"), "{after:?}");
-    assert_eq!(drop_preview(&view, cx), None);
+    assert_eq!((drop_preview(&view, cx), split_cards(&view, cx)), (None, None));
+
+    // Released in the first pane's centre, c.md replaces a.md there.
+    draw(cx);
+    let first = pane_bounds(&view, cx, &pane);
+    drag(cx, "c.md");
+    hover(cx, first.center());
+    assert_eq!(split_cards(&view, cx), Some(pane.clone()));
+    cx.simulate_mouse_up(first.center(), MouseButton::Left, Modifiers::default());
+    settle(&view, cx, &|s, cx| {
+        s.files(cx).state().unwrap().layout.root.panes()[0]
+            .1
+            .is_some_and(|key| key.ends_with("c.md"))
+    });
+    let last = panes(&view, cx);
+    assert_eq!(last.len(), 2, "no split: {last:?}");
+    assert_eq!(last[1], after[1]);
+    view.read_with(cx, |s, cx| {
+        let state = s.files(cx).state().unwrap();
+        assert_eq!(state.layout.active, pane);
+        assert_eq!(state.catalog.editors.len(), 3, "a.md stays open");
+    });
 }
 
 /// `DesktopEditorSplitView: editor runtimes across panes`: in a nested

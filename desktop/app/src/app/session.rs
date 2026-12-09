@@ -101,15 +101,16 @@ impl DocumentSession {
     ) -> Result<(), String> {
         self.files.resource_operation(operation, &self.wake)
     }
-    pub fn open_at_edge(
+    pub fn open_dropped(
         &mut self,
         path: PathBuf,
         pane: &str,
-        direction: crate::file_bench::workbench::layout::Direction,
-        placement: crate::file_bench::workbench::layout::Placement,
+        split: Option<(
+            crate::file_bench::workbench::layout::Direction,
+            crate::file_bench::workbench::layout::Placement,
+        )>,
     ) {
-        self.files
-            .open_at_edge(path, pane, direction, placement, &self.wake);
+        self.files.open_dropped(path, pane, split, &self.wake);
     }
     pub fn open_device(
         &mut self,

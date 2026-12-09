@@ -292,12 +292,7 @@ impl Runtime {
                     };
                     if let Some(target) = slot.drop_target.take() {
                         if host.pane_lifetimes.get(&target.pane) == Some(&target.lifetime) {
-                            host.state.open_at_edge(
-                                input,
-                                &target.pane,
-                                target.direction,
-                                target.placement,
-                            );
+                            host.state.open_dropped(input, &target.pane, target.split);
                         } else {
                             remove.push(*id);
                         }
