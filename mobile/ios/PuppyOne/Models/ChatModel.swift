@@ -255,7 +255,11 @@ final class ChatModel: Identifiable {
             }
         }
         let others = existing.filter { $0.c != cid }
-        return (others + local + fresh).sorted { ($0.updated ?? .now) > ($1.updated ?? .now) }
+        // Undated chats (new drafts) sort as "now". Take the time once: reading `.now` inside the
+        // comparator gave every comparison a different answer and shuffled undated chats. `sorted`
+        // is stable, so equal times keep the order they already had.
+        let now = Date.now
+        return (others + local + fresh).sorted { ($0.updated ?? now) > ($1.updated ?? now) }
     }
 
     /// True when `current` already contains the exact same `ChatModel` instances by reference.

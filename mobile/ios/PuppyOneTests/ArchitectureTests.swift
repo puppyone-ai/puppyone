@@ -145,6 +145,28 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(merged[1].t, "Fetched Title")
     }
 
+    /// Undated chats (new drafts) all sort as "now" and must keep their order, merge after merge.
+    func testMergeSessionsKeepsUndatedChatsInTheirOrder() {
+        let drafts = (1...6).map { i in
+            ChatModel(id: "new-\(i)", c: "c1", a: "claude", t: "Draft \(i)", tm: "Now", st: .draft, turns: [])
+        }
+        // A dated session from the past sorts after the drafts.
+        let row = SessionInfo(id: "s1", computerId: "c1", title: "Dated", agentId: "claude", ownerName: nil,
+                              updatedAt: "2020-01-01T00:00:00Z", shared: false)
+        var current = drafts
+        for _ in 0..<20 {
+            current = ChatModel.mergeSessions(
+                computerId: "c1",
+                rows: [row],
+                existing: current,
+                byId: Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) }),
+                openIds: [],
+                computerName: "Box"
+            )
+            XCTAssertEqual(current.map(\.id), drafts.map(\.id) + ["s1"])
+        }
+    }
+
     func testMergeSessionsReusesExistingChatModelIdentityAndPreservesExpandedSteps() {
         let rows1 = [
             SessionInfo(id: "s1", computerId: "c1", title: "Initial Title", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T01:00:00Z", shared: false),
