@@ -74,6 +74,11 @@ pub enum EditorEvent {
         total: usize,
     },
     OpenPaths(Vec<String>),
+    /// Open a workspace document, then reveal `fragment` (a heading) in it.
+    OpenPathsAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
 }
 
 /// Cache key of the Document Layer (`TA-11`): depends ONLY on revision, theme,

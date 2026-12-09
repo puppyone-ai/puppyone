@@ -1040,8 +1040,10 @@ impl Interact {
                 Reference::Workspace {
                     status: Status::Unresolved,
                     candidates,
+                    target,
                     ..
                 } if self.workspace.is_some() => {
+                    let fragment = fragment_of(&target);
                     let workspace = self.workspace.clone();
                     let found = cx.background_executor().spawn(async move {
                         let mut found = Vec::new();
@@ -1068,13 +1070,15 @@ impl Interact {
                             match found {
                                 Err(()) => this.fail("failed", cx),
                                 Ok(found) if found.is_empty() => this.fail("missing", cx),
-                                Ok(found) => this.open(found, cx),
+                                Ok(found) => this.open(found, fragment, cx),
                             }
                         });
                     })
                     .detach();
                 }
-                Reference::Workspace { candidates, .. } => self.open(candidates, cx),
+                Reference::Workspace {
+                    candidates, target, ..
+                } => self.open(candidates, fragment_of(&target), cx),
                 Reference::Denied { .. } => {}
             },
             Some(Reference::Workspace {
@@ -1104,11 +1108,16 @@ impl Interact {
         })
         .detach();
     }
-    /// The workbench opens the linked document.
-    fn open(&self, paths: Vec<String>, cx: &mut App) {
+    /// The workbench opens the linked document, at the heading its
+    /// fragment names (`note.md#Intro`).
+    fn open(&self, paths: Vec<String>, fragment: Option<String>, cx: &mut App) {
         let events = self.state.borrow().events.clone();
         if let Some(events) = events {
-            events(SurfaceEvent::OpenPaths(paths), cx);
+            let event = match fragment {
+                Some(fragment) => SurfaceEvent::OpenPathsAt { paths, fragment },
+                None => SurfaceEvent::OpenPaths(paths),
+            };
+            events(event, cx);
         }
     }
     /// A message from the page, as its web view would post it.
@@ -1224,6 +1233,15 @@ impl Render for Waiting {
                     .child(t(label))
             })
     }
+}
+
+/// The fragment a workspace link target names after its first `#`.
+fn fragment_of(target: &str) -> Option<String> {
+    target
+        .split_once('#')
+        .map(|(_, fragment)| fragment.trim())
+        .filter(|fragment| !fragment.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

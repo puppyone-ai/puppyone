@@ -608,3 +608,65 @@ fn a_failed_read_stays_in_its_pane_and_reads_again_there() {
     assert_eq!(r.active_slot(), gone);
     assert!(r.error.is_none());
 }
+/// `openWorkspaceCandidateAt` (`5a1d2b7b2`): a link to `b.md#Intro` opens
+/// `b.md`, and its pane is asked to reveal the heading once shown; a
+/// document already open is asked at once, without reading it again.
+#[test]
+fn a_link_at_a_heading_opens_its_document_and_asks_its_pane_to_reveal_it() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("a.md"), "# A\n").unwrap();
+    std::fs::write(temp.path().join("b.md"), "# B\n\n## Intro\n").unwrap();
+    let wake = Wake::default();
+    let mut r = Runtime::default();
+    workspace(&mut r, &wake, temp.path().into());
+    let a = open(&mut r, &wake, "a.md");
+    r.take_outgoing();
+    r.client_for(
+        a,
+        ClientMessage::OpenPathsAt {
+            paths: vec!["/b.md".into()],
+            fragment: "Intro".into(),
+        },
+        &wake,
+    );
+    let reveal = |r: &mut Runtime| {
+        r.take_outgoing()
+            .into_iter()
+            .filter_map(|(slot, m)| match m {
+                HostMessage::Reveal { name, fragment } => Some((slot, name, fragment)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let asked = reveal(&mut r);
+    wait(&mut r, &wake, |r| {
+        r.opened()
+            .is_some_and(|(_, p)| p == std::path::Path::new("b.md"))
+    });
+    let b = r.active_slot();
+    assert_ne!(a, b);
+    assert_eq!(asked, [(b, "b.md".to_string(), "Intro".to_string())]);
+
+    // `a.md` is open: its pane reveals at once; no read, no `Open`.
+    r.take_outgoing();
+    r.client_for(
+        b,
+        ClientMessage::OpenPathsAt {
+            paths: vec!["a.md".into()],
+            fragment: "A".into(),
+        },
+        &wake,
+    );
+    assert_eq!(r.active_slot(), a);
+    assert_eq!(reveal(&mut r), [(a, "a.md".to_string(), "A".to_string())]);
+    // A plain link asks for nothing.
+    r.client_for(
+        a,
+        ClientMessage::OpenPaths {
+            paths: vec!["b.md".into()],
+        },
+        &wake,
+    );
+    assert_eq!(r.active_slot(), b);
+    assert!(reveal(&mut r).is_empty());
+}

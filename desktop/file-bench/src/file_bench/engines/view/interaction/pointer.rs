@@ -301,6 +301,9 @@ impl EditorView {
             LinkAction::Workspace(paths) => {
                 cx.emit(super::super::editor::EditorEvent::OpenPaths(paths))
             }
+            LinkAction::WorkspaceAt { paths, fragment } => {
+                cx.emit(super::super::editor::EditorEvent::OpenPathsAt { paths, fragment })
+            }
             LinkAction::External(href) => cx.open_url(&href),
             LinkAction::Position(_) => {}
         }

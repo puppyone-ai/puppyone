@@ -160,7 +160,7 @@ impl MarkdownExtension {
         cache.ensure_parsed_in(state, &self.preview.features, self.features())
     }
 
-    pub(super) fn heading_position(&mut self, state: &EditorState, key: &str) -> Option<usize> {
+    pub(super) fn heading_position(&self, state: &EditorState, key: &str) -> Option<usize> {
         let mut cache = self.cache.borrow_mut();
         cache.heading_position(state, &self.preview.features, self.features(), key)
     }
