@@ -1,9 +1,9 @@
 //! `AgentActivityShell` and `AgentToolActivityGroup` in the transcript: quiet
 //! single-line steps with uniform left tool icons, right-side hover chevrons,
-//! unified folded groups (`Explored` / `Ran N commands`), and borderless 12px
-//! expanded detail blocks.
+//! one folded summary per run (`N steps · Running …`, `Explored`,
+//! `N steps done`), and borderless 12px expanded detail blocks.
 use super::super::activity::agent_activity_views::{
-    ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view,
+    ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view, working_summary,
 };
 use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
 use super::super::activity::folding_policy::StepGroupKind;
@@ -12,9 +12,9 @@ use super::super::markdown;
 use super::super::theme::AgentTheme;
 use super::super::elements::{
     GROUP_NEST_INDENT, OpenFile, STEP_OUTER_MARGIN, StepLine, TOOL_DETAIL_FONT_SIZE,
-    TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
-    context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
-    prose_branch, step_icon, step_line, subject_element,
+    TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, context_divider,
+    disclosure_reveal, evidence_detail, explore_icon, live_summary, metadata_element, plan_list,
+    prose_branch, settled_icon, step_icon, step_line, subject_element,
 };
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
@@ -315,8 +315,9 @@ impl TranscriptModel {
             .into_any_element()
     }
 
-    /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
-    /// exploration steps or shell commands fold into one summary row.
+    /// `AgentToolActivityGroup`: one quiet summary per run. A working run
+    /// names its count and latest step; a finished run collapses to one line
+    /// whose original steps stay available on demand.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tool_group(
         &mut self,
@@ -353,26 +354,40 @@ impl TranscriptModel {
                     let open = self.open_folds.contains(&key);
                     let disclosure = self.disclosures.frame(&disclosure_key, open);
                     let fold_height = self.disclosures.height_slot(&disclosure_key);
-                    let (icon, title, summary) = match kind {
+                    let (icon, title, subject) = match kind {
+                        StepGroupKind::Working { .. } => {
+                            let summary = working_summary(&folded);
+                            (
+                                step_icon(format!("fold-{key}"), summary.icon, &a),
+                                summary.count,
+                                summary
+                                    .live
+                                    .map(|(verb, subject)| live_summary(verb, subject.as_ref(), &a)),
+                            )
+                        }
                         StepGroupKind::Explored {
                             folders,
                             files,
                             searches,
-                        } => (
-                            explore_icon(&a),
-                            t("agent.toolStep.explored").into(),
-                            explored_summary(folders, files, searches),
-                        ),
-                        StepGroupKind::Commands { count } => (
-                            command_group_icon(&a),
-                            t("agent.toolStep.command.done").into(),
+                        } => {
+                            let summary = explored_summary(folders, files, searches);
+                            (
+                                explore_icon(&a),
+                                t("agent.toolStep.explored").into(),
+                                (!summary.is_empty())
+                                    .then(|| subject_element(&StepSubject::Text(summary), &a)),
+                            )
+                        }
+                        StepGroupKind::Settled { steps } => (
+                            settled_icon(&a),
                             tf(
-                                "agent.toolStep.commands",
+                                "agent.toolStep.settled",
                                 &[
-                                    ("count", Arg::Number(count as i64)),
-                                    ("value", Arg::Text(format_number(count as i64))),
+                                    ("count", Arg::Number(steps as i64)),
+                                    ("value", Arg::Text(format_number(steps as i64))),
                                 ],
                             ),
+                            None,
                         ),
                     };
                     let (toggle, splice) = (key.clone(), row_id.to_string());
@@ -381,8 +396,7 @@ impl TranscriptModel {
                             id: SharedString::from(format!("tool-fold-{key}")),
                             icon,
                             title,
-                            subject: (!summary.is_empty())
-                                .then(|| subject_element(&StepSubject::Text(summary), &a)),
+                            subject,
                             metadata: None,
                             expandable: true,
                             expanded: open,

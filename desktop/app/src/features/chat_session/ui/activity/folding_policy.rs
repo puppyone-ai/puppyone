@@ -1,61 +1,43 @@
-//! Declarative product rules for folding consecutive settled tool steps into
-//! quiet single-line summaries (`Explored`, `Ran N commands`).
+//! Declarative product rules for folding a tool group's adjacent steps into
+//! quiet single-line summaries: `N steps · Running …` while work is
+//! unfinished, then `Explored …` or `N steps done` once it settles.
 //!
-//! Tune thresholds or add new foldable buckets here without touching any
-//! transcript or UI element rendering code.
-
-/// Semantic bucket used by the folding state machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FoldBucket {
-    /// Native read-only exploration (`list` / `read` / `search`).
-    Explore,
-    /// Shell commands (`bash` / `command`) — always treated as commands, never
-    /// reclassified as exploration.
-    Command,
-}
+//! Tune thresholds here without touching any transcript or UI element
+//! rendering code.
 
 /// Product-level folding thresholds for a tool group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FoldingPolicy {
-    /// Minimum consecutive settled exploration steps (`list`/`read`/`search`)
-    /// required to fold into one `Explored` row.
+    /// Minimum adjacent settled steps, all exploration (`list` / `read` /
+    /// `search`), that read as one `Explored` line.
     pub explore_fold_min: usize,
-    /// Minimum consecutive settled shell commands (`bash`/`command`) required
-    /// to fold into one `Ran N commands` row.
-    pub command_fold_min: usize,
-    /// Active (`running` / `pending` / `in-progress`) steps never fold so live
-    /// progress stays directly visible.
-    pub never_fold_active: bool,
+    /// Minimum adjacent settled steps of any kind that read as one
+    /// `N steps done` line.
+    pub settled_fold_min: usize,
 }
 
 impl FoldingPolicy {
     /// Product default:
-    /// - ≥ 2 consecutive settled exploration steps -> `Explored …`
-    /// - ≥ 2 consecutive settled `bash` commands -> `Ran N commands`
-    /// - Active steps never fold.
+    /// - a run with unfinished work -> one `N steps · {verb} {target}` line
+    /// - ≥ 4 settled exploration steps -> `Explored …`
+    /// - ≥ 2 settled steps -> `N steps done`
+    /// - failures and user waits always keep their own line.
     pub const DEFAULT: Self = Self {
-        explore_fold_min: 2,
-        command_fold_min: 2,
-        never_fold_active: true,
+        explore_fold_min: 4,
+        settled_fold_min: 2,
     };
-
-    pub const fn min_for(self, bucket: FoldBucket) -> usize {
-        match bucket {
-            FoldBucket::Explore => self.explore_fold_min,
-            FoldBucket::Command => self.command_fold_min,
-        }
-    }
 }
 
-/// Semantic kind and summary metrics of a folded group of consecutive steps.
+/// Semantic kind and summary metrics of a folded run of adjacent steps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepGroupKind {
+    /// A run with at least one unfinished step; its line names the count
+    /// and the latest unfinished step.
+    Working { steps: usize },
     Explored {
         folders: usize,
         files: usize,
         searches: usize,
     },
-    Commands {
-        count: usize,
-    },
+    Settled { steps: usize },
 }

@@ -8,9 +8,11 @@ use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layo
 use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use super::turn_header::{TURN_LIVE_KIND, hoist_turn_headers};
 use super::view::{TranscriptModel, TranscriptView};
+use super::super::activity::agent_tool_steps::is_active_tool_status;
+use crate::agent::contract::activity_semantics::is_tool_activity;
 use crate::agent::contract::dto::Part;
 use gpui::SharedString;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 impl TranscriptView {
@@ -34,6 +36,7 @@ impl TranscriptView {
         let history_notice = agent_history_notice(&m.input.projection);
         m.parts = Arc::new(timeline.parts);
         m.rows = Arc::new(rows);
+        m.collapse_finished_tool_groups();
         // Capture wall-clock send time once per optimistic pending submission so
         // its hover timestamp appears immediately without churning row hashes.
         let m = &mut *m;
@@ -226,6 +229,52 @@ impl TranscriptView {
 }
 
 impl TranscriptModel {
+    /// A tool group that stops being active collapses: its folds close and
+    /// its open step details close, so a finished run leaves one quiet line
+    /// (`AgentToolActivityGroup`'s reset when `active` turns false).
+    fn collapse_finished_tool_groups(&mut self) {
+        let active: HashSet<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.tool_group)
+            .filter(|row| {
+                row.part_ids.iter().any(|id| {
+                    self.parts.get(id).is_some_and(|part| {
+                        is_tool_activity(&**part) && is_active_tool_status(&part.status)
+                    })
+                })
+            })
+            .map(|row| row.row.id.clone())
+            .collect();
+        let finished: Vec<String> = self
+            .active_tool_groups
+            .difference(&active)
+            .cloned()
+            .collect();
+        for row in finished {
+            let prefix = format!("{row}:");
+            let closed: Vec<String> = self
+                .open_folds
+                .iter()
+                .filter(|key| key.starts_with(&prefix))
+                .map(|key| format!("tool-fold:{key}"))
+                .chain(
+                    self.expanded
+                        .iter()
+                        .filter(|key| key.starts_with(&prefix))
+                        .map(|key| format!("tool-step:{key}")),
+                )
+                .collect();
+            for key in closed {
+                self.disclosures.set_target(key, &row, false, false);
+            }
+            self.open_folds.retain(|key| !key.starts_with(&prefix));
+            self.expanded.retain(|key| !key.starts_with(&prefix));
+            self.group_selected.remove(&row);
+        }
+        self.active_tool_groups = active;
+    }
+
     pub(super) fn row_signature(&self, row: &AgentTranscriptRow) -> blake3::Hash {
         let mut hasher = blake3::Hasher::new();
         hasher.update(row.row.id.as_bytes());

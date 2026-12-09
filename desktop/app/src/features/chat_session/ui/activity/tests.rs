@@ -374,7 +374,8 @@ fn adjacent_tools_of_a_turn_group_in_order_within_a_bound() {
     assert_eq!(rows[0].part_ids, ["tool:bash", "tool:read"]);
     assert_eq!(rows[1].part_ids, ["assistant:one"]);
     assert_eq!(rows[2].part_ids, ["tool:grep"]);
-    assert_eq!(rows[0].row.estimated_height, 68.);
+    // The settled bash + read run folds into one `2 steps done` line.
+    assert_eq!(rows[0].row.estimated_height, 34.);
     assert_eq!(rows[2].row.estimated_height, 34.);
     let many: Vec<Value> = (0..AGENT_TOOL_GROUP_LIMIT * 2 + 3)
         .map(|i| {
@@ -406,160 +407,193 @@ fn adjacent_tools_of_a_turn_group_in_order_within_a_bound() {
     );
 }
 
-/// `folds consecutive settled exploration steps into one Explored group`.
+fn steps(parts: Vec<Value>) -> Vec<std::sync::Arc<Part>> {
+    parts
+        .into_iter()
+        .map(|p| std::sync::Arc::new(part(p)))
+        .collect()
+}
+
+fn with_status(part: &std::sync::Arc<Part>, status: &str) -> std::sync::Arc<Part> {
+    let mut part = (**part).clone();
+    part.status = status.into();
+    std::sync::Arc::new(part)
+}
+
+/// `folds every settled run into one line`; `keeps exploration as one
+/// Explored line only when the whole run explored`.
 #[test]
-fn only_long_settled_exploration_folds() {
-    use super::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+fn settled_runs_fold_into_one_line() {
+    use super::agent_tool_steps::{AgentToolStepSegment as Segment, agent_tool_step_segments};
     use super::folding_policy::{FoldingPolicy, StepGroupKind};
-    use std::sync::Arc;
-    let explored: Vec<Arc<Part>> = [
-        tool_part(
-            "tool:read-a",
-            "turn:fold",
-            "tool",
-            1,
-            "read",
-            "src/a.ts",
-            "a",
-        ),
-        tool_part(
-            "tool:read-a-again",
-            "turn:fold",
-            "tool",
-            2,
-            "read",
-            "src/a.ts",
-            "a",
-        ),
-        tool_part(
-            "tool:read-b",
-            "turn:fold",
-            "tool",
-            3,
-            "read",
-            "src/b.ts",
-            "b",
-        ),
-        tool_part(
-            "tool:grep",
-            "turn:fold",
-            "tool",
-            4,
-            "grep",
-            "src",
-            "src/a.ts:1:match",
-        ),
-    ]
-    .into_iter()
-    .map(|p| Arc::new(part(p)))
-    .collect();
-    let edit = Arc::new(part(tool_part(
-        "tool:edit",
-        "turn:fold",
-        "tool",
-        6,
-        "edit",
-        "src/a.ts",
-        "",
-    )));
-    assert_eq!(FoldingPolicy::DEFAULT.explore_fold_min, 2);
-    let mut all = explored.clone();
-    all.push(edit);
-    let segments = agent_tool_step_segments(&all);
-    assert_eq!(segments.len(), 2);
-    let AgentToolStepSegment::Group {
-        parts,
+    assert_eq!(FoldingPolicy::DEFAULT.explore_fold_min, 4);
+    assert_eq!(FoldingPolicy::DEFAULT.settled_fold_min, 2);
+    let explored = steps(vec![
+        tool_part("tool:read-a", "turn:fold", "tool", 1, "read", "src/a.ts", "a"),
+        tool_part("tool:read-a-again", "turn:fold", "tool", 2, "read", "src/a.ts", "a"),
+        tool_part("tool:read-b", "turn:fold", "tool", 3, "read", "src/b.ts", "b"),
+        tool_part("tool:grep", "turn:fold", "tool", 4, "grep", "src", "src/a.ts:1:match"),
+    ]);
+    let segments = agent_tool_step_segments(&explored);
+    let [Segment::Group {
+        id,
         kind:
             StepGroupKind::Explored {
                 folders,
                 files,
                 searches,
             },
-        ..
-    } = &segments[0]
+        parts,
+    }] = segments.as_slice()
     else {
-        panic!("explored")
+        panic!("one Explored line: {segments:?}")
     };
+    assert_eq!(id, "tools:tool:read-a");
     assert_eq!((*folders, *files, *searches), (0, 2, 1));
-    assert_eq!(
-        parts.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
-        explored.iter().map(|p| p.id.clone()).collect::<Vec<_>>()
-    );
-    assert!(matches!(segments[1], AgentToolStepSegment::Step { .. }));
-    let single = agent_tool_step_segments(&explored[..1]);
+    assert_eq!(parts, &explored);
+
+    // An edit after exploration: the whole settled run is one count.
+    let mut mixed = explored.clone();
+    mixed.extend(steps(vec![tool_part(
+        "tool:edit", "turn:fold", "tool", 6, "edit", "src/a.ts", "",
+    )]));
+    assert!(matches!(
+        agent_tool_step_segments(&mixed).as_slice(),
+        [Segment::Group { kind: StepGroupKind::Settled { steps: 5 }, .. }]
+    ));
+    // Fewer than four exploration steps read as a count, not as Explored.
+    assert!(matches!(
+        agent_tool_step_segments(&explored[..3]).as_slice(),
+        [Segment::Group { kind: StepGroupKind::Settled { steps: 3 }, .. }]
+    ));
+
+    let commands = steps(vec![
+        tool_part("cmd:1", "turn:cmd", "command", 1, "bash", "npm test", "ok"),
+        tool_part("cmd:2", "turn:cmd", "command", 2, "bash", "cargo check", "ok"),
+    ]);
+    assert!(matches!(
+        agent_tool_step_segments(&commands).as_slice(),
+        [Segment::Group { kind: StepGroupKind::Settled { steps: 2 }, .. }]
+    ));
     assert!(
-        matches!(single.as_slice(), [AgentToolStepSegment::Step { .. }]),
-        "single exploration step stays visible"
+        matches!(
+            agent_tool_step_segments(&commands[..1]).as_slice(),
+            [Segment::Step { .. }]
+        ),
+        "a single named step stays its own line"
     );
-    let mut running = (*explored[2]).clone();
-    running.status = "running".into();
-    let mixed =
-        agent_tool_step_segments(&[explored[0].clone(), Arc::new(running), explored[3].clone()]);
+    let unnamed = steps(vec![json!({"id": "tool:unnamed", "turnId": "turn", "itemId": "tool:unnamed",
+        "kind": "tool", "label": "Tool", "status": "completed", "detail": {}, "output": "", "sequence": 1})]);
     assert!(
-        mixed
-            .iter()
-            .all(|s| matches!(s, AgentToolStepSegment::Step { .. })),
-        "running work is never folded"
+        matches!(
+            agent_tool_step_segments(&unnamed).as_slice(),
+            [Segment::Group { kind: StepGroupKind::Settled { steps: 1 }, .. }]
+        ),
+        "a lone tool the provider never named folds"
     );
 }
 
-/// Consecutive settled shell commands fold into one `Commands` summary group,
-/// while single or actively running commands stay on their own step line.
+/// `keeps failures and user waits on their own line between folds`.
 #[test]
-fn settled_commands_fold_into_commands_group() {
-    use super::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
-    use super::folding_policy::{FoldingPolicy, StepGroupKind};
-    use std::sync::Arc;
-    assert_eq!(FoldingPolicy::DEFAULT.command_fold_min, 2);
-    let cmds: Vec<Arc<Part>> = [
+fn failures_and_user_waits_keep_their_own_line() {
+    use super::agent_tool_steps::{AgentToolStepSegment as Segment, agent_tool_step_segments};
+    use super::folding_policy::StepGroupKind;
+    let run = steps(vec![
         tool_part("cmd:1", "turn:cmd", "command", 1, "bash", "npm test", "ok"),
-        tool_part(
-            "cmd:2",
-            "turn:cmd",
-            "command",
-            2,
-            "bash",
-            "cargo check",
-            "ok",
-        ),
-        tool_part(
-            "cmd:3",
-            "turn:cmd",
-            "command",
-            3,
-            "bash",
-            "git status",
-            "clean",
-        ),
-    ]
-    .into_iter()
-    .map(|p| Arc::new(part(p)))
-    .collect();
+        tool_part("cmd:2", "turn:cmd", "command", 2, "bash", "cargo check", "ok"),
+        tool_part("cmd:3", "turn:cmd", "command", 3, "bash", "git status", "clean"),
+        tool_part("cmd:4", "turn:cmd", "command", 4, "bash", "git diff", "clean"),
+        tool_part("cmd:5", "turn:cmd", "command", 5, "bash", "ls", "clean"),
+    ]);
+    for status in ["failed", "warning", "blocked", "waiting-for-user"] {
+        let parts = vec![
+            run[0].clone(),
+            run[1].clone(),
+            with_status(&run[2], status),
+            run[3].clone(),
+            run[4].clone(),
+        ];
+        let segments = agent_tool_step_segments(&parts);
+        assert!(
+            matches!(
+                segments.as_slice(),
+                [
+                    Segment::Group { kind: StepGroupKind::Settled { steps: 2 }, .. },
+                    Segment::Step { id, .. },
+                    Segment::Group { kind: StepGroupKind::Settled { steps: 2 }, .. },
+                ] if id == "cmd:3"
+            ),
+            "{status}: {segments:?}"
+        );
+    }
+}
 
-    let segments = agent_tool_step_segments(&cmds);
-    assert_eq!(segments.len(), 1);
-    assert!(matches!(
-        &segments[0],
-        AgentToolStepSegment::Group {
-            kind: StepGroupKind::Commands { count: 3 },
-            ..
+/// `unifies tool progress into a single quiet summary`: a run with
+/// unfinished work is one `N steps · {verb} {target}` line, whatever mix
+/// of settled and unfinished steps it holds.
+#[test]
+fn a_run_with_unfinished_work_is_one_quiet_summary() {
+    use super::agent_activity_views::{AgentToolGlyphKind, StepIcon, working_summary};
+    use super::agent_tool_steps::{
+        AgentToolStepSegment as Segment, agent_tool_step_segments, is_active_tool_status,
+    };
+    use super::folding_policy::StepGroupKind;
+    crate::localization::set_current("en");
+    for status in ["queued", "running", "pending", "in-progress", "waiting-for-user"] {
+        assert!(is_active_tool_status(status), "{status}");
+    }
+    assert!(!is_active_tool_status("completed") && !is_active_tool_status("failed"));
+    let run = steps(vec![
+        tool_part("tool:read", "turn:work", "tool", 1, "read", "src/a.ts", "a"),
+        tool_part("cmd:test", "turn:work", "command", 2, "bash", "npm test", ""),
+        tool_part("tool:read-b", "turn:work", "tool", 3, "read", "src/b.ts", "b"),
+    ]);
+    let parts = vec![run[0].clone(), with_status(&run[1], "running"), run[2].clone()];
+    let segments = agent_tool_step_segments(&parts);
+    let [Segment::Group {
+        id,
+        kind: StepGroupKind::Working { steps: 3 },
+        parts: folded,
+    }] = segments.as_slice()
+    else {
+        panic!("one working line: {segments:?}")
+    };
+    assert_eq!(id, "tools:tool:read", "the run keeps its id once it settles");
+    let summary = working_summary(folded);
+    assert_eq!(summary.count, "3 steps");
+    let (verb, subject) = summary.live.expect("the latest unfinished step");
+    assert_eq!(verb, "Running");
+    assert!(subject.is_some());
+    assert_eq!(
+        summary.icon,
+        StepIcon::Glyph {
+            kind: AgentToolGlyphKind::Command,
+            active: true
         }
-    ));
-
-    let single = agent_tool_step_segments(&cmds[..1]);
-    assert!(matches!(
-        single.as_slice(),
-        [AgentToolStepSegment::Step { .. }]
-    ));
-
-    let mut running = (*cmds[1]).clone();
-    running.status = "running".into();
-    let mixed = agent_tool_step_segments(&[cmds[0].clone(), Arc::new(running), cmds[2].clone()]);
-    assert!(
-        mixed
-            .iter()
-            .all(|s| matches!(s, AgentToolStepSegment::Step { .. }))
     );
+
+    // A single queued read is already a working run.
+    let queued = vec![with_status(&run[0], "queued")];
+    let segments = agent_tool_step_segments(&queued);
+    let [Segment::Group {
+        kind: StepGroupKind::Working { steps: 1 },
+        parts: folded,
+        ..
+    }] = segments.as_slice()
+    else {
+        panic!("one working line: {segments:?}")
+    };
+    let summary = working_summary(folded);
+    assert_eq!(summary.count, "1 step");
+    let (verb, subject) = summary.live.unwrap();
+    assert_eq!(verb, "Reading");
+    assert_eq!(subject, Some(StepSubject::path("src/a.ts")));
+
+    // A generic tool names no verb worth repeating: the count stands alone.
+    let generic = steps(vec![json!({"id": "tool:mcp", "turnId": "turn", "itemId": "tool:mcp",
+        "kind": "tool", "label": "lookup", "status": "running", "detail": {"tool": "lookup"},
+        "output": "", "sequence": 1})]);
+    assert_eq!(working_summary(&generic).live, None);
 }
 
 /// `removes resolved approval rows and rejoins the surrounding tool flow`;

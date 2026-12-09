@@ -595,12 +595,16 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
     }
 }
 
-/// `desktop-agent.tool-group`: `renders one line per step`; `shows a long
-/// exploration run as one Explored line that opens into its steps`. Since
-/// 07d023a20 (animated disclosures) each step opens and closes on its own
-/// instead of the TS rule of one inline detail at a time.
+/// `desktop-agent.tool-group`: `folds settled tool steps into one line`
+/// that opens into its steps; `collapses finished details`. Since 07d023a20
+/// (animated disclosures) each step opens and closes on its own instead of
+/// the TS rule of one inline detail at a time.
 #[gpui::test]
-fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
+fn a_tool_group_folds_its_steps_and_collapses_when_they_finish(cx: &mut TestAppContext) {
+    use super::super::activity::agent_tool_steps::{
+        AgentToolStepSegment as Segment, agent_tool_step_segments,
+    };
+    use super::super::activity::folding_policy::StepGroupKind;
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
@@ -617,12 +621,14 @@ fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppCont
             .unwrap();
     };
     event(json!({"type": "turn.started", "turnId": "turn", "payload": {"prompt": "Look"}}));
-    let tool = |item: &str, tool: &str, path: &str, output: &str| {
+    let start = |item: &str, tool: &str, path: &str| {
         event(
             json!({"type": "tool.started", "turnId": "turn", "itemId": item,
             "payload": {"kind": "tool", "tool": tool, "label": tool, "status": "running",
                 "input": {"path": path}}}),
         );
+    };
+    let finish = |item: &str, tool: &str, path: &str, output: &str| {
         event(
             json!({"type": "command.output.delta", "turnId": "turn", "itemId": item,
             "payload": {"delta": output}}),
@@ -633,46 +639,120 @@ fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppCont
                 "input": {"path": path}}}),
         );
     };
-    tool("bash", "bash", "", "passed");
-    tool("read", "read", "package.json", "contents");
-    present(&view, &actor, cx);
-    let ids: Vec<String> = actor
-        .snapshot()
-        .display
-        .parts
-        .iter()
-        .filter(|p| p["kind"] != "user")
-        .map(|p| p["id"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(ids.len(), 2, "two steps");
+    let segments = || {
+        let projection = AgentProjection::project(&actor.snapshot().display, None).unwrap();
+        let tools: Vec<_> = projection
+            .parts
+            .iter()
+            .filter(|p| p.kind != "user")
+            .cloned()
+            .collect();
+        agent_tool_step_segments(&tools)
+    };
     let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
-    let open = |cx: &mut VisualTestContext, id: &str| {
-        let line = cx.debug_bounds(leak(format!("agent-step:{id}"))).unwrap();
+    let click = |cx: &mut VisualTestContext, selector: String| {
+        let line = cx.debug_bounds(leak(selector)).unwrap();
         cx.simulate_click(line.center(), Modifiers::none());
         draw(cx);
     };
-    let shown = |cx: &mut VisualTestContext, id: &str| {
+    let step_shown = |cx: &mut VisualTestContext, id: &str| {
+        cx.debug_bounds(leak(format!("agent-step:{id}")))
+            .is_some()
+    };
+    let detail_shown = |cx: &mut VisualTestContext, id: &str| {
         cx.debug_bounds(leak(format!("agent-step-detail:{id}")))
             .is_some()
     };
-    open(cx, &ids[0]);
-    assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
-    open(cx, &ids[1]);
+
+    // A settled read, then a running command: one working line.
+    start("read", "read", "package.json");
+    finish("read", "read", "package.json", "contents");
+    start("bash", "bash", "");
+    present(&view, &actor, cx);
+    let working = segments();
+    let [
+        Segment::Group {
+            id,
+            kind: StepGroupKind::Working { steps: 2 },
+            parts,
+        },
+    ] = working.as_slice()
+    else {
+        panic!("one working line: {working:?}")
+    };
+    let (fold, ids): (String, Vec<String>) =
+        (id.clone(), parts.iter().map(|p| p.id.clone()).collect());
+    assert!(!step_shown(cx, &ids[0]) && !step_shown(cx, &ids[1]));
+    // Opening the working line shows its steps, each opening on its own.
+    click(cx, format!("agent-fold:{fold}"));
+    assert!(step_shown(cx, &ids[0]) && step_shown(cx, &ids[1]));
+    click(cx, format!("agent-step:{}", ids[0]));
+    assert!(detail_shown(cx, &ids[0]) && !detail_shown(cx, &ids[1]));
+
+    // The command finishes: the same run settles into `2 steps done`, and
+    // its open fold and step detail collapse.
+    finish("bash", "bash", "", "passed");
+    present(&view, &actor, cx);
+    let settled = segments();
+    let [
+        Segment::Group {
+            id,
+            kind: StepGroupKind::Settled { steps: 2 },
+            ..
+        },
+    ] = settled.as_slice()
+    else {
+        panic!("one settled line: {settled:?}")
+    };
+    assert_eq!(id, &fold, "the run keeps its line");
+    assert!(cx.debug_bounds(leak(format!("agent-fold:{fold}"))).is_some());
     assert!(
-        shown(cx, &ids[0]) && shown(cx, &ids[1]),
-        "each step opens on its own"
+        !step_shown(cx, &ids[0]) && !step_shown(cx, &ids[1]),
+        "finished details collapse"
     );
-    open(cx, &ids[1]);
-    assert!(shown(cx, &ids[0]) && !shown(cx, &ids[1]));
-    open(cx, &ids[0]);
-    assert!(!shown(cx, &ids[0]));
-    // Four more settled reads: the run folds into one Explored line.
+    // Settled details stay available on demand.
+    click(cx, format!("agent-fold:{fold}"));
+    click(cx, format!("agent-step:{}", ids[1]));
+    assert!(detail_shown(cx, &ids[1]));
+    click(cx, format!("agent-step:{}", ids[1]));
+    assert!(!detail_shown(cx, &ids[1]));
+}
+
+/// `shows a long exploration run as one Explored line that opens into its
+/// steps`.
+#[gpui::test]
+fn a_long_exploration_run_is_one_explored_line(cx: &mut TestAppContext) {
+    use super::super::activity::agent_tool_steps::{
+        AgentToolStepSegment as Segment, agent_tool_step_segments,
+    };
+    use super::super::activity::folding_policy::StepGroupKind;
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    let event = |event: serde_json::Value| {
+        actor
+            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                session_id: "session".into(),
+                runtime_id: "agent".into(),
+                provider_session_id: None,
+                event,
+            })
+            .unwrap();
+    };
+    event(json!({"type": "turn.started", "turnId": "turn", "payload": {"prompt": "Look"}}));
     for index in 0..4 {
-        tool(
-            &format!("more-{index}"),
-            "read",
-            &format!("src/{index}.ts"),
-            "text",
+        let (item, path) = (format!("read-{index}"), format!("src/{index}.ts"));
+        event(
+            json!({"type": "tool.started", "turnId": "turn", "itemId": item,
+            "payload": {"kind": "tool", "tool": "read", "label": "read", "status": "running",
+                "input": {"path": path}}}),
+        );
+        event(
+            json!({"type": "tool.completed", "turnId": "turn", "itemId": item,
+            "payload": {"kind": "tool", "tool": "read", "label": "read", "status": "completed",
+                "input": {"path": path}}}),
         );
     }
     present(&view, &actor, cx);
@@ -683,15 +763,16 @@ fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppCont
         .filter(|p| p.kind != "user")
         .cloned()
         .collect();
-    let segments = super::super::activity::agent_tool_steps::agent_tool_step_segments(&tools);
-    let super::super::activity::agent_tool_steps::AgentToolStepSegment::Group {
+    let segments = agent_tool_step_segments(&tools);
+    let [Segment::Group {
         id,
-        kind: super::super::activity::folding_policy::StepGroupKind::Explored { .. },
+        kind: StepGroupKind::Explored { files: 4, .. },
         parts,
-    } = &segments[segments.len() - 1]
+    }] = segments.as_slice()
     else {
         panic!("an Explored line: {segments:?}")
     };
+    let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
     let fold = cx
         .debug_bounds(leak(format!("agent-fold:{id}")))
         .expect("one Explored line");

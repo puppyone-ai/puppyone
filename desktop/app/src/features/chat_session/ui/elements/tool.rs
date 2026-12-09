@@ -66,9 +66,10 @@ pub fn explore_icon(a: &AgentTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// Terminal icon for folded `Ran N commands` rows in the uniform left icon column.
-pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
-    Icon::new("square-terminal")
+/// Stacked-steps icon for folded `N steps done` rows in the uniform left
+/// icon column.
+pub fn settled_icon(a: &AgentTheme) -> AnyElement {
+    Icon::new("layers")
         .with_size(px(STEP_ICON_SIZE))
         .stroke(STEP_ICON_STROKE)
         .color(a.tool_glyph)
@@ -240,6 +241,20 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
     }
+}
+
+/// `AgentToolWorkingSummary`'s live part: `· {verb} {target}` after a
+/// working run's step count, in the quiet subject tone.
+pub fn live_summary(verb: String, subject: Option<&StepSubject>, a: &AgentTheme) -> AnyElement {
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .overflow_hidden()
+        .child(div().flex_none().text_color(a.text_subtle).child("·"))
+        .child(div().flex_none().whitespace_nowrap().child(verb))
+        .children(subject.map(|subject| subject_element(subject, a)))
+        .into_any_element()
 }
 
 /// Right-side metadata slot: `+12 −3` diff stats or quiet facts (`2 results`).
