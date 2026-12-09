@@ -15,11 +15,20 @@
 //! The contract's `session_port::conformance` suite runs against `memory`,
 //! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`);
 //! the two Cloud ports join it next, over a scripted Cloud.
-// The Cloud, remote-host and memory ports live in po-session; the local
-// host's port drives po-agent and stays here.
-mod local;
-use po_session::features::session_ports::{cloud_byo, cloud_hosted, memory, remote_host};
+// All five session ports live in po-session; desktop only keeps the two
+// GPUI adapters for the local host (the process-wide AgentHost global and
+// the window's UiRuntime executor).
+#[path = "local/infrastructure/host/agent_host_global.rs"]
+mod agent_host_global;
+#[path = "local/infrastructure/host/window_runtime.rs"]
+mod window_runtime;
+use po_session::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
 
+#[allow(unused_imports)]
+pub use agent_host_global::agent_host;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub use agent_host_global::install_for_test;
 #[cfg(test)]
 pub(crate) use cloud_byo::apply_byo_stream_update;
 #[allow(unused_imports)]
@@ -45,13 +54,13 @@ pub use cloud_hosted::{
 #[allow(unused_imports)]
 pub use local::{
     AGENT_HISTORY_CATALOG_TIMEOUT_MS, AGENT_HISTORY_RUNTIME_TIMEOUT_MS, Deferred, FakeClient,
-    JsonEdit, TokioUiRuntime, edit_projection, install_for_test, test_host, typed,
+    JsonEdit, TokioUiRuntime, edit_projection, test_host, typed,
 };
 #[allow(unused_imports)]
 pub use local::{
     AgentClient, AgentClientPort, AgentControllerRegistry, AgentFile, AgentFileSource,
     AgentHostClient, AgentReferenceVisualPreview, AgentSessionController, Cleanup,
-    ConversationHistoryController, LocalHostSessionPort, UiRuntime, WindowUiRuntime, agent_host,
+    ConversationHistoryController, LocalHostSessionPort, UiRuntime,
     create_agent_file_visual_preview, create_project_agent_client_provider, object_url_bytes,
     resolve_agent_workspace_provider_path,
 };
@@ -66,3 +75,5 @@ pub use memory::{
 };
 #[allow(unused_imports)]
 pub use remote_host::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};
+#[allow(unused_imports)]
+pub use window_runtime::WindowUiRuntime;

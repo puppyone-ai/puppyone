@@ -16,6 +16,6 @@ pub mod agent_session_replica;
 pub mod agent_turn_submission_coordinator;
 pub mod conversation_history_controller;
 pub mod session_ui_state_store;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests;
 pub mod ui_runtime;

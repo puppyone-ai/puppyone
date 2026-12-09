@@ -44,15 +44,14 @@ pub fn set_timeout(
 }
 
 /// The test runtime: a tokio `LocalSet` whose clock may be paused.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct TokioUiRuntime {
     origin_ms: i64,
     origin: tokio::time::Instant,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl TokioUiRuntime {
-    #[cfg(test)]
     pub fn create() -> Rc<dyn UiRuntime> {
         Rc::new(Self {
             origin_ms: crate::clock::now_ms(),
@@ -61,7 +60,7 @@ impl TokioUiRuntime {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl UiRuntime for TokioUiRuntime {
     fn spawn(&self, task: LocalBoxFuture<'static, ()>) {
         tokio::task::spawn_local(task);

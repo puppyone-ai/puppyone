@@ -7320,6 +7320,8 @@ dependencies = [
  "async-channel",
  "base64",
  "blake3",
+ "futures-util",
+ "getrandom 0.3.4",
  "po-agent",
  "po-contracts",
  "po-platform",

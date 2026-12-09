@@ -460,7 +460,7 @@ impl AgentSessionController {
     }
 
     /// The state store (`getSnapshot`, `subscribe`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn store(&self) -> &Rc<AgentControllerStore> {
         &self.0.store
     }

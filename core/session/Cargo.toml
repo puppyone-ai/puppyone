@@ -16,6 +16,8 @@ po-workspace = { path = "../workspace" }
 async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
+futures-util = "0.3"
+getrandom = "0.3"
 pulldown-cmark = "0.13"
 regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
@@ -25,6 +27,7 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+po-agent = { path = "../agent", features = ["test-support"] }
 po-platform = { path = "../platform", features = ["test-support"] }
 po-workspace = { path = "../workspace", features = ["test-support"] }
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }

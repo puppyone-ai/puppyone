@@ -17,9 +17,16 @@ pub mod features {
         pub mod session;
 
         // The names this crate reads from the chat_session facade.
+        pub use domain::backend_routing::{list_agent_runtimes, list_enabled_agent_runtimes};
         pub use domain::chat_policy::{ComputeSnapshot, ManagedCompute};
-        pub use domain::history_source::{ConversationHistorySource, ConversationHistoryState};
+        pub use domain::history_source::{
+            ConversationHistorySource, ConversationHistoryState, NativeScanContinuation,
+        };
+        pub use domain::seeded::mime_for;
         pub use domain::session_controls::QuestionResolution;
+        #[cfg(any(test, feature = "test-support"))]
+        pub use domain::ui_state::AgentTimelineScrollAnchor;
+        pub use domain::ui_state::AgentViewportGeometry;
         pub use session::{HistoryLoad, PortHistory, history_row, history_state};
     }
 
@@ -38,16 +45,21 @@ pub mod features {
     pub mod session_ports {
         pub mod cloud_byo;
         pub mod cloud_hosted;
+        pub mod local;
         pub mod memory;
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
         pub use cloud_byo::list as list_byo_sessions;
         pub use cloud_hosted::project_cloud_agent_runs_with_context;
+        pub use local::UiRuntime;
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
         };
     }
+
+    /// `crate::features::session_transport` (`src/features/session_transport`).
+    pub mod session_transport;
 
     /// `crate::features::settings` (`src/features/settings`): the
     /// preferences the chat reads.
