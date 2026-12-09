@@ -55,7 +55,9 @@ use dialogs::{DialogEvent, DialogKey, DialogLayer, Modal, Task};
 #[cfg(feature = "dev-capture")]
 pub(crate) use dialogs::{settings_dialog, task_backdrop};
 use explorer::{Explorer, ExplorerEvent, ExplorerSession, Host, SessionEvent};
-pub use menus::{app_menus, bind_keys, dock_menu, on_app_actions};
+#[cfg(test)]
+pub use menus::bind_keys;
+pub use menus::{app_menus, bind_all_keys, dock_menu, on_app_actions};
 use panes::{Layout, PaneEvent, PaneLayout, Side};
 use right_sidebar::Surface;
 use sidebar::SidebarFooter;

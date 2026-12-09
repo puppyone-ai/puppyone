@@ -1884,11 +1884,6 @@ impl Render for DocumentEditor {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_action(
-                cx.listener(|s, a: &crate::file_bench::actions::EditorAction, w, cx| {
-                    s.command(HostCommand::parse(&a.name), w, cx)
-                }),
-            )
             .on_action(cx.listener(|s, _: &OpenFind, w, cx| s.open_find(w, cx)))
             .on_action(
                 cx.listener(|s, _: &gpui_kit::base::input::Search, w, cx| s.open_find(w, cx)),

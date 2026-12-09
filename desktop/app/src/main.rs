@@ -138,19 +138,11 @@ fn main() {
         // Before any input: tells swallowed function keys from delivered ones.
         cx.set_reduce_motion(platform::accessibility::reduce_motion());
         ui::ime::init(cx);
-        ui::input::bind_keys(cx);
-        ui::form_input::bind_keys(cx);
-        app::bind_keys(cx);
+        app::bind_all_keys(cx);
         // Hooked terminal Agents' file activity, for every window.
         features::agent_presence::init(cx);
         features::agent_changes::init(cx);
         features::sub_theme_catalog::init(cx);
-        file_bench::actions::bind_keys(cx);
-        file_bench::engines::view::bind_keys(cx);
-        file_bench::viewers::csv::bind_keys(cx);
-        file_bench::viewers::pdf::bind_keys(cx);
-        file_bench::host::bind_keys(cx);
-        features::chat_session::bind_keys(cx);
         cx.set_menus(app::app_menus());
         let dimension = |key, default| {
             std::env::var(key)
