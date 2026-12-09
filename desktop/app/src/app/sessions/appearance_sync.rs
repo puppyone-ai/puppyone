@@ -43,21 +43,26 @@ fn refused_for_good(error: &Error) -> bool {
 }
 
 impl Sessions {
-    /// Queues the look chosen here for `project_id` and sends it.
+    /// Queues the look chosen here for `project_id` and sends it now, even if
+    /// an earlier save of this machine is waiting for its retry.
     pub(super) fn queue_appearance(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if self.library.mark_appearance_unsynced(project_id) {
             self.persist();
         }
+        self.appearance_outbox.failures.remove(project_id);
         self.flush_appearances(cx);
     }
 
     /// Sends every queued look not already on its way, for machines the
-    /// account lists right now (the rest wait for the list).
+    /// account lists right now (the rest wait for the list). A machine whose
+    /// save failed waits for its retry: a new Cloud list does not resend it.
     pub(super) fn flush_appearances(&mut self, cx: &mut Context<Self>) {
+        let outbox = &self.appearance_outbox;
         let waiting: Vec<String> = self
             .library
             .unsynced_appearances()
-            .filter(|id| !self.appearance_outbox.in_flight.contains(*id))
+            .filter(|id| !outbox.in_flight.contains(*id))
+            .filter(|id| !(outbox.retry_scheduled && outbox.failures.contains_key(*id)))
             .map(str::to_owned)
             .collect();
         if waiting.is_empty() {

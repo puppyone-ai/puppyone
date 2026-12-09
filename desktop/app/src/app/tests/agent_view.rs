@@ -5729,6 +5729,15 @@ fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext
         })
     };
     assert!(unsynced(&view, cx), "a refused save stays queued");
+    // A new Cloud list while the retry waits sends nothing more.
+    view.update(cx, |s, cx| {
+        let entries = s.cloud.read(cx).catalog.read(cx).projects().to_vec();
+        s.agent
+            .sessions
+            .update(cx, |sessions, cx| sessions.sync_cloud_appearances(&entries, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(colors_sent(&saves), ["#9C616E"], "the retry waits its turn");
     let failures: Vec<_> = crate::platform::diagnostics::recorded("[cloud-appearance] save failed")
         .into_iter()
         .filter(|l| l["fields"]["project_id"] == ID)
