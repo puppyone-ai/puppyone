@@ -187,11 +187,17 @@ impl Render for EditorView {
         let widget_focus =
             !self.focus.is_focused(window) && self.focus.contains_focused(window, cx);
         let mut scoped = self.extensions.bind_actions(body, cx);
-        for ext_ctx in self.extensions.key_contexts().into_iter().rev() {
-            scoped = div()
-                .size_full()
-                .when(!widget_focus, |d| d.key_context(ext_ctx))
-                .child(scoped);
+        // One context entry holds every extension's identifier: nested
+        // entries would rank an outer extension's bindings below a binding
+        // without context (GPUI ranks those as deep as the focused entry),
+        // so a window-wide key would take a format's own key.
+        let ext_contexts = self.extensions.key_contexts();
+        if !ext_contexts.is_empty() && !widget_focus {
+            let mut context = gpui::KeyContext::default();
+            for ext_ctx in ext_contexts {
+                context.add(ext_ctx);
+            }
+            scoped = div().size_full().key_context(context).child(scoped);
         }
 
         let root = div()
