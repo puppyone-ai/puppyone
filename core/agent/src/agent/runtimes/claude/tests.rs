@@ -857,6 +857,41 @@ fn types(events: &[Value]) -> Vec<&str> {
     events.iter().map(|e| e["type"].as_str().unwrap()).collect()
 }
 
+/// Claude Code writes one message as one `assistant` line per block
+/// (`[thinking]`, then `[text]`). The finished text keeps the item its
+/// stream deltas opened (`block:1`), so the answer shows once, not twice.
+#[test]
+fn a_text_after_thinking_completes_the_item_its_deltas_streamed() {
+    let mut state = ClaudeEventState::new(Some("claude:turn-1"), false);
+    let stream = |event: Value| json!({ "type": "stream_event", "session_id": "session-1", "event": event });
+    let events: Vec<Value> = [
+        stream(json!({ "type": "message_start", "message": { "id": "msg_1" } })),
+        stream(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking" } })),
+        stream(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "hidden" } })),
+        json!({ "type": "assistant", "session_id": "session-1", "message": { "id": "msg_1", "content": [
+            { "type": "thinking", "thinking": "hidden" },
+        ] } }),
+        stream(json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text" } })),
+        stream(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "Done." } })),
+        json!({ "type": "assistant", "session_id": "session-1", "message": { "id": "msg_1", "content": [
+            { "type": "text", "text": "Done." },
+        ] } }),
+        json!({ "type": "result", "subtype": "success", "session_id": "session-1", "duration_ms": 1, "num_turns": 1 }),
+    ]
+    .iter()
+    .flat_map(|message| normalize_claude_message(message, &mut state))
+    .collect();
+    let items = |kind: &str| -> Vec<&str> {
+        events
+            .iter()
+            .filter(|e| e["type"] == kind)
+            .map(|e| e["itemId"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(items("assistant.delta"), ["msg_1:block:1"]);
+    assert_eq!(items("assistant.completed"), ["msg_1:block:1"]);
+}
+
 #[test]
 fn normalizes_lifecycle_streaming_text_tools_usage_and_terminal_state() {
     let mut state = ClaudeEventState::new(Some("claude:turn-1"), false);

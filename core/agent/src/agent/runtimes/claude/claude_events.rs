@@ -31,6 +31,13 @@ pub struct ClaudeEventState {
     pub lifecycle_emitted: bool,
     pub reasoning_started: bool,
     pub assistant_message_id: Option<String>,
+    /// Content blocks already read per assistant message. Claude Code
+    /// writes one message as several `assistant` lines, one block each
+    /// (`[thinking]`, then `[text]`), so a block's index in its message is
+    /// the blocks read before its line plus its place in the line — the
+    /// index the stream's deltas carry. Without it a text after thinking is
+    /// `block:0` when completed but `block:1` while streaming: two items.
+    pub assistant_blocks: HashMap<String, usize>,
     pub streamed_text: HashSet<String>,
     pub started_tools: HashSet<String>,
     /// `toolMetadata`: `{ name, input }` per tool id.
@@ -520,8 +527,15 @@ fn normalize_assistant(
         }],
         _ => Vec::new(),
     };
-    for (index, block) in blocks.iter().enumerate() {
-        let item_id = assistant_segment_id(state, Some(&Value::from(index)));
+    let first_block = message_id
+        .as_ref()
+        .and_then(|id| state.assistant_blocks.get(id).copied())
+        .unwrap_or(0);
+    if let Some(id) = message_id.as_ref() {
+        *state.assistant_blocks.entry(id.clone()).or_default() += blocks.len();
+    }
+    for (offset, block) in blocks.iter().enumerate() {
+        let item_id = assistant_segment_id(state, Some(&Value::from(first_block + offset)));
         let block_type = block.kind.as_deref();
         if block_type == Some("text")
             && let Some(raw_text) = block.text.as_deref().filter(|t| !t.is_empty())

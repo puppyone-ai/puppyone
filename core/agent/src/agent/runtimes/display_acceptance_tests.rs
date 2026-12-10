@@ -165,6 +165,42 @@ fn claude_success_settles_upstream_retry_without_losing_local_connectivity() {
     assert!(actor.display().get("connectionStatus").unwrap().is_null());
 }
 
+/// A Claude answer with thinking before its text (one `assistant` line per
+/// block) shows once: the finished text completes the streamed item.
+#[test]
+fn a_claude_answer_after_thinking_shows_once() {
+    let actor = actor();
+    actor.dispatch(json!({"type": "adapter.attached"})).unwrap();
+    append(
+        &actor,
+        "claude",
+        json!({"type": "turn.started", "turnId": "turn-1", "payload": {"prompt": "Hello"}}),
+    );
+    let mut state = ClaudeEventState::new(Some("turn-1"), false);
+    let stream = |event: Value| json!({"type": "stream_event", "event": event});
+    for raw in [
+        stream(json!({"type": "message_start", "message": {"id": "msg_1"}})),
+        stream(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hidden"}})),
+        json!({"type": "assistant", "message": {"id": "msg_1", "content": [{"type": "thinking", "thinking": "hidden"}]}}),
+        stream(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Done."}})),
+        json!({"type": "assistant", "message": {"id": "msg_1", "content": [{"type": "text", "text": "Done."}]}}),
+        json!({"type": "result", "subtype": "success", "result": "Done.", "is_error": false}),
+    ] {
+        for event in normalize_claude_message(&raw, &mut state) {
+            append(&actor, "claude", event);
+        }
+    }
+    let display = actor.display();
+    let answers: Vec<_> = display
+        .messages
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| message["text"].clone())
+        .collect();
+    assert_eq!(answers, [json!("Done.")]);
+    assert_display(&display).unwrap();
+}
+
 #[test]
 fn recovered_pi_request_completes_without_a_stale_failure_card() {
     let actor = actor();
