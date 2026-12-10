@@ -12,6 +12,7 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
+pub use tools::{GitPublisher, set_git_publisher};
 pub use turn::{Complete, CompleteRequest};
 
 use super::puppyone_agent_public_identity::BUILT_IN_AGENT_DISPLAY_NAME;

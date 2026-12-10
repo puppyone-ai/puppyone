@@ -4,6 +4,7 @@ pub mod config;
 pub mod enrollment;
 pub mod file_keys;
 pub mod model_access;
+pub mod publish;
 pub mod records;
 pub mod serve;
 pub mod session_statuses;

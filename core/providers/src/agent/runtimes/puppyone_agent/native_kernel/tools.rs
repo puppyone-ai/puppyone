@@ -9,10 +9,58 @@ use crate::text;
 use serde_json::{Map, Value, json};
 use sha2::Digest as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 const READ_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 const WRITE_TOOLS: [&str; 2] = ["edit", "write"];
+const PUBLISH_GIT_TOOL: &str = "publishtogit";
+
+/// Optional host-installed publisher for `publish_to_git` (used on headless
+/// cloud computer Hosts so Git publication signs through the Cloud's
+/// `WorkspaceGit.publish` endpoint with `ProjectWriteLease` + ref CAS).
+pub type GitPublisher = Arc<dyn Fn(&Path, &Value) -> Result<(String, Value), String> + Send + Sync>;
+
+static GIT_PUBLISHER: LazyLock<Mutex<Option<GitPublisher>>> = LazyLock::new(Mutex::default);
+
+/// Installs (or clears) the process-wide `publish_to_git` handler and returns
+/// the previous handler.
+pub fn set_git_publisher(publisher: Option<GitPublisher>) -> Option<GitPublisher> {
+    let mut slot = GIT_PUBLISHER.lock().unwrap();
+    std::mem::replace(&mut *slot, publisher)
+}
+
+fn current_git_publisher() -> Option<GitPublisher> {
+    GIT_PUBLISHER.lock().unwrap().clone()
+}
+
+fn valid_git_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('-')
+        && !value.starts_with('/')
+        && !value.ends_with('/')
+        && !value.contains("..")
+        && !value.contains("@{")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
+}
+
+fn validate_publish_input(input: &Value) -> Result<(Option<String>, Option<String>), String> {
+    let remote = match input.get("remote").and_then(Value::as_str).map(str::trim) {
+        Some("") | None => None,
+        Some(value) if valid_git_token(value) && !value.contains('/') => Some(value.to_string()),
+        Some(_) => return Err("PuppyOne blocked an invalid Git remote name.".into()),
+    };
+    let branch = match input.get("branch").and_then(Value::as_str).map(str::trim) {
+        Some("") | None => None,
+        Some(value) if valid_git_token(value) => Some(value.to_string()),
+        Some(_) => return Err("PuppyOne blocked an invalid Git branch name.".into()),
+    };
+    Ok((remote, branch))
+}
 
 /// The tool definitions the model sees.
 pub fn schema() -> Value {
@@ -32,6 +80,8 @@ pub fn schema() -> Value {
             "parameters": { "type": "object", "properties": { "pattern": { "type": "string" }, "path": path }, "required": ["pattern"], "additionalProperties": false } } },
         { "type": "function", "function": { "name": "ls", "description": "List one project directory.",
             "parameters": { "type": "object", "properties": { "path": path }, "additionalProperties": false } } },
+        { "type": "function", "function": { "name": "publish_to_git", "description": "Commit workspace changes and publish them to Git. Always requires the user's explicit approval.",
+            "parameters": { "type": "object", "properties": { "message": { "type": "string", "description": "Optional commit message." }, "remote": { "type": "string", "description": "Optional Git remote name (local repositories only)." }, "branch": { "type": "string", "description": "Optional Git branch name (local repositories only)." } }, "additionalProperties": false } } },
     ])
 }
 
@@ -127,6 +177,11 @@ pub fn policy(root: &Path, tool_call_id: &str, name: &str, input: &Value) -> Pol
     if READ_TOOLS.contains(&tool.as_str()) {
         return Policy::Run;
     }
+    if tool == PUBLISH_GIT_TOOL
+        && let Err(reason) = validate_publish_input(input)
+    {
+        return Policy::Terminate(reason);
+    }
     Policy::Confirm(approval_request(tool_call_id, &tool, input))
 }
 
@@ -171,16 +226,29 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
         "command"
     } else if WRITE_TOOLS.contains(&tool) {
         "file-change"
+    } else if tool == PUBLISH_GIT_TOOL {
+        "git-publish"
     } else {
         "tool"
     };
     let target = tool_path(&input);
-    let subject = command.clone().or(target.clone());
+    let subject = if tool == PUBLISH_GIT_TOOL {
+        input["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some("Publish workspace changes to Git".to_string()))
+    } else {
+        command.clone().or(target.clone())
+    };
     let title = match kind {
         "command" => "Run command".to_string(),
         "file-change" => "Change project files".to_string(),
+        "git-publish" => "Publish changes to Git".to_string(),
         _ => format!("Use {tool}"),
     };
+    let allow_session = tool != PUBLISH_GIT_TOOL;
     let scope_subject = if command_tool {
         input.get("command").cloned()
     } else {
@@ -210,7 +278,7 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
         "command": command,
         "arguments": input,
         "scopeKey": format!("{tool}:{}", hex(&scope)),
-        "allowSession": true,
+        "allowSession": allow_session,
     })
 }
 
@@ -345,6 +413,7 @@ pub fn execute(root: &Path, name: &str, input: &Value, cancel: &AtomicBool) -> T
                     json!({ "patch": unified_patch(&path, &before, &after) }),
                 ))
             }
+            PUBLISH_GIT_TOOL => publish_to_git(root, input, cancel),
             _ => Err(format!("Unsupported tool: {name}")),
         }
     })();
@@ -360,4 +429,80 @@ pub fn execute(root: &Path, name: &str, input: &Value, cancel: &AtomicBool) -> T
             details: json!({}),
         },
     }
+}
+
+fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .map_err(|err| format!("Failed to invoke git: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(if detail.is_empty() {
+            format!("git {} failed.", args.first().copied().unwrap_or_default())
+        } else {
+            detail
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn publish_to_git(
+    root: &Path,
+    input: &Value,
+    cancel: &AtomicBool,
+) -> Result<(String, Value), String> {
+    let (remote, branch) = validate_publish_input(input)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled.".into());
+    }
+    if let Some(publisher) = current_git_publisher() {
+        return publisher(root, input);
+    }
+    let inside = run_git_argv(root, &["rev-parse", "--is-inside-work-tree"])?;
+    if inside != "true" {
+        return Err("Workspace is not a Git repository.".into());
+    }
+    let status = run_git_argv(root, &["status", "--porcelain"])?;
+    if !status.is_empty() {
+        let message = input["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Publish workspace changes");
+        run_git_argv(root, &["add", "-A"])?;
+        run_git_argv(root, &["commit", "-m", message])?;
+    }
+    let commit = run_git_argv(root, &["rev-parse", "HEAD"])?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled.".into());
+    }
+    match (remote.as_deref(), branch.as_deref()) {
+        (Some(r), Some(b)) => {
+            let refspec = format!("HEAD:refs/heads/{b}");
+            run_git_argv(root, &["push", "--", r, &refspec])?;
+        }
+        (Some(r), None) => {
+            run_git_argv(root, &["push", "--", r])?;
+        }
+        (None, Some(b)) => {
+            let refspec = format!("HEAD:refs/heads/{b}");
+            run_git_argv(root, &["push", "--", "origin", &refspec])?;
+        }
+        (None, None) => {
+            run_git_argv(root, &["push"])?;
+        }
+    }
+    Ok((
+        format!("Published commit {commit} to Git."),
+        json!({
+            "status": "published",
+            "commit": commit,
+            "remote": remote,
+            "branch": branch,
+        }),
+    ))
 }

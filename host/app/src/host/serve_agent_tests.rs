@@ -493,3 +493,244 @@ fn two_windows_of_one_host_see_the_same_conversations() {
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }
+
+/// On a headless cloud computer Host, `publish_to_git` pauses for explicit
+/// approval and, once approved, signs a POST to `/hosts/devices/{id}/publish`
+/// with the device key and `X-PuppyOne-Device-Owner`.
+#[test]
+fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_approval() {
+    use crate::agent::contract::protocol::{ApprovalDecision, ResolveApproval};
+
+    let cloud = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let publish_calls: Arc<Mutex<Vec<(String, String, Value)>>> = Arc::default();
+    let seen_publish = publish_calls.clone();
+    let records_store: SharedRecords = Arc::default();
+    let store_ref = records_store.clone();
+    let api = format!(
+        "{}/api/v1",
+        cloud.block_on(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut stream, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let seen_publish = seen_publish.clone();
+                    let store_ref = store_ref.clone();
+                    tokio::spawn(async move {
+                        let mut buffer = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        let header_end = loop {
+                            let read = stream.read(&mut chunk).await.unwrap_or(0);
+                            if read == 0 {
+                                return;
+                            }
+                            buffer.extend_from_slice(&chunk[..read]);
+                            if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break end + 4;
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
+                        let mut lines = head.split("\r\n");
+                        let mut request_line = lines.next().unwrap_or_default().split(' ');
+                        let method = request_line.next().unwrap_or_default().to_string();
+                        let target = request_line.next().unwrap_or_default().to_string();
+                        let mut length = 0usize;
+                        let mut owner = String::new();
+                        let mut device = String::new();
+                        for line in lines {
+                            if let Some((name, value)) = line.split_once(':') {
+                                let lower = name.trim().to_ascii_lowercase();
+                                if lower == "content-length" {
+                                    length = value.trim().parse().unwrap_or(0);
+                                } else if lower == "x-puppyone-device-owner" {
+                                    owner = value.trim().to_string();
+                                } else if lower == CALLER_DEVICE_HEADER.to_ascii_lowercase() {
+                                    device = value.trim().to_string();
+                                }
+                            }
+                        }
+                        while buffer.len() < header_end + length {
+                            let read = stream.read(&mut chunk).await.unwrap_or(0);
+                            if read == 0 {
+                                break;
+                            }
+                            buffer.extend_from_slice(&chunk[..read]);
+                        }
+                        let body = &buffer[header_end..(header_end + length).min(buffer.len())];
+                        let (status, answer) = if method == "POST" && target.ends_with("/publish") {
+                            let payload: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                            seen_publish.lock().unwrap().push((owner, device, payload));
+                            (200u16, json!({"status": "published", "tip": "abc1234"}))
+                        } else if target.split('?').next().unwrap_or("").contains("/chat-records/") {
+                            fake_records_cloud::handle(&store_ref, &method, &target, body)
+                        } else {
+                            (404u16, json!({"detail": "not found"}))
+                        };
+                        let text = if answer.is_null() { String::new() } else { answer.to_string() };
+                        let response = format!(
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                            text.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+            format!("http://127.0.0.1:{port}")
+        })
+    );
+
+    // Model gateway that requests `publish_to_git` on turn 1 and replies on turn 2.
+    let model_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", model_listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut completions = 0usize;
+        for mut stream in model_listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut bytes = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let head = loop {
+                let read = stream.read(&mut chunk).unwrap_or(0);
+                if read == 0 {
+                    break String::new();
+                }
+                bytes.extend_from_slice(&chunk[..read]);
+                let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|value| value.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while bytes.len() < end + 4 + length {
+                    let read = stream.read(&mut chunk).unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk[..read]);
+                }
+                break head;
+            };
+            let (ct, answer) = if head.starts_with("GET ") && head.contains("/models") {
+                (
+                    "application/json",
+                    json!({"data": [{"id": MODEL}]}).to_string(),
+                )
+            } else {
+                completions += 1;
+                let delta = if completions == 1 {
+                    json!({"tool_calls": [{"index": 0, "id": "cloud-pub-1", "function": {
+                        "name": "publish_to_git",
+                        "arguments": json!({"message": "Cloud ship"}).to_string(),
+                    }}]})
+                } else {
+                    json!({"content": "Published to cloud git."})
+                };
+                let chunk = json!({"choices": [{"delta": delta}]});
+                let done = json!({"choices": [{"delta": {}, "finish_reason": "stop"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {chunk}\n\ndata: {done}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let workspace = data_dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    provision_at(&data_dir, &workspace, &api);
+    let route = give_model(&data_dir, &endpoint);
+    let root = workspace.to_string_lossy().into_owned();
+    let running = start_headless(&data_dir, &api);
+
+    let connection = connect(&data_dir, &root);
+    offered(&connection, &root, |id| id == route);
+    let session = one_turn(&connection, &root, &route);
+
+    // Wait for the approval request to arrive in the session snapshot; publish must not have run yet.
+    let mut approval_req: Option<(Option<String>, String, String)> = None;
+    wait_until("publish_to_git pauses for approval", || {
+        let opened = runtime().block_on(connection.request(AgentRequest::OpenSession(
+            crate::agent::contract::protocol::OpenSession {
+                root_path: root.clone(),
+                session_id: session.clone(),
+                runtime_id: "puppyone-agent".into(),
+                item_id: None,
+            },
+        )));
+        if let Ok(AgentResponse::Opened(crate::agent::contract::dto::SessionOpenResult::Opened(
+            snapshot,
+        ))) = opened
+            && let Some(first) = snapshot.display.approvals.first()
+            && let Some(request_id) = first["requestId"].as_str()
+        {
+            let turn_id = first["turnId"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| snapshot.session.active_turn_id.clone())
+                .unwrap_or_default();
+            if !turn_id.is_empty() {
+                approval_req = Some((
+                    snapshot.session.instance_id.clone(),
+                    turn_id,
+                    request_id.to_string(),
+                ));
+            }
+        }
+        approval_req.is_some()
+    });
+    assert!(publish_calls.lock().unwrap().is_empty());
+
+    // Approve over the Host protocol -> Host invokes the device-signed publish endpoint.
+    let (instance_id, turn_id, request_id) = approval_req.unwrap();
+    let resolved = runtime().block_on(connection.request(AgentRequest::ResolveApproval(
+        ResolveApproval {
+            root_path: root.clone(),
+            session_id: session.clone(),
+            turn_id,
+            request_id,
+            command_id: None,
+            preconditions: CommandPreconditions {
+                instance_id,
+                ..Default::default()
+            },
+            decision: ApprovalDecision::Accept,
+        },
+    )));
+    assert!(resolved.is_ok(), "{resolved:?}");
+
+    wait_until("device-signed publish call lands on Cloud", || {
+        !publish_calls.lock().unwrap().is_empty()
+    });
+    wait_until("turn finishes after cloud publish", || {
+        completed(&records_store, &session)
+    });
+    let calls = publish_calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, ACCOUNT);
+    assert_eq!(calls[0].1, DEVICE);
+    assert_eq!(calls[0].2["message"], "Cloud ship");
+
+    connection.close();
+    shut_down(&data_dir);
+    assert_eq!(running.join().unwrap(), 0);
+}

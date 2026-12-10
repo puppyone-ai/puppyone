@@ -18,6 +18,7 @@ use super::agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_exec
 use super::config::{HostConfig, KeyStorage};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
+use super::publish::install_cloud_publisher;
 use super::records::records_location;
 use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
@@ -64,6 +65,7 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         }
     };
     let host: HostSlot = HostSlot::default();
+    let _publisher_guard = install_cloud_publisher(config, keys.clone());
     let access = host_access(config, keys.clone(), host.clone());
     let models = ModelConnectionService::for_host(config.data_dir.clone(), access);
     let handle = match start_production_host(AgentHostOptions {

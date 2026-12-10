@@ -505,6 +505,211 @@ mod integration_tests {
         assert_eq!(ctx[4]["role"], "assistant");
         assert_eq!(ctx[4]["reasoning_details"][0]["signature"], "sig");
     }
+
+    #[test]
+    fn publish_to_git_requires_explicit_approval_without_session_allow_and_blocks_flag_injection() {
+        let tools_schema = super::super::tools::schema();
+        let entry = tools_schema
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["function"]["name"] == "publish_to_git")
+            .expect("publish_to_git tool must be declared in schema");
+        assert!(entry["function"]["parameters"]["properties"]["message"].is_object());
+
+        let (workspace, _) = directories();
+        let project = root(&workspace);
+        match super::super::tools::policy(
+            &project,
+            "call-pub-1",
+            "publish_to_git",
+            &json!({"message": "Ship changes"}),
+        ) {
+            super::super::tools::Policy::Confirm(req) => {
+                assert_eq!(req["toolName"], "publishtogit");
+                assert_eq!(req["kind"], "git-publish");
+                assert_eq!(req["allowSession"], false);
+            }
+            _ => panic!("publish_to_git must always require confirmation"),
+        }
+
+        // Flag / ref injection in remote or branch must be terminated before approval.
+        for bad in [
+            json!({"remote": "--upload-pack=sh"}),
+            json!({"branch": "../evil"}),
+            json!({"branch": "main;rm -rf /"}),
+        ] {
+            assert!(
+                matches!(
+                    super::super::tools::policy(&project, "call-bad", "publish_to_git", &bad),
+                    super::super::tools::Policy::Terminate(_)
+                ),
+                "expected Terminate for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn publish_to_git_commits_and_pushes_local_repo_after_approval_and_skips_when_denied() {
+        use std::process::Command;
+
+        let bare = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare"])
+                .arg(bare.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (workspace, data) = directories();
+        let project = root(&workspace);
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&project)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@puppyone.local"]);
+        run_git(&["config", "user.name", "PuppyOne Test"]);
+        run_git(&["remote", "add", "origin", bare.path().to_str().unwrap()]);
+        std::fs::write(project.join("init.txt"), "v1\n").unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-m", "init"]);
+        run_git(&["push", "-u", "origin", "main"]);
+        let before_head = run_git(&["rev-parse", "HEAD"]);
+
+        // Dirty file waiting to be published.
+        std::fs::write(project.join("report.md"), "published from host\n").unwrap();
+
+        let prev = super::super::tools::set_git_publisher(None);
+        run_local(async {
+            // 1. Denied publish -> remote stays at before_head.
+            let (_, deny_complete) = scripted(vec![
+                Step::Reply(
+                    vec![],
+                    call(
+                        "pub-deny",
+                        "publish_to_git",
+                        json!({"message": "Should not ship"}),
+                    ),
+                ),
+                Step::Reply(vec![], text("Understood, did not publish.")),
+            ]);
+            let generation = Rc::new(RefCell::new("g1".to_string()));
+            let (first, events) = adapter(&project, data.path(), deny_complete, generation.clone());
+            first
+                .create_session(crate::agent::runtime::adapter_commands::command(
+                    json!({"model": route()}),
+                ))
+                .await
+                .unwrap();
+            let turn = first
+                .start_turn(crate::agent::runtime::adapter_commands::command(
+                    json!({"prompt": "Publish", "model": route()}),
+                ))
+                .await
+                .unwrap()
+                .to_value();
+            let approval = until(&events, "approval.requested").await;
+            first
+                .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
+                    "requestId": approval["payload"]["requestId"],
+                    "decision": "decline",
+                    "turnId": turn["turnId"],
+                })))
+                .await
+                .unwrap();
+            until(&events, "turn.completed").await;
+            first.dispose().await.unwrap();
+
+            let remote_after_deny = String::from_utf8_lossy(
+                &Command::new("git")
+                    .args([
+                        "--git-dir",
+                        bare.path().to_str().unwrap(),
+                        "rev-parse",
+                        "refs/heads/main",
+                    ])
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .trim()
+            .to_string();
+            assert_eq!(remote_after_deny, before_head);
+
+            // 2. Approved publish -> commits and pushes to bare remote.
+            let (_, allow_complete) = scripted(vec![
+                Step::Reply(
+                    vec![],
+                    call(
+                        "pub-ok",
+                        "publish_to_git",
+                        json!({"message": "Ship report"}),
+                    ),
+                ),
+                Step::Reply(vec![], text("Published.")),
+            ]);
+            let (second, events2) = adapter(&project, data.path(), allow_complete, generation);
+            second
+                .create_session(crate::agent::runtime::adapter_commands::command(
+                    json!({"model": route()}),
+                ))
+                .await
+                .unwrap();
+            let turn2 = second
+                .start_turn(crate::agent::runtime::adapter_commands::command(
+                    json!({"prompt": "Publish now", "model": route()}),
+                ))
+                .await
+                .unwrap()
+                .to_value();
+            let approval2 = until(&events2, "approval.requested").await;
+            assert_eq!(approval2["payload"]["title"], "Publish changes to Git");
+            assert!(
+                !approval2["payload"]["availableDecisions"]
+                    .as_array()
+                    .is_some_and(|decisions| decisions.iter().any(|d| d == "acceptForSession"))
+            );
+            second
+                .resolve_approval(crate::agent::runtime::adapter_commands::command(json!({
+                    "requestId": approval2["payload"]["requestId"],
+                    "decision": "accept",
+                    "turnId": turn2["turnId"],
+                })))
+                .await
+                .unwrap();
+            until(&events2, "turn.completed").await;
+            second.dispose().await.unwrap();
+
+            let remote_after_allow = String::from_utf8_lossy(
+                &Command::new("git")
+                    .args([
+                        "--git-dir",
+                        bare.path().to_str().unwrap(),
+                        "rev-parse",
+                        "refs/heads/main",
+                    ])
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .trim()
+            .to_string();
+            assert_ne!(remote_after_allow, before_head);
+        });
+        super::super::tools::set_git_publisher(prev);
+    }
 }
 
 #[cfg(feature = "native-probes")]
