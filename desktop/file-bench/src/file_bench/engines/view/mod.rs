@@ -234,11 +234,17 @@ impl Render for EditorView {
             .relative()
             .size_full()
             .when(!widget_focus, |d| d.key_context(KEY_CONTEXT))
-            .on_hover(cx.listener(|s, hovered: &bool, _, _| {
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
                 if !hovered {
                     s.pointer.link_press = None;
+                    s.pointer.position = None;
+                    if s.pointer.over_link {
+                        s.pointer.over_link = false;
+                        cx.notify();
+                    }
                 }
             }))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

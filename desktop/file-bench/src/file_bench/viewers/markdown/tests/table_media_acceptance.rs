@@ -267,16 +267,16 @@ fn native_link_clicks_honor_policy_and_drag_cancellation_in_tables_and_prose(
                 v.layout().unwrap().range_boxes(at..at + 5)[0].center()
             });
             if drag {
-                visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+                visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::secondary_key());
                 visual.simulate_mouse_move(
                     position + point(px(8.), px(0.)),
                     MouseButton::Left,
-                    Modifiers::none(),
+                    Modifiers::secondary_key(),
                 );
-                visual.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
-                visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+                visual.simulate_mouse_move(position, MouseButton::Left, Modifiers::secondary_key());
+                visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::secondary_key());
             } else {
-                visual.simulate_click(position, Modifiers::none());
+                visual.simulate_click(position, Modifiers::secondary_key());
             }
             assert_eq!(visual.opened_url(), None, "{table} / {href} / drag={drag}");
             view.read_with(visual, |v, _| {
@@ -378,7 +378,7 @@ fn table_links_activate_the_host_external_link_path(cx: &mut TestAppContext) {
             v.layout().unwrap().range_boxes(at..at + 4)[0].center()
         });
         assert_ne!(visual.opened_url().as_deref(), Some(expected));
-        visual.simulate_click(position, Modifiers::none());
+        visual.simulate_click(position, Modifiers::secondary_key());
         visual.run_until_parked();
         assert_eq!(visual.opened_url().as_deref(), Some(expected));
         view.read_with(visual, |v, _| {

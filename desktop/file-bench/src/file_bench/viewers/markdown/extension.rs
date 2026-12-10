@@ -166,10 +166,10 @@ impl MarkdownExtension {
         cache.heading_position(state, &self.preview.features, self.features(), key)
     }
 
-    /// The link a click (or ⌘/Ctrl-Enter) at `offset` follows. Live preview
-    /// follows a plain click, in read-only documents too; source text only
-    /// the `command` gesture, since a plain click there places the caret.
-    /// The command gesture also follows a link whose source is revealed.
+    /// The link a click (or ⌘/Ctrl-Enter) at `offset` follows. Editable
+    /// documents require the `command` gesture (⌘/Ctrl-click) in both live
+    /// preview and source text so a plain click always places the caret to
+    /// edit the link; read-only documents follow a plain click in live preview.
     pub(crate) fn link_activation(
         &mut self,
         state: &EditorState,
@@ -177,7 +177,7 @@ impl MarkdownExtension {
         release: bool,
         command: bool,
     ) -> Option<LinkActivation> {
-        if !self.live && !command {
+        if (!self.read_only || !self.live) && !command {
             return None;
         }
         let release = release || command;

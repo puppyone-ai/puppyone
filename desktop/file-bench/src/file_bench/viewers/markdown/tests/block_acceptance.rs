@@ -221,7 +221,7 @@ fn footnote_pointer_navigation_jumps_to_definition_and_back_without_editing(
         let bounds = view.read_with(cx, |v, _| {
             v.layout().unwrap().range_boxes(from..from + width)[0]
         });
-        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.simulate_click(bounds.center(), Modifiers::secondary_key());
         draw(cx);
         view.read_with(cx, |v, _| {
             assert_eq!(v.state().selection, Selection::cursor(to))
@@ -383,12 +383,13 @@ fn a_footnote_marker_jumps_to_its_counterpart() {
     };
     let mut ext = MarkdownExtension::new(false, Scale::Medium);
     let state = EditorState::new("a[^n] b\n\n[^n]: note\n");
-    let to_note = ext.link_at(&state, 2, false, false).unwrap();
+    assert!(ext.link_at(&state, 2, false, false).is_none());
+    let to_note = ext.link_at(&state, 2, false, true).unwrap();
     assert_eq!(
         (to_note.label, to_note.action),
         (1..5, LinkAction::Position(9))
     );
-    let back = ext.link_at(&state, 10, false, false).unwrap();
+    let back = ext.link_at(&state, 10, false, true).unwrap();
     assert_eq!((back.label, back.action), (9..14, LinkAction::Position(1)));
 }
 

@@ -197,20 +197,22 @@ mod unit_tests {
             }])),
         });
         let offset = text.find("alias").unwrap();
+        // Editable live preview requires ⌘/Ctrl-click so a plain click edits.
+        assert!(extension.link_at(&state, offset, false, false).is_none());
         assert_eq!(
-            extension.link_at(&state, offset, false, false).unwrap().action,
+            extension.link_at(&state, offset, false, true).unwrap().action,
             LinkAction::Workspace(vec!["dir/Target.md".into()])
         );
         for value in ["code", "image"] {
             assert!(
                 extension
-                    .link_at(&state, text.find(value).unwrap(), false, false)
+                    .link_at(&state, text.find(value).unwrap(), false, true)
                     .is_none()
             );
         }
         assert!(
             extension
-                .link_at(&state, text.rfind("Target]]").unwrap(), false, false)
+                .link_at(&state, text.rfind("Target]]").unwrap(), false, true)
                 .is_none()
         );
         state.selection = Selection::cursor(offset);
@@ -220,10 +222,10 @@ mod unit_tests {
             "editing the source must not navigate"
         );
         assert!(
-            extension.link_at(&state, offset, true, false).is_some(),
-            "release revalidates target even after selection reveal"
+            extension.link_at(&state, offset, false, true).is_some(),
+            "⌘/Ctrl-click still follows a link whose source is revealed"
         );
-        // A read-only document (a large file) still follows its links.
+        // A read-only document (a large file) follows a plain click in live preview.
         extension.read_only = true;
         assert!(extension.link_at(&state, offset, true, false).is_some());
         // Source text follows only ⌘/Ctrl-click: a plain click places the

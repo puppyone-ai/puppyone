@@ -139,12 +139,42 @@ impl EditorView {
         );
     }
 
+    fn update_link_hover(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: &Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let over = self
+            .link_for(position, false, follow_modifier(modifiers))
+            .is_some();
+        if over != self.pointer.over_link {
+            self.pointer.over_link = over;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::file_bench::engines::view) fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pointer.drag.is_some() {
+            return;
+        }
+        if let Some(position) = self.pointer.position {
+            self.update_link_hover(position, &event.modifiers, cx);
+        }
+    }
+
     pub(in crate::file_bench::engines::view) fn mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pointer.position = Some(event.position);
         if self.pointer.link_press.as_ref().is_some_and(|press| {
             (press.position.x - event.position.x).abs() > px(4.)
                 || (press.position.y - event.position.y).abs() > px(4.)
@@ -154,13 +184,7 @@ impl EditorView {
         }
         // A followable link under the pointer shows the pointing hand.
         if event.pressed_button.is_none() {
-            let over = self
-                .link_for(event.position, false, follow_modifier(&event.modifiers))
-                .is_some();
-            if over != self.pointer.over_link {
-                self.pointer.over_link = over;
-                cx.notify();
-            }
+            self.update_link_hover(event.position, &event.modifiers, cx);
         } else if self.pointer.over_link {
             self.pointer.over_link = false;
             cx.notify();

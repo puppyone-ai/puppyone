@@ -330,7 +330,7 @@ fn t5_a5_references_resolve_in_owning_document_directory(cx: &mut TestAppContext
         let offset = source.find("target").unwrap();
         v.extension_mut::<MarkdownExtension>()
             .unwrap()
-            .link_activation(&state, offset, false, false)
+            .link_activation(&state, offset, false, true)
             .map(|a| a.action)
     });
     assert_eq!(
@@ -348,7 +348,7 @@ fn t5_a5_references_resolve_in_owning_document_directory(cx: &mut TestAppContext
         let offset = source.find("target").unwrap();
         v.extension_mut::<MarkdownExtension>()
             .unwrap()
-            .link_activation(&state, offset, false, false)
+            .link_activation(&state, offset, false, true)
             .map(|a| a.action)
     });
     assert_eq!(
