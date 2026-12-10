@@ -105,6 +105,7 @@ fn a_second_host_for_the_same_data_leaves_at_once() {
         keys: KeyStorage::Files,
         records: super::super::config::Records::Local,
         gated: false,
+        enrollment: None,
     };
     let first_config = config.clone();
     let first = std::thread::spawn(move || {
@@ -177,6 +178,7 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
         keys: crate::host::config::KeyStorage::Files,
         records: crate::host::config::Records::Local,
         gated: true,
+        enrollment: None,
     };
     let relay = Relay::default();
     let seams = Seams {

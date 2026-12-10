@@ -44,6 +44,7 @@ fn a_window_reaches_only_a_host_of_this_build() {
         keys: puppyone_host::KeyStorage::Files,
         records: puppyone_host::Records::Local,
         gated: true,
+        enrollment: None,
     };
     let running = std::thread::spawn(move || puppyone_host::run(&config));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

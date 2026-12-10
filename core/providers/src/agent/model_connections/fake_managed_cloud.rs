@@ -31,6 +31,21 @@ pub struct ManagedCloud {
     /// The chat records API beside it (a cloud computer keeps its chats
     /// in the Cloud), when a test needs one.
     pub records: Option<SharedRecords>,
+    /// A new cloud computer's one-time enrollment code, when a test hands
+    /// one out (`POST /hosts/devices/enroll`).
+    pub enrollment: Option<Enrollment>,
+}
+
+/// What a cloud computer's enrollment code makes its Host: the device of
+/// `account`. Spent by the first key that proves it; the same key replaying
+/// it gets the same answer.
+#[derive(Clone, Debug, Default)]
+pub struct Enrollment {
+    pub code: String,
+    pub account: String,
+    pub device: String,
+    /// The key and shared folder it was spent with.
+    pub spent: Option<(String, String)>,
 }
 impl Default for ManagedCloud {
     fn default() -> Self {
@@ -42,6 +57,7 @@ impl Default for ManagedCloud {
             ttl: 900,
             now: None,
             records: None,
+            enrollment: None,
         }
     }
 }
@@ -163,6 +179,26 @@ fn handle(cloud: &SharedCloud, request: &ReceivedRequest) -> (u16, Value, Vec<(S
                 Value::String(format!("data: {chunk}\n\ndata: {done}\n\ndata: [DONE]\n\n")),
                 vec![("x-puppyone-reservation-id".into(), RESERVATION.into())],
             )
+        }
+        // A new cloud computer's Host, proving its one-time code.
+        ("POST", ["hosts", "devices", "enroll"]) => {
+            let body = &request.body;
+            let key = body["public_key"].as_str().unwrap_or_default().to_owned();
+            let folder = body["folder_id"].as_str().unwrap_or_default().to_owned();
+            match cloud.enrollment.as_mut() {
+                Some(e)
+                    if body["code"].as_str() == Some(e.code.as_str())
+                        && e.spent.as_ref().is_none_or(|(spent, _)| *spent == key) =>
+                {
+                    let (_, folder) = e.spent.get_or_insert((key, folder)).clone();
+                    (
+                        201,
+                        json!({"device_id": e.device, "owner_user_id": e.account, "folder_id": folder}),
+                        vec![],
+                    )
+                }
+                _ => (403, json!({"detail": "Host access denied"}), vec![]),
+            }
         }
         _ => (
             404,

@@ -22,6 +22,16 @@ pub const RECORDS_FLAG: &str = "--records";
 pub const DATA_DIR_ENV: &str = "PUPPYONE_HOST_DATA_DIR";
 /// `--deployment` from the environment.
 pub const DEPLOYMENT_ENV: &str = "PUPPYONE_HOST_DEPLOYMENT";
+/// The file a new cloud computer's one-time enrollment code arrives in.
+pub const ENROLL_CODE_FILE_FLAG: &str = "--enroll-code-file";
+/// The folder an enrolling cloud computer shares (its workspace).
+pub const SHARE_FLAG: &str = "--share";
+/// The name an enrolling cloud computer's device is shown by.
+pub const NAME_ENV: &str = "PUPPYONE_HOST_NAME";
+/// What an enrolled cloud computer is called unless told.
+pub const DEFAULT_NAME: &str = "Cloud computer";
+/// The name its shared workspace is shown by.
+pub const SHARED_FOLDER_NAME: &str = "workspace";
 
 /// Where device keys live.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,8 +50,8 @@ pub enum Records {
     /// This computer's `chats.sqlite`.
     #[default]
     Local,
-    /// The Cloud's records (a cloud computer: its owner's team can read
-    /// them, and they outlive the computer).
+    /// The Cloud's records (a cloud computer: they are its owner's, read
+    /// through the computer, and outlive its disk).
     Cloud,
 }
 
@@ -57,6 +67,19 @@ pub struct HostConfig {
     /// Whether the release gate decides that the Host runs at all: the
     /// desktop's Host obeys it, a headless Host is started on purpose.
     pub gated: bool,
+    /// A new cloud computer enrolls itself with the code the Cloud hands it.
+    pub enrollment: Option<Enrollment>,
+}
+
+/// How a new cloud computer's Host enrolls (ADR-025 decision A): no one
+/// signs in on it; the Cloud writes a one-time code to `code_file`, the Host
+/// proves it once with its own key and shares `share` for its owner's Agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enrollment {
+    pub code_file: PathBuf,
+    pub share: PathBuf,
+    /// What the owner sees the computer as.
+    pub name: String,
 }
 
 /// Why the command line could not be read.
@@ -72,6 +95,8 @@ pub enum ConfigError {
     BadRecords(String),
     /// Cloud records need the Cloud deployment.
     RecordsNeedDeployment,
+    /// Enrolling needs a headless Host, its Cloud and a folder to share.
+    EnrollmentIncomplete,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -81,6 +106,9 @@ impl std::fmt::Display for ConfigError {
             Self::Unknown(argument) => write!(f, "unknown argument {argument}"),
             Self::BadRecords(value) => write!(f, "--records is local or cloud, not {value}"),
             Self::RecordsNeedDeployment => f.write_str("--records cloud needs --deployment"),
+            Self::EnrollmentIncomplete => {
+                f.write_str("--enroll-code-file needs --headless, --deployment and --share")
+            }
             Self::BadDeployment(value) => write!(
                 f,
                 "{value} is not a Cloud deployment (an https URL, or http on this computer)"
@@ -110,6 +138,8 @@ impl HostConfig {
         let mut deployment = None;
         let mut headless = false;
         let mut records = Records::Local;
+        let mut code_file = None;
+        let mut share = None;
         let mut args = args.into_iter();
         while let Some(argument) = args.next() {
             let (flag, inline) = match argument.split_once('=') {
@@ -128,6 +158,10 @@ impl HostConfig {
                 HEADLESS_FLAG => headless = true,
                 DATA_DIR_FLAG => data_dir = Some(PathBuf::from(value(DATA_DIR_FLAG)?)),
                 DEPLOYMENT_FLAG => deployment = Some(value(DEPLOYMENT_FLAG)?),
+                ENROLL_CODE_FILE_FLAG => {
+                    code_file = Some(PathBuf::from(value(ENROLL_CODE_FILE_FLAG)?))
+                }
+                SHARE_FLAG => share = Some(PathBuf::from(value(SHARE_FLAG)?)),
                 RECORDS_FLAG => {
                     records = match value(RECORDS_FLAG)?.as_str() {
                         "local" => Records::Local,
@@ -148,6 +182,20 @@ impl HostConfig {
         if records == Records::Cloud && deployment.is_none() {
             return Err(ConfigError::RecordsNeedDeployment);
         }
+        let enrollment = match (code_file, share) {
+            (None, _) => None,
+            (Some(code_file), Some(share)) if headless && deployment.is_some() => {
+                Some(Enrollment {
+                    code_file,
+                    share,
+                    name: env(NAME_ENV)
+                        .map(|name| name.trim().chars().take(120).collect::<String>())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| DEFAULT_NAME.to_owned()),
+                })
+            }
+            _ => return Err(ConfigError::EnrollmentIncomplete),
+        };
         Ok(Self {
             data_dir,
             version: version.to_string(),
@@ -159,6 +207,7 @@ impl HostConfig {
                 KeyStorage::System
             },
             gated: !headless,
+            enrollment,
         })
     }
 }

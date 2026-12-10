@@ -100,6 +100,7 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
         keys: puppyone_host::KeyStorage::System,
         records: puppyone_host::Records::Local,
         gated: true,
+        enrollment: None,
     })
 }
 

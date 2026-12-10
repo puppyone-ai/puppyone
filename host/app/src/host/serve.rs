@@ -83,6 +83,8 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         }
     };
     let engine = handle.clone();
+    // A new cloud computer enrolls itself once its code arrives.
+    let enrolling = config.enrollment.clone().zip(config.deployment.clone());
     let code = run_host(
         &config.data_dir,
         &config.version,
@@ -98,6 +100,11 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
                     super::session_statuses::forward(&engine, service);
                 }
                 service.add_methods(process_methods(models, engine));
+                if let Some((enrollment, api)) = enrolling
+                    && service.sharing_available()
+                {
+                    super::enrollment::watch(service, api, enrollment);
+                }
             })),
         },
     );

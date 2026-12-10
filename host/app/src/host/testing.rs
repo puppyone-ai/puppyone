@@ -91,3 +91,40 @@ pub fn provision_at(data_dir: &Path, workspace: &Path, api: &str) {
     host.dispose();
 }
 
+
+/// Waits (up to 30 s) until `done`, failing with `what`.
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Calls `method` on the Host serving `data_dir` over its control channel
+/// (as the desktop app does), once that channel is open.
+pub fn control_call(data_dir: &Path, method: &str) -> Value {
+    use crate::workspace::hosts::{control, remote::runtime};
+    let dir = state_dir(data_dir);
+    let mut app = None;
+    wait_until("the control channel opens", || {
+        app = runtime()
+            .block_on(control::connect(
+                &dir,
+                "desktop",
+                Arc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_, _| {}),
+                || {},
+            ))
+            .ok();
+        app.is_some()
+    });
+    runtime()
+        .block_on(app.unwrap().call(method, json!({})))
+        .unwrap_or(Value::Null)
+}
+
+/// Asks the Host serving `data_dir` to shut down.
+pub fn shut_down(data_dir: &Path) {
+    control_call(data_dir, "shutdown");
+}

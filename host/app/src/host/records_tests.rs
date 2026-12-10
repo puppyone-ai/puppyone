@@ -16,6 +16,7 @@ fn config(data_dir: PathBuf, records: Records, deployment: Option<&str>) -> Host
         keys: KeyStorage::Files,
         records,
         gated: false,
+        enrollment: None,
     }
 }
 

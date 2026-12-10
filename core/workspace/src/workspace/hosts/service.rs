@@ -22,6 +22,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// What the Cloud answered a cloud computer's enrollment: the device it is
+/// now, whose, and the folder it shares.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Enrolled {
+    #[serde(rename = "owner_user_id")]
+    pub account_id: String,
+    pub device_id: String,
+    pub folder_id: String,
+}
+
 /// Who is signed in on the App, never a credential.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonSession {
@@ -515,6 +525,43 @@ impl HostService {
                 .map(str::to_owned)
                 .ok_or_else(|| "Device registration returned an invalid ID.".into())
         })
+    }
+    /// The device this computer enrolled as (a cloud computer), if it has.
+    pub fn enrolled(&self) -> Option<Owner> {
+        self.services().ok()?.identity.enrolled()
+    }
+    /// Enrolls this cloud computer with its one-time code and shares `root`
+    /// as `folder_name` for its owner's Agents, then connects as the device.
+    /// `enroll(public_key, folder_id)` is the Cloud's
+    /// `POST /hosts/devices/enroll`; no person signs in.
+    pub fn enroll(
+        &self,
+        root: &Path,
+        folder_name: &str,
+        enroll: impl FnOnce(&str, &str) -> Result<Enrolled, String>,
+    ) -> Result<Owner, String> {
+        let services = self.services()?;
+        let proposed = uuid::Uuid::new_v4().to_string();
+        let mut folder = None;
+        let owner = services.identity.enroll(|public_key| {
+            let enrolled = enroll(public_key, &proposed)?;
+            folder = Some(enrolled.folder_id);
+            Ok((enrolled.account_id, enrolled.device_id))
+        })?;
+        let Some(folder) = folder else {
+            // Enrolled before, its folder already kept.
+            return self.connect(&owner).map(|_| owner);
+        };
+        let everything = Execution {
+            terminal: true,
+            git: true,
+            agent: true,
+        };
+        services
+            .registry
+            .adopt(&owner, root, &folder, folder_name, everything)?;
+        self.connect(&owner)?;
+        Ok(owner)
     }
     pub fn registry_has_active(&self, owner: &Owner) -> Result<bool, String> {
         Ok(self.services()?.registry.has_active(owner))

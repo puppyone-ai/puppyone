@@ -27,6 +27,7 @@ fn the_desktop_host_uses_the_keychain_the_gate_and_the_apps_data() {
             keys: KeyStorage::System,
             records: Records::Local,
             gated: true,
+            enrollment: None,
         }
     );
 }
