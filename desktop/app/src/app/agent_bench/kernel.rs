@@ -2,7 +2,7 @@
 //! Context core (`WindowSession`, `ExplorerPane`, `EditorArea`, `ContextTools`).
 //!
 //! Owns the multi-tab splittable [`AgentBench`], its [`AgentBenchLauncher`]
-//! (holding local `AgentChats` and hosted `HostedChats`), the Agent-view
+//! (holding local `AgentChats` and cloud `CloudComputerChats`), the Agent-view
 //! [`Sessions`] store, and the [`AgentSidebar`]. Outer layout shells only
 //! borrow these handles to place them in the active perspective.
 use super::{AgentBenchLauncher, NewCloudMachine, compose};

@@ -12,7 +12,7 @@ import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileAgents
 import uniffi.po_mobile.SpaceInfo
-import uniffi.po_mobile.debugByoDemoAgents
+import uniffi.po_mobile.debugDemoAgents
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.runtime.getValue
@@ -141,7 +141,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 folders = listOf("puppyone", "docs"),
             ),
         )
-        personalAgents = debugByoDemoAgents(
+        personalAgents = debugDemoAgents(
             mode,
             cid,
             AgentsListener(ctx, ::refreshAgents, openUrls = false) { id, code ->

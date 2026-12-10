@@ -281,7 +281,7 @@ impl AgentBenchLauncher {
     }
 
     /// Validates and stages a single image payload for a Cloud launcher target
-    /// using `MachineCapabilities::cloud_hosted()` limits.
+    /// using `MachineCapabilities::cloud_computer()` limits.
     fn stage_cloud_image_bytes(
         &mut self,
         slot: LauncherSlot,
@@ -291,7 +291,7 @@ impl AgentBenchLauncher {
         bytes: Vec<u8>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let caps = MachineCapabilities::cloud_hosted();
+        let caps = MachineCapabilities::cloud_computer(Vec::new());
         if self.cloud_image_count(slot) >= caps.attachments.max_images {
             return Err(format!(
                 "At most {} images can be attached per message.",
@@ -342,12 +342,12 @@ impl AgentBenchLauncher {
     }
 
     /// Converts staged image attachments on `slot` into [`CloudAttachment`]s
-    /// validated against [`MachineCapabilities::cloud_hosted()`].
+    /// validated against [`MachineCapabilities::cloud_computer()`].
     pub(super) fn build_cloud_attachments(&self, slot: LauncherSlot) -> Vec<CloudAttachment> {
         let Some(page) = self.pages.get(&slot) else {
             return Vec::new();
         };
-        let caps = MachineCapabilities::cloud_hosted();
+        let caps = MachineCapabilities::cloud_computer(Vec::new());
         let mut out = Vec::new();
         for att in &page.attachments {
             if !att.is_image || out.len() >= caps.attachments.max_images {

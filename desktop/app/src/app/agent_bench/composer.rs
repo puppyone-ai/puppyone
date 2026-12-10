@@ -5,15 +5,13 @@ use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::session_menu::{
     COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, marked_session_trigger,
 };
-use crate::features::chat_session::{
-    PrimaryActionState, VisibilityToggle, composer_primary_button,
-};
+use crate::features::chat_session::{PrimaryActionState, composer_primary_button};
 use crate::localization::t as tr;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu};
 use crate::ui::resource_drag::ResourceDrag;
-use gpui_kit::base::{Disableable as _, h_flex};
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
 
 impl AgentBenchLauncher {
@@ -33,7 +31,6 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cloud = cloud_project.is_some();
-        let is_team_cloud = cloud_project.is_some_and(|pid| self.is_team_cloud_project(pid, cx));
         let t = cx.palette();
         let a = AgentTheme::new(&t);
         let key_id = slot.element_key();
@@ -61,9 +58,7 @@ impl AgentBenchLauncher {
         let has_visual = visual.is_some();
 
         // Leading control in the composer toolbar:
-        // - Always show `+` to attach files (Local) or PNG/JPEG/GIF/WebP images (Cloud).
-        // - Team Cloud Computer also shows the compact visibility toggle (`团队可见 | 只有我`).
-        let hosted_locked = self.hosted_locked;
+        // Always show `+` to attach files (Local) or PNG/JPEG/GIF/WebP images (Cloud).
         let plus_btn = div()
             .debug_selector(|| "launcher-attach-trigger".into())
             .child(
@@ -82,29 +77,7 @@ impl AgentBenchLauncher {
                     s.pick_external_files(slot, group, tab, w, cx);
                 })),
             );
-        let attach = if is_team_cloud {
-            let weak = cx.weak_entity();
-            Some(
-                h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(plus_btn)
-                    .child(
-                        VisibilityToggle::new(!hosted_locked, move |shared, _, cx| {
-                            let _ = weak.update(cx, |s, cx| s.set_hosted_locked(!shared, cx));
-                        })
-                        .id_salt(key_id)
-                        .selectors(
-                            "launcher-cloud-team-toggle",
-                            "launcher-cloud-team-visible",
-                            "launcher-cloud-only-me",
-                        ),
-                    )
-                    .into_any_element(),
-            )
-        } else {
-            Some(plus_btn.into_any_element())
-        };
+        let attach = Some(plus_btn.into_any_element());
 
         // `[mark] Model  Effort ⌄` from what the Agent offered last time. It
         // never spins: an Agent's models are read only once its menu opens.

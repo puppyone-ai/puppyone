@@ -594,7 +594,7 @@ impl WorkerState {
     }
 }
 
-enum WriteError {
+pub(crate) enum WriteError {
     Logic(String),
     Storage(String),
 }
@@ -742,16 +742,18 @@ fn apply_session_patch_in_tx(
     Ok(())
 }
 
-struct PreparedEventRow {
-    schema_version: i64,
-    kind: String,
-    turn_id: Option<String>,
-    item_id: Option<String>,
-    emitted_at: String,
-    envelope_json: String,
+/// One event's columns, derived from its envelope (every records store
+/// derives them here, local or remote).
+pub(crate) struct PreparedEventRow {
+    pub(crate) schema_version: i64,
+    pub(crate) kind: String,
+    pub(crate) turn_id: Option<String>,
+    pub(crate) item_id: Option<String>,
+    pub(crate) emitted_at: String,
+    pub(crate) envelope_json: String,
 }
 
-fn prepare_event_row(event: &Value) -> Result<PreparedEventRow, WriteError> {
+pub(crate) fn prepare_event_row(event: &Value) -> Result<PreparedEventRow, WriteError> {
     let schema_version = event
         .get("schemaVersion")
         .and_then(Value::as_i64)

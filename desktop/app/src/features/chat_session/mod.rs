@@ -5,7 +5,7 @@
 //! read-only takeover dock, history browser, markdown, transcript, and
 //! composer primitives) shared across ALL execution hosts:
 //! Local (`po-agent`), Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and
-//! Cloud Personal BYO.
+//! a cloud computer's own CLIs (through its Host).
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
@@ -19,9 +19,9 @@ mod presentation;
 mod integration_tests;
 mod ui;
 
-// The chat's logic (domain, session controller) lives in po-session; the
+// The chat's logic (domain, session controller) lives in po-client; the
 // views here render it.
-use po_session::features::chat_session::{domain, session};
+use po_client::features::chat_session::{domain, session};
 
 use gpui::{App, KeyBinding, actions};
 
@@ -89,7 +89,7 @@ pub use domain::chat_policy::{
 };
 pub use domain::error_presentation::present_agent_error;
 pub use domain::history_source::ConversationHistorySource;
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub use domain::history_source::ConversationHistoryState;
 #[cfg(test)]
 pub use domain::history_target::AgentChatHistoryPayload;
@@ -113,7 +113,7 @@ pub use ui::composer::{
 };
 #[allow(unused_imports)]
 pub use ui::docks::{DockEvent, DocksInput, DocksView};
-pub use ui::elements::{ButtonTone, agent_button, effort_label, mention_chip};
+pub use ui::elements::{ButtonTone, agent_button, mention_chip};
 #[allow(unused_imports)]
 pub use ui::empty_state::EmptyStateView;
 pub use ui::history::{HistoryBrowser, HistoryBrowserEvent, format_history_date};

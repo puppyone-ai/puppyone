@@ -39,7 +39,7 @@ fn populate_long_session(count: usize) -> SessionActor {
             format!("Turn {i} plain reply containing keyword AlphaBeta{i} for scroll verification.")
         };
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "s-scroll-fast".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,

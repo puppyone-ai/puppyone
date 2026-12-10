@@ -1,0 +1,54 @@
+[package]
+name = "po-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Every Agent product (its Provider: runtime, adapter, installation, setup,
+# history) on top of the product-free Agent engine (po-agent), and the
+# production composition that registers them.
+
+[lib]
+doctest = false
+
+[dependencies]
+po-agent = { path = "../agent" }
+po-contracts = { path = "../contracts" }
+po-platform = { path = "../platform" }
+po-provider-catalog = { path = "../provider-catalog" }
+po-workspace = { path = "../workspace" }
+base64 = "0.22"
+blake3 = "1.8"
+cap-std = "3.4"
+encoding_rs = "=0.8.42"
+futures-util = "0.3"
+getrandom = "0.3"
+regex = "1.13.1"
+reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+similar = "2.7"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
+tokio-util = "0.7"
+unicode-normalization = "0.1"
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+# Test binaries install the products before any test runs (`test-support`).
+ctor = { version = "1", optional = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+ctor = "1"
+po-agent = { path = "../agent", features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+
+[features]
+dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-workspace/dev-capture"]
+test-support = ["dep:ctor", "po-agent/test-support", "po-contracts/test-support", "po-workspace/test-support"]
+native-probes = ["dev-capture", "po-agent/native-probes", "po-platform/native-probes", "po-workspace/native-probes"]
+live-tests = ["test-support", "po-agent/live-tests", "po-workspace/live-tests"]

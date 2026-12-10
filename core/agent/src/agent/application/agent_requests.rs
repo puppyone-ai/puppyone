@@ -17,7 +17,6 @@ use crate::agent::contract::js;
 use crate::agent::contract::protocol::{
     AgentOperation, AgentRequest, AgentResponse, ResponseError,
 };
-#[cfg(test)]
 use crate::agent::contract::schema::{assert_agent_ipc_response, parse_agent_ipc_request};
 use crate::agent::storage::agent_attachment_store::AgentAttachmentStore;
 use crate::agent::runtime::agent_operation_error::agent_operation_failure;
@@ -125,9 +124,9 @@ impl AgentRequests {
     }
 
     /// Handles `operation`'s request in its transport form: the answer, or
-    /// the operation-failure envelope (`ipcMain.handle`'s listener).
-    #[cfg(test)]
-    pub async fn handle_value(
+    /// the operation-failure envelope (`ipcMain.handle`'s listener). The
+    /// Host protocol's requests arrive here as they crossed the wire.
+    pub async fn handle_transport(
         &self,
         sender: &Sender,
         operation: AgentOperation,

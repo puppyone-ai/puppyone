@@ -1,10 +1,16 @@
 //! Typed domain & wire DTOs for Channel 1 (`AgentSessionPort`).
 use super::capabilities::MachineCapabilities;
 use super::interaction::QuestionAnswerEntry;
-use crate::agent::contract::dto::{ActivityMedia, PromptMention, Question};
+use crate::agent::contract::dto::{
+    AccountState, ActivityMedia, LocalConnectionsSnapshot, PromptMention, Question,
+};
 use crate::agent::contract::protocol::StageFile;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// Allowlisted image MIME types accepted across Local, Remote Host, and Cloud.
 pub const ALLOWED_IMAGE_MIMES: [&str; 4] = [
@@ -56,6 +62,8 @@ pub struct SessionSummary {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub archived: bool,
 }
 
 /// Kind of inline attachment carried on a [`SubmitTurn`].
@@ -688,3 +696,142 @@ impl std::fmt::Display for SessionPortError {
 }
 
 impl std::error::Error for SessionPortError {}
+
+/// One file input to stage as a draft reference over Channel 1.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StageReferenceInput {
+    pub name: String,
+    #[serde(default)]
+    pub mime_type: String,
+    /// Optional host-local path (used on local Unix socket when client and Host
+    /// share the same filesystem).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Base64-encoded file bytes (portable across both local socket and SSH).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_base64: Option<String>,
+}
+
+/// Public, secret-free summary of one model connection configured on the Host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostModelConnectionInfo {
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub source_kind: String,
+    #[serde(default)]
+    pub managed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub catalog_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+}
+
+/// Public summary of the Host's PuppyOne managed compute wallet / account status.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostManagedComputeInfo {
+    #[serde(default)]
+    pub payments_enabled: bool,
+    #[serde(default)]
+    pub signed_in: bool,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_micro_usd: Option<i64>,
+    #[serde(default)]
+    pub trial_credit_micro_usd: i64,
+    #[serde(default)]
+    pub pending: bool,
+}
+
+/// Snapshot of model connections and managed compute status read from the Host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelConnectionsRead {
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<HostModelConnectionInfo>,
+    #[serde(default)]
+    pub managed: HostManagedComputeInfo,
+}
+
+/// Provider account and local runtime inventory status read from the Host.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProviderAccountStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_connections: Option<LocalConnectionsSnapshot>,
+}
+
+/// Lifecycle state of a background process or managed execution on the Host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundProcessState {
+    Starting,
+    #[default]
+    Running,
+    Stopping,
+    Exited,
+    Failed,
+    Killed,
+}
+
+/// Summary of one background process or managed execution on the Host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundProcessInfo {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub state: BackgroundProcessState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rss_bytes: Option<u64>,
+    #[serde(default)]
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+/// Incremental log / output chunk read from a Host background process.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundProcessOutput {
+    pub process_id: String,
+    #[serde(default)]
+    pub next_offset: u64,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub state: BackgroundProcessState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+}

@@ -5,6 +5,11 @@ mod lifecycle;
 mod state;
 mod turns;
 
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
+    TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::acp_client::{AcpClient, AcpDelegate, AcpHandshakeState};
 use super::acp_event_normalizer::{AcpEventNormalizer, normalize_acp_prompt_usage};
 use super::acp_history_discovery::discover_acp_history;
@@ -62,7 +67,7 @@ use tokio::task::spawn_local;
 const METADATA_SETTLE_MS: u64 = 75;
 
 /// The readiness `environment`, or the host environment when absent.
-pub(crate) fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Option<String> + use<> {
+pub fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Option<String> + use<> {
     let environment = readiness
         .get("environment")
         .filter(|e| e.is_object())
@@ -77,7 +82,7 @@ pub(crate) fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Optio
 }
 
 /// `readiness.argsPrefix`.
-pub(crate) fn readiness_args_prefix(readiness: &Value) -> Vec<String> {
+pub fn readiness_args_prefix(readiness: &Value) -> Vec<String> {
     readiness
         .get("argsPrefix")
         .and_then(Value::as_array)
@@ -486,26 +491,45 @@ impl AcpRuntimeAdapter {
 }
 
 impl AgentRuntimeAdapter for AcpRuntimeAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        Box::pin(self.inspect_now())
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.inspect_now())
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move {
-            let request = Obj::from(&selection).set("kind", "create").build();
-            Ok(self.bootstrap(&request).await?["providerSession"].clone())
-        })
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            Box::pin(async move {
+                let request = Obj::from(&selection).set("kind", "create").build();
+                Ok(self.bootstrap(&request).await?["providerSession"].clone())
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move {
-            let request = Obj::from(&request).set("kind", "resume").build();
-            Ok(self.bootstrap(&request).await?["providerSession"].clone())
-        })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(async move {
+                let request = Obj::from(&request).set("kind", "resume").build();
+                Ok(self.bootstrap(&request).await?["providerSession"].clone())
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.start_turn_inner(request))
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.start_turn_inner(request))
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(self.interrupt_inner(request))
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.interrupt_inner(request))
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         Box::pin(self.dispose_with(None))
@@ -525,13 +549,21 @@ impl AgentRuntimeAdapter for AcpRuntimeAdapter {
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {
         Box::pin(async move { self.bootstrap(&request).await })
     }
-    fn resolve_approval(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let result = self.resolve_approval_now(&request).map(|()| Value::Null);
-        Box::pin(async move { result })
+    fn resolve_approval(&self, request: ApprovalResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let result = self.resolve_approval_now(&request).map(|()| Value::Null);
+            Box::pin(async move { result })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
-    fn resolve_question(&self, request: Value) -> AdapterFuture<'_, Value> {
-        let result = self.resolve_question_now(&request).map(|()| Value::Null);
-        Box::pin(async move { result })
+    fn resolve_question(&self, request: QuestionResolution) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            let result = self.resolve_question_now(&request).map(|()| Value::Null);
+            Box::pin(async move { result })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn fork_session(&self, request: Value) -> AdapterFuture<'_, Value> {
         Box::pin(self.fork_inner(request))

@@ -2,26 +2,27 @@
 //! View and ADE View (`src/app/ARCHITECTURE.md` §1 & §3).
 //!
 //! Strictly separates two independent planes per Cloud Machine:
-//! 1. **Chat Control Plane (`HostedChats`)**: instantiated synchronously at `0ms`
+//! 1. **Chat Plane (`CloudComputerChats`)**: registered synchronously at `0ms`
 //!    from `(broker, binding, project_id)` with `workbench: None` via
-//!    [`MachinePool::register_control_plane`]. Powers instant history reads,
-//!    SWR transcript hydration, active-run SSE streaming, and sidebar session
-//!    reconciliation with zero sandbox wake cost.
+//!    [`MachinePool::register_control_plane`]. Every Cloud Computer chat
+//!    (built-in PuppyOne Agent and pinned CLIs) runs through the computer's
+//!    PuppyOne Host (`CloudComputerSessionPort`).
 //! 2. **Compute / Sandbox Plane (`ConnectionState`)**: explicit per-machine
 //!    sandbox FSM (`Cold/Sleeping -> Connecting(gen)/Waking -> Live | Failed`)
 //!    driven only by explicit compute intents (`NewChat`, debounced `Typing`,
 //!    open right-drawer compute surfaces, or `Submit`). When compute becomes
-//!    `Live`, [`MachinePool::mark_live`] upgrades the existing Control-Plane
-//!    `Hub` in place via `attach_workbench` with zero tab teardown.
+//!    `Live`, [`MachinePool::mark_live`] records the live `workbench_id` in
+//!    place with zero tab teardown.
 use crate::agent::contract::dto::SessionMetadata;
 use crate::agent::contract::session_port::AgentSessionPort;
 use crate::features::chat_session::{
     HistoryBrowser, PortHistory, UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
-use crate::features::cloud::{HostedChats, Hub};
-use crate::wake::Wake;
-use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
+use crate::features::cloud::CloudComputerChats;
+use crate::features::cloud::agent_compute::built_in_agent;
 use crate::features::session_ports::LazyRemoteAgentSessionPort;
+use crate::wake::Wake;
+use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
 use crate::workspace::hosts::remote::Hosts;
 use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;
@@ -40,19 +41,13 @@ pub(crate) enum ConnectionState {
     Failed(String),
 }
 
-struct CloudWatch {
-    hub: Arc<Hub>,
-    unwatch: Box<dyn FnOnce()>,
-}
-
-/// Multi-machine Cloud Hub runtime pool with explicit per-machine connection FSM
-/// and concurrent background history watchers.
+/// Multi-machine Cloud Computer runtime pool with explicit per-machine
+/// connection FSM.
 #[derive(Default)]
 pub(crate) struct MachinePool {
-    hosted: HostedChats,
+    chats: CloudComputerChats,
     states: HashMap<String, ConnectionState>,
     boot_stages: HashMap<String, crate::workspace::cloud::opening::BootStage>,
-    watches: HashMap<String, CloudWatch>,
     next_generation: u64,
 }
 
@@ -74,79 +69,41 @@ impl MachinePool {
         generation
     }
 
-    /// Registers (or reuses) a zero-latency Chat Control-Plane [`Hub`] for
-    /// `target` without waking compute or changing `ComputeState` (`Cold` stays
-    /// `Cold`, `Connecting` stays `Connecting`, `Live` stays `Live`).
+    /// Registers (or reuses) a zero-latency Chat Plane entry for `target`
+    /// without waking compute or changing `ComputeState` (`Cold` stays `Cold`,
+    /// `Connecting` stays `Connecting`, `Live` stays `Live`).
     ///
-    /// Returns `(hub, isolated_root, newly_created)`.
-    pub(crate) fn register_control_plane(
-        &mut self,
-        target: AgentTarget,
-        wake: &Wake,
-        published: Box<dyn Fn() + Send + Sync>,
-    ) -> (Arc<Hub>, PathBuf, bool) {
-        let project_id = target.project.clone();
-        let existed = self.hosted.hub_for(&project_id).is_some();
-        let (hub, isolated_root) = self.hosted.register(target, published);
-        self.ensure_watch(&project_id, &hub, wake);
-        (hub, isolated_root, !existed)
+    /// Returns `(isolated_root, newly_created)`.
+    pub(crate) fn register_control_plane(&mut self, target: &AgentTarget) -> (PathBuf, bool) {
+        self.chats.register(target)
     }
 
-    /// Registers (or upgrades in place) a Cloud Machine `Hub` with its live
+    /// Registers (or upgrades in place) a Cloud Machine with its live
     /// Compute-Plane `workbench_id` and transitions Compute Plane to `Live`.
     ///
-    /// Returns `(hub, isolated_ide_root)`. Other Cloud Machines stay untouched.
-    pub(crate) fn mark_live(
-        &mut self,
-        target: AgentTarget,
-        wake: &Wake,
-        published: Box<dyn Fn() + Send + Sync>,
-    ) -> (Arc<Hub>, PathBuf) {
+    /// Returns `isolated_ide_root`. Other Cloud Machines stay untouched.
+    pub(crate) fn mark_live(&mut self, target: &AgentTarget) -> PathBuf {
         let project_id = target.project.clone();
-        let (hub, isolated_root) = self.hosted.register(target, published);
-        self.ensure_watch(&project_id, &hub, wake);
+        let (isolated_root, _) = self.chats.register(target);
         self.boot_stages.remove(&project_id);
         self.states.insert(project_id, ConnectionState::Live);
-        (hub, isolated_root)
+        isolated_root
     }
 
-    /// Registers a test `Hub` directly as `Live` in the pool and focuses it for
-    /// isolated IDE-mode callers (also dev captures' fixture cloud computer).
+    /// Registers a test/dev-capture Cloud Project directly as `Live` and
+    /// focuses it for isolated IDE-mode callers.
     #[cfg(any(test, feature = "dev-capture"))]
-    pub(crate) fn register_test_hub(&mut self, hub: Arc<Hub>, wake: &Wake) {
-        let project_id = hub.project().to_owned();
-        self.hosted.open_hub(hub.clone());
-        self.ensure_watch(&project_id, &hub, wake);
-        self.states.insert(project_id, ConnectionState::Live);
-    }
-
-    fn ensure_watch(&mut self, project_id: &str, hub: &Arc<Hub>, wake: &Wake) {
-        let same_hub = self
-            .watches
-            .get(project_id)
-            .is_some_and(|w| Arc::ptr_eq(&w.hub, hub));
-        if same_hub {
-            return;
-        }
-        if let Some(old) = self.watches.remove(project_id) {
-            (old.unwatch)();
-        }
-        let id = hub.watch_history(wake.clone());
-        let watch_hub = hub.clone();
-        self.watches.insert(
-            project_id.to_owned(),
-            CloudWatch {
-                hub: hub.clone(),
-                unwatch: Box::new(move || watch_hub.unwatch(id)),
-            },
-        );
+    pub(crate) fn register_test_project(&mut self, project_id: &str) -> PathBuf {
+        let root = self.chats.register_test_project(project_id);
+        self.states
+            .insert(project_id.to_owned(), ConnectionState::Live);
+        root
     }
 
     /// Transitions `project_id`'s Compute Plane back to `Cold` (`Sleeping`) and
-    /// detaches any stale `workbench_id` from its Control-Plane `Hub` when the
-    /// sandbox sleeps or loses its lease, while keeping the Chat Control Plane
-    /// (`Hub` + history watcher + open tabs) 100% alive. Never disturbs an
-    /// active `Connecting` wake.
+    /// detaches any stale `workbench_id` when the sandbox sleeps or loses its
+    /// lease, while keeping the Chat Plane and open tabs alive. Never disturbs
+    /// an active `Connecting` wake.
     pub(crate) fn mark_compute_sleeping(&mut self, project_id: &str) -> bool {
         if self.is_connecting(project_id) {
             return false;
@@ -157,12 +114,7 @@ impl MachinePool {
                 .insert(project_id.to_owned(), ConnectionState::Cold);
             changed = true;
         }
-        if let Some(hub) = self.hosted.hub_for(project_id)
-            && hub.has_workbench()
-        {
-            hub.detach_workbench();
-            changed = true;
-        }
+        changed |= self.chats.detach_workbench(project_id);
         changed
     }
 
@@ -180,7 +132,7 @@ impl MachinePool {
 
     /// Cancels an in-flight `Connecting` attempt for `project_id` (leaves an
     /// already-`Live` Cloud Machine hot in the pool).
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
+    #[allow(dead_code)]
     pub(crate) fn cancel_connect(&mut self, project_id: &str) {
         if matches!(
             self.states.get(project_id),
@@ -193,7 +145,7 @@ impl MachinePool {
     }
 
     /// Cancels all in-flight `Connecting` attempts (e.g. when returning to
-    /// `This Mac` before a Cloud handshake completes), preserving `Live` Hubs.
+    /// `This Mac` before a Cloud handshake completes), preserving `Live` ones.
     pub(crate) fn cancel_all_connecting(&mut self) {
         for (project_id, state) in self.states.iter_mut() {
             if matches!(state, ConnectionState::Connecting { .. }) {
@@ -225,9 +177,7 @@ impl MachinePool {
         self.boot_stages.get(project_id).copied()
     }
 
-    /// Current Compute-Plane FSM state of `project_id` (`Cold` = Sleeping,
-    /// `Connecting` = Waking, `Live` = Sandbox Live, `Failed`). Independent of
-    /// whether the Chat Control Plane Hub is already attached.
+    /// Current Compute-Plane FSM state of `project_id`.
     pub(crate) fn state(&self, project_id: &str) -> ConnectionState {
         self.states
             .get(project_id)
@@ -235,14 +185,18 @@ impl MachinePool {
             .unwrap_or(ConnectionState::Cold)
     }
 
-    /// Whether the Chat Control Plane (`Hub`) is ready for `project_id`
-    /// (instant read history, SSE streaming, composer, and cold-submit).
+    /// Whether the Chat Plane is mounted for `project_id`.
     pub(crate) fn has_chat_plane(&self, project_id: &str) -> bool {
-        self.hosted.hub_for(project_id).is_some()
+        self.chats.has_project(project_id)
     }
 
-    /// Whether `project_id`'s Compute / Sandbox Plane is currently `Live`
-    /// (i.e., has a live `workbench_id` / workspace).
+    /// Whether `project_id` currently has an attached live `workbench_id`.
+    #[cfg(test)]
+    pub(crate) fn has_workbench(&self, project_id: &str) -> bool {
+        self.chats.has_workbench(project_id)
+    }
+
+    /// Whether `project_id`'s Compute / Sandbox Plane is currently `Live`.
     pub(crate) fn is_live(&self, project_id: &str) -> bool {
         matches!(self.states.get(project_id), Some(ConnectionState::Live))
     }
@@ -254,35 +208,42 @@ impl MachinePool {
         )
     }
 
-    /// Looks up a warm `Hub` by `project_id`.
-    pub(crate) fn hub_for(&self, project_id: &str) -> Option<Arc<Hub>> {
-        self.hosted.hub_for(project_id)
+    pub(crate) fn set_team_machine(&mut self, project_id: &str, team: bool) {
+        self.chats.set_team_machine(project_id, team);
+    }
+
+    pub(crate) fn is_team_machine(&self, project_id: &str) -> bool {
+        self.chats.is_team_machine(project_id)
+    }
+
+    pub(crate) fn current_user(&self, project_id: &str) -> Option<&str> {
+        self.chats.current_user(project_id)
     }
 
     /// Isolated IDE workbench root for a warm Cloud Machine.
     pub(crate) fn isolated_root_for(&self, project_id: &str) -> Option<PathBuf> {
-        self.hosted.root_for(project_id)
+        self.chats.root_for(project_id)
     }
 
     /// Focuses `project_id` in the isolated IDE right-sidebar slot.
     pub(crate) fn focus_isolated(&mut self, project_id: &str) -> bool {
-        self.hosted.focus_project(project_id)
+        self.chats.focus_project(project_id)
     }
 
-    /// Leaves the isolated IDE right-sidebar slot while keeping warm Hubs hot
-    /// in the pool for instant switching.
+    /// Leaves the isolated IDE right-sidebar slot while keeping warm Cloud
+    /// Projects registered in the pool for instant switching.
     pub(crate) fn close_isolated(&mut self) {
-        self.hosted.close();
+        self.chats.close();
     }
 
     /// Whether the isolated IDE right-sidebar slot currently points at a Cloud project.
     pub(crate) fn is_isolated_hosted(&self) -> bool {
-        self.hosted.is_open()
+        self.chats.is_open()
     }
 
     /// Project id focused in the isolated IDE right-sidebar slot, if any.
     pub(crate) fn isolated_project(&self) -> Option<String> {
-        self.hosted.project()
+        self.chats.project()
     }
 
     /// Attaches a live Cloud [`crate::workspace::Workspace`] handle so open and
@@ -293,73 +254,45 @@ impl MachinePool {
         workspace: Arc<crate::workspace::Workspace>,
         cx: &mut App,
     ) {
-        self.hosted.attach_workspace(project_id, workspace, cx);
+        self.chats.attach_workspace(project_id, workspace, cx);
     }
 
-    /// Drops a single deleted Cloud Machine's watcher, connection FSM state,
-    /// and warm Hub without disturbing any other warm Cloud Machine.
+    /// Drops a single deleted Cloud Machine's connection FSM state and chat
+    /// registry entry without disturbing any other warm Cloud Machine.
     pub(crate) fn forget(&mut self, project_id: &str) {
-        if let Some(watch) = self.watches.remove(project_id) {
-            (watch.unwatch)();
-        }
         self.states.remove(project_id);
-        self.hosted.remove_project(project_id);
+        self.boot_stages.remove(project_id);
+        self.chats.remove_project(project_id);
     }
 
-    /// Drops every warm Hub and watcher (used on sign-out / account change).
+    /// Drops every warm Cloud Machine (used on sign-out / account change).
     pub(crate) fn clear_all(&mut self) {
-        for (_, watch) in self.watches.drain() {
-            (watch.unwatch)();
-        }
         self.states.clear();
-        self.hosted.clear_all();
+        self.boot_stages.clear();
+        self.chats.clear_all();
     }
 
-    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`.
+    /// Opens a fresh or restored chat of the built-in PuppyOne Agent on
+    /// `project_id`'s cloud computer, through its Host.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn chat_for_project(
+    pub(crate) fn built_in_chat_for_project(
         &self,
         project_id: &str,
         tab_root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        shared: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
-        self.hosted.chat_for_project(
-            project_id,
-            tab_root,
-            key,
-            session,
-            initial_prompt,
-            shared,
-            window,
-            cx,
-        )
-    }
-
-    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
-    /// forwarding optional initial prompt text and multimodal image attachments.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn chat_for_project_with_attachments(
-        &self,
-        project_id: &str,
-        tab_root: &Path,
-        key: &str,
-        session: Option<Session>,
+        restore_session_id: Option<&str>,
         initial_prompt: Option<String>,
         initial_attachments: Vec<CloudAttachment>,
         shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
-        self.hosted.chat_for_project_with_attachments(
+    ) -> Result<UnifiedChatItem, String> {
+        let agent = built_in_agent();
+        self.chats.computer_chat_for_project(
             project_id,
             tab_root,
-            key,
-            session,
+            restore_session_id,
+            &agent,
+            None,
             initial_prompt,
             initial_attachments,
             shared,
@@ -368,32 +301,30 @@ impl MachinePool {
         )
     }
 
-    /// Opens a fresh or restored Personal BYO Agent chat tab for `project_id`.
+    /// Opens a fresh or restored chat of `agent` (built-in PuppyOne Agent or
+    /// one of the cloud computer's pinned CLIs) on `project_id`'s computer,
+    /// through its Host.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn personal_byo_chat_for_project(
+    pub(crate) fn computer_chat_for_project(
         &self,
         project_id: &str,
         tab_root: &Path,
         restore_session_id: Option<&str>,
-        fallback_cli: Option<crate::workspace::cloud::personal_agent::CliAgentId>,
-        fallback_title: Option<&str>,
+        agent: &str,
         model: Option<String>,
-        reasoning_effort: Option<crate::workspace::cloud::personal_agent::ReasoningEffort>,
         initial_prompt: Option<String>,
-        shared: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
-        self.hosted.personal_byo_chat_for_project(
+    ) -> Result<UnifiedChatItem, String> {
+        self.chats.computer_chat_for_project(
             project_id,
             tab_root,
             restore_session_id,
-            fallback_cli,
-            fallback_title,
+            agent,
             model,
-            reasoning_effort,
             initial_prompt,
-            shared,
+            Vec::new(),
+            false,
             window,
             cx,
         )
@@ -425,9 +356,8 @@ impl MachinePool {
             current_user,
             wake,
         );
-        let conversation = cx.new(|cx| {
-            UnifiedChatConversation::new(controller, changes, None, window, cx)
-        });
+        let conversation =
+            cx.new(|cx| UnifiedChatConversation::new(controller, changes, None, window, cx));
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
@@ -450,50 +380,9 @@ impl MachinePool {
         cx.new(|cx| HistoryBrowser::new(std::rc::Rc::new(history), true, window, cx))
     }
 
-    /// Removes a deleted Personal BYO session snapshot & catalog entry on disk.
-    pub(crate) fn remove_byo_session(&self, project_id: &str, session_id: &str) {
-        self.hosted.remove_byo_session(project_id, session_id);
-    }
-
-    /// Looks up a cached Cloud conversation `session_id` on `project_id`.
-    pub(crate) fn session_for_project(
-        &self,
-        project_id: &str,
-        session_id: &str,
-    ) -> Option<Session> {
-        self.hosted.session_for_project(project_id, session_id)
-    }
-
-    /// Cached Cloud sessions across EVERY live Cloud Machine in this window's pool.
-    pub(crate) fn all_live_sessions(&self) -> Vec<(String, Vec<Session>)> {
-        self.hosted
-            .warm_projects()
-            .into_iter()
-            .map(|project_id| {
-                let sessions = self.hosted.sessions_for_project(&project_id);
-                (project_id, sessions)
-            })
-            .collect()
-    }
-
-    /// Locally persisted Personal BYO sessions across every warm Cloud Machine.
-    pub(crate) fn all_live_byo_sessions(
-        &self,
-    ) -> Vec<(String, Vec<crate::features::cloud::ByoSessionSummary>)> {
-        self.hosted
-            .warm_projects()
-            .into_iter()
-            .map(|project_id| {
-                let sessions = self.hosted.byo_sessions_for_project(&project_id);
-                (project_id, sessions)
-            })
-            .filter(|(_, sessions)| !sessions.is_empty())
-            .collect()
-    }
-
-    /// All warm Cloud Machine project IDs currently live in this pool.
+    /// All warm Cloud Machine project IDs currently registered in this pool.
     pub(crate) fn warm_projects(&self) -> Vec<String> {
-        self.hosted.warm_projects()
+        self.chats.warm_projects()
     }
 
     /// Cached recent sessions for a specific warm Cloud Machine.
@@ -502,9 +391,10 @@ impl MachinePool {
         project_id: &str,
         excluded: &[String],
         limit: usize,
+        cx: &App,
     ) -> Vec<SessionMetadata> {
-        self.hosted
-            .cached_recent_sessions_for_project(project_id, excluded, limit)
+        self.chats
+            .cached_recent_sessions_for_project(project_id, excluded, limit, cx)
     }
 
     /// History browser for a specific warm Cloud Machine.
@@ -514,16 +404,7 @@ impl MachinePool {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<HistoryBrowser>> {
-        self.hosted
-            .history_browser_for_project(project_id, window, cx)
-    }
-}
-
-impl Drop for MachinePool {
-    fn drop(&mut self) {
-        for (_, watch) in self.watches.drain() {
-            (watch.unwatch)();
-        }
+        self.chats.history_browser_for_project(project_id, window, cx)
     }
 }
 
@@ -579,28 +460,27 @@ mod unit_tests {
     }
 
     #[test]
-    fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_hub_in_place() {
+    fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_in_place() {
         let responder: crate::cloud::auth::Responder =
             Arc::new(|_| Ok(serde_json::json!({"data": []})));
         let (broker, _browser, _live) =
             crate::cloud::auth::responding_live_account_fixture(responder);
         let binding = broker.signed_in_binding().expect("fixture binding");
-        let (wake, _rx) = Wake::channel();
         let mut pool = MachinePool::default();
 
-        // 1. Control Plane mounts synchronously at 0ms while Compute stays Cold (Sleeping).
+        // 1. Chat Plane mounts synchronously at 0ms while Compute stays Cold (Sleeping).
         let cp_target =
             AgentTarget::control_plane(broker.clone(), binding.clone(), "proj-a".into())
                 .expect("control plane target");
         let storage = cp_target.storage.clone();
-        let (cp_hub, _, created) = pool.register_control_plane(cp_target, &wake, Box::new(|| {}));
+        let (root_a, created) = pool.register_control_plane(&cp_target);
         assert!(created);
         assert!(pool.has_chat_plane("proj-a"));
         assert!(!pool.is_live("proj-a"));
         assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert!(!cp_hub.has_workbench());
+        assert!(!pool.has_workbench("proj-a"));
 
-        // 2. Starting compute wake transitions Compute Plane to Connecting without touching Hub.
+        // 2. Starting compute wake transitions Compute Plane to Connecting without touching Chat Plane.
         let generation = pool.begin_connect("proj-a");
         assert_eq!(
             pool.state("proj-a"),
@@ -608,7 +488,7 @@ mod unit_tests {
         );
         assert!(pool.has_chat_plane("proj-a"));
 
-        // 3. When Compute Plane wakes, mark_live upgrades the EXACT SAME Hub in place!
+        // 3. When Compute Plane wakes, mark_live upgrades the slot in place!
         let live_target = AgentTarget {
             broker,
             binding,
@@ -616,23 +496,19 @@ mod unit_tests {
             workbench: Some("wb-live-99".into()),
             storage,
         };
-        let (live_hub, _) = pool.mark_live(live_target, &wake, Box::new(|| {}));
-        assert!(
-            Arc::ptr_eq(&cp_hub, &live_hub),
-            "must upgrade Hub in place without replacement"
-        );
-        assert!(live_hub.has_workbench());
+        let root_b = pool.mark_live(&live_target);
+        assert_eq!(root_a, root_b);
+        assert!(pool.has_workbench("proj-a"));
         assert!(pool.is_live("proj-a"));
         assert_eq!(pool.state("proj-a"), ConnectionState::Live);
 
         // 4. Lease loss / idle sleep drops Compute Plane back to Cold & detaches stale
-        //    workbench_id while keeping the exact same Control-Plane Hub alive!
+        //    workbench_id while keeping the Chat Plane registered!
         assert!(pool.mark_compute_sleeping("proj-a"));
         assert!(!pool.is_live("proj-a"));
         assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
         assert!(pool.has_chat_plane("proj-a"));
-        assert!(!live_hub.has_workbench());
-        assert!(Arc::ptr_eq(&cp_hub, &pool.hub_for("proj-a").unwrap()));
+        assert!(!pool.has_workbench("proj-a"));
 
         // Active Connecting attempt is never clobbered by stale lease eviction.
         pool.begin_connect("proj-a");

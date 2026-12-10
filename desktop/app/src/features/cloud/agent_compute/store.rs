@@ -1,128 +1,160 @@
-//! The window's handle on [`PersonalAgents`] (po-session): every cloud
-//! computer's own CLIs and the steps that get one ready. Core decides; this
-//! GPUI entity supplies the signed-in Cloud access, runs each [`Job`] on the
-//! background executor, hands the result back, puts sign-in codes on the
-//! clipboard and redraws while a long wait (waking, installing) shows its
-//! elapsed time.
+//! The window's handle on [`ComputerAgents`] (po-client): every cloud
+//! computer's Agent CLIs and the steps that get one ready. Core decides; this
+//! GPUI entity supplies the signed-in Cloud access and the way to the
+//! computers' Hosts, runs each [`Job`] on the background executor, hands the
+//! result back, asks a window to open a sign-in terminal on the computer
+//! ([`OpenSignIn`]) and redraws while the computer wakes.
 
-#[cfg(feature = "dev-capture")]
-use super::{ActiveOAuthFlow, PersonalVmState};
 use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::clients::personal_agent_client;
-#[cfg(feature = "dev-capture")]
-use crate::localization::t;
-use crate::workspace::cloud::agent_compute_api::{CliAgentId, Client, CloudCliAuthMethod};
-#[cfg(any(test, feature = "dev-capture"))]
-use crate::workspace::cloud::agent_compute_api::{DiscoveredCloudCliAgent, PersonalAgentWorkbench};
 use gpui::*;
-use po_session::features::session_ports::cloud_byo::agent_compute::{
-    Access, Pace, PersonalAgents, Step, UrlOpener,
+use po_client::features::session_ports::cloud_computer::{
+    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, Pace, Reach, SignIn, Step, reach,
 };
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Duration;
-#[cfg(feature = "dev-capture")]
-use std::time::Instant;
 
-#[allow(dead_code)] // Not wired up yet (or only used by tests).
-pub(super) type ClientFactory = Arc<dyn Fn() -> Option<Client> + Send + Sync>;
+/// A sign-in to open in a terminal on the cloud computer: the window the
+/// person is in opens it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenSignIn(pub SignIn);
 
-/// Window-shared store of every cloud computer's own CLIs: status, discovery,
-/// sign-in and model/effort choices per Cloud Project. Reads go straight to
-/// [`PersonalAgents`] (`Deref`).
-pub struct PersonalAgentStore {
-    agents: PersonalAgents,
+/// Tests: the access jobs use instead of the signed-in account's.
+#[allow(dead_code)]
+pub(super) type AccessFactory = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
+
+/// Window-shared store of every cloud computer's Agents: reached or not,
+/// what its Host runs, the open sign-in and the model choices per Cloud
+/// Project. Reads go straight to [`ComputerAgents`] (`Deref`).
+pub struct ComputerAgentStore {
+    agents: ComputerAgents,
     #[cfg(test)]
-    pub(super) client_factory: Option<ClientFactory>,
+    pub(super) access_factory: Option<AccessFactory>,
 }
 
-impl Default for PersonalAgentStore {
+impl EventEmitter<OpenSignIn> for ComputerAgentStore {}
+
+impl Default for ComputerAgentStore {
     fn default() -> Self {
         let pace = if cfg!(test) { Pace::FAST } else { Pace::REAL };
         Self {
-            agents: PersonalAgents::new(pace, desktop_opener()),
+            agents: ComputerAgents::new(pace),
             #[cfg(test)]
-            client_factory: None,
+            access_factory: None,
         }
     }
 }
 
-fn desktop_opener() -> UrlOpener {
-    Arc::new(|url: &str| crate::platform::desktop::open_url(url))
-}
-
-impl Deref for PersonalAgentStore {
-    type Target = PersonalAgents;
-    fn deref(&self) -> &PersonalAgents {
+impl Deref for ComputerAgentStore {
+    type Target = ComputerAgents;
+    fn deref(&self) -> &ComputerAgents {
         &self.agents
     }
 }
 
-impl DerefMut for PersonalAgentStore {
-    fn deref_mut(&mut self) -> &mut PersonalAgents {
+impl DerefMut for ComputerAgentStore {
+    fn deref_mut(&mut self) -> &mut ComputerAgents {
         &mut self.agents
     }
 }
 
-pub(super) struct GlobalPersonalAgent(pub(super) Entity<PersonalAgentStore>);
-impl Global for GlobalPersonalAgent {}
+pub(crate) struct GlobalComputerAgents(pub(crate) Entity<ComputerAgentStore>);
+impl Global for GlobalComputerAgents {}
 
-/// Returns the app-wide [`PersonalAgentStore`] entity, creating it on first use.
-pub fn global_personal_agent(cx: &mut App) -> Entity<PersonalAgentStore> {
-    if let Some(existing) = cx.try_global::<GlobalPersonalAgent>() {
+/// Returns the app-wide [`ComputerAgentStore`] entity, creating it on first use.
+pub fn global_computer_agents(cx: &mut App) -> Entity<ComputerAgentStore> {
+    if let Some(existing) = cx.try_global::<GlobalComputerAgents>() {
         return existing.0.clone();
     }
-    let entity = cx.new(|_| PersonalAgentStore::default());
-    cx.set_global(GlobalPersonalAgent(entity.clone()));
+    let entity = cx.new(|_| ComputerAgentStore::default());
+    cx.set_global(GlobalComputerAgents(entity.clone()));
     entity
 }
 
-/// Reads the currently selected Personal BYO CLI for `project_id` without
-/// mutating [`App`] (returns `None` if the global store has not been created yet).
-pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<CliAgentId> {
-    cx.try_global::<GlobalPersonalAgent>()
+/// The Agent chosen on `project_id`'s cloud computer without mutating
+/// [`App`] (`None` before the global store exists, or for the hosted Agent).
+pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<String> {
+    cx.try_global::<GlobalComputerAgents>()
         .and_then(|g| g.0.read(cx).selected_agent(project_id))
 }
 
-/// Reads whether `project_id`'s Personal Agent VM is already known to be running.
-pub fn try_is_vm_running(cx: &App, project_id: &str) -> bool {
-    cx.try_global::<GlobalPersonalAgent>()
-        .is_some_and(|g| g.0.read(cx).is_vm_running(project_id))
+/// A chat of `choice` on `project_id`'s cloud computer: showing it wakes
+/// nothing; its first turn reaches the computer's Host. A turn the Host
+/// refuses for the sign-in tells `store`, which offers it.
+pub fn computer_port(
+    store: &Entity<ComputerAgentStore>,
+    project_id: &str,
+    choice: AgentChoice,
+    cx: &mut App,
+) -> Result<Arc<CloudComputerSessionPort>, String> {
+    let access = store.update(cx, |s, cx| s.access(cx)).ok_or_else(|| {
+        crate::localization::t("cloud.agentCompute.error.signInCloudFirst").to_owned()
+    })?;
+    let pace = store.read(cx).pace();
+    let reach: Reach = {
+        let Access { client, hosts } = access.clone();
+        let project = project_id.to_owned();
+        Arc::new(move || reach(&client, &hosts, &project, pace))
+    };
+    let (refused, refusals) = async_channel::unbounded::<String>();
+    let weak = store.downgrade();
+    let project = project_id.to_owned();
+    cx.spawn(async move |cx| {
+        while let Ok(agent) = refusals.recv().await {
+            let alive = weak
+                .update(cx, |s, cx| s.signed_out(&project, &agent, cx))
+                .is_ok();
+            if !alive {
+                break;
+            }
+        }
+    })
+    .detach();
+    let cached_device_id = store
+        .read(cx)
+        .project(project_id)
+        .and_then(|p| p.host_device_id.clone());
+    Ok(Arc::new(
+        CloudComputerSessionPort::new(access.hosts, reach, choice)
+            .with_cloud_history(access.client, project_id.to_owned(), cached_device_id)
+            .on_signed_out(Arc::new(move |agent: &str| {
+                let _ = refused.try_send(agent.to_owned());
+            })),
+    ))
 }
 
-impl PersonalAgentStore {
+impl ComputerAgentStore {
     #[cfg(test)]
-    pub fn set_client_factory(&mut self, factory: Option<ClientFactory>) {
-        self.client_factory = factory;
+    pub fn set_access_factory(&mut self, factory: Option<AccessFactory>) {
+        self.access_factory = factory;
     }
 
+    /// Tests: core's state, past this entity's own methods of the same name.
     #[cfg(test)]
-    pub fn set_browser_opener(&mut self, opener: Option<UrlOpener>) {
-        self.agents
-            .set_opener(opener.unwrap_or_else(desktop_opener));
+    pub fn agents_mut(&mut self) -> &mut ComputerAgents {
+        &mut self.agents
     }
 
-    /// The signed-in account's way to the Cloud, or `None` when signed out.
-    fn access(&self, cx: &App) -> Option<Access> {
+    /// The signed-in account's way to its cloud computers, or `None` when
+    /// signed out.
+    fn access(&self, cx: &mut App) -> Option<Access> {
         #[cfg(test)]
-        if let Some(factory) = &self.client_factory {
-            return factory().map(|client| Access {
-                client,
-                broker_and_binding: None,
-            });
+        if let Some(factory) = &self.access_factory {
+            return factory();
         }
-        let client = personal_agent_client(cx)?;
         Some(Access {
-            client,
-            broker_and_binding: crate::features::cloud::account::broker_and_binding(cx),
+            client: personal_agent_client(cx)?,
+            hosts: crate::features::hosts::account_hosts(cx)?,
         })
     }
 
-    /// Does what `step` asks: the clipboard now, each job on the background
-    /// executor with its result handed back to core (which may ask for more).
+    /// Does what `step` asks: the sign-in now (for the window the person is
+    /// in), each job on the background executor with its result handed back
+    /// to core (which may ask for more).
     fn drive(&mut self, step: Step, cx: &mut Context<Self>) {
-        if let Some(code) = step.copy {
-            cx.write_to_clipboard(ClipboardItem::new_string(code));
+        if let Some(sign_in) = step.sign_in {
+            cx.emit(OpenSignIn(sign_in));
         }
         for job in step.jobs {
             if job.is_long() {
@@ -142,8 +174,8 @@ impl PersonalAgentStore {
         cx.notify();
     }
 
-    /// Redraws once a second while the computer wakes or a CLI installs, so
-    /// the status row's elapsed time moves.
+    /// Redraws once a second while the computer wakes, so the status row's
+    /// elapsed time moves.
     fn start_busy_ticker(&self, project_id: &str, cx: &mut Context<Self>) {
         let project = project_id.to_owned();
         cx.spawn(async move |this, cx| {
@@ -151,9 +183,7 @@ impl PersonalAgentStore {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep_going = this
                     .update(cx, |s, cx| {
-                        let busy = s
-                            .project(&project)
-                            .is_some_and(|e| e.is_busy_loading() || e.installing.is_some());
+                        let busy = s.project(&project).is_some_and(|p| p.is_reaching());
                         if busy {
                             cx.notify();
                         }
@@ -168,35 +198,30 @@ impl PersonalAgentStore {
         .detach();
     }
 
-    /// Cancels sign-ins on the way and drops everything known (sign-out or
-    /// another account).
+    /// Drops everything known (sign-out or another account).
     pub fn clear_all(&mut self, cx: &mut Context<Self>) {
         self.agents.clear_all();
         cx.notify();
     }
 
-    /// Reads whether the computer runs (no wake); lists its CLIs if it does.
+    /// Reads whether the computer runs (no wake); asks its Host which Agents
+    /// it runs if it does.
     pub fn probe_status(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let step = self.agents.probe_status(project_id, self.access(cx));
+        let access = self.access(cx);
+        let step = self.agents.probe_status(project_id, access);
         self.drive(step, cx);
     }
 
-    /// Lists the running computer's CLIs again.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn refresh_agents(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let step = self.agents.refresh_agents(project_id, self.access(cx));
-        self.drive(step, cx);
-    }
-
-    /// `None` chooses the hosted PuppyOne Agent; `Some(cli)` the person's own
-    /// CLI, whose computer starts getting ready.
+    /// `None` chooses the hosted PuppyOne Agent; `Some(agent)` one of the
+    /// computer's CLIs, whose computer starts getting ready.
     pub fn select_agent(
         &mut self,
         project_id: &str,
-        agent: Option<CliAgentId>,
+        agent: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let step = self.agents.select_agent(project_id, agent, self.access(cx));
+        let access = self.access(cx);
+        let step = self.agents.select_agent(project_id, agent, access);
         self.drive(step, cx);
     }
 
@@ -212,184 +237,100 @@ impl PersonalAgentStore {
         cx.notify();
     }
 
-    /// Picks a model or reasoning effort for a chat pinned to `cli`.
-    pub fn select_control_for_cli(
+    /// Picks a model or reasoning effort for a chat of `agent`.
+    pub fn select_control_for(
         &mut self,
         project_id: &str,
-        cli: CliAgentId,
+        agent: &str,
         id: AgentSessionControlId,
         value: String,
         cx: &mut Context<Self>,
     ) {
-        self.agents
-            .select_control_for_cli(project_id, cli, id, value);
+        self.agents.select_control_for(project_id, agent, id, value);
         cx.notify();
     }
 
-    /// Installs `cli` on the person's own computer.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn install_cli(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
-        let step = self.agents.install_cli(project_id, cli, self.access(cx));
+    /// Signs `agent` in on the computer: a terminal there, now or once the
+    /// computer answers.
+    pub fn request_sign_in(&mut self, project_id: &str, agent: &str, cx: &mut Context<Self>) {
+        let access = self.access(cx);
+        let step = self.agents.request_sign_in(project_id, agent, access);
         self.drive(step, cx);
     }
 
-    /// Starts the browser sign-in for `cli`.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn start_oauth_login(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
-        self.start_oauth_login_with_method(project_id, cli, CloudCliAuthMethod::Loopback, cx);
-    }
-
-    /// Starts signing `cli` in with a device code or the browser round trip.
-    pub fn start_oauth_login_with_method(
-        &mut self,
-        project_id: &str,
-        cli: CliAgentId,
-        method: CloudCliAuthMethod,
-        cx: &mut Context<Self>,
-    ) {
-        let step = self
-            .agents
-            .start_sign_in(project_id, cli, method, self.access(cx));
-        self.drive(step, cx);
-    }
-
-    /// Signs `cli` out on the person's own computer.
-    pub fn logout_cli(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
-        let step = self.agents.logout_cli(project_id, cli, self.access(cx));
-        self.drive(step, cx);
-    }
-
-    /// One "Sign in": wake, install, then sign in.
-    pub fn request_sign_in(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
-        let step = self
-            .agents
-            .request_sign_in(project_id, cli, self.access(cx));
-        self.drive(step, cx);
-    }
-
-    /// Opens the waiting sign-in page again and copies its code.
-    pub fn reopen_sign_in_page(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let step = self.agents.reopen_sign_in_page(project_id);
-        self.drive(step, cx);
-    }
-
-    /// The status row's Retry.
-    pub fn retry_setup(&mut self, project_id: &str, cli: CliAgentId, cx: &mut Context<Self>) {
-        let step = self.agents.retry_setup(project_id, cli, self.access(cx));
-        self.drive(step, cx);
-    }
-
-    /// Records a running computer and what it reported.
-    #[cfg(test)]
-    pub fn seed_for_test(
-        &mut self,
-        project_id: &str,
-        wb: PersonalAgentWorkbench,
-        agents: Vec<DiscoveredCloudCliAgent>,
-        cx: &mut Context<Self>,
-    ) {
-        self.agents.seed_running(project_id, wb, agents);
+    /// The computer's Host refused a turn of `agent`: it is not signed in
+    /// there.
+    pub fn signed_out(&mut self, project_id: &str, agent: &str, cx: &mut Context<Self>) {
+        self.agents.signed_out(project_id, agent);
         cx.notify();
     }
 
-    /// Dev captures (`cloud-byo:<state>`): `project_id`'s computer is running,
-    /// its catalog offers the three CLIs, and the chosen one stands at
-    /// `state`: `menu` / `needs` (Codex never signed in here), `preparing`
-    /// (Codex installing, sign-in asked for), `code` (Codex device code),
-    /// `authorize` (Claude Code's browser sign-in), `failed`, or `ready`.
-    /// Sets fields only; nothing reaches the network.
+    /// `agent`'s sign-in terminal ended: ask the computer's Host again.
+    pub fn sign_in_ended(&mut self, project_id: &str, agent: &str, cx: &mut Context<Self>) {
+        let access = self.access(cx);
+        let step = self.agents.sign_in_ended(project_id, agent, access);
+        self.drive(step, cx);
+    }
+
+    /// The status row's Retry / Check again.
+    pub fn check_again(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let access = self.access(cx);
+        let step = self.agents.check_again(project_id, access);
+        self.drive(step, cx);
+    }
+
+    /// Dev captures (`cloud-computer:<state>`): `project_id`'s computer and
+    /// its chosen Codex stand at `state`: `menu` / `ready` (reached, Codex
+    /// signed in), `needs` (Codex not signed in there), `preparing` (the
+    /// computer waking), `signing` (Codex's sign-in terminal open), `nohost`
+    /// or `failed`. Sets fields only; nothing reaches the network.
     #[cfg(feature = "dev-capture")]
     pub fn lab_state(&mut self, project_id: &str, state: &str, cx: &mut Context<Self>) {
-        use crate::workspace::cloud::agent_compute_api::{CloudCliAuthMethod, CloudCliModel};
-        let cli = if state == "authorize" {
-            CliAgentId::Claude
-        } else {
-            CliAgentId::Codex
+        use crate::agent::contract::session_port::ProviderCapability;
+        use po_client::features::session_ports::cloud_computer::{
+            CloudComputerHost, ComputerState,
         };
-        let model = |id: &str, label: &str, is_default: bool| CloudCliModel {
+        let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),
-            label: label.into(),
-            is_default,
-            ..Default::default()
+            display_name: id.into(),
+            models: models.iter().map(|m| (*m).to_owned()).collect(),
+            ..ProviderCapability::default()
         };
-        let codex = match state {
-            "ready" => DiscoveredCloudCliAgent {
-                auth_state: "logged_in".into(),
-                models: vec![
-                    model("gpt-5.4", "GPT-5.4", true),
-                    model("gpt-5.4-mini", "GPT-5.4 mini", false),
-                ],
-                installed: true,
-                ..Default::default()
+        let mut signed_in = vec![offered("claude", &["sonnet", "opus"])];
+        if !matches!(state, "needs" | "signing") {
+            signed_in.push(offered("codex", &["gpt-5.4", "gpt-5.4-mini"]));
+        }
+        self.agents.seed_reached(
+            project_id,
+            CloudComputerHost {
+                device_id: "00000000-0000-4000-8000-00000000c0de".into(),
+                folder_id: "00000000-0000-4000-8000-0000000f01de".into(),
+                name: "Cloud computer".into(),
             },
-            "preparing" => DiscoveredCloudCliAgent {
-                auth_state: "not_installed".into(),
-                ..Default::default()
-            },
-            _ => DiscoveredCloudCliAgent {
-                auth_state: "logged_out".into(),
-                installed: true,
-                ..Default::default()
-            },
-        };
-        let offered =
-            |id: &str, name: &str, base: DiscoveredCloudCliAgent| DiscoveredCloudCliAgent {
-                id: id.into(),
-                name: name.into(),
-                tier: 1,
-                installable: true,
-                ..base
-            };
-        let not_installed = || DiscoveredCloudCliAgent {
-            auth_state: "not_installed".into(),
-            ..Default::default()
-        };
-        let claude = if state == "authorize" {
-            DiscoveredCloudCliAgent {
-                auth_state: "logged_out".into(),
-                installed: true,
-                ..Default::default()
-            }
-        } else {
-            not_installed()
-        };
-        let entry = self.projects.entry(project_id.to_owned()).or_default();
-        entry.vm_state = PersonalVmState::Running(PersonalAgentWorkbench {
-            id: "wb-lab".into(),
-            state: "running".into(),
-            ..Default::default()
-        });
-        entry.apply_discovered_agents(vec![
-            offered("codex", "Codex", codex),
-            offered("claude", "Claude Code", claude),
-            offered("copilot", "GitHub Copilot", not_installed()),
-        ]);
-        entry.selected_agent = Some(cli);
+            signed_in,
+        );
+        let _ = self
+            .agents
+            .select_agent(project_id, Some("codex".into()), None);
         match state {
-            "preparing" => {
-                entry.installing = Some(cli);
-                entry.install_started_at = Some(Instant::now());
-                entry.sign_in_requested = Some(cli);
+            "needs" => self.agents.signed_out(project_id, "codex"),
+            "signing" => {
+                let _ = self.agents.request_sign_in(project_id, "codex", None);
             }
-            "code" | "authorize" => {
-                entry.auth_in_flight = Some(ActiveOAuthFlow {
-                    cli,
-                    method: if state == "code" {
-                        CloudCliAuthMethod::DeviceCode
-                    } else {
-                        CloudCliAuthMethod::Loopback
-                    },
-                    cancel: Default::default(),
-                    auth_url: Some(if state == "code" {
-                        "https://auth.openai.com/codex/device".into()
-                    } else {
-                        "https://claude.ai/oauth/authorize".into()
-                    }),
-                    user_code: (state == "code").then(|| "K7QF-29XMP".into()),
-                });
+            "preparing" => {
+                self.agents
+                    .lab_set_state(project_id, ComputerState::Reaching);
+            }
+            "nohost" => {
+                self.agents.lab_set_state(project_id, ComputerState::NoHost);
             }
             "failed" => {
-                entry.last_error = Some(t("cloud.agentCompute.error.startFailed").to_owned());
+                self.agents.lab_set_state(
+                    project_id,
+                    ComputerState::Failed(
+                        crate::localization::t("cloud.agentCompute.error.startFailed").to_owned(),
+                    ),
+                );
             }
             _ => {}
         }

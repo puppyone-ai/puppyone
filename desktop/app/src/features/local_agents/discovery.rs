@@ -2,19 +2,20 @@
 //! to evidence; only explicit refresh or a completed activation starts new work.
 #[cfg(test)]
 mod fixtures;
-use crate::agent::connections::legacy_local_agent_inventory::{self as legacy, Installation};
-use crate::agent::host::{
-    InstallationCandidate as ResolvedCandidate, InstallationEvent as Event,
-    InstallationHost as Host, InstallationProgress as Progress,
-    InstallationResult as ProductResult, InstallationSnapshot as Snapshot,
-    InstallationStatus as Status,
-};
+use crate::agent::contract::local_installation::{self as legacy, Installation};
+use crate::agent::contract::runtime::Runtime;
 use crate::platform::local_agent_setup::{Observation, ObservationFailure, ObservationStatus};
 use gpui::*;
+use po_client::features::local_agent_ports::{
+    InstallationCandidate as ResolvedCandidate, InstallationEvent as Event,
+    InstallationHostPort as HostPort, InstallationProgress as Progress,
+    InstallationResult as ProductResult, InstallationSnapshot as Snapshot,
+    InstallationStatus as Status, Inventory,
+};
 use std::sync::Arc;
 
 pub(crate) struct Installations {
-    host: Host,
+    host: Box<dyn HostPort>,
     latest: Option<Arc<Snapshot>>,
     progress: Option<Arc<Progress>>,
     pub scanning: bool,
@@ -38,13 +39,14 @@ pub(crate) fn store(cx: &mut App) -> Entity<Installations> {
         return shared.0.clone();
     }
     #[cfg(not(test))]
-    let (host, events) = Host::new();
+    let (host, events) = po_client::features::local_agent_ports::start_installation_discovery();
     #[cfg(test)]
-    let (host, events) = Host::with_factory(fixtures::service);
+    let (host, events) =
+        crate::features::hosts::adapt_installation_host_factory(fixtures::service);
     install(host, events, cx)
 }
 pub(super) fn install(
-    host: Host,
+    host: Box<dyn HostPort>,
     mut events: tokio::sync::mpsc::UnboundedReceiver<Event>,
     cx: &mut App,
 ) -> Entity<Installations> {
@@ -173,7 +175,7 @@ impl Installations {
     }
     /// Preserve previous rows during incremental work; only a complete scan
     /// may remove definite absences. Failed observations retain host evidence.
-    pub fn inventory(&self) -> legacy::Inventory {
+    pub fn inventory(&self) -> Inventory {
         let mut installations = vec![];
         for product in legacy::local_agents() {
             let candidate = self
@@ -186,7 +188,7 @@ impl Installations {
             }
         }
         installations.push(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
+            runtime: Runtime::PUPPYONE,
             id: legacy::BUILT_IN_AGENT_ID,
             label: legacy::BUILT_IN_AGENT_LABEL.into(),
             executable: Default::default(),
@@ -198,7 +200,7 @@ impl Installations {
         } else {
             self.latest.as_ref().map_or(&[][..], |s| s.results())
         };
-        legacy::Inventory {
+        Inventory {
             installations,
             observations: results.iter().map(observation).collect(),
         }

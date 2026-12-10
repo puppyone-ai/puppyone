@@ -82,6 +82,8 @@ pub struct Owner {
     pub account_id: String,
     pub device_id: String,
 }
+/// The account of a key kept while a one-time enrollment is under way.
+const ENROLLING: &str = "enrolling";
 fn uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok() && value.len() == 36
 }
@@ -193,6 +195,71 @@ impl DeviceIdentity {
             device_id: device.to_lowercase(),
         })
     }
+    /// The device this computer enrolled as on this Cloud, if it did (a cloud
+    /// computer has one owner).
+    pub fn enrolled(&self) -> Option<Owner> {
+        self.load().ok()?.into_iter().find_map(|r| {
+            let device = r.device_id.filter(|d| uuid(d))?;
+            (r.deployment == self.deployment && uuid(&r.account_id)).then_some(Owner {
+                account_id: r.account_id,
+                device_id: device,
+            })
+        })
+    }
+
+    /// Enrolls this computer with a one-time code (a cloud computer, where
+    /// no one signs in): `enroll(public_key)` is the Cloud's
+    /// `POST /hosts/devices/enroll` and answers the owner's account and the
+    /// device. The key is kept before asking, so a lost reply proves the
+    /// same key again.
+    pub fn enroll(
+        &self,
+        enroll: impl FnOnce(&str) -> Result<(String, String), String>,
+    ) -> Result<Owner, String> {
+        if let Some(owner) = self.enrolled() {
+            return Ok(owner);
+        }
+        let _serial = self.serial.lock().unwrap();
+        let mut records = self.load()?;
+        let index = match records
+            .iter()
+            .position(|r| r.deployment == self.deployment && r.account_id == ENROLLING)
+        {
+            Some(index) => index,
+            None => {
+                let key = new_key();
+                let KeypairData::Ed25519(pair) = key.key_data() else {
+                    return Err("Unsupported device key.".into());
+                };
+                let item = format!("{}|{ENROLLING}|{}", self.deployment, uuid::Uuid::new_v4());
+                let mut seed = STANDARD.encode(pair.private.to_bytes());
+                let stored = self.keys.put(&item, seed.as_bytes());
+                seed.zeroize();
+                stored.map_err(|_| "Device key storage is unavailable.")?;
+                records.push(Record {
+                    deployment: self.deployment.clone(),
+                    account_id: ENROLLING.to_owned(),
+                    public_key: STANDARD.encode(pair.public.0),
+                    key_item: item,
+                    device_id: None,
+                });
+                self.save(&records)?;
+                records.len() - 1
+            }
+        };
+        let (account, device) = enroll(&records[index].public_key)?;
+        if !uuid(&account) || !uuid(&device) {
+            return Err("Enrollment returned an invalid identity.".into());
+        }
+        records[index].account_id = account.to_lowercase();
+        records[index].device_id = Some(device.to_lowercase());
+        self.save(&records)?;
+        Ok(Owner {
+            account_id: account.to_lowercase(),
+            device_id: device.to_lowercase(),
+        })
+    }
+
     /// After a definite revocation: the key goes, so a later share registers
     /// a new device.
     pub fn forget(&self, owner: &Owner) -> bool {

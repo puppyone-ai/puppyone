@@ -514,7 +514,7 @@ pub async fn resolve_executable_observation(
 }
 
 /// `resolveFirstExecutable(options)`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn resolve_first_executable(
     request: ObservationRequest,
 ) -> AgentResult<Option<ResolvedCandidate>> {

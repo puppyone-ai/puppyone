@@ -1,5 +1,5 @@
 //! UniFFI projection of core's Markdown AST and reference classifier
-//! (`po_session::features::chat_session::domain::markdown`).
+//! (`po_client::features::chat_session::domain::markdown`).
 //!
 //! Swift and Kotlin render these blocks directly without doing any Markdown
 //! parsing of their own: headings, paragraphs, nested & task lists, fenced code
@@ -7,7 +7,7 @@
 //! footnotes, and inline bold / italic / strike / inline code / validated links
 //! / workspace file references.
 
-use po_session::features::chat_session::domain::markdown::{
+use po_client::features::chat_session::domain::markdown::{
     ast::{Align, Block, Inline, plain},
     parse,
     reference::{FileChipKind, Target, classify_inline_code_path, classify_link},
@@ -458,7 +458,7 @@ See **bold**, *italic*, ~~old~~, `cargo test`, `src/app/mod.rs:42`, and [PuppyOn
 
 | Crate | Layer | Align |
 | :--- | :---: | ---: |
-| `po-session` | Core | 100% |
+| `po-client` | Core | 100% |
 
 ```rust
 fn main() {}

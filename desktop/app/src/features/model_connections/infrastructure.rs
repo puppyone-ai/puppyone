@@ -1,8 +1,10 @@
-//! Thin adapter between Settings › Model Connections UI and the `po-agent`
-//! [`ModelConnectionService`] authority. All driver probing, catalog parsing,
-//! persistence, and verification logic live in `po-agent::agent::model_connections`.
-use crate::agent::model_connections::{ModelConnectionService, configuration, drivers, snapshot};
+//! Thin adapter between Settings › Model Connections UI and the
+//! [`ModelConnectionsPort`] authority. All driver probing, catalog parsing,
+//! persistence, and verification logic live below the UI layer.
 use crate::wake::Wake;
+use crate::workspace::model_connections::{
+    ModelConnectionsPort, configuration, drivers, snapshot,
+};
 pub use configuration::{Auth, Driver, ModelConnection, SourceKind};
 pub use drivers::{Candidate, CatalogModel};
 #[cfg(test)]
@@ -14,7 +16,7 @@ use std::sync::{
 };
 
 pub fn load_with_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     wake: Wake,
 ) -> Receiver<Result<Vec<ModelConnection>, String>> {
     let (tx, rx) = mpsc::sync_channel(1);
@@ -26,7 +28,7 @@ pub fn load_with_service(
 }
 
 pub fn save_with_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     connection: ModelConnection,
     secret: Option<String>,
     wake: Wake,
@@ -40,7 +42,7 @@ pub fn save_with_service(
 }
 
 pub fn remove_with_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     id: String,
     generation: String,
     wake: Wake,
@@ -82,7 +84,7 @@ impl CatalogRead {
 
 /// Refresh the catalog of connection `id` through `service`.
 pub fn catalog_with_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     id: String,
     wake: Wake,
 ) -> CatalogRead {
@@ -96,7 +98,7 @@ pub fn catalog_with_service(
             .map_err(|e| e.to_string())
             .and_then(|runtime| {
                 runtime.block_on(drivers::until_cancelled(
-                    service.refresh_connection(&id),
+                    service.refresh_connection(id),
                     &cancelled,
                 ))
             });
@@ -111,7 +113,7 @@ pub fn catalog_with_service(
 
 /// `verify`: the Agent tool round trip for `(id, model_id)` persisted via `service`.
 pub fn verify_with_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     id: String,
     model_id: String,
     wake: Wake,
@@ -122,7 +124,7 @@ pub fn verify_with_service(
             .enable_all()
             .build()
             .map_err(|e| e.to_string())
-            .and_then(|runtime| runtime.block_on(service.verify_model(&id, &model_id)));
+            .and_then(|runtime| runtime.block_on(service.verify_model(id, model_id)));
         let _ = tx.send(result);
         wake.notify();
     });
@@ -132,7 +134,7 @@ pub fn verify_with_service(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::model_connections::drivers::ollama_detail;
+    use crate::workspace::model_connections::drivers::ollama_detail;
     use serde_json::json;
 
     #[test]
@@ -232,7 +234,7 @@ mod unit_tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
-    use crate::agent::model_connections::drivers::metadata_client;
+    use crate::workspace::model_connections::drivers::metadata_client;
 
     fn list(connection: &ModelConnection, key: Option<&str>) -> Result<Vec<CatalogModel>, String> {
         tokio::runtime::Builder::new_current_thread()

@@ -22,18 +22,40 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// What the Cloud answered a cloud computer's enrollment: the device it is
+/// now, whose, and the folder it shares.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Enrolled {
+    #[serde(rename = "owner_user_id")]
+    pub account_id: String,
+    pub device_id: String,
+    pub folder_id: String,
+}
+
 /// Who is signed in on the App, never a credential.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonSession {
     pub user_id: String,
     pub session_generation: String,
     pub api_base_url: String,
+    /// Whether the person lets PuppyOne compute bill them (the App's
+    /// Payments setting); an App that does not say has it off.
+    #[serde(default)]
+    pub payments: bool,
 }
 /// What the host asks of the App for the signed-in person.
 pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
+    /// A short-lived model token for this computer's Host, issued to the
+    /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Host
+    /// spends PuppyOne compute with it and never holds their credential.
+    /// Refused unless `user_id` is still the one signed in.
+    fn model_token(&self, user_id: &str) -> Result<Value, String> {
+        let _ = user_id;
+        Err("PuppyOne compute is not available to this computer's Host.".into())
+    }
 }
 /// `process.platform`, as the Cloud names it.
 pub fn platform() -> &'static str {
@@ -117,6 +139,13 @@ struct Services {
 }
 
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
+/// Control-channel methods the Host process adds beside the host's own
+/// (`modelConnectionsChanged`, `sessionStatuses`): `None` for a method it
+/// does not answer.
+pub type ProcessMethods =
+    Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
+/// What the host answers about sharing where this build does not offer it.
+pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this build.";
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
 pub type Keys = Arc<dyn Fn() -> Box<dyn KeyStore> + Send + Sync>;
 
@@ -133,6 +162,10 @@ pub struct HostService {
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
     serial: Mutex<()>,
+    /// Whether this build shares folders with other computers (the release
+    /// gate): without it the Host still runs this computer's Agents.
+    sharing_available: std::sync::atomic::AtomicBool,
+    methods: Mutex<Option<ProcessMethods>>,
 }
 
 /// The search path a login shell would have, for Agents' launchers.
@@ -175,6 +208,8 @@ impl HostService {
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
             serial: Mutex::new(()),
+            sharing_available: std::sync::atomic::AtomicBool::new(true),
+            methods: Mutex::new(None),
         })
     }
     /// Attaches a host-side Channel 1 [`super::agent_session::HostAgentExecutor`]
@@ -189,6 +224,26 @@ impl HostService {
     pub fn set_person(&self, person: Option<Arc<dyn Person>>) {
         *self.person.lock().unwrap() = person;
     }
+    /// Whether this build shares folders (`false`: the release gate is
+    /// closed). Without it the host never connects to the Cloud as a device
+    /// and refuses every sharing method; it still answers `status`, pausing
+    /// and stopping what an earlier build left running.
+    pub fn set_sharing_available(&self, available: bool) {
+        self.sharing_available
+            .store(available, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn sharing_available(&self) -> bool {
+        self.sharing_available
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Adds the Host process's own control-channel methods.
+    pub fn add_methods(&self, methods: ProcessMethods) {
+        *self.methods.lock().unwrap() = Some(methods);
+    }
+    /// Tells every connected App `event` (the Host process's own events).
+    pub fn publish(&self, event: &str, data: Value) {
+        self.emit(event, data);
+    }
     fn emit(&self, event: &str, data: Value) {
         let notify = self.notify.lock().unwrap().clone();
         if let Some(notify) = notify {
@@ -197,6 +252,18 @@ impl HostService {
     }
     fn sharing_file(&self) -> PathBuf {
         self.dir.join("host-sharing.json")
+    }
+    /// The Cloud deployment and the device this Host serves as, from the
+    /// state in `dir`, when it is sharing (a provisioned cloud computer
+    /// always is).
+    pub fn active_device(dir: &Path) -> Option<(String, Owner)> {
+        let sharing: Sharing = std::fs::read(dir.join("host-sharing.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+        if sharing.paused {
+            return None;
+        }
+        Some((sharing.deployment?, sharing.active?))
     }
     /// True once this computer has shared something.
     pub fn has_state(dir: &Path) -> bool {
@@ -222,6 +289,10 @@ impl HostService {
         )?;
         *self.sharing.lock().unwrap() = Some(current.clone());
         Ok(current)
+    }
+    /// The App's signed-in person this Host borrows, while an App is connected.
+    pub fn signed_in(&self) -> Option<Arc<dyn Person>> {
+        self.person.lock().unwrap().clone()
     }
     fn person(&self) -> Result<Arc<dyn Person>, String> {
         self.person
@@ -362,6 +433,9 @@ impl HostService {
     // ------------------------------------------------------------ methods
     /// On launch: resume sharing if it was sharing and not paused.
     pub fn start(self: &Arc<Self>) {
+        if !self.sharing_available() {
+            return;
+        }
         let _serial = self.serial.lock().unwrap();
         if let Some(deployment) = self.sharing().deployment {
             let services = self.build(&deployment);
@@ -451,6 +525,43 @@ impl HostService {
                 .map(str::to_owned)
                 .ok_or_else(|| "Device registration returned an invalid ID.".into())
         })
+    }
+    /// The device this computer enrolled as (a cloud computer), if it has.
+    pub fn enrolled(&self) -> Option<Owner> {
+        self.services().ok()?.identity.enrolled()
+    }
+    /// Enrolls this cloud computer with its one-time code and shares `root`
+    /// as `folder_name` for its owner's Agents, then connects as the device.
+    /// `enroll(public_key, folder_id)` is the Cloud's
+    /// `POST /hosts/devices/enroll`; no person signs in.
+    pub fn enroll(
+        &self,
+        root: &Path,
+        folder_name: &str,
+        enroll: impl FnOnce(&str, &str) -> Result<Enrolled, String>,
+    ) -> Result<Owner, String> {
+        let services = self.services()?;
+        let proposed = uuid::Uuid::new_v4().to_string();
+        let mut folder = None;
+        let owner = services.identity.enroll(|public_key| {
+            let enrolled = enroll(public_key, &proposed)?;
+            folder = Some(enrolled.folder_id);
+            Ok((enrolled.account_id, enrolled.device_id))
+        })?;
+        let Some(folder) = folder else {
+            // Enrolled before, its folder already kept.
+            return self.connect(&owner).map(|_| owner);
+        };
+        let everything = Execution {
+            terminal: true,
+            git: true,
+            agent: true,
+        };
+        services
+            .registry
+            .adopt(&owner, root, &folder, folder_name, everything)?;
+        self.connect(&owner)?;
+        Ok(owner)
     }
     pub fn registry_has_active(&self, owner: &Owner) -> Result<bool, String> {
         Ok(self.services()?.registry.has_active(owner))
@@ -627,6 +738,21 @@ impl HostService {
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
+        let methods = self.methods.lock().unwrap().clone();
+        if let Some(answer) = methods.and_then(|methods| methods(method, params)) {
+            return answer;
+        }
+        if !self.sharing_available() {
+            return match method {
+                "status" => Ok(self.status()),
+                // Pausing and stopping are always allowed: they only take away.
+                "setPaused" => self.set_paused(params["paused"] == true),
+                "execStopAll" => Ok(json!(self.exec_stop_all())),
+                // The App tells every host its Cloud; one that does not share ignores it.
+                "configure" => Ok(Value::Null),
+                _ => Err(SHARING_UNAVAILABLE.into()),
+            };
+        }
         match method {
             "configure" => self.configure(&text("apiBase")),
             "status" => Ok(self.status()),
@@ -694,6 +820,7 @@ mod integration_tests {
                 user_id: ACCOUNT.into(),
                 session_generation: "g1".into(),
                 api_base_url: API.into(),
+                payments: false,
             })
         }
         fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {

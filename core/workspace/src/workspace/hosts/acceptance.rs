@@ -122,6 +122,7 @@ impl Person for App {
             user_id: self.0.user.clone(),
             session_generation: "accept".into(),
             api_base_url: self.0.api.clone(),
+            payments: false,
         })
     }
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {

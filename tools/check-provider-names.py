@@ -5,8 +5,8 @@ Agent product names may appear in production Rust only where the product is
 registered:
 
   - the Provider layer, `src/agent/runtimes/` (one folder per product);
-  - the composition root, `src/agent/host/provider_registry.rs` and
-    `src/agent/host/create_agent_runtime_host.rs`;
+  - the catalog that installs them, `src/agent/runtimes/catalog.rs` (in
+    po-providers; the engine's registry names no product);
   - protocols two or more products share, `src/agent/protocols/acp/` and
     `src/agent/protocols/pi_rpc/` (Pi and the Built-in Agent);
   - the icon registry `src/assets.rs` (generated from `assets/`) and the
@@ -36,8 +36,9 @@ import rust_paths  # noqa: E402
 import source_view  # noqa: E402
 
 ALLOWED_PREFIXES = (
-    # The Provider layer.
+    # The Provider layer (adapters + engine wiring) and its pure-data catalog.
     "src/agent/runtimes/",
+    "src/provider_catalog/",
     # Protocols two or more products share (HANDOFF decision 4).
     "src/agent/protocols/acp/",
     "src/agent/protocols/pi_rpc/",
@@ -45,19 +46,12 @@ ALLOWED_PREFIXES = (
     "src/ui/moments/",
 )
 ALLOWED_FILES = {
-    # The composition root.
-    "src/agent/host/provider_registry.rs",
-    "src/agent/host/create_agent_runtime_host.rs",
     # Icons: the generated asset index and the brand-mark registry (which
     # also lists the invite-only external brands that are not providers).
     "src/assets.rs",
     "src/ui/agent_brands.rs",
     # Translations.
     "src/localization.rs",
-    # `CliAgentId`, the Cloud Computer CLI enum: phase 4 replaces it with the
-    # per-CLI Cloud catalog (`remote_byo_runner.rs`, which matches on it, only
-    # changes in phase 4).
-    "src/workspace/cloud/agent_compute_api.rs",
 }
 # Names that spell a product word without meaning the Agent product, by file
 # (`(path, lowercase name)`). Each entry says why; keep the list short.
@@ -79,8 +73,10 @@ NOT_A_PRODUCT = {
     ("src/features/project_import.rs", "cursor"): "the Cursor editor",
     # A GitHub account token every sandboxed launcher is denied.
     ("src/agent/transports/jsonl_rpc_connection.rs", "copilot"): "GitHub token variable",
-    # Mirror of the Cloud `execd` daemon's `SAFE_ENV_KEYS` (wire contract).
-    ("src/agent/transports/remote_process.rs", "claude"): "execd SAFE_ENV_KEYS mirror",
+    # Model-API key variables the Built-in Agent's SDK reads: the GitHub
+    # Models token and the OpenCode Zen gateway key, not the Agent products.
+    ("src/agent/security/sandbox_environment.rs", "copilot"): "GitHub Models token variable",
+    ("src/agent/security/sandbox_environment.rs", "opencode"): "OpenCode Zen model key",
     # Sample document content a native probe writes.
     ("src/web_host/backend/windows_probe.rs", "codex"): "sample document",
 }

@@ -266,6 +266,11 @@ pub struct ProviderSpec {
     /// sign-in names a provider or there is no CLI to sign in to. Built-in
     /// products only: a data-defined ACP product has none.
     pub sign_in_args: &'static [&'static str],
+    /// The arguments after the CLI that start its sign-in for a person at
+    /// another computer (a cloud computer's CLI): one that needs no browser
+    /// on this computer, a device code or a link whose code is pasted back.
+    /// Empty when it has none.
+    pub remote_sign_in_args: &'static [&'static str],
 }
 
 impl Default for ProviderSpec {
@@ -292,6 +297,7 @@ impl Default for ProviderSpec {
             invitable: false,
             invitable_sort_order: 100,
             sign_in_args: &[],
+            remote_sign_in_args: &[],
         }
     }
 }
@@ -546,6 +552,14 @@ pub fn remote_launcher_ids() -> Vec<String> {
         .collect();
     specs.sort_by_key(|spec| (spec.picker_order, spec.id.0.clone()));
     specs.into_iter().map(|spec| spec.id.0).collect()
+}
+
+/// How `id_or_alias` signs in for a person at another computer
+/// ([`ProviderSpec::remote_sign_in_args`]), when it can.
+pub fn remote_sign_in_args(id_or_alias: &str) -> Option<&'static [&'static str]> {
+    lookup_provider(id_or_alias)
+        .map(|spec| spec.remote_sign_in_args)
+        .filter(|args| !args.is_empty())
 }
 
 /// Home-relative credential/state directories for `id_or_alias`.

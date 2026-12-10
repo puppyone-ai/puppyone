@@ -157,6 +157,18 @@ impl EphemeralAgentSessionCache {
         }
     }
 
+    /// Clears `archivedAt` for `session_id`.
+    pub async fn unarchive(&self, session_id: &str) {
+        self.ready().await;
+        let now = clock::now_iso();
+        for entry in self.0.records.borrow_mut().iter_mut() {
+            if entry["sessionId"] == session_id {
+                entry["archivedAt"] = Value::Null;
+                entry["updatedAt"] = json!(now);
+            }
+        }
+    }
+
     /// `cache.remove(sessionId)`.
     pub async fn remove(&self, session_id: &str) {
         self.ready().await;
@@ -211,6 +223,13 @@ impl SessionCache for EphemeralAgentSessionCache {
             cache
                 .archive(&session_id, Some(archived_at).filter(|a| !a.is_empty()))
                 .await;
+            Ok(())
+        })
+    }
+    fn unarchive(&self, session_id: String) -> Pending<()> {
+        let cache = self.clone();
+        Box::pin(async move {
+            cache.unarchive(&session_id).await;
             Ok(())
         })
     }

@@ -271,7 +271,7 @@ struct MarkdownSampleSheet: View {
     static let sample = """
     # PuppyOne Core Architecture
 
-    Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, file chips like `core/session/src/lib.rs:15`, and links like [puppyone.ai](https://puppyone.ai).
+    Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, file chips like `core/client/src/lib.rs:15`, and links like [puppyone.ai](https://puppyone.ai).
 
     > Read-only browsing never wakes a sleeping Cloud Computer.
 
@@ -282,7 +282,7 @@ struct MarkdownSampleSheet: View {
     | `po-contracts` | Shared DTOs | Yes |
     | `po-workspace` | Cloud & files | Yes |
     | `po-agent` | CLI adapters | Yes |
-    | `po-session` | Chat & Markdown | Yes |
+    | `po-client` | Chat & Markdown | Yes |
 
     ## Verification Checklist
 

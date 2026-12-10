@@ -105,18 +105,20 @@ jobs:
             echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android31-clang"
           } >> "$GITHUB_ENV"
-      - name: Keep GPUI and the desktop out of the phone tree
+      - name: Keep GPUI, desktop, and Agent engine out of the phone and client trees
         # tools/check-core-dependencies.py reads the manifests; this reads the
         # resolved tree, third-party crates included.
         run: |
-          found=$(cargo tree --locked --offline -p po-mobile --target ${{ matrix.target }} \
-            -e normal,build --prefix none --format '{p}' \
-            | grep -E '^(gpui[a-z0-9_-]*|po-app|po-ui|po-file-bench) v' | sort -u || true)
-          if [ -n "$found" ]; then
-            echo "The phone tree reaches GPUI or the desktop:"
-            echo "$found"
-            exit 1
-          fi
+          for pkg in po-mobile po-client; do
+            found=$(cargo tree --locked --offline -p "$pkg" --target ${{ matrix.target }} \
+              -e normal,build --prefix none --format '{p}' \
+              | grep -E '^(gpui[a-z0-9_-]*|po-app|po-ui|po-file-bench|po-agent|po-providers) v' | sort -u || true)
+            if [ -n "$found" ]; then
+              echo "The $pkg tree reaches GPUI, desktop, or Agent engine:"
+              echo "$found"
+              exit 1
+            fi
+          done
       - name: Check the core and the phone bridge
         run: cargo check --locked --offline -p po-mobile --target ${{ matrix.target }}
 

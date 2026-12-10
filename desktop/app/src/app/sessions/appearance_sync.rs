@@ -1,9 +1,9 @@
 //! GPUI shell for saving each Cloud Machine's look (shape, color, banner) in
 //! the cloud, delegating outbox tracking, backoff, and refusal policy to
-//! `po_session::features::cloud::appearance_outbox::AppearanceOutbox`.
+//! `po_client::features::cloud::appearance_outbox::AppearanceOutbox`.
 use super::Sessions;
 use gpui::*;
-pub(super) use po_session::features::cloud::appearance_outbox::{
+pub(super) use po_client::features::cloud::appearance_outbox::{
     AppearanceOutbox, AppearanceSaveDone,
 };
 use std::time::Duration;

@@ -50,7 +50,7 @@ const COMMON: [&str; 4] = agent_brands::PLACEHOLDER_FACES;
 /// Cloud projects, as brand ids; the common ones while neither is known
 /// (`false`).
 pub(in crate::app) fn your_agents(cx: &App) -> (Vec<String>, bool) {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_provider_catalog::install();
     let mut found: Vec<String> = Vec::new();
     let mut add = |brand: Option<Brand>| {
         if let Some(brand) = brand {
@@ -461,7 +461,7 @@ mod unit_tests {
     fn the_common_agents_are_brands() {
         // The brands of Agents PuppyOne runs come from the provider catalog,
         // which the app registers at start; a lone test registers it itself.
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_provider_catalog::install();
         assert!(COMMON.iter().all(|id| agent_brands::get(id).is_some()));
     }
 }

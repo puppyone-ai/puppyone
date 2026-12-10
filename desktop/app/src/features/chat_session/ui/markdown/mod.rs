@@ -2,7 +2,7 @@
 //! `.desktop-agent-markdown` rules of `styles/transcript.css`:
 //! `source -> cache/streaming -> parse (+ autolink) -> ast -> blocks/inline/code/table/mermaid -> RichText`.
 //! Parsing, the AST and the reference classifier are core's
-//! (`po_session::…::domain::markdown`); this module lays them out.
+//! (`po_client::…::domain::markdown`); this module lays them out.
 pub(crate) mod artifact_card;
 mod blocks;
 mod cache;

@@ -12,8 +12,8 @@
 use super::session::UnifiedSessionState;
 use super::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 use crate::agent::contract::dto::{
-    AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
-    RuntimeReadiness, SessionMetadata,
+    AgentProjection, Capabilities, Model, RuntimeCatalogEntry, RuntimeDescriptor,
+    RuntimeInspection, RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentControllerState, ReplicaStatus,
@@ -101,6 +101,43 @@ fn agent_state_from_status(
             },
         })
         .collect();
+    let models: Vec<Model> = active
+        .map(|p| {
+            p.resolved_models()
+                .into_iter()
+                .map(|m| {
+                    let display_name = m.display_label().to_owned();
+                    let variants = (!m.reasoning_efforts.is_empty()).then_some(m.reasoning_efforts);
+                    Model {
+                        id: m.id.clone(),
+                        model: m.id,
+                        display_name,
+                        description: m.description.unwrap_or_default(),
+                        is_default: m.is_default,
+                        variants,
+                        default_variant: m.default_reasoning_effort,
+                        ..Model::default()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let model_selection = !models.is_empty();
+    let selected_model = snapshot.selected_model_id.clone().or_else(|| {
+        models
+            .iter()
+            .find(|m| m.is_default)
+            .or_else(|| models.first())
+            .map(|m| m.model.clone())
+    });
+    let selected_effort = snapshot.selected_effort.clone().or_else(|| {
+        selected_model.as_deref().and_then(|mid| {
+            models
+                .iter()
+                .find(|m| m.model == mid || m.id == mid)
+                .and_then(|m| m.default_variant.clone())
+        })
+    });
     AgentControllerState {
         phase: if snapshot.running() {
             AgentControllerPhase::Running
@@ -120,6 +157,7 @@ fn agent_state_from_status(
                 runtimes
             }),
             readiness: Some(readiness),
+            models,
             modes: Some(Vec::new()),
             commands: Some(Vec::new()),
             providers: Some(Vec::new()),
@@ -128,11 +166,15 @@ fn agent_state_from_status(
                 manual_approvals: snapshot.capabilities.supports_approvals,
                 steer: snapshot.capabilities.supports_steer,
                 structured_questions: snapshot.capabilities.supports_questions,
+                model_selection,
                 ..Capabilities::default()
             }),
             ..RuntimeInspection::default()
         }),
         selected_runtime_id: Some(runtime_id.clone()),
+        selected_model,
+        selected_effort,
+        selected_mode: snapshot.selected_mode_id.clone(),
         session: snapshot.session_id.as_ref().map(|id| SessionMetadata {
             id: id.clone(),
             runtime_id: Some(runtime_id),

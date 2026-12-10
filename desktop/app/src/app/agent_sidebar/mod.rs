@@ -30,9 +30,9 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            AnchoredMenu, Button, ButtonVariant, ComputerIdentity, ComputerMark, Dialog, Icon,
-            Menu, MenuItem, MenuVariant, PersonMark, PopoverMenu, ProductIcon, RowActionButton,
-            RowVariant, SidebarRow, SidebarStatusKind, SidebarStatusMark, Spinner, tooltip,
+            AnchoredMenu, ComputerIdentity, ComputerMark, Icon, Menu, MenuItem, MenuVariant,
+            PersonMark, PopoverMenu, ProductIcon, RowActionButton, RowVariant, SidebarRow,
+            SidebarStatusKind, SidebarStatusMark, Spinner, tooltip,
         },
         form_input::{InputEvent, TextInput},
     },
@@ -167,15 +167,6 @@ struct SidebarMenu {
     at: Point<Pixels>,
 }
 
-/// Confirmation dialog payload before unlocking a locked private Cloud task
-/// to become visible to teammates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct UnlockConfirm {
-    project_id: String,
-    thread_id: String,
-    title: String,
-}
-
 /// The name being edited in place.
 #[derive(Clone, Debug, PartialEq)]
 enum Naming {
@@ -213,7 +204,6 @@ pub(super) struct AgentSidebar {
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
     menu: Option<SidebarMenu>,
-    unlock_confirm: Option<UnlockConfirm>,
     customizing: Option<customize::ComputerCustomize>,
     renaming: Option<(Naming, Entity<TextInput>)>,
     /// Virtualized list scroll state (renders only visible rows; clamps scroll
@@ -303,7 +293,6 @@ impl AgentSidebar {
             section_expanded: HashSet::new(),
             account_menu_open: false,
             menu: None,
-            unlock_confirm: None,
             customizing: None,
             renaming: None,
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
@@ -1150,73 +1139,6 @@ impl AgentSidebar {
                             }),
                     );
                 }
-                // Visibility toggle for own started tasks on a Team Cloud Computer:
-                // - Unlocked -> "Lock, only me" (immediate, no dialog).
-                // - Locked   -> "Share with team" (confirmation dialog).
-                let front = s.focused(card).or(card.sessions.first());
-                if let Some(session) = front
-                    && let Some(project_id) = session.cloud_project.as_deref()
-                    && let Some(thread_id) = session.thread_id()
-                    && !card.is_draft()
-                    && s.is_team_cloud(project_id, cx)
-                {
-                    let current_user = s.current_cloud_user(project_id, cx);
-                    let is_teammate = session.owner_user_id.as_deref().is_some_and(|uid| {
-                        !uid.is_empty()
-                            && current_user
-                                .as_deref()
-                                .is_some_and(|me| !me.is_empty() && uid != me)
-                    });
-                    if !is_teammate {
-                        let pid = project_id.to_owned();
-                        let tid = thread_id.to_owned();
-                        if session.shared {
-                            let weak_lock = this.clone();
-                            menu = menu.separator().item(
-                                MenuItem::new(tr("cloud.agent.task.lockMenu"))
-                                    .selector("agent-sidebar-card-lock")
-                                    .icon("lock-keyhole")
-                                    .detail(tr("cloud.agent.task.lockDetail"))
-                                    .on_click(move |_, cx| {
-                                        let _ = weak_lock.update(cx, |s, cx| {
-                                            s.menu = None;
-                                            s.sessions.update(cx, |sess, cx| {
-                                                sess.set_cloud_session_visibility(
-                                                    pid.clone(),
-                                                    tid.clone(),
-                                                    false,
-                                                    cx,
-                                                );
-                                            });
-                                            cx.notify();
-                                        });
-                                    }),
-                            );
-                        } else {
-                            let weak_unlock = this.clone();
-                            let card_title = card
-                                .title()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| tr("puppytwo.sidebar.newChat").to_owned());
-                            menu = menu.separator().item(
-                                MenuItem::new(tr("cloud.agent.task.unlockMenu"))
-                                    .selector("agent-sidebar-card-unlock")
-                                    .icon("users")
-                                    .on_click(move |_, cx| {
-                                        let _ = weak_unlock.update(cx, |s, cx| {
-                                            s.menu = None;
-                                            s.unlock_confirm = Some(UnlockConfirm {
-                                                project_id: pid.clone(),
-                                                thread_id: tid.clone(),
-                                                title: card_title.clone(),
-                                            });
-                                            cx.notify();
-                                        });
-                                    }),
-                            );
-                        }
-                    }
-                }
                 // A card that is one terminal closes it; others delete from the sidebar.
                 let terminal = (card.sessions.len() == 1 && card.sessions[0].is_terminal())
                     .then(|| card.sessions[0].id.clone());
@@ -1649,74 +1571,6 @@ impl AgentSidebar {
                 .into_any_element(),
         )
     }
-
-    fn render_unlock_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let confirm = self.unlock_confirm.as_ref()?.clone();
-        let t = cx.palette();
-        let m = theme::ty();
-        let this_close = cx.weak_entity();
-        let this_cancel = cx.weak_entity();
-        let this_confirm = cx.weak_entity();
-        let title = tf(
-            "cloud.agent.task.unlockConfirmTitle",
-            &[("title", Arg::Text(confirm.title.clone()))],
-        );
-        let pid = confirm.project_id.clone();
-        let tid = confirm.thread_id.clone();
-        Some(
-            Dialog::new("agent-sidebar-unlock-confirm")
-                .width(400.)
-                .title(title)
-                .on_close(move |_, cx| {
-                    let _ = this_close.update(cx, |s, cx| {
-                        s.unlock_confirm = None;
-                        cx.notify();
-                    });
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "agent-sidebar-unlock-dialog".into())
-                        .text_size(px(m.right.caption))
-                        .line_height(px(m.right.caption_line_height))
-                        .text_color(t.muted)
-                        .whitespace_normal()
-                        .child(tr("cloud.agent.task.unlockConfirmBody")),
-                )
-                .footer(
-                    Button::new("agent-sidebar-unlock-cancel")
-                        .debug_selector(|| "agent-sidebar-unlock-cancel".into())
-                        .variant(ButtonVariant::Secondary)
-                        .label(tr("common.action.cancel"))
-                        .on_click(move |_, _, cx| {
-                            let _ = this_cancel.update(cx, |s, cx| {
-                                s.unlock_confirm = None;
-                                cx.notify();
-                            });
-                        }),
-                )
-                .footer(
-                    Button::new("agent-sidebar-unlock-confirm-btn")
-                        .debug_selector(|| "agent-sidebar-unlock-confirm-btn".into())
-                        .variant(ButtonVariant::Solid)
-                        .label(tr("cloud.agent.task.unlockConfirmAction"))
-                        .on_click(move |_, _, cx| {
-                            let _ = this_confirm.update(cx, |s, cx| {
-                                s.unlock_confirm = None;
-                                s.sessions.update(cx, |sess, cx| {
-                                    sess.set_cloud_session_visibility(
-                                        pid.clone(),
-                                        tid.clone(),
-                                        true,
-                                        cx,
-                                    );
-                                });
-                                cx.notify();
-                            });
-                        }),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 #[cfg(test)]
@@ -1770,7 +1624,6 @@ impl Render for AgentSidebar {
         let account_footer = self.render_account_footer(&t, cx);
         let menu = self.render_menu(s, cx);
         let customize_sheet = self.render_customize_sheet(cx);
-        let unlock_dialog = self.render_unlock_dialog(cx);
         let mode = self.layout.mode;
         let scroll_frame = div()
             .id("agent-sidebar-scroll-frame")
@@ -1847,7 +1700,6 @@ impl Render for AgentSidebar {
             .children(account_footer)
             .children(menu)
             .children(customize_sheet)
-            .children(unlock_dialog)
     }
 }
 

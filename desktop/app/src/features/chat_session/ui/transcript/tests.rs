@@ -8,7 +8,7 @@ mod streaming;
 
 use super::*;
 use crate::agent::contract::{display_state::create_empty_agent_display, dto::AgentProjection};
-use crate::agent::domain::agent_session_actor::{ActorOptions, SessionActor};
+use po_agent::agent::domain::agent_session_actor::{ActorOptions, SessionActor};
 use core::prelude::v1::test;
 use gpui::*;
 use serde_json::json;
@@ -116,7 +116,7 @@ fn partial_native_history_and_display_truncation_have_distinct_visible_explanati
 
 #[gpui::test]
 fn changing_native_coverage_remeasures_the_existing_first_message_row(cx: &mut TestAppContext) {
-    use crate::agent::domain::agent_session_actor::EventInput;
+    use po_agent::agent::domain::agent_session_actor::EventInput;
     cx.update(gpui_kit::init);
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     actor.append_event(EventInput {
@@ -160,9 +160,9 @@ fn changing_native_coverage_remeasures_the_existing_first_message_row(cx: &mut T
 // `run-status.test.ts` and `reasoning.test.ts`: the live tail's one status.
 
 fn projected(events: Vec<serde_json::Value>) -> AgentProjection {
-    use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
-    use crate::agent::domain::transcript::display_projection::ProjectionOptions;
-    use crate::agent::domain::transcript::transcript_reducer::{
+    use po_agent::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
+    use po_agent::agent::domain::transcript::display_projection::ProjectionOptions;
+    use po_agent::agent::domain::transcript::transcript_reducer::{
         apply_agent_events, create_agent_projection,
     };
     let envelopes: Vec<_> = events
@@ -414,7 +414,7 @@ fn a_prompt_shows_once_with_its_delivery_state_until_the_native_turn_takes_it(
         json!({"type": "turn.completed", "turnId": "turn", "payload": {}}),
     ] {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -458,7 +458,7 @@ fn a_partial_reply_is_disclosed_and_a_finished_turn_says_how_long_it_worked(
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -535,7 +535,7 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
         let actor = SessionActor::new(ActorOptions::default()).unwrap();
         let answer = |index: usize| {
             actor
-                .append_event(crate::agent::domain::agent_session_actor::EventInput {
+                .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                     session_id: "session".into(),
                     runtime_id: "agent".into(),
                     provider_session_id: None,
@@ -608,7 +608,7 @@ fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppCont
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -951,7 +951,7 @@ fn a_long_answer_shows_its_first_window_until_opened_in_full(cx: &mut TestAppCon
 /// same conversation replays it. With reduced motion nothing enters.
 #[gpui::test]
 fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
-    use crate::agent::domain::agent_session_actor::EventInput;
+    use po_agent::agent::domain::agent_session_actor::EventInput;
     cx.update(gpui_kit::init);
     let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
         let rows: Vec<String> = view.read_with(cx, |v, _| {
@@ -1023,7 +1023,7 @@ fn only_new_answers_fade_in_and_only_once(cx: &mut TestAppContext) {
 /// flashes in from opacity 0.
 #[gpui::test]
 fn loading_frame_then_saved_transcript_never_flashes_tools_or_answers(cx: &mut TestAppContext) {
-    use crate::agent::domain::agent_session_actor::EventInput;
+    use po_agent::agent::domain::agent_session_actor::EventInput;
     cx.update(gpui_kit::init);
     let entering = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext| {
         let rows: Vec<String> = view.read_with(cx, |v, _| {
@@ -1285,7 +1285,7 @@ fn wide_canvas_constrains_column_right_aligns_user_messages_and_scales_turn_summ
         json!({"type": "turn.completed", "turnId": "timed", "payload": {"restored": true, "durationMs": 62_000}}),
     ] {
         actor_summary
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -1359,7 +1359,7 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
         json!({"type": "turn.completed", "turnId": "t-align", "emittedAt": "2026-12-04T00:00:05.000Z", "payload": {"durationMs": 5000}}),
     ] {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -1410,7 +1410,7 @@ fn short_conversation_never_shows_jump_to_latest_and_long_conversation_centers_i
     // 1. Short conversation (fits easily in viewport): upward scroll NEVER spawns jump-latest.
     let short_actor = SessionActor::new(ActorOptions::default()).unwrap();
     short_actor
-        .append_event(crate::agent::domain::agent_session_actor::EventInput {
+        .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
             session_id: "s-short".into(),
             runtime_id: "agent".into(),
             provider_session_id: None,
@@ -1435,7 +1435,7 @@ fn short_conversation_never_shows_jump_to_latest_and_long_conversation_centers_i
     let long_actor = SessionActor::new(ActorOptions::default()).unwrap();
     for i in 0..35 {
         long_actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "s-long".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -1484,7 +1484,7 @@ fn timeline_card_and_bars_keep_full_width_on_every_animation_frame(cx: &mut Test
         json!({"type": "turn.completed", "turnId": "t-anim", "emittedAt": "2026-12-04T00:00:06.000Z", "payload": {"durationMs": 6000}}),
     ] {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,
@@ -1627,7 +1627,7 @@ fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(cx: &m
         }),
     ] {
         actor
-            .append_event(crate::agent::domain::agent_session_actor::EventInput {
+            .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
                 session_id: "session".into(),
                 runtime_id: "agent".into(),
                 provider_session_id: None,

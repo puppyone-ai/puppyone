@@ -611,7 +611,7 @@ impl Library {
         project_id: &str,
         sessions: &[crate::workspace::cloud::agent::Session],
     ) -> bool {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let machine = Machine::cloud(project_id);
         let mut changed = false;
         for remote in sessions {
@@ -705,7 +705,7 @@ impl Library {
         device_id: &str,
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
     ) -> (bool, Vec<String>) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
@@ -804,7 +804,7 @@ impl Library {
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         for info in sessions {
             if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
@@ -854,7 +854,7 @@ impl Library {
         project_id: &str,
         session_id: &str,
     ) -> (String, String, bool) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         for card in &self.cards {
             if let Some(session) = card.sessions.iter().find(|s| {
                 s.cloud_project.as_deref() == Some(project_id) && s.thread_id() == Some(session_id)
@@ -878,32 +878,54 @@ impl Library {
         (card_id, local_id, true)
     }
 
-    /// Reconciles locally catalogued Cloud **Personal BYO** sessions for
-    /// `project_id` into `Library`, preserving each session's real CLI runtime
-    /// (`Codex` / `Claude` / `OpenCode` / `Pi`), user-arranged Cards/Spaces,
-    /// and deletion tombstones (`dismissed_cloud`).
-    pub fn reconcile_cloud_byo_sessions(
+    /// Reconciles the chats a cloud computer's Host keeps for `project_id`
+    /// (both the built-in PuppyOne Agent and pinned CLIs) into `Library`,
+    /// keeping each chat's Agent, user-arranged Cards/Spaces, and deletion
+    /// tombstones (`dismissed_cloud`).
+    pub fn reconcile_cloud_computer_chats(
         &mut self,
         project_id: &str,
-        byo_sessions: &[crate::features::cloud::ByoSessionSummary],
+        chats: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
+        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         let machine = Machine::cloud(project_id);
-        for summary in byo_sessions {
-            if summary.session_id.trim().is_empty() {
+        for chat in chats {
+            if chat.id.trim().is_empty() {
                 continue;
             }
-            let title = summary.title.trim();
-            let runtime = crate::features::cloud::cli_runtime(summary.cli).to_provider_id();
-            let updated_ms = (summary.updated_at_ms > 0).then_some(summary.updated_at_ms);
-            // 1. Update existing session in place without disturbing Card/Space order.
+            let Some(agent) = chat
+                .provider_id
+                .as_deref()
+                .map(crate::features::cloud::agent_compute::cloud_computer_agent)
+                .unwrap_or_else(|| Some(crate::features::cloud::agent_compute::built_in_agent()))
+            else {
+                continue;
+            };
+            let runtime = if crate::features::cloud::agent_compute::is_built_in_agent(&agent) {
+                Runtime::PUPPYONE.to_provider_id()
+            } else {
+                let Some(rt) = crate::features::cloud::agent_compute::agent_runtime(&agent) else {
+                    continue;
+                };
+                rt.to_provider_id()
+            };
+            let title = chat
+                .title
+                .as_deref()
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                .unwrap_or_default();
+            let updated_ms = (!chat.updated_at.is_empty())
+                .then(|| crate::clock::date_parse(&chat.updated_at))
+                .flatten();
+            // 1. Update an existing session in place without disturbing Card/Space order.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
                 .flat_map(|c| &mut c.sessions)
                 .find(|s| {
                     s.cloud_project.as_deref() == Some(project_id)
-                        && s.thread_id() == Some(summary.session_id.as_str())
+                        && s.thread_id() == Some(chat.id.as_str())
                 })
             {
                 if let Some(ms) = updated_ms
@@ -923,28 +945,29 @@ impl Library {
                     {
                         *saved_title = title.to_owned();
                         *saved_runtime = runtime.clone();
-                        *saved_runtime_id = Some(summary.runtime_id.clone());
+                        *saved_runtime_id = Some(agent.clone());
                     }
                     changed = true;
                 }
                 continue;
             }
             // 2. Respect user deletion decisions.
-            let dismissed = self.dismissed_cloud.iter().any(|entry| {
-                entry.project_id == project_id && entry.thread_id == summary.session_id
-            });
+            let dismissed = self
+                .dismissed_cloud
+                .iter()
+                .any(|entry| entry.project_id == project_id && entry.thread_id == chat.id);
             if dismissed {
                 continue;
             }
-            // 3. Insert newly recovered Personal BYO session as a sleeping Card.
+            // 3. Insert the computer's chat as a sleeping Card.
             let mut session = Session::cloud_draft(project_id);
             session.title = title.to_owned();
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
                 runtime,
-                thread: Some(summary.session_id.clone()),
+                thread: Some(chat.id.clone()),
                 title: title.to_owned(),
-                runtime_id: Some(summary.runtime_id.clone()),
+                runtime_id: Some(agent),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
@@ -1021,6 +1044,7 @@ impl Library {
     /// the server's loaded session list (for example, because their owner
     /// locked them to "Only me"). Returns the removed session ids so any open
     /// tabs can be closed cleanly.
+    #[allow(dead_code)]
     pub fn prune_absent_teammate_cloud_sessions(
         &mut self,
         project_id: &str,
@@ -1372,7 +1396,7 @@ fn new_id() -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::app::sessions::arrangement::Arrangement;
 
     fn session(title: &str) -> Session {
@@ -1857,41 +1881,57 @@ mod unit_tests {
     }
 
     #[test]
-    fn reconcile_cloud_byo_sessions_preserves_codex_runtime_survives_persistence_and_respects_dismissal()
-     {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
-        use crate::features::cloud::ByoSessionSummary;
-        use crate::workspace::cloud::personal_agent::CliAgentId;
+    fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respects_dismissal() {
+        use crate::agent::contract::runtime::Runtime;
+        use crate::agent::contract::session_port::SessionSummary;
+        po_provider_catalog::install();
 
         let mut l = Library::default();
-        let byo = vec![ByoSessionSummary {
-            session_id: "byo-session-abc".into(),
-            project_id: "proj-bondi".into(),
-            cli: CliAgentId::Codex,
-            runtime_id: "cloud-byo-codex".into(),
-            title: "你能操纵电脑吗?".into(),
-            created_at: "2026-12-07T01:00:00Z".into(),
-            updated_at: "2026-12-07T01:00:05Z".into(),
-            updated_at_ms: 1_765_000_005_000,
-            provider_session_id: Some("codex-thread-1".into()),
-            terminal_state: "completed".into(),
-        }];
-        assert!(l.reconcile_cloud_byo_sessions("proj-bondi", &byo));
-        assert_eq!(l.cards.len(), 1);
+        let chats = vec![
+            SessionSummary {
+                id: "host-session-abc".into(),
+                title: Some("你能操纵电脑吗?".into()),
+                provider_id: Some("codex".into()),
+                updated_at: "2026-12-07T01:00:05Z".into(),
+                ..SessionSummary::default()
+            },
+            SessionSummary {
+                id: "host-session-builtin".into(),
+                title: Some("Built-in on Host".into()),
+                provider_id: Some("puppyone-agent".into()),
+                updated_at: "2026-12-07T01:00:01Z".into(),
+                ..SessionSummary::default()
+            },
+            // Not one of the computer's agents: left alone.
+            SessionSummary {
+                id: "host-session-other".into(),
+                provider_id: Some("unknown-external-agent".into()),
+                ..SessionSummary::default()
+            },
+        ];
+        assert!(l.reconcile_cloud_computer_chats("proj-bondi", &chats));
+        assert_eq!(l.cards.len(), 2);
         let session = &l.cards[0].sessions[0];
         assert!(!session.is_draft());
-        assert_eq!(session.updated_at_ms, Some(1_765_000_005_000));
+        assert_eq!(
+            session.updated_at_ms,
+            crate::clock::date_parse("2026-12-07T01:00:05Z")
+        );
         assert_eq!(
             session.saved,
             Some(RetainedItem::Chat {
                 runtime: Runtime::from_static("codex").to_provider_id(),
-                thread: Some("byo-session-abc".into()),
+                thread: Some("host-session-abc".into()),
                 title: "你能操纵电脑吗?".into(),
-                runtime_id: Some("cloud-byo-codex".into()),
+                runtime_id: Some("codex".into()),
             })
         );
+        assert_eq!(
+            l.cards[1].sessions[0].thread_id(),
+            Some("host-session-builtin")
+        );
 
-        // Hosted server reconciliation never overwrites or removes the BYO card.
+        // Hosted server reconciliation never overwrites or removes the Host's cards.
         let hosted = vec![crate::workspace::cloud::agent::Session {
             id: "hosted-1".into(),
             agent_id: "agent-1".into(),
@@ -1908,24 +1948,24 @@ mod unit_tests {
             l.prune_absent_teammate_cloud_sessions("proj-bondi", "user-me", &present)
                 .is_empty()
         );
-        assert_eq!(l.cards.len(), 2);
+        assert_eq!(l.cards.len(), 3);
 
-        // Persisting and reloading workbench library retains the Codex BYO card intact.
+        // Persisting and reloading workbench library keeps the Codex card intact.
         let saved_json = super::super::persistence::to_saved(&l).expect("serializes");
         let reloaded = super::super::persistence::read_library(saved_json).expect("deserializes");
-        let reloaded_byo = reloaded
+        let reloaded_chat = reloaded
             .cards
             .iter()
             .flat_map(|c| &c.sessions)
-            .find(|s| s.thread_id() == Some("byo-session-abc"))
-            .expect("BYO card survives library persistence");
+            .find(|s| s.thread_id() == Some("host-session-abc"))
+            .expect("the CLI's card survives library persistence");
         assert_eq!(
-            reloaded_byo.saved,
+            reloaded_chat.saved,
             Some(RetainedItem::Chat {
                 runtime: Runtime::from_static("codex").to_provider_id(),
-                thread: Some("byo-session-abc".into()),
+                thread: Some("host-session-abc".into()),
                 title: "你能操纵电脑吗?".into(),
-                runtime_id: Some("cloud-byo-codex".into()),
+                runtime_id: Some("codex".into()),
             })
         );
 
@@ -1933,16 +1973,16 @@ mod unit_tests {
         let card_id = l
             .cards
             .iter()
-            .find(|c| c.sessions[0].thread_id() == Some("byo-session-abc"))
+            .find(|c| c.sessions[0].thread_id() == Some("host-session-abc"))
             .unwrap()
             .id
             .clone();
         assert!(l.remove_card(&card_id));
-        assert!(!l.reconcile_cloud_byo_sessions("proj-bondi", &byo));
+        assert!(!l.reconcile_cloud_computer_chats("proj-bondi", &chats));
         assert!(
             l.cards
                 .iter()
-                .all(|c| c.sessions[0].thread_id() != Some("byo-session-abc"))
+                .all(|c| c.sessions[0].thread_id() != Some("host-session-abc"))
         );
     }
 

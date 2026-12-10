@@ -313,6 +313,10 @@ impl AssetSource for Assets {
         if let Some(svg) = crate::asset_catalog::icon_svg(path) {
             return Ok(Some(Cow::Owned(svg)));
         }
+        // The built-in data-defined ACP products' icons (`assets/agents/acp/`).
+        if let Some(bytes) = po_contracts::acp_agents::asset(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if path.starts_with("file-icons/") {
             return Ok(crate::file_kind::glyph_svg(path).map(Cow::Owned));
         }

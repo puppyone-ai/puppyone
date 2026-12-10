@@ -245,8 +245,11 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
         view.update_in(cx, |s, w, cx| s.receive(w, cx));
         cx.run_until_parked();
         draw(cx);
+        // The empty state itself: a folder still being read has no list
+        // either, and its body offers no menu yet.
         if cx.debug_bounds("ade-files-crumb:empty").is_some()
             && cx.debug_bounds("ade-files-list").is_none()
+            && cx.debug_bounds("ade-files-empty").is_some()
         {
             break;
         }

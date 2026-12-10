@@ -165,12 +165,9 @@ impl Snapshot {
     /// Validate before publishing evidence across the native host boundary.
     /// Private fields make snapshots immutable for callers; this also rejects
     /// inconsistent evidence from an injected registry or clock.
-    pub(super) fn validate(&self) -> AgentResult<()> {
-        let known = |id: &str| {
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY
-                .iter()
-                .any(|d| d.id == id)
-        };
+    /// Checks the snapshot against the registry the service scanned.
+    pub(super) fn validate(&self, registry: &[InstallationDefinition]) -> AgentResult<()> {
+        let known = |id: &str| registry.iter().any(|d| d.id == id);
         let invalid = || AgentError::new("Invalid Local Agent installation snapshot.");
         if self.generation == 0
             || self.generation > 9_007_199_254_740_991
@@ -182,7 +179,7 @@ impl Snapshot {
                 .all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b))
             || crate::clock::date_parse(&self.requested_at).is_none()
             || crate::clock::date_parse(&self.completed_at).is_none()
-            || self.results.len() > DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.len()
+            || self.results.len() > registry.len()
         {
             return Err(invalid());
         }

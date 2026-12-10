@@ -149,6 +149,26 @@ impl AgentSessionCommands {
     ) -> AgentResult<Value> {
         require_workspace_root(Some(workspace_root))?;
         let session_id = normalize_required_id(request.get("sessionId"), "Agent session id")?;
+        let archived = request
+            .get("archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if !archived {
+            if self.runtime.store().get(&session_id).is_none() {
+                self.require_persisted_session_in_workspace(&session_id, workspace_root)
+                    .await?;
+            }
+            self.runtime.cache().unarchive(session_id.clone()).await?;
+            if let Some(records) = self.recorded(&session_id, workspace_root).await {
+                let patch = super::super::ports::ChatSessionPatch {
+                    archived_at: Some(None),
+                    updated_at: Some(clock::now_iso()),
+                    ..Default::default()
+                };
+                records.update_session(session_id.clone(), patch).await?;
+            }
+            return Ok(json!({ "sessionId": session_id, "archived": false }));
+        }
         match self.runtime.store().get(&session_id) {
             Some(active) => {
                 self.runtime

@@ -691,6 +691,11 @@ impl AgentConversationCatalog {
         self.update(id, json!({ "archivedAt": at })).await
     }
 
+    /// Clears `archivedAt` for `id`.
+    pub async fn unarchive(&self, id: &str) -> AgentResult<bool> {
+        self.update(id, json!({ "archivedAt": Value::Null })).await
+    }
+
     async fn update(&self, id: &str, patch: Value) -> AgentResult<bool> {
         let id = safe_id(Some(&Value::from(id)));
         self.mutate(None, move |_, draft| {
