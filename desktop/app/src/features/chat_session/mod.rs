@@ -5,7 +5,7 @@
 //! read-only takeover dock, history browser, markdown, transcript, and
 //! composer primitives) shared across ALL execution hosts:
 //! Local (`po-agent`), Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and
-//! Cloud Personal BYO.
+//! a cloud computer's own CLIs (through its Host).
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
@@ -113,7 +113,7 @@ pub use ui::composer::{
 };
 #[allow(unused_imports)]
 pub use ui::docks::{DockEvent, DocksInput, DocksView};
-pub use ui::elements::{ButtonTone, agent_button, effort_label, mention_chip};
+pub use ui::elements::{ButtonTone, agent_button, mention_chip};
 #[allow(unused_imports)]
 pub use ui::empty_state::EmptyStateView;
 pub use ui::history::{HistoryBrowser, HistoryBrowserEvent, format_history_date};

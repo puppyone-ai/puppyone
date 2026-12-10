@@ -13,8 +13,8 @@
 //! - Only canonicalized granted folder roots are authorized on the host's
 //!   internal `AgentHostHandle`.
 use crate::agent::contract::dto::{
-    AgentProjection, DraftReference, RuntimeInspection, SessionFrame, SessionOpenResult,
-    SessionSnapshot,
+    AgentProjection, DraftReference, OperationFailure, RuntimeInspection, SessionFrame,
+    SessionOpenResult, SessionSnapshot,
 };
 use crate::agent::contract::protocol::{
     AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, FeedAck,
@@ -23,7 +23,7 @@ use crate::agent::contract::protocol::{
 };
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, DurableToolCall, IncrementalRunProjector, IncrementalStep,
-    ProviderCapability, SessionPortError, SessionSummary, SubmitTurn,
+    ProviderCapability, SessionPortError, SessionPortErrorCode, SessionSummary, SubmitTurn,
 };
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use crate::workspace::hosts::agent_session::{
@@ -673,7 +673,7 @@ impl FeedControl for HandleFeedControl {
                     ..ResumeSession::default()
                 }),
             ))
-            .map_err(|failure| SessionPortError::unavailable(failure.message))?;
+            .map_err(engine_failure)?;
         match resp {
             AgentResponse::Snapshot(snapshot) => Ok(snapshot),
             _ => Err(SessionPortError::unavailable(
@@ -781,7 +781,7 @@ impl AgentHostRuntimeDriver {
     fn request(&self, req: AgentRequest) -> Result<AgentResponse, SessionPortError> {
         let handle = self.handle()?;
         let reply = runtime().block_on(handle.request(HOST_VIRTUAL_WINDOW_ID, req));
-        reply.map_err(|failure| SessionPortError::unavailable(failure.message))
+        reply.map_err(engine_failure)
     }
 
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
@@ -943,7 +943,16 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         let AgentResponse::Inspection(inspection) = resp else {
             return Ok(Vec::new());
         };
-        Ok(providers_from_inspection(&inspection))
+        Ok(providers_from_inspection(&inspection, |id| {
+            let own = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery {
+                runtime_id: Some(id.to_owned()),
+                ..RuntimeQuery::default()
+            }));
+            match own {
+                Ok(AgentResponse::Inspection(own)) => Some(*own),
+                _ => None,
+            }
+        }))
     }
 
     fn run_turn(
@@ -1348,29 +1357,66 @@ pub fn project_projection_to_durable_runs(
     runs
 }
 
-/// Converts a `po-agent` [`RuntimeInspection`] into Channel 1 [`ProviderCapability`] entries.
-pub fn providers_from_inspection(inspection: &RuntimeInspection) -> Vec<ProviderCapability> {
-    let models: Vec<String> = inspection.models.iter().map(|m| m.id.clone()).collect();
-    let modes: Vec<String> = inspection
-        .modes
-        .as_ref()
-        .map(|list| list.iter().map(|m| m.id.clone()).collect())
-        .unwrap_or_default();
+/// An engine failure as Channel 1 says it. An Agent that is not signed in on
+/// this computer is `Unauthorized` (not retryable: someone signs it in here
+/// first), so the asking computer can offer the sign-in; anything else is a
+/// retryable `Unavailable`.
+pub fn engine_failure(failure: OperationFailure) -> SessionPortError {
+    match failure.code.as_str() {
+        "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED" | "AUTH_REQUIRED" | "AUTH_EXPIRED" => {
+            SessionPortError::new(SessionPortErrorCode::Unauthorized, failure.message, false)
+        }
+        _ => SessionPortError::unavailable(failure.message),
+    }
+}
+
+/// Every runtime the Host can run, each with its own models and modes: the
+/// selected one's from `inspection`, any other's from `inspect` (its own
+/// inspection). One whose own inspection says it cannot run here (not
+/// signed in on this computer, or not runnable) is left out.
+pub fn providers_from_inspection(
+    inspection: &RuntimeInspection,
+    mut inspect: impl FnMut(&str) -> Option<RuntimeInspection>,
+) -> Vec<ProviderCapability> {
+    let lists = |inspection: &RuntimeInspection| {
+        let models: Vec<String> = inspection.models.iter().map(|m| m.id.clone()).collect();
+        let modes: Vec<String> = inspection
+            .modes
+            .as_ref()
+            .map(|list| list.iter().map(|m| m.id.clone()).collect())
+            .unwrap_or_default();
+        (models, modes)
+    };
+    let selected = inspection
+        .selected_runtime_id
+        .clone()
+        .or_else(|| inspection.runtime.as_ref().map(|rt| rt.id.clone()));
     if let Some(catalog) = &inspection.runtimes {
         return catalog
             .iter()
             .filter(|entry| entry.readiness.selectable.unwrap_or(true))
-            .map(|entry| {
-                ProviderCapability::from_catalog(
-                    entry.descriptor.id.clone(),
+            .filter_map(|entry| {
+                let id = entry.descriptor.id.clone();
+                let (models, modes) = if selected.as_deref() == Some(id.as_str()) {
+                    lists(inspection)
+                } else {
+                    match inspect(&id) {
+                        Some(own) if !runnable(&own) => return None,
+                        Some(own) => lists(&own),
+                        None => (Vec::new(), Vec::new()),
+                    }
+                };
+                Some(ProviderCapability::from_catalog(
+                    id,
                     entry.descriptor.display_name.clone(),
                     entry.descriptor.icon_key.clone(),
-                    models.clone(),
-                    modes.clone(),
-                )
+                    models,
+                    modes,
+                ))
             })
             .collect();
     }
+    let (models, modes) = lists(inspection);
     inspection
         .runtime
         .as_ref()
@@ -1384,6 +1430,18 @@ pub fn providers_from_inspection(inspection: &RuntimeInspection) -> Vec<Provider
             )]
         })
         .unwrap_or_default()
+}
+
+/// A runtime's own inspection lets it run here: not refused for its
+/// sign-in, nor otherwise unselectable.
+fn runnable(inspection: &RuntimeInspection) -> bool {
+    inspection.readiness.as_ref().is_none_or(|readiness| {
+        readiness.selectable != Some(false)
+            && !matches!(
+                readiness.code.as_str(),
+                "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED"
+            )
+    })
 }
 
 /// Projects `po-agent`'s [`AgentProjection`] for a turn into Channel 1's
@@ -1624,6 +1682,73 @@ mod integration_tests {
             self.stopped_runs.lock().unwrap().push(run_id.to_owned());
             Ok(())
         }
+    }
+
+    /// Each CLI the Host can run is offered with its own models (not the
+    /// selected one's); one not signed in on this computer is not offered.
+    #[test]
+    fn each_runtime_is_offered_with_its_own_models() {
+        let inspection = |value: serde_json::Value| -> RuntimeInspection {
+            serde_json::from_value(value).unwrap()
+        };
+        let catalog = inspection(json!({
+            "selectedRuntimeId": "codex",
+            "runtimes": [
+                {"descriptor": {"id": "codex", "displayName": "Codex"},
+                 "readiness": {"provider": "codex", "status": "ready", "code": "READY", "message": ""}},
+                {"descriptor": {"id": "claude", "displayName": "Claude Code"},
+                 "readiness": {"provider": "claude", "status": "ready", "code": "READY", "message": ""}},
+                {"descriptor": {"id": "github-copilot", "displayName": "GitHub Copilot"},
+                 "readiness": {"provider": "github-copilot", "status": "ready", "code": "READY", "message": ""}},
+                {"descriptor": {"id": "cursor", "displayName": "Cursor"},
+                 "readiness": {"provider": "cursor", "status": "not-installed", "code": "RUNTIME_NOT_INSTALLED",
+                               "message": "", "selectable": false}},
+            ],
+            "models": [{"id": "gpt-5.4", "model": "gpt-5.4"}],
+        }));
+        let mut asked = Vec::new();
+        let offered = providers_from_inspection(&catalog, |id| {
+            asked.push(id.to_owned());
+            match id {
+                "claude" => Some(inspection(json!({
+                    "models": [{"id": "sonnet", "model": "sonnet"}, {"id": "opus", "model": "opus"}],
+                }))),
+                "github-copilot" => Some(inspection(json!({
+                    "readiness": {"provider": "github-copilot", "status": "installed-not-authenticated",
+                                  "code": "AUTHENTICATION_REQUIRED", "message": "", "selectable": false},
+                }))),
+                _ => None,
+            }
+        });
+        assert_eq!(asked, ["claude", "github-copilot"]);
+        let ids: Vec<&str> = offered.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["codex", "claude"]);
+        assert_eq!(offered[0].models, ["gpt-5.4"]);
+        assert_eq!(offered[1].models, ["sonnet", "opus"]);
+    }
+
+    #[test]
+    fn an_agent_not_signed_in_here_is_unauthorized() {
+        let failure = |code: &str| OperationFailure {
+            code: code.into(),
+            message: "Sign in to Codex, then try again.".into(),
+            retryable: true,
+            ..OperationFailure::default()
+        };
+        for code in [
+            "AUTHENTICATION_REQUIRED",
+            "AUTHENTICATION_EXPIRED",
+            "AUTH_REQUIRED",
+            "AUTH_EXPIRED",
+        ] {
+            let error = engine_failure(failure(code));
+            assert_eq!(error.code, SessionPortErrorCode::Unauthorized, "{code}");
+            assert!(!error.retryable, "{code}: someone signs in first");
+            assert_eq!(error.message, "Sign in to Codex, then try again.");
+        }
+        let other = engine_failure(failure("RUNTIME_UNAVAILABLE"));
+        assert_eq!(other.code, SessionPortErrorCode::Unavailable);
+        assert!(other.retryable);
     }
 
     #[test]

@@ -588,11 +588,11 @@ impl Sessions {
                 }
             }
         }
-        let live_byo_sessions = self.launcher.read(cx).all_live_cloud_byo_sessions();
-        for (project_id, byo_sessions) in live_byo_sessions {
+        let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
+        for (project_id, chats) in computer_chats {
             changed |= self
                 .library
-                .reconcile_cloud_byo_sessions(&project_id, &byo_sessions);
+                .reconcile_cloud_computer_chats(&project_id, &chats);
         }
         for tab in tabs_to_close {
             self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
@@ -1784,23 +1784,6 @@ impl Sessions {
         if self.card_busy(card) {
             return;
         }
-        let byo_to_forget: Vec<(String, String)> = card
-            .sessions
-            .iter()
-            .filter_map(|s| {
-                let project_id = s.cloud_project.as_deref()?;
-                let (runtime_id, thread) = match s.saved.as_ref()? {
-                    RetainedItem::Chat {
-                        runtime_id,
-                        thread: Some(thread),
-                        ..
-                    } => (runtime_id.as_deref(), thread),
-                    _ => return None,
-                };
-                crate::features::cloud::is_byo_retained(runtime_id, Some(thread.as_str()))
-                    .then(|| (project_id.to_owned(), thread.clone()))
-            })
-            .collect();
         let tabs: Vec<Id> = card
             .sessions
             .iter()
@@ -1808,11 +1791,6 @@ impl Sessions {
             .collect();
         if !self.library.remove_card(id) {
             return;
-        }
-        for (project_id, session_id) in byo_to_forget {
-            self.launcher
-                .read(cx)
-                .forget_byo_session(&project_id, &session_id);
         }
         for tab in tabs {
             self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
@@ -1836,21 +1814,6 @@ impl Sessions {
             return;
         }
         for session in cards.iter().flat_map(|c| &c.sessions) {
-            if let Some(project_id) = session.cloud_project.as_deref()
-                && let Some(RetainedItem::Chat {
-                    runtime_id,
-                    thread: Some(thread),
-                    ..
-                }) = session.saved.as_ref()
-                && crate::features::cloud::is_byo_retained(
-                    runtime_id.as_deref(),
-                    Some(thread.as_str()),
-                )
-            {
-                self.launcher
-                    .read(cx)
-                    .forget_byo_session(project_id, thread);
-            }
             if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
             }

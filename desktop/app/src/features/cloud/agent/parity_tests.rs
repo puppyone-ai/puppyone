@@ -1,18 +1,9 @@
-//! End-to-end Cloud Hosted (`cloud-pi`) and Cloud Personal BYO parity tests
+//! End-to-end Cloud Hosted (`cloud-pi`) and cloud computer CLI parity tests
 //! running strictly through [`UnifiedChatConversation`], [`UnifiedChatItem`],
-//! [`CloudHostedSessionPort`], [`CloudByoSessionPort`], and [`HostedChats`].
-use crate::features::session_ports::apply_byo_stream_update;
-use crate::features::session_ports::ByoSessionRecord;
-use crate::features::session_ports::{CloudAgentState, Hub};
-use super::picker::attach_cloud_picker;
-use crate::features::session_ports::{
-    CloudHostedSessionPort, error_diagnostic_lines, error_label_key,
-};
+//! [`CloudHostedSessionPort`], the computer's Host, and [`HostedChats`].
 use super::HostedChats;
-use crate::features::session_ports::HostedHistory;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use super::picker::attach_cloud_picker;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart, MachineCapabilities};
-use po_providers::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::Cancellation;
 use crate::cloud::auth::model::ApiRequest;
 use crate::features::agent_bench::{AgentBenchItem, RetainedItem};
@@ -20,13 +11,14 @@ use crate::features::chat_session::{
     AgentRouting, ChatPolicy, UnifiedChatConversation, UnifiedSessionController,
     UnifiedSessionState, agent_state, chat_view,
 };
-use crate::features::chat_session::ConversationHistorySource;
+use crate::features::session_ports::{CloudAgentState, Hub};
+use crate::features::session_ports::{
+    CloudHostedSessionPort, error_diagnostic_lines, error_label_key,
+};
 use crate::wake::Wake;
-use crate::workspace::cloud::agent::{Client, Error, Event, Run, RunSnapshot, Session, Transport};
-use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
+use crate::workspace::cloud::agent::{Client, Error, Event, Session, Transport};
 use gpui::{Entity, Image, ImageFormat, Modifiers, TestAppContext, VisualTestContext, px};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -179,7 +171,7 @@ fn spawn_hosted_view<'a>(
     let controller = UnifiedSessionController::new(port_dyn, initial_sid, current_user, wake);
     let (conversation, cx) = cx.add_window_view(|window, cx| {
         let mut conv = UnifiedChatConversation::new(controller, changes, None, window, cx);
-        attach_cloud_picker(&mut conv, hub, None, window, cx);
+        attach_cloud_picker(&mut conv, hub.project().to_owned(), None, window, cx);
         conv
     });
     (conversation, port, cx)
@@ -569,95 +561,6 @@ fn cloud_conversation_stages_pasted_png_images_and_enforces_limit(cx: &mut TestA
 }
 
 #[test]
-fn apply_byo_stream_update_streams_deltas_tool_cards_and_terminal_states() {
-    let mut run = Run {
-        id: "byo-1".into(),
-        project_id: "proj-1".into(),
-        workbench_id: None,
-        agent_id: "codex".into(),
-        session_id: "sess-1".into(),
-        user_id: Some("user-1".into()),
-        sender_name: None,
-        sender_avatar_url: None,
-        session_visibility: None,
-        session_owner_user_id: None,
-        session_owner_name: None,
-        request_id: "byo-1".into(),
-        prompt: "Inspect repo".into(),
-        state: "running".into(),
-        sequence: 1,
-        stop_requested: false,
-        snapshot: RunSnapshot {
-            text: Some(String::new()),
-            code: None,
-        },
-        publication: None,
-        tools: Some(Vec::new()),
-        created_at: String::new(),
-        updated_at: String::new(),
-    };
-    let mut byo_error = None;
-
-    let sid = apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::SessionReady {
-            provider_session_id: "thr-123".into(),
-        },
-    );
-    assert_eq!(sid.as_deref(), Some("thr-123"));
-
-    apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::ToolStarted {
-            call_id: "c1".into(),
-            name: "command".into(),
-            input: json!({"command": "ls"}),
-        },
-    );
-    assert_eq!(run.tools.as_ref().unwrap().len(), 1);
-    assert_eq!(run.tools.as_ref().unwrap()[0].state, "executing");
-
-    apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::ToolCompleted {
-            call_id: "c1".into(),
-            name: "command".into(),
-            output: Some("README.md".into()),
-            is_error: false,
-        },
-    );
-    assert_eq!(run.tools.as_ref().unwrap()[0].state, "completed");
-    assert!(run.tools.as_ref().unwrap()[0].result.is_some());
-
-    apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::AssistantDelta("Found ".into()),
-    );
-    apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::AssistantDelta("README.md".into()),
-    );
-    assert_eq!(run.snapshot.text.as_deref(), Some("Found README.md"));
-
-    let final_sid = apply_byo_stream_update(
-        &mut run,
-        &mut byo_error,
-        RemoteByoUpdate::Completed {
-            text: "Found README.md".into(),
-            provider_session_id: Some("thr-123".into()),
-        },
-    );
-    assert_eq!(final_sid.as_deref(), Some("thr-123"));
-    assert_eq!(run.state, "succeeded");
-    assert!(byo_error.is_none());
-}
-
-#[test]
 fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetching_runs() {
     let mut snapshot = UnifiedSessionState {
         capabilities: MachineCapabilities::cloud_hosted(),
@@ -696,10 +599,13 @@ fn hosted_view_delays_loading_flash_and_keeps_composer_interactive_while_fetchin
     assert!(submitting_view.composer_disabled);
 }
 
+/// A chat of the computer's own CLI runs its turn on the computer's Host,
+/// never through the hosted Control Plane; reopened from its saved tab, it
+/// restores the Host's record of the conversation.
 #[gpui::test]
-fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_hosted_calls(
-    cx: &mut TestAppContext,
-) {
+fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &mut TestAppContext) {
+    use crate::features::cloud::agent_compute::testing::{self, CloudHost};
+    use crate::features::cloud::agent_compute::{global_computer_agents, retained_computer_chat};
     struct CountingTransport {
         calls: AtomicUsize,
     }
@@ -711,7 +617,7 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
                 code: Some("not_found"),
                 request_id: None,
                 unknown: false,
-                message: "Hosted Control Plane must not be called for Personal BYO sessions".into(),
+                message: "a CLI chat never calls the hosted Control Plane".into(),
             })
         }
         fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
@@ -722,152 +628,97 @@ fn personal_byo_reopen_restores_transcript_runtime_icon_and_resume_id_without_ho
 
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
+    let computer = testing::computer(true, &["codex"]);
+    let store = cx.update(global_computer_agents);
+    cx.update(|cx| testing::install(&store, &computer, cx));
     let dir = tempfile::tempdir().unwrap();
-    let storage = "puppyone-cloud://api/u1/proj-bondi/root/";
     let transport = Arc::new(CountingTransport {
         calls: AtomicUsize::new(0),
     });
     let hub = Hub::new(
         Client::new_optional(transport.clone(), "proj-bondi".into(), None),
-        storage.into(),
+        "puppyone-cloud://api/u1/proj-bondi/root/".into(),
         dir.path().to_path_buf(),
         Box::new(|| {}),
     );
-
-    let mut provider_sessions = HashMap::new();
-    provider_sessions.insert(CliAgentId::Codex, "codex-thread-999".to_owned());
-    let record = ByoSessionRecord {
-        version: 1,
-        session_id: "byo-session-restart-1".into(),
-        project_id: "proj-bondi".into(),
-        cli: CliAgentId::Codex,
-        runtime_id: "cloud-byo-codex".into(),
-        model: Some("gpt-5.4".into()),
-        reasoning_effort: Some(ReasoningEffort::High),
-        title: "你能操纵电脑吗?".into(),
-        created_at: "2026-12-07T01:00:00Z".into(),
-        updated_at: "2026-12-07T01:00:10Z".into(),
-        updated_at_ms: 1_765_000_010_000,
-        next_seq: 2,
-        provider_sessions,
-        runs: vec![Run {
-            id: "byo-run-1".into(),
-            project_id: "proj-bondi".into(),
-            workbench_id: None,
-            agent_id: "codex".into(),
-            session_id: "byo-session-restart-1".into(),
-            user_id: Some("u1".into()),
-            sender_name: None,
-            sender_avatar_url: None,
-            session_visibility: None,
-            session_owner_user_id: None,
-            session_owner_name: None,
-            request_id: "byo-run-1".into(),
-            prompt: "你能操纵电脑吗?".into(),
-            state: "succeeded".into(),
-            sequence: 1,
-            stop_requested: false,
-            snapshot: RunSnapshot {
-                text: Some("我可以执行终端命令。".into()),
-                code: None,
-            },
-            publication: None,
-            tools: Some(Vec::new()),
-            created_at: "2026-12-07T01:00:00Z".into(),
-            updated_at: "2026-12-07T01:00:10Z".into(),
-        }],
-    };
-    crate::features::session_ports::save_byo_session(dir.path(), storage, &record);
-    crate::features::session_ports::clear_byo_memory();
-
-    let history_snap = HostedHistory(hub.clone()).snapshot();
-    assert_eq!(history_snap.sessions.len(), 1);
-    assert_eq!(history_snap.sessions[0].id, "byo-session-restart-1");
-    assert_eq!(
-        history_snap.sessions[0].runtime_id.as_deref(),
-        Some("cloud-byo-codex")
-    );
-    assert_eq!(
-        history_snap.sessions[0]
-            .runtime
-            .as_ref()
-            .and_then(|r| r.icon_key.as_deref()),
-        Some("codex")
-    );
-
     let mut chats = HostedChats::default();
     chats.open_hub(hub);
     let cx = cx.add_empty_window();
-    let wrapper = cx.update(|window, cx| {
-        chats
-            .personal_byo_chat_for_project(
+    let root = std::path::Path::new("puppyone-cloud://proj-bondi");
+    const PROMPT: &str = "你能操纵电脑吗?";
+
+    let first = cx
+        .update(|window, cx| {
+            chats.computer_chat_for_project(
                 "proj-bondi",
-                std::path::Path::new("puppyone-cloud://proj-bondi"),
-                Some("byo-session-restart-1"),
-                Some(CliAgentId::Codex),
-                Some("你能操纵电脑吗?"),
+                root,
                 None,
-                None,
-                None,
-                false,
+                "codex",
+                Some(CloudHost::model("codex")),
+                Some(PROMPT.into()),
                 window,
                 cx,
             )
-            .expect("restores BYO session at 0ms")
+        })
+        .expect("a chat of Codex");
+    let conversation = first.conversation().clone();
+    settle(cx, "the Host answered", &|cx| {
+        conversation.read_with(cx, |c, _| {
+            c.controller().projection().messages.len() == 2
+                && !c.controller().snapshot().running()
+                && c.presentation().is_some_and(|p| p.session_id.is_some())
+        })
     });
-    let item = wrapper.conversation().clone();
-    cx.run_until_parked();
-
-    // Zero Hosted Control Plane requests fired during cold reopen.
+    conversation.read_with(cx, |c, _| {
+        let projection = c.controller().projection();
+        assert_eq!(projection.messages[0].text, PROMPT);
+        assert_eq!(projection.messages[1].text, format!("codex ran {PROMPT}"));
+    });
+    assert_eq!(
+        *computer.host.turns.lock().unwrap(),
+        vec![("codex".to_owned(), PROMPT.to_owned())]
+    );
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 
-    let retained = cx.update(|_, cx| wrapper.retained(cx));
-    assert_eq!(
-        retained,
-        RetainedItem::Chat {
-            runtime_id: Some("codex".into()),
-            runtime: Runtime::from_static("codex").to_provider_id(),
-            thread: Some("byo-session-restart-1".into()),
-            title: "你能操纵电脑吗?".into(),
-        }
-    );
+    let retained = cx.update(|_, cx| first.retained(cx));
+    let RetainedItem::Chat {
+        runtime_id,
+        runtime,
+        thread,
+        ..
+    } = retained.clone()
+    else {
+        panic!("a chat: {retained:?}");
+    };
+    let (agent, session) =
+        retained_computer_chat(runtime_id.as_deref(), runtime.as_str(), thread.as_deref())
+            .expect("a chat of the computer's CLI");
+    assert_eq!(agent, "codex");
+    let session = session.expect("the Host's session");
 
-    item.read_with(cx, |conv, _| {
-        let snap = conv.controller().snapshot();
-        assert!(!snap.running());
-        assert!(!snap.is_empty_conversation());
-        assert_eq!(snap.selected_provider_id.as_deref(), Some("codex"));
-        let proj = conv.controller().projection();
-        assert_eq!(proj.messages.len(), 2);
-        assert_eq!(proj.messages[0].text, "你能操纵电脑吗?");
-        assert_eq!(proj.messages[1].text, "我可以执行终端命令。");
-        let pres = conv.presentation().expect("presentation");
-        assert_eq!(pres.session_id.as_deref(), Some("byo-session-restart-1"));
-        assert_eq!(pres.runtime_icon_key.as_deref(), Some("codex"));
-        assert_eq!(pres.runtime_label.as_deref(), Some("Codex"));
-        assert!(!pres.running);
+    let again = cx
+        .update(|window, cx| {
+            chats.computer_chat_for_project(
+                "proj-bondi",
+                root,
+                Some(&session),
+                &agent,
+                None,
+                None,
+                window,
+                cx,
+            )
+        })
+        .expect("reopened");
+    let conversation = again.conversation().clone();
+    settle(cx, "the Host's record restored", &|cx| {
+        conversation.read_with(cx, |c, _| c.controller().projection().messages.len() == 2)
     });
-
-    // Changing model/effort inside the pinned conversation persists to disk.
-    item.update(cx, |conv, _| {
-        conv.controller()
-            .set_controls(Some("o3".into()), Some("medium".into()), None);
+    conversation.read_with(cx, |c, _| {
+        let presentation = c.presentation().expect("presentation");
+        assert_eq!(presentation.session_id.as_deref(), Some(session.as_str()));
+        assert_eq!(presentation.runtime_icon_key.as_deref(), Some("codex"));
     });
-    settle(cx, "BYO controls persisted", &|_| {
-        crate::features::session_ports::clear_byo_memory();
-        crate::features::session_ports::load_byo_session(dir.path(), storage, "byo-session-restart-1")
-            .is_some_and(|r| r.model.as_deref() == Some("o3"))
-    });
-    crate::features::session_ports::clear_byo_memory();
-    let reloaded = crate::features::session_ports::load_byo_session(dir.path(), storage, "byo-session-restart-1")
-        .expect("updated record persisted");
-    assert_eq!(reloaded.model.as_deref(), Some("o3"));
-    assert_eq!(reloaded.reasoning_effort, Some(ReasoningEffort::Medium));
-    assert_eq!(
-        reloaded
-            .provider_sessions
-            .get(&CliAgentId::Codex)
-            .map(String::as_str),
-        Some("codex-thread-999")
-    );
+    assert_eq!(computer.host.turns.lock().unwrap().len(), 1);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 }

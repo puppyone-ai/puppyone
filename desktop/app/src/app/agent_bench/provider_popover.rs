@@ -3,10 +3,10 @@
 //! [`session_menu`] so the launcher and an open conversation offer the same
 //! menu. Opening the Agent in a terminal is the first screen's own switch.
 use super::*;
-use crate::features::cloud::{cloud_session_menu, cloud_trigger_summary, global_personal_agent};
 use crate::features::chat_session::session_menu::{
     self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };
+use crate::features::cloud::{cloud_session_menu, cloud_trigger_summary, global_computer_agents};
 use crate::localization::t as tr;
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ impl AgentBenchLauncher {
         cx: &mut App,
     ) -> (String, Option<String>) {
         if let Some(project_id) = cloud_project {
-            let store = global_personal_agent(cx);
+            let store = global_computer_agents(cx);
             let (_, label, effort) = cloud_trigger_summary(store.read(cx), project_id);
             return (label, effort);
         }
@@ -45,7 +45,7 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) -> SessionMenu {
         if let Some(project_id) = cloud_project {
-            let store = global_personal_agent(cx);
+            let store = global_computer_agents(cx);
             let focus_handles: std::collections::HashMap<&'static str, FocusHandle> = visible
                 .iter()
                 .map(|inst| (inst.id, self.row_focus(slot, inst.id, cx)))

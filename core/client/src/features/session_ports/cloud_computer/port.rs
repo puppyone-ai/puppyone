@@ -7,9 +7,14 @@ use crate::agent::contract::session_port::{
     RunSessions, RunSource, SessionControlAction, SessionPortError, SessionStatus, SessionSummary,
     SubmitTurn,
 };
+use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode};
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
+use crate::localization::tf;
 use crate::workspace::hosts::remote::Hosts;
 use std::sync::{Arc, Mutex};
+
+/// Told which Agent the computer's Host said is not signed in there.
+pub type SignedOut = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The Agent a chat on a cloud computer runs, and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +24,10 @@ pub struct AgentChoice {
     pub model: Option<String>,
     pub effort: Option<String>,
 }
+
+/// How a run the Host refused for an Agent not signed in there says so
+/// (its [`SessionPortErrorCode`]).
+const UNAUTHORIZED: &str = "Unauthorized";
 
 /// One Agent on the person's cloud computer. Showing the chat wakes
 /// nothing: until its first turn (or its saved conversation is read) it
@@ -32,6 +41,7 @@ pub struct CloudComputerSessionPort {
     /// What the Host said it offers, once asked off the UI thread.
     offered: Mutex<Option<MachineCapabilities>>,
     sessions: RunSessions,
+    signed_out: Option<SignedOut>,
 }
 
 impl CloudComputerSessionPort {
@@ -43,12 +53,25 @@ impl CloudComputerSessionPort {
             host: Mutex::default(),
             offered: Mutex::default(),
             sessions: RunSessions::new(None),
+            signed_out: None,
         }
+    }
+
+    /// Calls `signed_out` when a turn finds the Agent not signed in on the
+    /// computer, so the apps can offer its sign-in there.
+    pub fn on_signed_out(mut self, signed_out: SignedOut) -> Self {
+        self.signed_out = Some(signed_out);
+        self
     }
 
     /// The Agent this chat runs.
     pub fn agent(&self) -> String {
         self.choice.lock().unwrap().agent.clone()
+    }
+
+    /// The Agent, model and reasoning the chat runs with.
+    pub fn choice(&self) -> AgentChoice {
+        self.choice.lock().unwrap().clone()
     }
 
     /// The model and reasoning the next turns ask for.
@@ -116,10 +139,26 @@ impl AgentSessionPort for CloudComputerSessionPort {
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let choice = self.choice.lock().unwrap().clone();
+        let agent = choice.agent.clone();
         turn.provider_id = Some(choice.agent);
         turn.model_id = turn.model_id.or(choice.model);
         turn.effort = turn.effort.or(choice.effort);
         let run = self.host()?.submit(turn)?;
+        // The Host refuses a turn of an Agent nobody signed in there before
+        // it runs: it fails at once.
+        if run.state == DurableRunState::Failed && run.error_code.as_deref() == Some(UNAUTHORIZED) {
+            if let Some(signed_out) = &self.signed_out {
+                signed_out(&agent);
+            }
+            return Err(SessionPortError::new(
+                SessionPortErrorCode::Unauthorized,
+                tf(
+                    "cloud.computer.signInNeeded",
+                    &[("agent", super::catalog::agent_label(&agent).into())],
+                ),
+                false,
+            ));
+        }
         self.sessions.track(&run);
         Ok(run)
     }

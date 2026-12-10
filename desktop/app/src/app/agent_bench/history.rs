@@ -312,23 +312,18 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        if crate::features::cloud::is_byo_retained(
+        if let Some((agent, thread)) = crate::features::cloud::retained_computer_chat(
             Some(target.payload.runtime_id.as_str()),
+            target.payload.runtime_id.as_str(),
             Some(target.id.as_str()),
         ) {
-            let fallback_cli = crate::features::cloud::cloud_byo_agent_from_installation_id(
-                &target.payload.runtime_id,
-            );
-            match self.pool.personal_byo_chat_for_project(
+            match self.pool.computer_chat_for_project(
                 &project_id,
                 &root,
-                Some(target.id.as_str()),
-                fallback_cli,
-                Some(target.title.as_str()),
+                thread.as_deref(),
+                &agent,
                 None,
                 None,
-                None,
-                false,
                 window,
                 cx,
             ) {

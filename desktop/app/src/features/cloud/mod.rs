@@ -19,24 +19,17 @@ mod screen;
 mod workspace_agents;
 mod workspace_presence;
 
-#[allow(unused_imports)]
-pub use crate::features::session_ports::{
-    ByoSessionRecord, ByoSessionSummary, CloudByoSessionPort, CloudHostedSessionPort, Hub,
-    is_byo_retained, is_byo_session_id,
-};
 #[cfg(test)]
-pub use crate::features::session_ports::{
-    HOSTED_AGENT_LABEL, clear_byo_memory as byo_store_clear_memory_for_test,
-    save_byo_session as byo_store_save_for_test,
-};
+pub use crate::features::session_ports::HOSTED_AGENT_LABEL;
+#[allow(unused_imports)]
+pub use crate::features::session_ports::{CloudHostedSessionPort, Hub};
 #[allow(unused_imports)]
 pub use agent::{HostedChats, hosted_installation};
 #[allow(unused_imports)]
 pub use agent_compute::{
-    CloudStatusRow, PersonalAgentSelection, cli_runtime, cloud_active_installation,
-    cloud_byo_agent_from_installation_id, cloud_session_menu, cloud_status_row_model,
-    cloud_trigger_summary, cloud_visible_installations, global_personal_agent,
-    render_cloud_status_row,
+    OpenSignIn, StatusRow, cloud_active_installation, cloud_session_menu, cloud_status_row_model,
+    cloud_trigger_summary, cloud_visible_installations, global_computer_agents,
+    render_cloud_status_row, retained_computer_chat,
 };
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,

@@ -1,7 +1,8 @@
-//! Cloud Agent Compute in the window: the person's own CLIs on their cloud
-//! computers. What they are and how they get ready lives in core
-//! (`po_client::…::cloud_byo::agent_compute`); here are the window's parts:
-//! - [`store`]: the GPUI entity that drives core's [`PersonalAgents`];
+//! A cloud computer's own Agent CLIs in the window. What they are and how
+//! they get ready lives in core (`po_client::…::cloud_computer`): every new
+//! cloud computer runs a PuppyOne Host that keeps them installed, and each
+//! one signs in there in a terminal. Here are the window's parts:
+//! - [`store`]: the GPUI entity that drives core's [`ComputerAgents`];
 //! - [`status_row`]: draws the one status line under the composer;
 //! - [`picker_rows`]: the Cloud model picker's rows, trigger summaries and the
 //!   first-use sign-in card.
@@ -12,51 +13,69 @@ mod integration_tests;
 pub mod picker_rows;
 pub mod status_row;
 pub mod store;
+#[cfg(test)]
+pub(crate) mod testing;
 
 pub use picker_rows::{
-    cloud_active_installation, cloud_pinned_byo_session_menu, cloud_pinned_byo_trigger_summary,
+    cloud_active_installation, cloud_pinned_session_menu, cloud_pinned_trigger_summary,
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use po_client::features::session_ports::cloud_byo::agent_compute::{
-    ActiveOAuthFlow, CloudCliReadiness, CloudStatusRow, LoopbackOAuthRelay, LoopbackRelayError,
-    OAuthFlowError, PersonalAgentSelection, PersonalAgents, PersonalVmState, ProjectPersonalAgent,
-    StatusAction, StatusTone, cli_account_name, cli_plan_name, cloud_cli_readiness,
-    cloud_status_row_for, cloud_status_row_model, complete_oauth_via_loopback,
-    issue_exec_ticket_with_wake, open_and_wait_until_running, poll_device_code_auth,
-    preferred_auth_method, run_personal_byo_turn, spawn_personal_byo_stream_turn, starter,
+pub use po_client::features::session_ports::cloud_computer::{
+    AgentChoice, CloudComputerSessionPort, ComputerAgents, Readiness, SignIn, StatusAction,
+    StatusRow, StatusTone, account_name, agent_icon_key, agent_label, cloud_agent, cloud_agents,
+    plan_name, status_row as cloud_status_row_model, status_row_for,
 };
 #[allow(unused_imports)]
 pub use status_row::{cloud_computer_name, render_cloud_status_row};
 #[allow(unused_imports)]
-pub use store::{PersonalAgentStore, global_personal_agent, try_is_vm_running, try_selected_agent};
+pub use store::{ComputerAgentStore, OpenSignIn, global_computer_agents, try_selected_agent};
 
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::workspace::cloud::agent_compute_api::CliAgentId;
 use std::path::PathBuf;
 
-// How the chat names the CLIs: core names them from po-agent's provider
-// catalog (the same names the session port records).
-pub use po_client::features::session_ports::cloud_byo::{
-    cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
-    default_cloud_byo_agent, default_cloud_byo_agents, reasoning_effort_as_str,
-    reasoning_effort_from_str,
-};
-
-/// The provider handle of a Personal BYO CLI.
-pub fn cli_runtime(cli: CliAgentId) -> Runtime {
-    Runtime::from_icon_key(cli.provider_id()).expect("cloud CLIs are registered providers")
+/// The picker's id for one of the computer's CLIs: its canonical provider
+/// id (`None` for anything not registered).
+pub fn cloud_agent_installation_id(agent: &str) -> Option<&'static str> {
+    agent_runtime(agent).map(Runtime::canonical_id)
 }
 
-/// Synthetic [`Installation`] entry representing one Personal BYO CLI in a
+/// The provider handle of one of the computer's CLIs.
+pub fn agent_runtime(agent: &str) -> Option<Runtime> {
+    Runtime::from_icon_key(agent)
+}
+
+/// Synthetic [`Installation`] entry for one of the computer's CLIs in a
 /// Cloud Computer's model picker.
-pub fn cloud_byo_installation(cli: CliAgentId) -> Installation {
-    Installation {
-        runtime: cli_runtime(cli),
-        id: cloud_byo_installation_id(cli),
-        label: cli_label(cli),
+pub fn cloud_agent_installation(agent: &str) -> Option<Installation> {
+    let runtime = agent_runtime(agent)?;
+    Some(Installation {
+        runtime,
+        id: runtime.canonical_id(),
+        label: agent_label(agent),
         executable: PathBuf::new(),
         chat: true,
-    }
+    })
+}
+
+/// What a chat tab saved before it was cloud computers' Host chats names
+/// (a session of the computer's own record, now gone).
+const BEFORE_HOST_SESSION_PREFIX: &str = "byo-session-";
+
+/// A saved chat tab of one of a cloud computer's CLIs: its Agent and the
+/// Host session to restore (none for a chat saved before cloud computers ran
+/// a Host: it reopens new). `None` for any other saved chat.
+pub fn retained_computer_chat(
+    runtime_id: Option<&str>,
+    runtime: &str,
+    thread: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let agent = runtime_id
+        .and_then(cloud_agent)
+        .or_else(|| cloud_agent(runtime))?;
+    let thread = thread
+        .filter(|t| !t.starts_with(BEFORE_HOST_SESSION_PREFIX))
+        .map(str::to_owned);
+    Some((agent, thread))
 }

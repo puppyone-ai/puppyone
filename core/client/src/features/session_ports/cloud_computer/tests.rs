@@ -66,8 +66,8 @@ impl services::Transport for Cloud {
     }
 }
 
-/// The cloud computer's Host: Claude Code and Codex installed; each turn
-/// answers with the Agent and model it ran.
+/// The cloud computer's Host: Claude Code and Codex signed in, GitHub Copilot
+/// not; each turn answers with the Agent and model it ran.
 #[derive(Default)]
 struct CloudHost {
     turns: Mutex<Vec<SubmitTurn>>,
@@ -87,6 +87,14 @@ impl HostAgentExecutor for CloudHost {
     }
 
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        // GitHub Copilot is installed but nobody signed it in here.
+        if ctx.turn.provider_id.as_deref() == Some("copilot") {
+            return Err(SessionPortError::new(
+                SessionPortErrorCode::Unauthorized,
+                "Sign in to GitHub Copilot, then try again.",
+                false,
+            ));
+        }
         let answer = format!(
             "{} ran {:?}",
             ctx.turn.provider_id.clone().unwrap_or_default(),
@@ -216,4 +224,217 @@ fn a_cloud_computer_without_a_host_says_so() {
         crate::localization::t("cloud.computer.noHost")
     );
     assert!(host.turns.lock().unwrap().is_empty());
+}
+
+fn access_on(cloud: &Arc<Cloud>, host: &Arc<CloudHost>) -> (Access, tempfile::TempDir) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let hosts = Hosts::new(fake_with_agent_executor(root, host.clone()));
+    (
+        Access {
+            client: Client::new(cloud.clone()),
+            hosts,
+        },
+        temp,
+    )
+}
+
+/// Runs a step's jobs (and the ones they ask for) the way an app does, off
+/// its UI thread; hands back the sign-in it asks to open, if any.
+fn drive(agents: &mut ComputerAgents, step: Step, access: &Access) -> Option<SignIn> {
+    let mut sign_in = step.sign_in;
+    for job in step.jobs {
+        let done = std::thread::spawn(move || job.run()).join().unwrap();
+        let next = agents.finish(done, Some(access.clone()));
+        sign_in = drive(agents, next, access).or(sign_in);
+    }
+    sign_in
+}
+
+/// Choosing one of the computer's CLIs gets the computer ready: it is woken,
+/// its Host found and asked which Agents it runs. The ones signed in there
+/// are ready with their models; one it does not run needs signing in.
+#[test]
+fn choosing_a_cli_gets_its_computer_ready() {
+    crate::localization::set_current("en");
+    let cloud = Cloud::new(Some(1));
+    let host = Arc::new(CloudHost::default());
+    let (access, _temp) = access_on(&cloud, &host);
+    let mut agents = ComputerAgents::new(Pace::FAST);
+
+    let step = agents.select_agent("proj-1", Some("codex".into()), Some(access.clone()));
+    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::Preparing);
+    let row = status_row(&agents, "proj-1", "Studio", true).unwrap();
+    assert_eq!(row.tone, StatusTone::Busy);
+    assert_eq!(row.text, "Getting Codex ready on Studio");
+    assert_eq!(
+        row.hint.as_deref(),
+        Some("Your message sends when it's ready")
+    );
+
+    assert_eq!(drive(&mut agents, step, &access), None);
+    assert_eq!(*cloud.opened.lock().unwrap(), 1);
+    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::Ready);
+    assert_eq!(
+        agents.readiness("proj-1", "copilot"),
+        Readiness::NeedsSignIn
+    );
+    assert_eq!(status_row(&agents, "proj-1", "Studio", false), None);
+    let choice = agents.active_selection("proj-1").unwrap();
+    assert_eq!(choice.agent, "codex");
+    assert_eq!(choice.model.as_deref(), Some("codex-model"));
+
+    // Its chats live on its Host: none yet.
+    assert!(agents.project("proj-1").unwrap().chats.is_empty());
+    // Once reached, choosing another of its CLIs wakes nothing again.
+    let step = agents.select_agent("proj-1", Some("claude".into()), Some(access.clone()));
+    assert!(step.jobs.is_empty());
+    // The hosted PuppyOne Agent needs nothing of the computer.
+    let step = agents.select_agent("proj-1", None, Some(access));
+    assert!(step.jobs.is_empty());
+    assert_eq!(status_row(&agents, "proj-1", "Studio", false), None);
+}
+
+/// Signing a CLI in opens its own sign-in in a terminal on the computer's
+/// Host (once the computer is reached); when that terminal ends, the Host is
+/// asked again.
+#[test]
+fn a_cli_signs_in_in_a_terminal_on_its_computer() {
+    crate::localization::set_current("en");
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let (access, _temp) = access_on(&cloud, &host);
+    let mut agents = ComputerAgents::new(Pace::FAST);
+
+    let step = agents.request_sign_in("proj-1", "copilot", Some(access.clone()));
+    assert_eq!(
+        step.sign_in, None,
+        "nothing to open before the computer answers"
+    );
+    let row = status_row_for(&agents, "proj-1", "copilot", "Studio", false).unwrap();
+    assert_eq!(
+        row.hint.as_deref(),
+        Some("Sign-in opens in a terminal when it’s ready")
+    );
+
+    let sign_in = drive(&mut agents, step, &access).expect("the sign-in opens");
+    assert_eq!(sign_in.agent, "github-copilot");
+    assert_eq!(sign_in.launcher, "github-copilot --sign-in");
+    assert_eq!(sign_in.host.device_id, DEVICE);
+    assert_eq!(agents.readiness("proj-1", "copilot"), Readiness::SigningIn);
+    let row = status_row_for(&agents, "proj-1", "copilot", "Studio", false).unwrap();
+    assert_eq!(row.tone, StatusTone::Waiting);
+    assert_eq!(row.actions, vec![StatusAction::CheckAgain]);
+
+    // Asked again once reached: the terminal opens at once.
+    let again = agents.request_sign_in("proj-1", "copilot", Some(access.clone()));
+    assert!(again.jobs.is_empty());
+    assert_eq!(
+        again.sign_in.map(|s| s.launcher).as_deref(),
+        Some("github-copilot --sign-in")
+    );
+
+    let step = agents.sign_in_ended("proj-1", "copilot", Some(access.clone()));
+    assert_eq!(agents.readiness("proj-1", "copilot"), Readiness::Preparing);
+    assert_eq!(drive(&mut agents, step, &access), None);
+    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::Ready);
+    // A chat run there since is listed the next time the computer answers.
+    let port = CloudComputerSessionPort::new(
+        access.hosts.clone(),
+        {
+            let access = access.clone();
+            Arc::new(move || reach(&access.client, &access.hosts, "proj-1", Pace::FAST))
+        },
+        AgentChoice {
+            agent: "codex".into(),
+            model: None,
+            effort: None,
+        },
+    );
+    let run = port.submit(say("hello")).unwrap();
+    let step = agents.check_again("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    let chats = &agents.project("proj-1").unwrap().chats;
+    assert!(chats.iter().any(|c| c.id == run.session_id), "{chats:?}");
+}
+
+/// A turn of a CLI nobody signed in on the computer comes back refused by
+/// its Host: the chat says so and the apps offer the sign-in there.
+#[test]
+fn a_turn_of_a_cli_not_signed_in_asks_for_its_sign_in() {
+    crate::localization::set_current("en");
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let (port, _temp) = port_on(&cloud, &host, "copilot");
+    let told = Arc::new(Mutex::new(Vec::<String>::new()));
+    let port = port.on_signed_out({
+        let told = told.clone();
+        Arc::new(move |agent: &str| told.lock().unwrap().push(agent.to_owned()))
+    });
+    let error = port.submit(say("hi")).unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Unauthorized);
+    assert_eq!(
+        error.message,
+        "GitHub Copilot isn’t signed in on this cloud computer yet. Sign in there, then send again."
+    );
+    assert_eq!(*told.lock().unwrap(), vec!["copilot".to_owned()]);
+
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let _ = agents.select_agent("proj-1", Some("copilot".into()), None);
+    agents.signed_out("proj-1", "copilot");
+    let row = status_row(&agents, "proj-1", "Studio", false).unwrap();
+    assert_eq!(
+        row.text,
+        "Sign in to GitHub once to use GitHub Copilot on Studio"
+    );
+    assert_eq!(
+        row.actions,
+        vec![
+            StatusAction::SignIn {
+                label: "Sign in to GitHub".into()
+            },
+            StatusAction::CheckAgain
+        ]
+    );
+}
+
+/// A computer set up before Agents ran on it has no Host: the row says a new
+/// cloud computer is the way, and choosing again does not wait again.
+#[test]
+fn a_computer_without_a_host_is_said_once() {
+    crate::localization::set_current("en");
+    let cloud = Cloud::new(None);
+    let host = Arc::new(CloudHost::default());
+    let (access, _temp) = access_on(&cloud, &host);
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.select_agent("proj-1", Some("codex".into()), Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::NoHost);
+    let row = status_row(&agents, "proj-1", "Studio", false).unwrap();
+    assert_eq!(row.tone, StatusTone::Failed);
+    assert_eq!(row.text, crate::localization::t("cloud.computer.noHost"));
+    let step = agents.select_agent("proj-1", Some("claude".into()), Some(access.clone()));
+    assert!(step.jobs.is_empty());
+    // Check again asks once more (a new computer may have enrolled since).
+    let step = agents.check_again("proj-1", Some(access));
+    assert_eq!(step.jobs.len(), 1);
+}
+
+/// Opening the picker reads whether the computer runs, without waking it:
+/// an asleep computer stays asleep until a CLI is chosen.
+#[test]
+fn reading_the_computer_wakes_nothing() {
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let (access, _temp) = access_on(&cloud, &host);
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.probe_status("proj-1", Some(access.clone()));
+    assert_eq!(step.jobs.len(), 1);
+    drive(&mut agents, step, &access);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0);
+    assert_eq!(
+        agents.project("proj-1").unwrap().state,
+        ComputerState::Asleep
+    );
+    assert!(agents.probe_status("proj-1", Some(access)).jobs.is_empty());
 }

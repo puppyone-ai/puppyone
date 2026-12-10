@@ -1,13 +1,11 @@
-//! Model picker installation rows, trigger chip summaries, and Cloud session
-//! menu notices for Cloud Agent Compute.
+//! Model picker rows, trigger chip summaries, and session menu notices for a
+//! cloud computer's own CLIs.
 
 use super::status_row::cloud_computer_name;
-use super::store::PersonalAgentStore;
+use super::store::ComputerAgentStore;
 use super::{
-    CloudCliReadiness, PersonalVmState, ProjectPersonalAgent, cli_account_name, cli_icon_key,
-    cli_label, cli_plan_name, cloud_byo_agent_from_installation_id, cloud_byo_installation,
-    cloud_byo_installation_id, cloud_cli_readiness, default_cloud_byo_agents,
-    reasoning_effort_as_str,
+    Readiness, account_name, agent_icon_key, agent_label, cloud_agent, cloud_agent_installation,
+    cloud_agents, plan_name,
 };
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::features::chat_session::session_menu::{
@@ -15,167 +13,107 @@ use crate::features::chat_session::session_menu::{
 };
 use crate::features::cloud::agent::hosted_installation;
 use crate::localization::{Arg, t, tf};
-use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 use gpui::*;
-use std::collections::HashSet;
+use po_client::features::session_ports::cloud_computer::ComputerState;
 use std::rc::Rc;
 
-// ---------------------------------------------------------------------------
-// Shared Cloud Computer Model Picker Builders (Launcher + Active Cloud Chat)
-// ---------------------------------------------------------------------------
-
-/// Visible agent installations for a Cloud Computer's model picker:
-/// Hosted `Puppyone Agent` first, followed by Personal BYO CLIs unless the
-/// server explicitly reported `Unsupported` (404/405).
+/// Visible Agents for a Cloud Computer's model picker: the hosted PuppyOne
+/// Agent first, then every CLI the computer's Host keeps, unless the server
+/// has no personal cloud computers (404/405).
 pub fn cloud_visible_installations(
-    store: &PersonalAgentStore,
+    store: &ComputerAgentStore,
     project_id: &str,
 ) -> Vec<Installation> {
     let mut list = vec![hosted_installation()];
-    let project = store.project(project_id);
-    if matches!(
-        project.map(|p| &p.vm_state),
-        Some(PersonalVmState::Unsupported)
-    ) {
+    if store
+        .project(project_id)
+        .is_some_and(|p| p.state == ComputerState::Unsupported)
+    {
         return list;
     }
-    let mut seen: HashSet<CliAgentId> = HashSet::new();
-    // Before the computer has answered, offer the default CLIs; afterwards,
-    // only those its catalog offers (plus the chosen one, whose row explains).
-    let offered = |cli: CliAgentId| {
-        project.is_none_or(|p| {
-            !p.discovered
-                || p.selected_agent == Some(cli)
-                || p.discovered_cli(cli)
-                    .is_some_and(|a| a.installed || a.installable)
-        })
-    };
-    for cli in default_cloud_byo_agents() {
-        if offered(cli) {
-            seen.insert(cli);
-            list.push(cloud_byo_installation(cli));
-        }
-    }
-    if let Some(project) = project {
-        for agent in &project.agents {
-            if let Some(cli) = cloud_byo_agent_from_installation_id(&agent.id)
-                && (agent.installed || agent.installable)
-                && seen.insert(cli)
-            {
-                list.push(cloud_byo_installation(cli));
-            }
-        }
-    }
+    list.extend(
+        cloud_agents()
+            .iter()
+            .filter_map(|agent| cloud_agent_installation(agent)),
+    );
     list
 }
 
 /// Active installation for a Cloud Computer's composer (`Puppyone Agent` by
-/// default, or the chosen Personal BYO CLI).
-pub fn cloud_active_installation(store: &PersonalAgentStore, project_id: &str) -> Installation {
-    match store.selected_agent(project_id) {
-        Some(cli) => cloud_byo_installation(cli),
-        None => hosted_installation(),
-    }
+/// default, or the chosen CLI).
+pub fn cloud_active_installation(store: &ComputerAgentStore, project_id: &str) -> Installation {
+    store
+        .selected_agent(project_id)
+        .and_then(|agent| cloud_agent_installation(&agent))
+        .unwrap_or_else(hosted_installation)
 }
 
 /// Composer trigger summary `(icon_key, label, secondary_effort_or_hint)` for
 /// a Cloud Computer.
 pub fn cloud_trigger_summary(
-    store: &PersonalAgentStore,
+    store: &ComputerAgentStore,
     project_id: &str,
 ) -> (Option<String>, String, Option<String>) {
-    let Some(cli) = store.selected_agent(project_id) else {
+    let Some(agent) = store.selected_agent(project_id) else {
         let hosted = hosted_installation();
         return (Some(hosted.runtime.icon_key()), hosted.label, None);
     };
-    let icon = Some(cli_icon_key(cli));
-    let fallback = cli_label(cli);
-    let Some(project) = store.project(project_id) else {
-        return (icon, fallback, None);
-    };
-    let controls = project.controls_for(cli);
+    cloud_pinned_trigger_summary(store, project_id, &agent, None)
+}
+
+/// Composer trigger summary for a chat of `agent` (reflecting its own saved
+/// `model` at once, even before the computer is reached).
+pub fn cloud_pinned_trigger_summary(
+    store: &ComputerAgentStore,
+    project_id: &str,
+    agent: &str,
+    saved_model: Option<&str>,
+) -> (Option<String>, String, Option<String>) {
+    let icon = Some(agent_icon_key(agent));
+    let fallback = agent_label(agent);
+    let controls = store
+        .project(project_id)
+        .map(|p| p.controls_for(agent, saved_model))
+        .unwrap_or_default();
     if !controls.is_empty() {
         let (label, effort) = session_menu::trigger_summary(&controls, &fallback);
         return (icon, label, effort);
-    }
-    // Not ready yet: just the Agent's name. What it waits on is said once,
-    // in the status row under the composer.
-    (icon, fallback, None)
-}
-
-/// Composer trigger summary `(icon_key, label, secondary_effort_or_hint)` for
-/// a pinned Personal BYO conversation (reflecting its own saved `cli`/`model`/
-/// `effort` at `0ms` even after restart before the VM is probed).
-pub fn cloud_pinned_byo_trigger_summary(
-    store: &PersonalAgentStore,
-    project_id: &str,
-    cli: CliAgentId,
-    saved_model: Option<&str>,
-    saved_effort: Option<ReasoningEffort>,
-) -> (Option<String>, String, Option<String>) {
-    let icon = Some(cli_icon_key(cli));
-    let fallback = cli_label(cli);
-    if let Some(project) = store.project(project_id) {
-        let controls = project.controls_for_with_selection(cli, saved_model, saved_effort);
-        if !controls.is_empty() {
-            let (label, effort) = session_menu::trigger_summary(&controls, &fallback);
-            return (icon, label, effort);
-        }
-        let hint = saved_effort
-            .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)));
-        let label = saved_model
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(session_menu::clean_model_label)
-            .unwrap_or(fallback);
-        return (icon, label, hint);
     }
     let label = saved_model
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(session_menu::clean_model_label)
         .unwrap_or(fallback);
-    let effort = saved_effort
-        .map(|e| crate::features::chat_session::effort_label(reasoning_effort_as_str(e)));
-    (icon, label, effort)
+    (icon, label, None)
 }
 
-/// Builds a conversation-scoped [`SessionMenu`] for a started/restored Personal
-/// BYO chat: keeps the conversation pinned to `cli` (no agent switching rail,
-/// matching `This Mac`), while letting the user switch Model and Reasoning
-/// Effort and inspecting auth/VM status.
+/// A started chat's [`SessionMenu`]: it stays with `agent` (no Agent rail,
+/// like a chat on This Mac) while its model can change and its sign-in shows.
 #[allow(clippy::too_many_arguments)]
-pub fn cloud_pinned_byo_session_menu(
+pub fn cloud_pinned_session_menu(
     prefix: &'static str,
     project_id: String,
-    cli: CliAgentId,
+    agent: String,
     saved_model: Option<String>,
-    saved_effort: Option<ReasoningEffort>,
-    store_entity: Entity<PersonalAgentStore>,
+    store_entity: Entity<ComputerAgentStore>,
     disabled: bool,
     on_session_control: session_menu::ChooseControl,
     cx: &mut App,
 ) -> SessionMenu {
     let store = store_entity.read(cx);
-    let project_snapshot = store.project(&project_id).cloned().unwrap_or_default();
-    let controls =
-        project_snapshot.controls_for_with_selection(cli, saved_model.as_deref(), saved_effort);
+    let controls = store
+        .project(&project_id)
+        .map(|p| p.controls_for(&agent, saved_model.as_deref()))
+        .unwrap_or_default();
+    let loading = menu_loading(store, &project_id, &agent);
     let computer = cloud_computer_name(&project_id, cx);
-    let elsewhere = store.signed_in_elsewhere(&project_id, cli);
-    let notice = build_cloud_menu_notice(
-        &project_id,
-        &computer,
-        Some(cli),
-        &project_snapshot,
-        elsewhere,
-        &store_entity,
-    );
+    let notice = build_cloud_menu_notice(&project_id, &computer, Some(&agent), &store_entity, cx);
 
     let store_for_control = store_entity.clone();
-    let project_for_control = project_id;
+    let agent_for_control = agent.clone();
     let on_control: session_menu::ChooseControl = Rc::new(move |id, value, window, cx| {
         store_for_control.update(cx, |s, cx| {
-            s.select_control_for_cli(&project_for_control, cli, id, value.clone(), cx)
+            s.select_control_for(&project_id, &agent_for_control, id, value.clone(), cx)
         });
         on_session_control(id, value, window, cx);
     });
@@ -183,10 +121,10 @@ pub fn cloud_pinned_byo_session_menu(
     SessionMenu {
         prefix,
         agents: Vec::new(),
-        current_agent: Some(cloud_byo_installation_id(cli).to_owned()),
+        current_agent: super::cloud_agent_installation_id(&agent).map(str::to_owned),
         on_agent: None,
         controls,
-        loading: menu_loading(&project_snapshot, cli),
+        loading,
         on_control,
         disabled,
         notice,
@@ -199,7 +137,7 @@ pub fn cloud_pinned_byo_session_menu(
 pub fn cloud_session_menu(
     prefix: &'static str,
     project_id: String,
-    store_entity: Entity<PersonalAgentStore>,
+    store_entity: Entity<ComputerAgentStore>,
     disabled: bool,
     mut row_focus: impl FnMut(&'static str, &mut App) -> Option<FocusHandle>,
     cx: &mut App,
@@ -207,9 +145,18 @@ pub fn cloud_session_menu(
     let store = store_entity.read(cx);
     let visible = cloud_visible_installations(store, &project_id);
     let active = cloud_active_installation(store, &project_id);
-    let selected_cli = store.selected_agent(&project_id);
-    let project_snapshot = store.project(&project_id).cloned().unwrap_or_default();
-    let elsewhere = selected_cli.is_some_and(|cli| store.signed_in_elsewhere(&project_id, cli));
+    let selected = store.selected_agent(&project_id);
+    let controls = selected
+        .as_deref()
+        .and_then(|agent| {
+            store
+                .project(&project_id)
+                .map(|p| p.controls_for(agent, None))
+        })
+        .unwrap_or_default();
+    let loading = selected
+        .as_deref()
+        .is_some_and(|agent| menu_loading(store, &project_id, agent));
 
     let agents: Vec<AgentChoice> = visible
         .iter()
@@ -223,25 +170,20 @@ pub fn cloud_session_menu(
         })
         .collect();
 
-    let controls = selected_cli
-        .map(|cli| project_snapshot.controls_for(cli))
-        .unwrap_or_default();
-
     let computer = cloud_computer_name(&project_id, cx);
     let notice = build_cloud_menu_notice(
         &project_id,
         &computer,
-        selected_cli,
-        &project_snapshot,
-        elsewhere,
+        selected.as_deref(),
         &store_entity,
+        cx,
     );
 
     let store_for_agent = store_entity.clone();
     let project_for_agent = project_id.clone();
     let on_agent: session_menu::ChooseAgent = Rc::new(move |id, _, cx| {
-        let cli = cloud_byo_agent_from_installation_id(&id);
-        store_for_agent.update(cx, |s, cx| s.select_agent(&project_for_agent, cli, cx));
+        let agent = cloud_agent(&id);
+        store_for_agent.update(cx, |s, cx| s.select_agent(&project_for_agent, agent, cx));
     });
 
     let store_for_control = store_entity.clone();
@@ -258,35 +200,29 @@ pub fn cloud_session_menu(
         current_agent: Some(active.id.to_owned()),
         on_agent: Some(on_agent),
         controls,
-        loading: selected_cli.is_some_and(|cli| menu_loading(&project_snapshot, cli)),
+        loading,
         on_control,
         disabled,
         notice,
     }
 }
 
-/// The model column shows "Loading models…" while nothing is known yet about
-/// `cli` on this computer (or it is checking / signing out).
-fn menu_loading(project: &ProjectPersonalAgent, cli: CliAgentId) -> bool {
-    matches!(
-        cloud_cli_readiness(project, cli),
-        CloudCliReadiness::Preparing
-            | CloudCliReadiness::CheckingSignIn
-            | CloudCliReadiness::SigningOut
-    ) && project.sign_in_requested != Some(cli)
+/// The model column shows "Loading models…" while the computer is being
+/// reached for `agent`.
+fn menu_loading(store: &ComputerAgentStore, project_id: &str, agent: &str) -> bool {
+    store.readiness(project_id, agent) == Readiness::Preparing
 }
 
-/// `signed_in_elsewhere`: the CLI is signed in on another cloud computer this
-/// session has seen, so the card says each computer signs in on its own.
+/// The card the menu shows for the chosen Agent: what it is billed to, and
+/// the one thing the person may need to do (sign the CLI in there).
 pub(super) fn build_cloud_menu_notice(
     project_id: &str,
     computer: &str,
-    selected_cli: Option<CliAgentId>,
-    project: &ProjectPersonalAgent,
-    signed_in_elsewhere: bool,
-    store_entity: &Entity<PersonalAgentStore>,
+    selected: Option<&str>,
+    store_entity: &Entity<ComputerAgentStore>,
+    cx: &App,
 ) -> Option<SessionMenuNotice> {
-    let Some(cli) = selected_cli else {
+    let Some(agent) = selected else {
         // Hosted Puppyone Agent: billed to PuppyOne credits, nothing to set up.
         return Some(SessionMenuNotice {
             heading: Some(t("cloud.agentCompute.billing.hosted").into()),
@@ -294,123 +230,91 @@ pub(super) fn build_cloud_menu_notice(
             ..Default::default()
         });
     };
-    let agent = cli_label(cli).to_owned();
-    let account = cli_account_name(cli).to_owned();
     let args = || {
         vec![
-            ("agent", Arg::Text(agent.clone())),
+            ("agent", Arg::Text(agent_label(agent))),
             ("computer", Arg::Text(computer.to_owned())),
-            ("account", Arg::Text(account.clone())),
+            ("account", Arg::Text(account_name(agent))),
         ]
     };
     let heading = Some(
         tf(
             "cloud.agentCompute.billing.byo",
-            &[("plan", Arg::Text(cli_plan_name(cli).to_owned()))],
+            &[("plan", Arg::Text(plan_name(agent)))],
         )
         .into(),
     );
-    let readiness = cloud_cli_readiness(project, cli);
+    let store = store_entity.read(cx);
+    let readiness = store.readiness(project_id, agent);
+    let requested = store
+        .project(project_id)
+        .is_some_and(|p| p.sign_in_requested.as_deref() == Some(agent));
 
-    // The one thing the person does: sign in. Waking and installing ride along.
-    if readiness.offers_sign_in() || project.sign_in_requested == Some(cli) {
-        let expired = matches!(readiness, CloudCliReadiness::NeedsSignIn { expired: true });
-        let signed_in_elsewhere = !expired && signed_in_elsewhere;
+    // The one thing the person does: sign in there, in a terminal.
+    if readiness == Readiness::NeedsSignIn || requested {
         let store = store_entity.clone();
         let pid = project_id.to_owned();
+        let agent_for_action = agent.to_owned();
         return Some(SessionMenuNotice {
             heading,
             setup: Some(SessionMenuSetup {
-                title: tf(
-                    if expired {
-                        "cloud.agentCompute.setup.signedOutTitle"
-                    } else {
-                        "cloud.agentCompute.setup.firstUseTitle"
-                    },
-                    &args(),
-                )
-                .into(),
-                body: tf(
-                    if expired {
-                        "cloud.agentCompute.setup.signedOutBody"
-                    } else if signed_in_elsewhere {
-                        "cloud.agentCompute.setup.anotherComputerBody"
-                    } else {
-                        "cloud.agentCompute.setup.firstUseBody"
-                    },
-                    &args(),
-                )
-                .into(),
-                action_label: tf(
-                    if expired {
-                        "cloud.agentCompute.signInAgain"
-                    } else {
-                        "cloud.agentCompute.signIn"
-                    },
-                    &args(),
-                )
-                .into(),
+                title: tf("cloud.agentCompute.setup.firstUseTitle", &args()).into(),
+                body: tf("cloud.computer.setup.body", &args()).into(),
+                action_label: tf("cloud.agentCompute.signIn", &args()).into(),
                 on_action: Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.request_sign_in(&pid, cli, cx));
+                    store.update(cx, |s, cx| s.request_sign_in(&pid, &agent_for_action, cx));
                 }),
             }),
-            selector: "cloud-byo-sign-in",
+            selector: "cloud-computer-sign-in",
             ..Default::default()
         });
     }
 
     match readiness {
-        CloudCliReadiness::Ready => {
-            let store_out = store_entity.clone();
-            let pid_out = project_id.to_owned();
-            let signed_in_as = project
-                .discovered_cli(cli)
-                .and_then(|a| a.account.as_ref())
-                .map(|a| a.label.trim().to_owned())
-                .filter(|label| !label.is_empty());
-            let footer_account = match signed_in_as {
-                Some(label) => tf(
-                    "cloud.agentCompute.signedInAs",
-                    &[
-                        ("computer", Arg::Text(computer.to_owned())),
-                        ("label", Arg::Text(label)),
-                    ],
-                ),
-                None => tf(
+        Readiness::Ready => Some(SessionMenuNotice {
+            heading,
+            footer_account: Some(
+                tf(
                     "cloud.agentCompute.signedIn",
                     &[("computer", Arg::Text(computer.to_owned()))],
-                ),
-            };
-            Some(SessionMenuNotice {
-                heading,
-                footer_account: Some(footer_account.into()),
-                footer_action_label: Some(t("cloud.personalAgent.signOut").into()),
-                on_footer_action: Some(Rc::new(move |_, cx| {
-                    store_out.update(cx, |s, cx| s.logout_cli(&pid_out, cli, cx));
-                })),
-                selector: "cloud-byo-ready",
-                ..Default::default()
-            })
-        }
-        CloudCliReadiness::NoModels => Some(SessionMenuNotice {
-            heading,
-            message: tf("cloud.agentCompute.status.noModels", &args()).into(),
-            is_error: true,
-            selector: "cloud-byo-models-empty",
+                )
+                .into(),
+            ),
+            selector: "cloud-computer-ready",
             ..Default::default()
         }),
-        CloudCliReadiness::NotOffered => Some(SessionMenuNotice {
+        Readiness::SigningIn => Some(SessionMenuNotice {
             heading,
-            message: tf("cloud.agentCompute.status.notOffered", &args()).into(),
-            is_error: true,
-            selector: "cloud-byo-not-offered",
+            message: tf("cloud.computer.status.signingIn", &args()).into(),
+            selector: "cloud-computer-signing-in",
             ..Default::default()
         }),
-        // Preparing / checking / signing out: the model column shows its
-        // loading row; the status row under the composer says the rest.
+        Readiness::NoHost => Some(SessionMenuNotice {
+            heading,
+            message: t("cloud.computer.noHost").into(),
+            is_error: true,
+            selector: "cloud-computer-no-host",
+            ..Default::default()
+        }),
+        Readiness::Failed(reason) => Some(SessionMenuNotice {
+            heading,
+            message: tf(
+                "cloud.agentCompute.status.failed",
+                &[
+                    ("agent", Arg::Text(agent_label(agent))),
+                    ("reason", Arg::Text(reason)),
+                ],
+            )
+            .into(),
+            is_error: true,
+            selector: "cloud-computer-failed",
+            ..Default::default()
+        }),
+        // Getting ready or not asked yet: the model column shows its loading
+        // row; the status row under the composer says the rest.
         _ => Some(SessionMenuNotice {
             heading,
-            selector: "cloud-byo-loading",
+            selector: "cloud-computer-loading",
             ..Default::default()
         }),
     }

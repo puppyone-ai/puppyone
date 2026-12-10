@@ -368,32 +368,27 @@ impl MachinePool {
         )
     }
 
-    /// Opens a fresh or restored Personal BYO Agent chat tab for `project_id`.
+    /// Opens a fresh or restored chat of `agent` (one of the cloud
+    /// computer's CLIs) on `project_id`'s computer, through its Host.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn personal_byo_chat_for_project(
+    pub(crate) fn computer_chat_for_project(
         &self,
         project_id: &str,
         tab_root: &Path,
         restore_session_id: Option<&str>,
-        fallback_cli: Option<crate::workspace::cloud::personal_agent::CliAgentId>,
-        fallback_title: Option<&str>,
+        agent: &str,
         model: Option<String>,
-        reasoning_effort: Option<crate::workspace::cloud::personal_agent::ReasoningEffort>,
         initial_prompt: Option<String>,
-        shared: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<crate::features::chat_session::UnifiedChatItem, String> {
-        self.hosted.personal_byo_chat_for_project(
+        self.hosted.computer_chat_for_project(
             project_id,
             tab_root,
             restore_session_id,
-            fallback_cli,
-            fallback_title,
+            agent,
             model,
-            reasoning_effort,
             initial_prompt,
-            shared,
             window,
             cx,
         )
@@ -450,11 +445,6 @@ impl MachinePool {
         cx.new(|cx| HistoryBrowser::new(std::rc::Rc::new(history), true, window, cx))
     }
 
-    /// Removes a deleted Personal BYO session snapshot & catalog entry on disk.
-    pub(crate) fn remove_byo_session(&self, project_id: &str, session_id: &str) {
-        self.hosted.remove_byo_session(project_id, session_id);
-    }
-
     /// Looks up a cached Cloud conversation `session_id` on `project_id`.
     pub(crate) fn session_for_project(
         &self,
@@ -473,21 +463,6 @@ impl MachinePool {
                 let sessions = self.hosted.sessions_for_project(&project_id);
                 (project_id, sessions)
             })
-            .collect()
-    }
-
-    /// Locally persisted Personal BYO sessions across every warm Cloud Machine.
-    pub(crate) fn all_live_byo_sessions(
-        &self,
-    ) -> Vec<(String, Vec<crate::features::cloud::ByoSessionSummary>)> {
-        self.hosted
-            .warm_projects()
-            .into_iter()
-            .map(|project_id| {
-                let sessions = self.hosted.byo_sessions_for_project(&project_id);
-                (project_id, sessions)
-            })
-            .filter(|(_, sessions)| !sessions.is_empty())
             .collect()
     }
 

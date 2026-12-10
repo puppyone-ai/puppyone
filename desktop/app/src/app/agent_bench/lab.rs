@@ -289,11 +289,11 @@ impl AgentBenchLauncher {
         self.shown_root()
             .is_some_and(|root| self.chats.capture_idle(root, cx))
     }
-    /// Dev captures (`cloud-byo:<state>`): a new chat on a fixture cloud
+    /// Dev captures (`cloud-computer:<state>`): a new chat on a fixture cloud
     /// computer (an offline `Hub`) whose chosen CLI stands at `state` (see
-    /// `PersonalAgentStore::lab_state`); `menu` and `ready` open the session
+    /// `ComputerAgentStore::lab_state`); `menu` and `ready` open the session
     /// menu. Nothing reaches the network.
-    pub(crate) fn capture_cloud_byo(&mut self, state: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn capture_cloud_computer(&mut self, state: &str, cx: &mut Context<Self>) -> bool {
         use crate::cloud::auth::{Cancellation, model::ApiRequest};
         use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
         const PROJECT: &str = "lab-cloud-computer";
@@ -317,8 +317,8 @@ impl AgentBenchLauncher {
         };
         let hub = crate::features::cloud::Hub::new(
             Client::new(Arc::new(Offline), PROJECT.into(), "wb-lab".into()),
-            "puppyone-cloud://lab/cloud-byo".into(),
-            std::env::temp_dir().join("puppyone-lab-cloud-byo"),
+            "puppyone-cloud://lab/cloud-computer".into(),
+            std::env::temp_dir().join("puppyone-lab-cloud-computer"),
             Box::new(|| {}),
         );
         self.active_cloud_target = Some(PROJECT.to_owned());
@@ -334,7 +334,7 @@ impl AgentBenchLauncher {
         }) else {
             return false;
         };
-        crate::features::cloud::global_personal_agent(cx)
+        crate::features::cloud::global_computer_agents(cx)
             .update(cx, |store, cx| store.lab_state(PROJECT, state, cx));
         if matches!(state, "menu" | "ready") {
             self.set_picker_open(LauncherSlot::Tab(tab), true, cx);

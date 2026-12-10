@@ -9,7 +9,8 @@
 //!   client of the Agent host, moved here from `desktop_agent`);
 //! - [`remote_host`]: another computer over SSH;
 //! - [`cloud_hosted`]: PuppyOne Cloud's hosted Agent (`cloud-pi`);
-//! - [`cloud_byo`]: a personal cloud computer running the user's own CLI Agent;
+//! - [`cloud_computer`]: the user's own CLI Agent on their cloud computer,
+//!   through the computer's PuppyOne Host;
 //! - [`memory`]: an in-memory reference implementation for tests.
 //!
 //! The contract's `session_port::conformance` suite runs against `memory`,
@@ -25,24 +26,15 @@
 mod agent_host_global;
 #[path = "local/infrastructure/host/window_runtime.rs"]
 mod window_runtime;
-use po_client::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
+#[allow(unused_imports)]
+pub use po_client::features::session_ports::cloud_computer;
+use po_client::features::session_ports::{cloud_hosted, local, memory, remote_host};
 
-#[cfg(any(test, feature = "dev-capture"))]
-pub use agent_host_global::{InProcessEngine, agent_host};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use agent_host_global::install_for_test;
-#[cfg(test)]
-pub(crate) use cloud_byo::apply_byo_stream_update;
-#[allow(unused_imports)]
-pub use cloud_byo::{
-    BYO_SESSION_PREFIX, ByoExecContext, ByoSessionRecord, ByoSessionSummary, ByoTurn,
-    CloudByoSessionPort, PersonalByoStreamHandle, clear_memory as clear_byo_memory,
-    is_byo_retained, is_byo_session_id, list as list_byo_sessions, load as load_byo_session,
-    remove as remove_byo_session, remove_storage as remove_byo_storage,
-    restore_record as restore_byo_session_record, save as save_byo_session,
-    summary_for as byo_session_summary,
-};
+#[cfg(any(test, feature = "dev-capture"))]
+pub use agent_host_global::{InProcessEngine, agent_host};
 pub(crate) use cloud_hosted::clear_transcript_memory;
 #[cfg(test)]
 pub(crate) use cloud_hosted::{

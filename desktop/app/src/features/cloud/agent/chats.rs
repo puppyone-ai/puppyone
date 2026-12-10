@@ -1,7 +1,7 @@
 //! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
 //! targets' Hubs (one per binding and workbench), the location shown, and
 //! its chats and History.
-use super::picker::{attach_cloud_picker, capture_byo_exec_context};
+use super::picker::attach_cloud_picker;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
@@ -9,8 +9,6 @@ use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
 use crate::features::chat_session::{
     UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
 };
-use crate::features::session_ports::ByoSessionSummary;
-use crate::features::session_ports::CloudByoSessionPort;
 use crate::features::session_ports::HostedHistory;
 use crate::features::session_ports::{
     CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL, HOSTED_INSTALLATION_ID as INSTALLATION_ID,
@@ -19,7 +17,6 @@ use crate::features::session_ports::{
 use crate::wake::Wake;
 use crate::workspace::Workspace;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
-use crate::workspace::cloud::personal_agent::{CliAgentId, ReasoningEffort};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -162,13 +159,9 @@ impl HostedChats {
         }
     }
 
-    /// Drops a single deleted Cloud Computer's warm Hub, media source,
-    /// locally persisted Personal BYO session snapshots, and live conversation
-    /// handles without disturbing other Cloud Computers.
+    /// Drops a single deleted Cloud Computer's warm Hub, media source and
+    /// live conversation handles without disturbing other Cloud Computers.
     pub fn remove_project(&mut self, project_id: &str) {
-        if let Some(hub) = self.hub_for(project_id) {
-            crate::features::session_ports::remove_byo_storage(hub.dir(), hub.storage());
-        }
         if self
             .hosted
             .as_ref()
@@ -182,27 +175,6 @@ impl HostedChats {
         self.conversations.borrow_mut().remove(project_id);
     }
 
-    /// Removes one deleted Personal BYO session snapshot & catalog entry on
-    /// `project_id`, notifies History watchers, and writes a cloud soft-delete
-    /// tombstone so other devices remove it and never resurrect it.
-    pub fn remove_byo_session(&self, project_id: &str, session_id: &str) {
-        if let Some(hub) = self.hub_for(project_id) {
-            crate::features::session_ports::remove_byo_session(
-                hub.dir(),
-                hub.storage(),
-                session_id,
-            );
-            hub.notify_history_changed();
-            if let Some(pa) = hub.personal_agent_client() {
-                let project_id = project_id.to_owned();
-                let session_id = session_id.to_owned();
-                std::thread::spawn(move || {
-                    let _ = pa.delete_session(&project_id, &session_id);
-                });
-            }
-        }
-    }
-
     /// Drops every warm Hub in this window (used when Cloud authority is revoked
     /// or the signed-in account changes).
     pub fn clear_all(&mut self) {
@@ -212,7 +184,6 @@ impl HostedChats {
         self.media_sources.clear();
         self.conversations.borrow_mut().clear();
         crate::features::session_ports::clear_transcript_memory();
-        crate::features::session_ports::clear_byo_memory();
     }
 
     /// The hosted location's Hub.
@@ -324,10 +295,11 @@ impl HostedChats {
         let port_dyn: Arc<dyn AgentSessionPort> = port;
         let controller = UnifiedSessionController::new(port_dyn, initial_sid, current_user, wake);
         let project_for_sync = project_id.clone();
+        let project_id_for_picker = project_id.clone();
         let conversation = cx.new(|cx| {
             let mut conv =
                 UnifiedChatConversation::new(controller, changes, media_source, window, cx);
-            attach_cloud_picker(&mut conv, hub, None, window, cx);
+            attach_cloud_picker(&mut conv, project_id_for_picker, None, window, cx);
             attach_chat_app_sync(&mut conv, project_for_sync, window, cx);
             conv
         });
@@ -340,60 +312,40 @@ impl HostedChats {
         Ok(UnifiedChatItem::new(conversation, root.to_path_buf()))
     }
 
-    /// Opens a fresh or restored **Personal BYO Agent** chat tab for `project_id`
-    /// backed directly by [`CloudByoSessionPort`] (zero Hosted Control Plane
-    /// `/runs` polling, zero stale `tab:{id}.json` receipt reads, zero Hosted
-    /// sandbox wake).
+    /// Opens a fresh or restored chat of `agent` (one of the computer's CLIs)
+    /// on `project_id`'s cloud computer, through the computer's PuppyOne Host
+    /// ([`CloudComputerSessionPort`](crate::features::cloud::agent_compute::CloudComputerSessionPort)).
+    /// Opening it wakes nothing; its first turn (or reading a restored one)
+    /// reaches the computer.
     #[allow(clippy::too_many_arguments)]
-    pub fn personal_byo_chat_for_project(
+    pub fn computer_chat_for_project(
         &self,
         project_id: &str,
         tab_root: &Path,
         restore_session_id: Option<&str>,
-        fallback_cli: Option<CliAgentId>,
-        fallback_title: Option<&str>,
+        agent: &str,
         model: Option<String>,
-        reasoning_effort: Option<ReasoningEffort>,
         initial_prompt: Option<String>,
-        _shared: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
-        let hub = self
-            .hub_for(project_id)
-            .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
-        let current_user = hub.current_user().map(str::to_owned);
-        let media_source = self.media_sources.get(project_id).cloned();
-        let exec_ctx = capture_byo_exec_context(project_id, cx);
-        let byo_port = match restore_session_id {
-            Some(sid) => {
-                let (record, needs_cloud_hydrate) =
-                    crate::features::session_ports::restore_byo_session_record(
-                        hub.dir(),
-                        hub.storage(),
-                        project_id,
-                        sid,
-                        fallback_cli,
-                        fallback_title,
-                    );
-                Arc::new(CloudByoSessionPort::from_restored(
-                    hub.clone(),
-                    record,
-                    exec_ctx,
-                    needs_cloud_hydrate,
-                )?)
-            }
-            None => Arc::new(CloudByoSessionPort::new_fresh(
-                hub.clone(),
-                fallback_cli
-                    .unwrap_or_else(crate::features::cloud::agent_compute::default_cloud_byo_agent),
-                model,
-                reasoning_effort,
-                exec_ctx,
-            )?),
+        let store = crate::features::cloud::agent_compute::global_computer_agents(cx);
+        let effort = store
+            .read(cx)
+            .project(project_id)
+            .and_then(|p| p.efforts.get(agent).cloned());
+        let choice = crate::features::cloud::agent_compute::AgentChoice {
+            agent: agent.to_owned(),
+            model,
+            effort,
         };
+        let port = crate::features::cloud::agent_compute::store::computer_port(
+            &store, project_id, choice, cx,
+        )?;
+        let current_user =
+            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let (wake, changes) = Wake::channel();
-        let port_dyn: Arc<dyn AgentSessionPort> = byo_port.clone();
+        let port_dyn: Arc<dyn AgentSessionPort> = port.clone();
         let controller = UnifiedSessionController::new(
             port_dyn,
             restore_session_id.map(str::to_owned),
@@ -405,10 +357,10 @@ impl HostedChats {
         {
             let _ = controller.submit(vec![InputPart::Text { text: prompt }]);
         }
+        let project = project_id.to_owned();
         let conversation = cx.new(|cx| {
-            let mut conv =
-                UnifiedChatConversation::new(controller, changes, media_source, window, cx);
-            attach_cloud_picker(&mut conv, hub, Some(byo_port), window, cx);
+            let mut conv = UnifiedChatConversation::new(controller, changes, None, window, cx);
+            attach_cloud_picker(&mut conv, project, Some(port), window, cx);
             conv
         });
         {
@@ -418,15 +370,6 @@ impl HostedChats {
             list.push(conversation.downgrade());
         }
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
-    }
-
-    /// All locally persisted Personal BYO sessions for `project_id`, newest
-    /// activity first (`0ms` metadata-only index read).
-    pub fn byo_sessions_for_project(&self, project_id: &str) -> Vec<ByoSessionSummary> {
-        let Some(hub) = self.hub_for(project_id) else {
-            return Vec::new();
-        };
-        crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage())
     }
 
     /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
@@ -570,23 +513,6 @@ impl HostedChats {
                 ..Default::default()
             })
             .collect();
-        for byo in crate::features::session_ports::list_byo_sessions(hub.dir(), hub.storage()) {
-            if excluded.contains(&byo.session_id)
-                || combined
-                    .iter()
-                    .any(|existing| existing.id == byo.session_id)
-            {
-                continue;
-            }
-            combined.push(crate::agent::contract::dto::SessionMetadata {
-                id: byo.session_id,
-                title: byo.title,
-                updated_at: byo.updated_at,
-                updated_at_known: Some(true),
-                runtime_id: Some(byo.runtime_id),
-                ..Default::default()
-            });
-        }
         combined.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         combined.truncate(limit);
         combined
@@ -618,7 +544,7 @@ impl HostedChats {
 
 /// Wires bidirectional chat-thread sync state and IM speaker attribution ONLY
 /// onto built-in Cloud Agent conversations (`chat_with_hub`). Never attached to
-/// Cloud BYO (Claude Code / Codex) or Local conversations.
+/// a cloud computer's CLI chats (Claude Code / Codex) or Local conversations.
 fn attach_chat_app_sync(
     conv: &mut UnifiedChatConversation,
     project_id: String,

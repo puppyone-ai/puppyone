@@ -51,7 +51,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Outcome of an optional pre-submit hook (e.g., switching an unstarted Cloud
-/// draft into a Personal BYO port or refusing submission when CLI auth is missing).
+/// draft into a chat of the computer's own CLI, or holding a send while that
+/// CLI is not signed in there).
 pub enum BeforeSubmitOutcome {
     Proceed,
     SwitchPort(Arc<dyn AgentSessionPort>),
@@ -140,7 +141,7 @@ pub struct UnifiedChatConversation {
 
 impl UnifiedChatConversation {
     /// Creates a unified chat conversation backed by [`UnifiedSessionController`]
-    /// over any [`AgentSessionPort`] (Cloud Hosted, Cloud BYO, Remote Host).
+    /// over any [`AgentSessionPort`] (Cloud Hosted, cloud computer, Remote Host).
     pub fn new(
         controller: UnifiedSessionController,
         changes: async_channel::Receiver<()>,

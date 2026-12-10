@@ -12,13 +12,26 @@
 //! ([`reach()`]), then runs the chosen Agent there. A CLI signs in on the
 //! computer in a terminal there
 //! ([`sign_in_launcher`](crate::workspace::hosts::protocol::sign_in_launcher)).
+//! [`ComputerAgents`] keeps what the apps know of each computer's Agents
+//! (reached or not, what its Host runs, which sign-in is open) and
+//! [`status_row`] says it under the composer.
+mod agents;
+mod catalog;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
 mod port;
 mod reach;
+mod status;
 
-pub use port::{AgentChoice, CloudComputerSessionPort};
-pub use reach::{CloudComputerHost, Reach, reach};
+pub use agents::{
+    Access, Computer, ComputerAgents, ComputerState, Done, Job, Readiness, SignIn, Step,
+};
+pub use catalog::{
+    account_name, agent_icon_key, agent_label, cloud_agent, cloud_agents, plan_name,
+};
+pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
+pub use reach::{CloudComputerHost, HOST_PHASE, Reach, is_no_host, reach, reach_with};
+pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};
 // Waking the computer (moves here with the rest of its lifecycle).
 pub use super::cloud_byo::agent_compute::Pace;

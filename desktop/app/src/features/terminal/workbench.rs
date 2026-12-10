@@ -27,6 +27,9 @@ pub struct TerminalItem {
     root: String,
     /// `session.ordinal`: the session's number among its project's terminals.
     ordinal: u32,
+    /// A session on another computer that ends with its view (a CLI's
+    /// sign-in there): a restored window reopens a new tab instead.
+    ephemeral: bool,
 }
 
 /// The next terminal number of the project at `root` (`Terminal 1`, ...).
@@ -85,6 +88,21 @@ impl TerminalItem {
             runtime,
             root: location,
             ordinal,
+            ephemeral: false,
+        }
+    }
+
+    /// A tab over a session running on another computer (`view`, e.g. a
+    /// CLI's sign-in on a cloud computer), titled `title`. It is not
+    /// restored: a reopened window shows a new tab in its place.
+    pub fn remote(view: Entity<TerminalView>, title: String, runtime: Option<Runtime>) -> Self {
+        Self {
+            view,
+            root: title.clone(),
+            title,
+            runtime,
+            ordinal: 1,
+            ephemeral: true,
         }
     }
 
@@ -97,6 +115,7 @@ impl TerminalItem {
             title,
             runtime,
             ordinal: 1,
+            ephemeral: false,
         }
     }
 
@@ -180,6 +199,9 @@ impl AgentBenchItem for TerminalItem {
     }
 
     fn retained(&self, _: &App) -> RetainedItem {
+        if self.ephemeral {
+            return RetainedItem::Launcher;
+        }
         RetainedItem::Terminal {
             title: self.title.clone(),
             runtime: self.runtime.map(|r| r.to_provider_id()),
@@ -293,6 +315,7 @@ mod integration_tests {
             runtime,
             root: root.to_string_lossy().into_owned(),
             ordinal: 2,
+            ephemeral: false,
         };
         let codex = cx.update(|cx| tab(Some(Runtime::from_static("codex"))).snapshot(cx));
         assert_eq!(codex.title, "my private");

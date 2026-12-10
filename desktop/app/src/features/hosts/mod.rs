@@ -39,7 +39,7 @@ pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_
 pub use link::HostStatus;
 pub use link::{HostLink, SharedFolder, global as host_link, read as read_link, start_at_login};
 pub use recents::Recent;
-pub use tools::{HostTools, Target, Tool};
+pub use tools::{HostTools, Target, Tool, remote_terminal};
 
 /// `recordRecentHostFolder`: `recent` first, and its account's last open.
 pub fn remember(recent: Recent) {
@@ -62,6 +62,40 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// The way to the signed-in account's computers' Hosts for its cloud
+/// computers (ADR-025 decision A): every new cloud computer runs a Host, so
+/// its Agents are reached like any other computer's, whether or not Other
+/// computers is offered. One pool per account; another account's
+/// connections end when it changes.
+struct AccountHosts {
+    authority: String,
+    hosts: Arc<Hosts>,
+}
+impl Global for AccountHosts {}
+
+/// The signed-in account's Hosts pool, or `None` when signed out.
+pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
+    let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    let authority =
+        serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string();
+    if let Some(current) = cx.try_global::<AccountHosts>() {
+        if current.authority == authority {
+            return Some(current.hosts.clone());
+        }
+        current.hosts.close_all();
+    }
+    let hosts = Hosts::new(Arc::new(BrokerCloud {
+        broker,
+        binding,
+        cancel: Default::default(),
+    }));
+    cx.set_global(AccountHosts {
+        authority,
+        hosts: hosts.clone(),
+    });
+    Some(hosts)
+}
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
