@@ -595,7 +595,6 @@ fn the_access_prompt_signs_in_retries_with_progress_and_offers_the_trial(cx: &mu
     use crate::features::chat_session::ComputeSnapshot;
     use crate::features::model_connections::compute_support::{hold, world};
     use gpui_kit::test::TestQueryExt as _;
-    use std::{cell::Cell, rc::Rc};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -761,7 +760,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     use crate::cloud::auth::model::{Binding, Environment};
     use serde_json::{Value, json};
     use std::{
-        cell::{Cell, RefCell},
+        cell::RefCell,
         rc::Rc,
         sync::{Arc, Mutex},
         time::Duration,

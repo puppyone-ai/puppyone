@@ -606,6 +606,7 @@ impl Library {
     ///   only refresh their `shared` flag and title.
     /// - Sessions the user removed stay dismissed.
     /// - New server sessions join as sleeping loose Cards under that Cloud Machine.
+    #[allow(dead_code)]
     pub fn reconcile_cloud_sessions(
         &mut self,
         project_id: &str,
@@ -1021,6 +1022,7 @@ impl Library {
     }
 
     /// Updates the `shared` visibility flag for a tracked Cloud task in place.
+    #[allow(dead_code)]
     pub fn set_cloud_session_shared(
         &mut self,
         project_id: &str,

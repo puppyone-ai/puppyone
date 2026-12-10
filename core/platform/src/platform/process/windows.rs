@@ -23,8 +23,8 @@ use windows::{
             },
             Pipes::CreatePipe,
             Threading::{
-                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, OpenProcess, PROCESS_SET_QUOTA,
-                PROCESS_TERMINATE, TerminateProcess,
+                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, OpenProcess,
+                PROCESS_SET_QUOTA, PROCESS_TERMINATE, TerminateProcess,
             },
         },
     },
@@ -143,6 +143,10 @@ pub(super) fn hide_console_window(command: &mut tokio::process::Command) {
 
 pub(super) fn hide_console_std(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW.0);
+}
+
+pub(super) fn detach_daemon_std(command: &mut Command) {
+    command.creation_flags((CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | DETACHED_PROCESS).0);
 }
 
 pub(super) fn apply_tokio_args(

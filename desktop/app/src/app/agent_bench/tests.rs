@@ -513,7 +513,10 @@ fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
     };
     launcher.update(cx, |l, cx| {
         l.set_preference_store(prefs.clone(), cx);
-        l.show_local(PathBuf::from("/project"), cx);
+        l.show_local(
+            std::env::temp_dir().join("puppyone-nonexistent-project-dir"),
+            cx,
+        );
         l.discovery_override = true;
         l.scanning = false;
         l.installations = vec![
@@ -1617,7 +1620,10 @@ fn switching_provider_persists_routing_syncs_placeholder_without_render_and_neve
 
     launcher.update(cx, |l, cx| {
         l.set_preference_store(prefs.clone(), cx);
-        l.show_local(PathBuf::from("/project"), cx);
+        l.show_local(
+            std::env::temp_dir().join("puppyone-nonexistent-project-dir"),
+            cx,
+        );
         l.discovery_override = true;
         // Simulate partial discovery where Claude arrived before Codex.
         l.scanning = true;

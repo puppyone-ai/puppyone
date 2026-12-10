@@ -352,13 +352,14 @@ impl HostLink {
                     Ok(peer) => peer,
                     Err(_) if start && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
-                        std::process::Command::new(program)
+                        let mut command = std::process::Command::new(program);
+                        command
                             .arg(HOST_ARGUMENT)
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .spawn()
-                            .map_err(|e| e.to_string())?;
+                            .stderr(std::process::Stdio::null());
+                        crate::platform::process::detach_daemon_std(&mut command);
+                        command.spawn().map_err(|e| e.to_string())?;
                         let mut found = None;
                         for _ in 0..100 {
                             tokio::time::sleep(Duration::from_millis(150)).await;

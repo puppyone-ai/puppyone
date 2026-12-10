@@ -85,7 +85,7 @@ fn install_entity(
 }
 
 /// Tests: install a store backed by a scripted [`ModelConnectionsPort`].
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-capture"))]
 pub(crate) fn install_service(
     service: Arc<dyn ModelConnectionsPort>,
     cx: &mut App,

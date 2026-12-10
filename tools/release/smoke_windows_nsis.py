@@ -326,7 +326,15 @@ def main() -> None:
                 proc.terminate()
                 proc.wait(timeout=10)
 
-        # 6. Serve v2 feed over local HTTP and exercise real Rust updater -> NSIS /S upgrade.
+        # 6. Serve v2 feed over local HTTP and exercise real Rust updater -> NSIS /S upgrade
+        # while a detached `--puppyone-host` daemon is actively holding the installed `.exe`.
+        host_data_dir = work / "host-data"
+        host_data_dir.mkdir(parents=True, exist_ok=True)
+        host_proc = subprocess.Popen(
+            [str(installed_exe), "--puppyone-host"],
+            env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
+        )
+        wait_for_file(host_data_dir / "channel1.sock", should_exist=True, timeout=20.0)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(v2_dir))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         port = server.server_address[1]
@@ -368,6 +376,9 @@ def main() -> None:
         finally:
             server.shutdown()
             server.server_close()
+            if host_proc.poll() is None:
+                host_proc.terminate()
+                host_proc.wait(timeout=10)
 
         # Verify installed executable upgraded to 0.4.91!
         info_v2 = json.loads(
@@ -382,10 +393,22 @@ def main() -> None:
         assert info_v2["version"] == "0.4.91", info_v2
         assert info_v2["channel"] == "stable", info_v2
 
-        # 7. Silent NSIS uninstall and cleanup verification.
-        run([uninstaller, "/S"])
-        wait_for_file(installed_exe, should_exist=False)
-        wait_for_file(install_dir, should_exist=False)
+        # 7. Silent NSIS uninstall and cleanup verification while v2 `--puppyone-host` is active.
+        host_v2_dir = work / "host-v2-data"
+        host_v2_dir.mkdir(parents=True, exist_ok=True)
+        host_v2 = subprocess.Popen(
+            [str(installed_exe), "--puppyone-host"],
+            env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_v2_dir)},
+        )
+        try:
+            wait_for_file(host_v2_dir / "channel1.sock", should_exist=True, timeout=20.0)
+            run([uninstaller, "/S"])
+            wait_for_file(installed_exe, should_exist=False)
+            wait_for_file(install_dir, should_exist=False)
+        finally:
+            if host_v2.poll() is None:
+                host_v2.terminate()
+                host_v2.wait(timeout=10)
         assert not check_hkcu_key_exists(r"Software\Classes\puppyone"), "URL scheme left behind"
         assert not check_hkcu_key_exists(
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ai.puppyone.desktop"

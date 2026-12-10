@@ -9,6 +9,7 @@ use std::{
 
 pub(crate) type Reply = Result<Value, Failed>;
 /// A request the service did not answer.
+#[allow(dead_code)]
 pub(crate) fn failed() -> Reply {
     Err(Failed)
 }

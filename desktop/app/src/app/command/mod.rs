@@ -50,6 +50,7 @@ pub enum Command {
     /// Search the Agent view's sidebar (⌘K).
     SearchSessions,
     /// Switch outer workspace shell explicitly (`Files` vs `Agent`).
+    #[allow(dead_code)]
     SetWorkspaceView(crate::features::settings::WorkspaceView),
     /// Toggle between `Files` and `Agent` outer workspace shells (⌘⇧A).
     ToggleWorkspaceView,

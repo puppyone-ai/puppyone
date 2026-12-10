@@ -19,12 +19,15 @@ With the old one-tree layout (and the checks' self-tests) `view(root)` is
 """
 from pathlib import Path
 import atexit
+import os
 import re
 import shutil
+import subprocess
 import tempfile
 
 LAYERS = ('core', 'desktop', 'host')
 _REAL = {}
+_JUNCTIONS = []
 
 
 def crate_dirs(root):
@@ -37,11 +40,45 @@ def crate_name(crate):
     return m.group(1)
 
 
+def _cleanup(out, junctions):
+    # Remove NTFS junctions explicitly before rmtree so targets are never traversed.
+    for junction in junctions:
+        try:
+            if junction.exists() or junction.is_symlink():
+                os.rmdir(junction)
+        except OSError:
+            pass
+    shutil.rmtree(out, ignore_errors=True)
+
+
 def _link(view, logical, real):
     dst = view / logical
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.symlink_to(real)
-    _REAL[str(logical)] = real
+    try:
+        dst.symlink_to(real)
+    except OSError:
+        try:
+            os.link(real, dst)
+        except OSError:
+            shutil.copy2(real, dst)
+    _REAL[logical.as_posix()] = real
+
+
+def _link_dir(view, name, real, junctions):
+    dst = view / name
+    try:
+        dst.symlink_to(real, target_is_directory=True)
+    except OSError:
+        if os.name == 'nt':
+            proc = subprocess.run(
+                ['cmd', '/c', 'mklink', '/J', str(dst), str(real)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if proc.returncode == 0 and dst.exists():
+                junctions.append(dst)
+                return
+        shutil.copytree(real, dst)
 
 
 def view(root):
@@ -51,7 +88,8 @@ def view(root):
     # One view per run (checks run side by side), removed when the run ends.
     (root / 'target').mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix='source-view-', dir=root / 'target'))
-    atexit.register(shutil.rmtree, out, True)
+    junctions = []
+    atexit.register(_cleanup, out, junctions)
     _REAL.clear()
     for crate in crate_dirs(root):
         src = crate / 'src'
@@ -66,19 +104,20 @@ def view(root):
             _link(out, Path('crates') / name / 'Cargo.toml', crate / 'Cargo.toml')
     probe = root / 'tools' / 'native-editor-probe'
     if probe.is_dir():
-        (out / 'native-editor-probe').symlink_to(probe)
+        _link_dir(out, 'native-editor-probe', probe, junctions)
     for name in ('assets', 'fixtures', 'tools', 'contracts'):
         if (root / name).is_dir():
-            (out / name).symlink_to(root / name)
+            _link_dir(out, name, root / name, junctions)
     return out
 
 
 def physical(text, root=None):
     """`src/a/b.rs` (and `crates/po-x/…`) in `text` → the real path, relative to `root`."""
     def real(m):
-        target = _REAL.get(m.group(0))
+        key = m.group(0).replace('\\', '/')
+        target = _REAL.get(key)
         if target is None:
             return m.group(0)
-        return str(target.relative_to(root)) if root else str(target)
+        return target.relative_to(root).as_posix() if root else target.as_posix()
     # Only a path that starts here: `desktop/app/src/…` is already real.
     return re.sub(r'(?<![\w./-])(?:(?:src|crates/po-[a-z-]+)/[\w./-]+\.(?:rs|toml)|Cargo\.toml)', real, text)

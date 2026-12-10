@@ -263,7 +263,11 @@ impl TerminalView {
             activity_timer: false,
             title: String::new(),
             // Agent CLIs run inside the same login shell host.
-            shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
+            shell: crate::platform::terminal::shell::ShellHost::system(None)
+                .map(|host| host.display_shell)
+                .unwrap_or_else(|_| {
+                    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+                }),
             drop_failed: false,
             relaunch: None,
             wake: None,

@@ -20,16 +20,9 @@ use std::sync::{
 };
 use std::time::Duration;
 
+#[derive(Default)]
 struct AnsweringLocalExecutor {
     stops: Mutex<HashMap<String, Arc<AtomicBool>>>,
-}
-
-impl Default for AnsweringLocalExecutor {
-    fn default() -> Self {
-        Self {
-            stops: Mutex::default(),
-        }
-    }
 }
 
 impl HostAgentExecutor for AnsweringLocalExecutor {
