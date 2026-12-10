@@ -120,7 +120,12 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     };
     if let Some(manifest) = config.cli_manifest.clone() {
         let (layout, runner) = seams.steward.unwrap_or_else(|| {
-            let home = std::env::var_os("HOME").map_or_else(|| config.data_dir.clone(), Into::into);
+            let home = crate::platform::paths::home_dir();
+            let home = if home.as_os_str().is_empty() {
+                config.data_dir.clone()
+            } else {
+                home
+            };
             (InstallLayout::under_home(&home), Arc::new(Npm))
         });
         tend_clis(handle.clone(), manifest, layout, runner);

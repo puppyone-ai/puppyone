@@ -622,7 +622,7 @@ fn channel1_local_socket_covers_all_8_session_operations() {
     let (h_c1, c1_srv) = start_parity_host(&data_c1);
     let outcome = run_channel1_scenarios(&data_c1, &ws_c1);
     runtime().block_on(c1_srv.stop());
-    let _ = runtime().block_on(h_c1.shutdown());
+    runtime().block_on(h_c1.shutdown());
 
     assert_eq!(
         outcome,

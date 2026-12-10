@@ -60,10 +60,9 @@ pub fn is_home_directory(path: &Path) -> bool {
     if home.as_os_str().is_empty() {
         return false;
     }
-    let home_canonical = crate::platform::paths::canonical_user_path(&home).unwrap_or(home.clone());
-    let path_canonical =
-        crate::platform::paths::canonical_user_path(path).unwrap_or_else(|_| path.to_path_buf());
-    path == home || path_canonical == home_canonical
+    let home_key = crate::platform::paths::canonical_identity_key(&home);
+    let path_key = crate::platform::paths::canonical_identity_key(path);
+    !home_key.is_empty() && path_key == home_key
 }
 
 /// Window-side defense-in-depth authorization predicate for bridged Channel 1

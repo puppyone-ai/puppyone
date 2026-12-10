@@ -19,7 +19,7 @@ import tempfile
 from source_identity import source_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
-CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
+CARGO = shutil.which('cargo') or str(Path.home() / ('.cargo/bin/cargo.exe' if os.name == 'nt' else '.cargo/bin/cargo'))
 
 
 @contextmanager
@@ -67,10 +67,36 @@ def validate_python_result(test, code, output):
     return None
 
 
+def _terminate_process_tree(process):
+    if hasattr(os, 'killpg') and hasattr(signal, 'SIGKILL'):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    elif os.name == 'nt':
+        subprocess.run(
+            ['taskkill', '/F', '/T', '/PID', str(process.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            process.kill()
+        except OSError:
+            pass
+    else:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
 def execute(command, *, env=None, timeout=240, cwd=ROOT):
-    process = subprocess.Popen(command, cwd=cwd, env=env, text=True,
+    popen_kwargs = {'start_new_session': True} if os.name != 'nt' else {
+        'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    }
+    process = subprocess.Popen(command, cwd=cwd, env=env, text=True, encoding='utf-8', errors='replace',
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               start_new_session=True)
+                               **popen_kwargs)
     def collected_output(output, diagnostics):
         # Native logging can bypass libtest capture and write while stdout is
         # halfway through "test name ... ok". Keep the streams separate until
@@ -82,11 +108,8 @@ def execute(command, *, env=None, timeout=240, cwd=ROOT):
         return process.returncode, collected_output(output, diagnostics)
     except subprocess.TimeoutExpired:
         # A timed-out test can own CLI children that inherit its output pipe.
-        # Kill the group, then drain it; killing only libtest leaves them behind.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # Kill the group/tree, then drain it; killing only libtest leaves them behind.
+        _terminate_process_tree(process)
         output, diagnostics = process.communicate()
         return 124, collected_output(output, diagnostics) + '\nVerification timed out.\n'
 
@@ -108,7 +131,7 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
     if features:
         command += ['--features', ','.join(features)]
     code, output = execute(command, env=env, timeout=1200) if required else (0, '')
-    (out / 'build.log').write_text(output)
+    (out / 'build.log').write_text(output, encoding='utf-8')
     binaries = {}
     support_binaries = {}
     if code == 0:
@@ -145,7 +168,7 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
                                                timeout=item.get('timeout', 240))
             error = validate_result(test, result_code, content)
         log = f'{index:02d}-{test.split("::")[-1]}.log'
-        (out / log).write_text(content)
+        (out / log).write_text(content, encoding='utf-8')
         print(f'{test}: {error or "passed"}', flush=True)
         return {**item, 'exit': result_code, 'passed': error is None, 'error': error, 'log': log}
 
@@ -169,7 +192,7 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
                                            cwd=path.parent, timeout=item.get('timeout', 240))
         error = validate_python_result(test, result_code, content)
         log = f'{index:02d}-{test.split(".")[-1]}.log'
-        (out / log).write_text(content)
+        (out / log).write_text(content, encoding='utf-8')
         checks.append({**item, 'exit': result_code, 'passed': error is None, 'error': error, 'log': log})
         print(f'{item["python"]}::{test}: {error or "passed"}', flush=True)
     unchanged = before == source_hashes()
@@ -182,5 +205,5 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
               'features': features,
               'sourceUnchangedDuringVerification': unchanged,
               'testDataIsolation': 'temporary-per-test-unless-explicit', **(metadata or {})}
-    receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+    receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return report

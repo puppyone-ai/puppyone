@@ -83,6 +83,7 @@ type PendingReplies =
 
 type PendingSubscriptions = Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<RunEvent>>>>;
 type ActiveSubscriptions = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<RunEvent>>>>;
+type NegotiatedProtocol = Arc<Mutex<Option<(u32, Vec<String>)>>>;
 
 /// Async multiplexed client over one `puppyone-agent-session` stream (local
 /// Unix socket or SSH subsystem).
@@ -93,7 +94,7 @@ pub struct RemoteAgentSessionClient {
     pending_subscriptions: PendingSubscriptions,
     subscriptions: ActiveSubscriptions,
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
-    negotiated_protocol: Arc<Mutex<Option<(u32, Vec<String>)>>>,
+    negotiated_protocol: NegotiatedProtocol,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }

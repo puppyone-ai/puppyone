@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import json
+import os
 import re
 from pathlib import Path
 import shutil
@@ -26,7 +27,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "tests/config/testing-contract.toml"
 BASELINE_PATH = ROOT / "tests/config/legacy-layout-baseline.json"
-CARGO = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+CARGO = shutil.which("cargo") or str(Path.home() / (".cargo/bin/cargo.exe" if os.name == "nt" else ".cargo/bin/cargo"))
 
 # Crate root entry points that are never referenced by a parent `mod` item:
 # each crate's src/main.rs or src/lib.rs (crates live in core/, desktop/ and host/;
@@ -313,7 +314,7 @@ def main() -> int:
     args = parser.parse_args()
 
     contract = load_contract(args.contract)
-    index_data = json.loads(args.index.read_text()) if args.index else run_source_index(ROOT)
+    index_data = json.loads(args.index.read_text(encoding="utf-8")) if args.index else run_source_index(ROOT)
 
     if args.write_baseline:
         res = validate_layout(index_data, contract, baseline_violations=set())
@@ -327,14 +328,15 @@ def main() -> int:
                 },
                 indent=2,
             )
-            + "\n"
+            + "\n",
+            encoding="utf-8",
         )
         print(f"Wrote {len(res['all_violation_keys'])} baseline entries to {args.baseline}")
         return 0
 
     baseline_set: set[str] = set()
     if args.baseline.exists():
-        baseline_set = set(json.loads(args.baseline.read_text()).get("violations", []))
+        baseline_set = set(json.loads(args.baseline.read_text(encoding="utf-8")).get("violations", []))
 
     res = validate_layout(index_data, contract, baseline_violations=baseline_set)
     st = res["stats"]
