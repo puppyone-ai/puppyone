@@ -163,7 +163,7 @@ pub struct ComposerView {
     /// not released (`retryMentionRemoval`).
     retried: Vec<String>,
     /// Optional custom trailing session picker (used by Cloud conversations
-    /// for Hosted + Personal BYO Agent switching and OAuth sign-in).
+    /// to switch between the hosted Agent and the computer's own CLIs).
     custom_picker: Option<CustomSessionPicker>,
 }
 

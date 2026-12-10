@@ -1,6 +1,6 @@
 """The Rust sources as the one `src/` tree the module paths name.
 
-The crates live in `core/*/` and `desktop/*/`, but every crate re-exports
+The crates live in `core/*/`, `desktop/*/` and `host/*/`, but every crate re-exports
 its modules under the names the sources use (`crate::platform`,
 `crate::features::…`), so a module path still names exactly one file in a
 single logical `src/` tree. The boundary checks reason in those module
@@ -23,7 +23,7 @@ import re
 import shutil
 import tempfile
 
-LAYERS = ('core', 'desktop')
+LAYERS = ('core', 'desktop', 'host')
 _REAL = {}
 
 

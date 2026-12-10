@@ -3,7 +3,7 @@
 //! `tools/reference-workbench-entry.tsx` exactly: the same detected agents,
 //! tab topology and Agent Chat content.
 use super::*;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::runtime::Runtime;
 use crate::features::agent_bench::LabTabs;
 use crate::features::chat_session::HistoryBrowserEvent;
 use crate::features::chat_session::UnifiedChatItem;
@@ -17,7 +17,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.installations = agents::lab_installations();
+        self.installations = po_provider_catalog::lab_installations();
         self.observations = crate::platform::local_agent_setup::completed_observations(
             &self.installations.iter().map(|i| i.id).collect::<Vec<_>>(),
         );
@@ -289,40 +289,17 @@ impl AgentBenchLauncher {
         self.shown_root()
             .is_some_and(|root| self.chats.capture_idle(root, cx))
     }
-    /// Dev captures (`cloud-byo:<state>`): a new chat on a fixture cloud
-    /// computer (an offline `Hub`) whose chosen CLI stands at `state` (see
-    /// `PersonalAgentStore::lab_state`); `menu` and `ready` open the session
+    /// Dev captures (`cloud-computer:<state>`): a new chat on a fixture cloud
+    /// computer whose chosen CLI stands at `state` (see
+    /// `ComputerAgentStore::lab_state`); `menu` and `ready` open the session
     /// menu. Nothing reaches the network.
-    pub(crate) fn capture_cloud_byo(&mut self, state: &str, cx: &mut Context<Self>) -> bool {
-        use crate::cloud::auth::{Cancellation, model::ApiRequest};
-        use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
+    pub(crate) fn capture_cloud_computer(&mut self, state: &str, cx: &mut Context<Self>) -> bool {
         const PROJECT: &str = "lab-cloud-computer";
-        struct Offline;
-        impl Transport for Offline {
-            fn request(&self, _: ApiRequest) -> Result<serde_json::Value, Error> {
-                Err(Error {
-                    status: None,
-                    code: None,
-                    request_id: None,
-                    unknown: false,
-                    message: "offline".into(),
-                })
-            }
-            fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
-                Ok(vec![])
-            }
-        }
         let Some(workbench) = self.workbench.upgrade() else {
             return false;
         };
-        let hub = crate::features::cloud::Hub::new(
-            Client::new(Arc::new(Offline), PROJECT.into(), "wb-lab".into()),
-            "puppyone-cloud://lab/cloud-byo".into(),
-            std::env::temp_dir().join("puppyone-lab-cloud-byo"),
-            Box::new(|| {}),
-        );
         self.active_cloud_target = Some(PROJECT.to_owned());
-        self.pool.register_test_hub(hub, &self.wake);
+        self.pool.register_test_project(PROJECT);
         self.show(PathBuf::from(PROJECT), cx);
         let blank = workbench
             .read(cx)
@@ -334,7 +311,7 @@ impl AgentBenchLauncher {
         }) else {
             return false;
         };
-        crate::features::cloud::global_personal_agent(cx)
+        crate::features::cloud::global_computer_agents(cx)
             .update(cx, |store, cx| store.lab_state(PROJECT, state, cx));
         if matches!(state, "menu" | "ready") {
             self.set_picker_open(LauncherSlot::Tab(tab), true, cx);

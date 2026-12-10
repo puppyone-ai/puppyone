@@ -155,7 +155,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             quietColors: catalog.quietColors
         )
         computerNames[cid] = demoComp.name
-        personalAgentsClient = debugByoDemoAgents(
+        personalAgentsClient = debugDemoAgents(
             mode: byoDemoMode,
             computerId: cid,
             events: CoreAgentsListener(openUrls: false) { [weak self] cid, copiedCode in

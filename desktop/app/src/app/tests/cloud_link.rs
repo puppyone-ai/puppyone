@@ -1,9 +1,13 @@
 //! The app's own link to a Cloud project and one of its hosted Agent
 //! conversations (`<scheme>://cloud/projects/{id}?session={id}`).
 use super::*;
+use crate::agent::contract::session_port::{DurableRun, DurableRunState, SessionSummary};
 use crate::cloud::auth::{Error as AuthError, Responder};
-use crate::features::chat_session::UnifiedChatConversation;
 use crate::features::agent_bench::ItemKind;
+use crate::features::chat_session::UnifiedChatConversation;
+use crate::features::cloud::agent_compute::{
+    global_computer_agents, testing as computer_testing,
+};
 use core::prelude::v1::test;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -24,8 +28,7 @@ fn fresh_project() -> String {
     format!("project-{}", uuid::Uuid::new_v4())
 }
 
-/// The Cloud: `project` opens, `project-denied` refuses its person, and
-/// `sess-1` and `sess-2` are conversations of this person's `project`.
+/// The Cloud: `project` opens, `project-denied` refuses its person.
 fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
     let project = project.to_owned();
     Arc::new(move |request| {
@@ -33,21 +36,6 @@ fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
         let path = request.path.as_str();
         if path.contains("project-denied") {
             return Err(AuthError::Http(403));
-        }
-        if let Some(session) = request
-            .path
-            .strip_prefix("/agents/sessions/")
-            .and_then(|rest| rest.strip_suffix("/runs"))
-        {
-            return match session {
-                "sess-1" | "sess-2" => Ok(json!({"data": [{
-                    "id": format!("run-{session}"), "project_id": project,
-                    "agent_id": "agent-1", "session_id": session,
-                    "request_id": "req", "prompt": "Tidy the notes", "state": "succeeded",
-                    "sequence": 3, "snapshot": {"text": "Done"},
-                    "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:01:00Z"}]})),
-                _ => Err(AuthError::Http(404)),
-            };
         }
         Ok(if path.ends_with("/repository-context") {
             json!({"code": 0, "data": {
@@ -67,11 +55,49 @@ fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
     })
 }
 
+fn seeded_host() -> computer_testing::Computer {
+    let comp = computer_testing::computer(true, &[]);
+    for sid in ["sess-1", "sess-2"] {
+        comp.host.seed_session(
+            SessionSummary {
+                id: sid.into(),
+                title: Some("Tidy the notes".into()),
+                provider_id: Some("puppyone-agent".into()),
+                updated_at: "2026-11-01T00:01:00Z".into(),
+                ..SessionSummary::default()
+            },
+            vec![DurableRun {
+                id: format!("run-{sid}"),
+                session_id: sid.into(),
+                request_id: "req".into(),
+                state: DurableRunState::Succeeded,
+                sequence: 3,
+                prompt: "Tidy the notes".into(),
+                assistant_text: "Done".into(),
+                created_at: "2026-11-01T00:00:00Z".into(),
+                updated_at: "2026-11-01T00:01:00Z".into(),
+                ..DurableRun::default()
+            }],
+        );
+    }
+    comp
+}
+
 fn signed_in(
     cx: &mut TestAppContext,
     responder: Responder,
-) -> (Entity<Shell>, &mut VisualTestContext, tempfile::TempDir) {
+) -> (
+    Entity<Shell>,
+    &mut VisualTestContext,
+    tempfile::TempDir,
+    computer_testing::Computer,
+) {
     let (view, cx) = setup(cx);
+    let comp = seeded_host();
+    cx.update(|_, cx| {
+        let store = global_computer_agents(cx);
+        computer_testing::install(&store, &comp, cx);
+    });
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
@@ -96,7 +122,7 @@ fn signed_in(
     });
     command(&view, cx, Command::Home);
     assert!(view.read_with(cx, |s, cx| s.on_home(cx)));
-    (view, cx, temp)
+    (view, cx, temp, comp)
 }
 
 /// The platform hands a link to the app outside any window's update.
@@ -144,7 +170,7 @@ fn agent_requests(seen: &Arc<Mutex<Vec<String>>>) -> usize {
 fn a_link_opens_the_project_and_then_its_conversation(cx: &mut TestAppContext) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let project = fresh_project();
-    let (view, cx, _temp) = signed_in(cx, responder(seen.clone(), &project));
+    let (view, cx, _temp, _comp) = signed_in(cx, responder(seen.clone(), &project));
     let windows = cx.update(|_, cx| windows::count(cx));
     assert!(open_link(cx, link(&project, Some("sess-1"))));
     settle_cloud(&view, cx, "the project", &|s, cx| {
@@ -178,7 +204,7 @@ fn a_link_opens_the_project_and_then_its_conversation(cx: &mut TestAppContext) {
 fn a_link_to_an_open_project_brings_its_window_forward(cx: &mut TestAppContext) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let project = fresh_project();
-    let (first, cx, _temp) = signed_in(cx, responder(seen.clone(), &project));
+    let (first, cx, _temp, _comp) = signed_in(cx, responder(seen.clone(), &project));
     first.update_in(cx, |s, w, cx| {
         s.open_cloud_link(project.clone(), None, w, cx)
     });
@@ -227,17 +253,19 @@ fn a_link_to_an_open_project_brings_its_window_forward(cx: &mut TestAppContext) 
 fn a_conversation_that_is_not_theirs_only_opens_the_project(cx: &mut TestAppContext) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let project = fresh_project();
-    let (view, cx, _temp) = signed_in(cx, responder(seen.clone(), &project));
+    let (view, cx, _temp, comp) = signed_in(cx, responder(seen.clone(), &project));
     assert!(open_link(cx, link(&project, Some("sess-unknown"))));
     settle_cloud(&view, cx, "the project", &|s, cx| {
         s.hosted_project(cx).as_deref() == Some(project.as_str())
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !seen
+    while !comp
+        .host
+        .opened_sessions
         .lock()
         .unwrap()
         .iter()
-        .any(|p| p == "/agents/sessions/sess-unknown/runs")
+        .any(|id| id == "sess-unknown")
     {
         assert!(
             std::time::Instant::now() < deadline,
@@ -260,11 +288,12 @@ fn a_conversation_that_is_not_theirs_only_opens_the_project(cx: &mut TestAppCont
             s.dialog_names(cx)
         )
     });
-    // A malformed session is the same as none: nothing is asked of the Cloud.
-    let before = agent_requests(&seen);
+    // A malformed session is the same as none: nothing is asked of the Host or Cloud.
+    let before = comp.host.opened_sessions.lock().unwrap().len();
     assert!(open_link(cx, link(&project, Some("a%2Fb"))));
     draw(cx);
-    assert_eq!(agent_requests(&seen), before);
+    assert_eq!(comp.host.opened_sessions.lock().unwrap().len(), before);
+    assert_eq!(agent_requests(&seen), 0);
 }
 
 /// A project this person cannot open does not open: the ordinary opening
@@ -273,7 +302,7 @@ fn a_conversation_that_is_not_theirs_only_opens_the_project(cx: &mut TestAppCont
 fn a_link_to_a_project_without_access_only_notifies(cx: &mut TestAppContext) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let project = fresh_project();
-    let (view, cx, _temp) = signed_in(cx, responder(seen.clone(), &project));
+    let (view, cx, _temp, _comp) = signed_in(cx, responder(seen.clone(), &project));
     assert!(open_link(cx, link("project-denied", Some("sess-1"))));
     settle_cloud(&view, cx, "the notice", &|s, cx| {
         s.has_dialog("CloudRecovery", cx)

@@ -1,15 +1,59 @@
-//! JSON-line wire protocol for the `puppyone-agent-session` SSH subsystem.
+//! JSON-line wire protocol for Channel 1 (`puppyone-agent-session`) shared
+//! identically across Local Unix sockets and Remote SSH tunnels.
 //!
 //! Every payload type comes directly from [`crate::agent::contract::session_port`]
-//! so Local, Remote Host, and Cloud share one identical Channel 1 vocabulary.
+//! and [`crate::agent::contract::dto`] so Local, Remote Host, and Cloud share
+//! one identical Channel 1 vocabulary.
+use crate::agent::contract::dto::DraftReference;
 use crate::agent::contract::session_port::{
-    DurableRun, MachineCapabilities, RunEvent, SessionControlAction, SessionPortError,
-    SessionSummary, SubmitTurn,
+    BackgroundProcessInfo, BackgroundProcessOutput, CHANNEL1_PROTOCOL_VERSION, DurableRun,
+    MachineCapabilities, ModelConnectionsRead, ProviderAccountStatus, RunEvent,
+    SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput, SubmitTurn,
 };
 use serde::{Deserialize, Serialize};
 
 /// SSH subsystem name for Channel 1 on PuppyOne Host (peer of `puppyone-files`).
 pub const AGENT_SESSION_SUBSYSTEM: &str = super::super::protocol::AGENT_SESSION_SUBSYSTEM;
+
+/// Current Channel 1 wire protocol version advertised by this Host.
+pub const AGENT_SESSION_PROTOCOL_VERSION: u32 = CHANNEL1_PROTOCOL_VERSION;
+
+/// Original Channel 1 v1 operation names (supported by all v1 and v2 Hosts).
+pub const AGENT_SESSION_V1_OPS: &[&str] = &[
+    "capabilities",
+    "list_sessions",
+    "get_runs",
+    "submit",
+    "receipt",
+    "poll_events",
+    "control",
+];
+
+/// Full Channel 1 v2 operation catalog advertised in
+/// [`MachineCapabilities::supported_ops`].
+pub const AGENT_SESSION_V2_OPS: &[&str] = &[
+    "capabilities",
+    "list_sessions",
+    "get_runs",
+    "submit",
+    "receipt",
+    "poll_events",
+    "control",
+    "fork_session",
+    "archive_session",
+    "delete_session",
+    "compact_session",
+    "stage_references",
+    "revoke_references",
+    "resolve_workspace_references",
+    "list_model_connections",
+    "read_account",
+    "list_background_processes",
+    "read_background_process_output",
+    "stop_background_process",
+    "subscribe_events",
+    "unsubscribe_events",
+];
 
 /// Maximum single JSON-line frame size (32 MiB — accommodates up to 4 × 10 MiB
 /// base64 image attachments plus prompt/tool metadata).
@@ -18,14 +62,21 @@ pub const MAX_AGENT_SESSION_LINE_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum concurrent in-flight requests on one `puppyone-agent-session` channel.
 pub const MAX_SESSION_REQUESTS_IN_FLIGHT: usize = 16;
 
+fn default_true() -> bool {
+    true
+}
+
 /// Client -> Host Channel 1 RPC payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
+    // --- v1 operations ---
     Capabilities,
     ListSessions {
         #[serde(default)]
         limit: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_archived: bool,
     },
     GetRuns {
         session_id: String,
@@ -45,18 +96,217 @@ pub enum AgentSessionRequest {
         run_id: String,
         action: SessionControlAction,
     },
+
+    // --- v2 Session management ---
+    ForkSession {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
+    },
+    ArchiveSession {
+        session_id: String,
+        #[serde(default = "default_true")]
+        archived: bool,
+        #[serde(default)]
+        archive_native: bool,
+    },
+    DeleteSession {
+        session_id: String,
+        #[serde(default)]
+        delete_native: bool,
+    },
+    CompactSession {
+        session_id: String,
+    },
+
+    // --- v2 File references ---
+    StageReferences {
+        epoch: String,
+        files: Vec<StageReferenceInput>,
+    },
+    RevokeReferences {
+        tokens: Vec<String>,
+    },
+    ResolveWorkspaceReferences {
+        paths: Vec<String>,
+    },
+
+    // --- v2 Model connections & account reads ---
+    ListModelConnections {
+        #[serde(default)]
+        refresh: bool,
+    },
+    ReadAccount {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runtime_id: Option<String>,
+        #[serde(default)]
+        refresh: bool,
+    },
+
+    // --- v2 Background process management ---
+    ListBackgroundProcesses {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    ReadBackgroundProcessOutput {
+        process_id: String,
+        #[serde(default)]
+        offset: u64,
+        #[serde(default)]
+        max_bytes: usize,
+    },
+    StopBackgroundProcess {
+        process_id: String,
+        #[serde(default)]
+        force: bool,
+    },
+
+    // --- v2 Push event subscriptions ---
+    SubscribeEvents {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(default)]
+        after_seq: u64,
+    },
+    UnsubscribeEvents {
+        subscription_id: String,
+    },
+}
+
+impl AgentSessionRequest {
+    /// Wire operation tag matching `#[serde(tag = "op", rename_all = "snake_case")]`.
+    pub const fn op_name(&self) -> &'static str {
+        match self {
+            Self::Capabilities => "capabilities",
+            Self::ListSessions { .. } => "list_sessions",
+            Self::GetRuns { .. } => "get_runs",
+            Self::Submit { .. } => "submit",
+            Self::Receipt { .. } => "receipt",
+            Self::PollEvents { .. } => "poll_events",
+            Self::Control { .. } => "control",
+            Self::ForkSession { .. } => "fork_session",
+            Self::ArchiveSession { .. } => "archive_session",
+            Self::DeleteSession { .. } => "delete_session",
+            Self::CompactSession { .. } => "compact_session",
+            Self::StageReferences { .. } => "stage_references",
+            Self::RevokeReferences { .. } => "revoke_references",
+            Self::ResolveWorkspaceReferences { .. } => "resolve_workspace_references",
+            Self::ListModelConnections { .. } => "list_model_connections",
+            Self::ReadAccount { .. } => "read_account",
+            Self::ListBackgroundProcesses { .. } => "list_background_processes",
+            Self::ReadBackgroundProcessOutput { .. } => "read_background_process_output",
+            Self::StopBackgroundProcess { .. } => "stop_background_process",
+            Self::SubscribeEvents { .. } => "subscribe_events",
+            Self::UnsubscribeEvents { .. } => "unsubscribe_events",
+        }
+    }
+
+    /// Minimum Channel 1 protocol version required to dispatch this request.
+    pub const fn min_protocol_version(&self) -> u32 {
+        match self {
+            Self::Capabilities
+            | Self::ListSessions { .. }
+            | Self::GetRuns { .. }
+            | Self::Submit { .. }
+            | Self::Receipt { .. }
+            | Self::PollEvents { .. }
+            | Self::Control { .. } => 1,
+            _ => AGENT_SESSION_PROTOCOL_VERSION,
+        }
+    }
 }
 
 /// Host -> Client Channel 1 RPC result payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentSessionResponse {
-    Capabilities { capabilities: MachineCapabilities },
-    Sessions { sessions: Vec<SessionSummary> },
-    Runs { runs: Vec<DurableRun> },
-    Run { run: DurableRun },
-    Receipt { run: Option<DurableRun> },
-    Events { events: Vec<RunEvent> },
+    // --- v1 responses ---
+    Capabilities {
+        capabilities: MachineCapabilities,
+    },
+    Sessions {
+        sessions: Vec<SessionSummary>,
+    },
+    Runs {
+        runs: Vec<DurableRun>,
+    },
+    Run {
+        run: DurableRun,
+    },
+    Receipt {
+        run: Option<DurableRun>,
+    },
+    Events {
+        events: Vec<RunEvent>,
+    },
+
+    // --- v2 responses ---
+    Session {
+        session: SessionSummary,
+    },
+    SessionArchived {
+        session_id: String,
+        archived: bool,
+    },
+    SessionDeleted {
+        session_id: String,
+        deleted: bool,
+        #[serde(default)]
+        native_deleted: bool,
+    },
+    SessionCompacted {
+        session_id: String,
+        compacted: bool,
+    },
+    References {
+        references: Vec<DraftReference>,
+    },
+    Revoked {
+        revoked_count: usize,
+    },
+    ModelConnections {
+        snapshot: ModelConnectionsRead,
+    },
+    Account {
+        status: ProviderAccountStatus,
+    },
+    BackgroundProcesses {
+        processes: Vec<BackgroundProcessInfo>,
+    },
+    BackgroundProcessOutput {
+        output: BackgroundProcessOutput,
+    },
+    BackgroundProcess {
+        process: BackgroundProcessInfo,
+    },
+    Subscribed {
+        subscription_id: String,
+    },
+    Unsubscribed {
+        subscription_id: String,
+        removed: bool,
+    },
+}
+
+/// Server-initiated push frame delivered over a subscribed Channel 1 stream.
+///
+/// Carried inside [`WireResponse`] with `id == 0` and `push: Some(...)` so RPC
+/// replies stay byte-identical to v1 and older parsers never collide with a
+/// pending request id (which starts at `1`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WirePush {
+    RunEvents {
+        subscription_id: String,
+        events: Vec<RunEvent>,
+    },
+    SubscriptionClosed {
+        subscription_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 /// Numbered wire envelope sent by the client.
@@ -66,12 +316,55 @@ pub struct WireRequest {
     pub request: AgentSessionRequest,
 }
 
-/// Numbered wire envelope returned by the host.
+/// Outer wire envelope parsed before decoding `request` so a v2 server can
+/// answer future unknown operations with structured `Unsupported` errors
+/// without dropping the stream.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct RawWireRequest {
+    pub id: u64,
+    pub request: serde_json::Value,
+}
+
+/// Numbered wire envelope returned by the host (either an RPC reply with
+/// `id > 0` and `push: None`, or a server-initiated push frame with `id == 0`
+/// and `push: Some(...)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireResponse {
+    #[serde(default)]
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<AgentSessionResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<SessionPortError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<WirePush>,
+}
+
+impl WireResponse {
+    pub fn ok(id: u64, result: AgentSessionResponse) -> Self {
+        Self {
+            id,
+            result: Some(result),
+            error: None,
+            push: None,
+        }
+    }
+
+    pub fn err(id: u64, error: SessionPortError) -> Self {
+        Self {
+            id,
+            result: None,
+            error: Some(error),
+            push: None,
+        }
+    }
+
+    pub fn push(push: WirePush) -> Self {
+        Self {
+            id: 0,
+            result: None,
+            error: None,
+            push: Some(push),
+        }
+    }
 }

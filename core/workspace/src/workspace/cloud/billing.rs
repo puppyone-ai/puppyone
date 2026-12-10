@@ -206,12 +206,30 @@ pub struct Runtime {
     #[serde(default)]
     pub allowance: Option<Allowance>,
 }
+/// One Cloud Computer's time this month, as the meter counted it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ComputerUsage {
+    pub computer_id: String,
+    /// `computer.personal` or `computer.project`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub units: u64,
+    #[serde(default)]
+    pub running: bool,
+    /// `ok`, `low` or `exhausted` while it runs.
+    #[serde(default)]
+    pub state: Option<String>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Usage {
     #[serde(default)]
     pub runtime: Runtime,
     #[serde(default)]
     pub storage: Storage,
+    /// Per-computer time; absent from servers that bill agents, not computers.
+    #[serde(default)]
+    pub computers: Vec<ComputerUsage>,
 }
 /// `catalogPersonalOffer`: one plan is sold, the cheapest public paid one. A
 /// purchase cannot start without it: an amount charged comes from the

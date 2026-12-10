@@ -3,7 +3,7 @@
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::installation::executable_resolver::ResolvedCandidate;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::agent::tooling::installation::installation_definition::NameSpec;
 use crate::agent::tooling::installation::installation_registry::{
     DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY, get_local_agent_installation_definition,
@@ -51,7 +51,7 @@ pub struct LocalAgentTool {
     pub installation_id: String,
     pub display_name: String,
     /// The executables a test candidate is invoked as.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub executable_names: Vec<String>,
     pub probe: LocalToolProbe,
     pub unavailable_message: String,
@@ -69,7 +69,7 @@ pub fn local_agent_tool_registry_defaults() -> Vec<LocalAgentToolDescriptor> {
     DEFAULT_TOOLS.get().map(|load| load()).unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn name_of(spec: &NameSpec) -> String {
     let NameSpec::Text(name) = spec;
     name.clone()
@@ -111,7 +111,7 @@ pub fn create_local_agent_tool_registry(
                 )));
             }
             Ok(LocalAgentTool {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 executable_names: match definition {
                     Some(definition) => definition.executable_names.iter().map(name_of).collect(),
                     None => descriptor.executable_names.clone().unwrap_or_default(),

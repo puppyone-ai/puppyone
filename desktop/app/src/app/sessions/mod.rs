@@ -515,87 +515,18 @@ impl Sessions {
         self.launcher.read(cx).current_cloud_user(project_id)
     }
 
-    /// Locks (`shared = false`) or shares (`shared = true`) one of the signed-in
-    /// user's Cloud tasks on `project_id`, updating the server and local library.
-    pub fn set_cloud_session_visibility(
-        &mut self,
-        project_id: String,
-        thread_id: String,
-        shared: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(hub) = self.launcher.read(cx).hub_for_cloud(&project_id) else {
-            return;
-        };
-        let (tx, rx) = async_channel::bounded(1);
-        hub.set_session_visibility(
-            thread_id.clone(),
-            shared,
-            Box::new(move |result| {
-                let _ = tx.send_blocking(result);
-            }),
-        );
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(updated)) = rx.recv().await {
-                let _ = this.update(cx, |s, cx| {
-                    if s.library.set_cloud_session_shared(
-                        &project_id,
-                        &thread_id,
-                        updated.is_shared(),
-                    ) {
-                        s.persist();
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Reconciles live Cloud Machine sessions from `MachinePool` into `Library`
+    /// Reconciles live Cloud Computer Host sessions into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Sync live workbench tabs first so any newly assigned server thread_id
-        // is already recorded in `self.library` before reconciling Hub history.
+        // is already recorded in `self.library` before reconciling Host chats.
         self.refresh(cx);
-        let live_sessions = self.launcher.read(cx).all_live_cloud_sessions();
         let mut changed = false;
-        let mut tabs_to_close = Vec::new();
-        for (project_id, sessions) in live_sessions {
+        let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
+        for (project_id, chats) in computer_chats {
             changed |= self
                 .library
-                .reconcile_cloud_sessions(&project_id, &sessions);
-            let hub = self.launcher.read(cx).hub_for_cloud(&project_id);
-            if let Some(hub) = hub
-                && hub.history().loaded
-                && let Some(me) = hub.current_user()
-            {
-                let present: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-                let vanished =
-                    self.library
-                        .prune_absent_teammate_cloud_sessions(&project_id, me, &present);
-                if !vanished.is_empty() {
-                    changed = true;
-                    for session_id in vanished {
-                        self.unread.remove(&session_id);
-                        self.recent.retain(|r| r != &session_id);
-                        if let Some(live) = self.live.get(&session_id)
-                            && !live.state.busy()
-                        {
-                            tabs_to_close.push(live.tab);
-                        }
-                    }
-                }
-            }
-        }
-        let live_byo_sessions = self.launcher.read(cx).all_live_cloud_byo_sessions();
-        for (project_id, byo_sessions) in live_byo_sessions {
-            changed |= self
-                .library
-                .reconcile_cloud_byo_sessions(&project_id, &byo_sessions);
-        }
-        for tab in tabs_to_close {
-            self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+                .reconcile_cloud_computer_chats(&project_id, &chats);
         }
         if changed {
             self.persist();
@@ -1784,23 +1715,6 @@ impl Sessions {
         if self.card_busy(card) {
             return;
         }
-        let byo_to_forget: Vec<(String, String)> = card
-            .sessions
-            .iter()
-            .filter_map(|s| {
-                let project_id = s.cloud_project.as_deref()?;
-                let (runtime_id, thread) = match s.saved.as_ref()? {
-                    RetainedItem::Chat {
-                        runtime_id,
-                        thread: Some(thread),
-                        ..
-                    } => (runtime_id.as_deref(), thread),
-                    _ => return None,
-                };
-                crate::features::cloud::is_byo_retained(runtime_id, Some(thread.as_str()))
-                    .then(|| (project_id.to_owned(), thread.clone()))
-            })
-            .collect();
         let tabs: Vec<Id> = card
             .sessions
             .iter()
@@ -1808,11 +1722,6 @@ impl Sessions {
             .collect();
         if !self.library.remove_card(id) {
             return;
-        }
-        for (project_id, session_id) in byo_to_forget {
-            self.launcher
-                .read(cx)
-                .forget_byo_session(&project_id, &session_id);
         }
         for tab in tabs {
             self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
@@ -1836,21 +1745,6 @@ impl Sessions {
             return;
         }
         for session in cards.iter().flat_map(|c| &c.sessions) {
-            if let Some(project_id) = session.cloud_project.as_deref()
-                && let Some(RetainedItem::Chat {
-                    runtime_id,
-                    thread: Some(thread),
-                    ..
-                }) = session.saved.as_ref()
-                && crate::features::cloud::is_byo_retained(
-                    runtime_id.as_deref(),
-                    Some(thread.as_str()),
-                )
-            {
-                self.launcher
-                    .read(cx)
-                    .forget_byo_session(project_id, thread);
-            }
             if let Some(tab) = self.live.get(&session.id).map(|l| l.tab) {
                 self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
             }
@@ -2026,7 +1920,7 @@ impl Sessions {
     /// running, waiting or finished unseen. The saved sessions sleep;
     /// nothing is saved.
     pub(in crate::app) fn lab_fixture(&mut self, cx: &mut Context<Self>) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         self.loaded = false;
         let connect = self
             .library
@@ -2175,6 +2069,16 @@ impl Sessions {
 
 #[cfg(test)]
 impl Sessions {
+    pub(in crate::app) fn reconcile_cloud_sessions_for_test(
+        &mut self,
+        project_id: &str,
+        sessions: &[crate::workspace::cloud::agent::Session],
+        cx: &mut Context<Self>,
+    ) {
+        self.library.reconcile_cloud_sessions(project_id, sessions);
+        cx.notify();
+    }
+
     /// Cards in the order they show: their Space's name (none when loose)
     /// and their sessions' titles ("" for a new conversation).
     pub(in crate::app) fn cards_for_test(&self) -> Vec<(Option<String>, Vec<String>)> {
@@ -2249,7 +2153,7 @@ impl Sessions {
         let mut session = Session::draft(folder);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+            runtime: crate::agent::contract::runtime::Runtime::from_static(
                 "codex",
             )
             .to_provider_id(),
@@ -2266,7 +2170,7 @@ impl Sessions {
     pub(in crate::app) fn set_runtime_for_test(
         &mut self,
         card_id: &str,
-        runtime: crate::agent::connections::legacy_runtime_registry::Runtime,
+        runtime: crate::agent::contract::runtime::Runtime,
     ) {
         if let Some(card) = self.library.card_mut(card_id) {
             for session in &mut card.sessions {
@@ -2361,11 +2265,11 @@ impl Sessions {
         let mut session = Session::cloud_draft(project_id);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE
+            runtime: crate::agent::contract::runtime::Runtime::PUPPYONE
                 .to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),
-            runtime_id: Some("cloud-pi".into()),
+            runtime_id: Some(crate::features::cloud::agent_compute::built_in_agent()),
         });
         let card = Card::of(Machine::cloud(project_id), None, session);
         let id = card.id.clone();

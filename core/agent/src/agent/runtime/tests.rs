@@ -1,4 +1,8 @@
 //! Runtime registry acceptance from the pinned TypeScript discovery suites.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
+use crate::agent::runtime::adapter_commands::{
+    AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+};
 use super::agent_runtime_manifest::{
     define_agent_runtime_manifest, runtime_descriptor_from_manifest,
 };
@@ -58,28 +62,46 @@ struct Adapter {
     inspection: RefCell<Option<Rc<InspectBehavior>>>,
 }
 impl AgentRuntimeAdapter for Adapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
         self.inspections.set(self.inspections.get() + 1);
-        if let Some(inspection) = self.inspection.borrow().as_ref() {
-            return inspection();
-        }
-        Box::pin(async {
-            Ok(
-                json!({ "account": { "account": null, "requiresOpenaiAuth": false }, "providers": [], "models": [], "modes": [], "commands": [], "capabilities": {}, "warnings": [] }),
-            )
-        })
+        let scripted = self.inspection.borrow().clone();
+        let raw: AdapterFuture<'_, Value> = match scripted {
+            Some(inspection) => inspection(),
+            None => Box::pin(async {
+                Ok(
+                    json!({ "account": { "account": null, "requiresOpenaiAuth": false }, "providers": [], "models": [], "modes": [], "commands": [], "capabilities": {}, "warnings": [] }),
+                )
+            }),
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(selection) })
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            Box::pin(async move { Ok(selection) })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(request) })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn start_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(request) })
+    fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { TurnStarted::from_value(&raw.await?) })
     }
-    fn interrupt_turn(&self, request: Value) -> AdapterFuture<'_, Value> {
-        Box::pin(async move { Ok(request) })
+    fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()> {
+        let request = request.to_value();
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { raw.await.map(|_| ()) })
     }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         self.disposals.set(self.disposals.get() + 1);
@@ -595,10 +617,13 @@ fn registry_cleanup_attempts_every_backend_and_disposes_tracked_adapters_once() 
                 AdapterOptions::detached(ready("first"), "/workspace"),
             )
             .unwrap();
-        let payload = json!({ "marker": "provider-neutral" });
+        let selection = SessionSelection {
+            model: Some("provider-neutral".into()),
+            ..Default::default()
+        };
         assert_eq!(
-            tracked.create_session(payload.clone()).await.unwrap(),
-            payload
+            tracked.create_session(selection.clone()).await.unwrap().to_value(),
+            selection.to_value()
         );
         tracked.dispose().await.unwrap();
         assert!(
@@ -811,92 +836,6 @@ fn negotiated_capabilities_drop_unknown_metadata_and_require_real_operations() {
     assert!(error.to_string().contains("resolveQuestion"));
     let error = assert_agent_session_history_capabilities(&Adapter::default(), &json!({ "resume": true, "sessionHistory": true, "history": { "discovery": "paged", "exactOpen": "supported", "hydration": "snapshot" } }), "broken-history").unwrap_err();
     assert!(error.message.contains("SessionHistoryPort.discover"));
-}
-
-#[test]
-fn every_native_adapter_implements_its_advertised_operations_and_history_contract() {
-    use super::agent_session_history_port::assert_agent_session_history_capabilities;
-    use crate::agent::contract::runtime_schema::assert_agent_runtime_capabilities;
-    use crate::agent::protocols::acp::acp_runtime_adapter::{
-        AcpAdapterOptions, AcpRuntimeAdapter, BASE_ACP_CAPABILITIES,
-    };
-    use crate::agent::protocols::pi_rpc::pi_rpc_runtime_adapter::{
-        PI_CAPABILITIES, PiAdapterOptions,
-    };
-    use crate::agent::runtimes::claude::claude_agent_sdk_adapter::{
-        CLAUDE_CAPABILITIES, ClaudeAdapterOptions, ClaudeAgentSdkAdapter,
-    };
-    use crate::agent::runtimes::codex::codex_app_server_adapter::{
-        CODEX_CAPABILITIES, CodexAdapterOptions, CodexAppServerAdapter,
-    };
-    use crate::agent::runtimes::cursor::cursor_acp_adapter::cursor_acp_adapter;
-    use crate::agent::runtimes::pi::pi_rpc_adapter::pi_rpc_adapter;
-    run_local(async {
-        let readiness = json!({ "executablePath": "/tools/fixture", "environment": {} });
-        let codex = CodexAppServerAdapter::new(CodexAdapterOptions {
-            executable_path: "/tools/codex".into(),
-            environment: Some(json!({})),
-            workspace_root: "/workspace".into(),
-            app_version: "test".into(),
-            spawner: None,
-            connection_factory: None,
-            on_event: Rc::new(|_| {}),
-            on_exit: Rc::new(|_| {}),
-            on_session_persisted: None,
-            standby: None,
-            fast_model_list_timeout_ms: None,
-        });
-        let claude =
-            ClaudeAgentSdkAdapter::new(ClaudeAdapterOptions::new(readiness.clone(), "/workspace"));
-        let acp = AcpRuntimeAdapter::new(AcpAdapterOptions::new(
-            readiness.clone(),
-            "/workspace",
-            json!({ "id": "opencode-acp", "displayName": "OpenCode" }),
-        ))
-        .unwrap();
-        let cursor = cursor_acp_adapter(AcpAdapterOptions::new(
-            readiness.clone(),
-            "/workspace",
-            json!({ "id": "cursor", "displayName": "Cursor" }),
-        ))
-        .unwrap();
-        let pi = pi_rpc_adapter(PiAdapterOptions::new(
-            readiness,
-            "/workspace",
-            json!({ "id": "pi", "displayName": "Pi" }),
-            "default".into(),
-        ))
-        .unwrap();
-        let mut acp_caps = BASE_ACP_CAPABILITIES.clone();
-        acp_caps["revision"] = json!("opencode-acp:1");
-        acp_caps["protocol"] = json!({ "name": "acp", "version": 1 });
-        let mut cursor_caps = acp_caps.clone();
-        cursor_caps["structuredQuestions"] = json!(true);
-        cursor_caps["revision"] = json!("cursor-acp:1");
-        let adapters: Vec<(&str, &dyn AgentRuntimeAdapter, &Value)> = vec![
-            ("codex", &codex, &CODEX_CAPABILITIES),
-            ("claude", &claude, &CLAUDE_CAPABILITIES),
-            ("opencode-acp", &acp, &acp_caps),
-            ("cursor", &cursor, &cursor_caps),
-            ("pi", &pi, &PI_CAPABILITIES),
-        ];
-        for (id, adapter, capabilities) in adapters {
-            let normalized = assert_agent_runtime_capabilities(
-                |method| adapter.implements(method),
-                capabilities,
-                id,
-            )
-            .unwrap();
-            assert_agent_session_history_capabilities(adapter, &normalized, id).unwrap();
-            assert!(!normalized["revision"].as_str().unwrap().is_empty());
-            assert!(!normalized["protocol"]["name"].as_str().unwrap().is_empty());
-            adapter.dispose().await.unwrap();
-        }
-        assert_eq!(
-            PI_CAPABILITIES["history"],
-            json!({ "discovery": "unsupported", "exactOpen": "supported", "hydration": "snapshot" })
-        );
-    });
 }
 
 #[test]

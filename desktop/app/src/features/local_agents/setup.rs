@@ -8,7 +8,7 @@
 //! (suggestion preference, operations, the setup directory) and in the
 //! workbench launcher (suggested and running activations only);
 //! [`ActivationDialog`] asks for consent, then follows the operation.
-use crate::agent::connections::legacy_local_agent_inventory as local_agent_inventory;
+use crate::agent::contract::local_installation as local_agent_inventory;
 use crate::features::settings::PreferencesStore;
 use crate::localization::t;
 use crate::localization::tf;
@@ -53,11 +53,11 @@ struct ProductPorts {
 #[cfg(not(test))]
 impl activation::Ports for ProductPorts {
     fn resolve(&self, id: &str) -> Result<bool, ErrorCode> {
-        use crate::agent::host::InstallationObservation as Observation;
-        let observation = crate::agent::host::resolve_installation_now(id);
+        use po_client::features::local_agent_ports::InstallationObservation as Observation;
+        let observation = po_client::features::local_agent_ports::resolve_installation_now(id);
         match observation {
             Ok(Observation::Found { .. }) => Ok(true),
-            Ok(Observation::NotFound { .. }) => Ok(false),
+            Ok(Observation::NotFound) => Ok(false),
             _ => Err(ErrorCode::InstallationCheck),
         }
     }

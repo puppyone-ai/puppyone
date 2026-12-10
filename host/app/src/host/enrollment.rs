@@ -1,0 +1,127 @@
+//! A new cloud computer's Host enrolls itself (ADR-025 decision A).
+//!
+//! No one signs in on a cloud computer. When the Cloud creates one it writes
+//! a one-time code to the Host's enrollment file; the Host proves it once
+//! (`POST /hosts/devices/enroll`) with its own public key, becomes a device
+//! of the computer's owner sharing its workspace for the owner's Agents, and
+//! connects. Until a code arrives the Host serves this computer as usual and
+//! looks again every few seconds; a code the Cloud refuses (spent, expired)
+//! is dropped, and the Cloud hands a fresh one the next time the computer is
+//! ready. No person's credential is ever sent.
+use crate::host::config::{Enrollment, SHARED_FOLDER_NAME};
+use crate::workspace::hosts::remote::runtime;
+use crate::workspace::hosts::service::{Enrolled, HostService};
+use serde_json::json;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+/// How often a Host without its device looks for its code.
+#[cfg(not(test))]
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
+/// Why one try did not enroll.
+#[derive(Debug, PartialEq, Eq)]
+enum Missed {
+    /// The Cloud refused the code: it will not work again.
+    Refused,
+    /// Anything else (no Cloud yet, the network): try again.
+    Later(String),
+}
+
+/// Enrolls `host` once its code arrives, on a thread of its own; stops once
+/// it is a device, or when the Host goes away.
+pub fn watch(host: &Arc<HostService>, api: String, enrollment: Enrollment) {
+    let host = Arc::downgrade(host);
+    std::thread::Builder::new()
+        .name("puppyone-host-enrollment".into())
+        .spawn(move || run(host, &api, &enrollment))
+        .ok();
+}
+
+fn run(host: Weak<HostService>, api: &str, enrollment: &Enrollment) {
+    // The HTTP client's timers live on the Host's runtime.
+    let _runtime = runtime().enter();
+    let client = crate::platform::proxy::system(reqwest::Client::builder())
+        .redirect_policy(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default();
+    loop {
+        let Some(service) = host.upgrade() else {
+            return;
+        };
+        if service.enrolled().is_some() {
+            return;
+        }
+        if let Ok(code) = std::fs::read_to_string(&enrollment.code_file) {
+            match enroll(&service, &client, api, enrollment, code.trim()) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&enrollment.code_file);
+                    return;
+                }
+                Err(Missed::Refused) => {
+                    po_platform::diagnosticln!(
+                        "PuppyOne Host: the Cloud refused this computer's enrollment code"
+                    );
+                    let _ = std::fs::remove_file(&enrollment.code_file);
+                }
+                Err(Missed::Later(error)) => {
+                    po_platform::diagnosticln!("PuppyOne Host could not enroll yet: {error}");
+                }
+            }
+        }
+        drop(service);
+        std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+fn enroll(
+    service: &HostService,
+    client: &reqwest::Client,
+    api: &str,
+    enrollment: &Enrollment,
+    code: &str,
+) -> Result<(), Missed> {
+    let mut refused = false;
+    let enrolled = service.enroll(
+        &enrollment.share,
+        SHARED_FOLDER_NAME,
+        |public_key, folder| {
+            let body = json!({
+                "code": code,
+                "public_key": public_key,
+                "name": enrollment.name,
+                "folder_id": folder,
+                "folder_name": SHARED_FOLDER_NAME,
+            });
+            let request = client
+                .post(format!("{api}/hosts/devices/enroll"))
+                .json(&body)
+                .timeout(Duration::from_secs(30))
+                .send();
+            let response = runtime().block_on(request).map_err(|e| e.to_string())?;
+            let status = response.status();
+            if status == reqwest::StatusCode::FORBIDDEN {
+                refused = true;
+                return Err("refused".into());
+            }
+            if !status.is_success() {
+                return Err(format!("the Cloud answered {status}"));
+            }
+            runtime()
+                .block_on(response.json::<Enrolled>())
+                .map_err(|e| e.to_string())
+        },
+    );
+    match enrolled {
+        Ok(_) => Ok(()),
+        Err(_) if refused => Err(Missed::Refused),
+        Err(error) => Err(Missed::Later(error)),
+    }
+}
+
+#[cfg(test)]
+#[path = "enrollment_tests.rs"]
+mod integration_tests;

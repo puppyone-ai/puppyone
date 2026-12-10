@@ -11,7 +11,7 @@ use super::ui::elements::{ButtonTone, agent_button};
 use super::ui::theme::AgentTheme;
 use crate::agent::contract::dto::{Capability, Model, RuntimeInspection};
 use crate::agent::contract::session_port::SessionCommand;
-use crate::agent::model_connections::{
+use crate::workspace::model_connections::{
     ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
 };
 use crate::localization::t;

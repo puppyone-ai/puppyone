@@ -473,7 +473,7 @@ impl AgentBenchLauncher {
         let cloud_project = self.slot_cloud_project(slot, context.root.as_deref());
         let cloud = cloud_project.is_some();
         let (visible, active) = if let Some(project_id) = cloud_project.as_deref() {
-            let store = crate::features::cloud::global_personal_agent(cx);
+            let store = crate::features::cloud::global_computer_agents(cx);
             let store_read = store.read(cx);
             let visible =
                 crate::features::cloud::cloud_visible_installations(store_read, project_id);
@@ -751,7 +751,7 @@ impl AgentBenchLauncher {
         // The one line that says what the chosen cloud CLI waits on; it sits
         // under the composer and goes away once the CLI is signed in.
         let cloud_status_row = cloud_project.as_deref().and_then(|project_id| {
-            let auto_send = self.has_pending_byo_send(slot, project_id);
+            let auto_send = self.has_pending_computer_send(slot, project_id);
             crate::features::cloud::render_cloud_status_row(project_id, auto_send, cx)
         });
         let scroll = self.page_scroll(slot, cx);

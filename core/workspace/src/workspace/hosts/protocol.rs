@@ -28,6 +28,23 @@ pub const AGENT_SESSION_SUBSYSTEM: &str = "puppyone-agent-session";
 pub const AGENT_COMMAND: &str = "puppyone-agent";
 /// The launcher that opens the folder's own shell rather than an Agent.
 pub const SHELL_LAUNCHER: &str = "shell";
+/// `<launcher> --sign-in`: the Agent's own sign-in rather than the Agent.
+pub const SIGN_IN_FLAG: &str = "--sign-in";
+
+/// The terminal launcher that signs `agent` in on the other computer.
+pub fn sign_in_launcher(agent: &str) -> String {
+    format!("{agent} {SIGN_IN_FLAG}")
+}
+
+/// The Agent a `<launcher> --sign-in` signs in, when the host can: an Agent
+/// it knows with a sign-in for a person elsewhere.
+pub fn signing_in(launcher: &str) -> Option<&str> {
+    let agent = launcher.strip_suffix(SIGN_IN_FLAG)?.strip_suffix(' ')?;
+    (agent != SHELL_LAUNCHER
+        && crate::agent::contract::provider_catalog::lookup_provider(agent).is_some()
+        && crate::agent::contract::provider_catalog::remote_sign_in_args(agent).is_some())
+    .then_some(agent)
+}
 /// The contract's `transport.execution.launchers`: the shell, then every
 /// registered provider that declares a terminal launcher, in launcher order.
 pub fn launchers() -> Vec<String> {

@@ -17,7 +17,7 @@ mod test_support;
 
 // The layers below the window, under the names the sources use.
 use gpui::*;
-use po_agent::agent;
+use po_contracts::agent;
 use po_contracts::{clock, file_kind, formats, geometry, model, text, wake};
 use po_file_bench::{documents, file_bench, render_service, web_host};
 use po_platform::{localization, platform};
@@ -74,7 +74,7 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
-    agent::host::provider_registry::ensure_builtin_providers_registered();
+    features::hosts::install_host_bootstrap();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
     if std::env::args().nth(1).as_deref() == Some(platform::agent_activity::hook::FLAG) {
@@ -85,15 +85,14 @@ fn main() {
         po_platform::outputln!("{}", platform::build_identity::current().json());
         return;
     }
-    // PuppyOne Host: no windows, its own state and lock; it keeps sharing
-    // this computer's folders after the App quits. In Phase 1, Channel 1
-    // (`puppyone-agent-session`) is forwarded over the local agent bridge
-    // socket to the running Window process so only one Agent runtime exists
-    // per computer (`build_runtime_host_agent_executor` is retained for Phase 3).
+    // PuppyOne Host: no windows, its own state and lock. It owns this
+    // computer's only Agent engine (every window reaches it over the local
+    // Host socket, and its turns outlive the App), and answers other
+    // computers from the same engine where this build shares folders.
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
         let data_dir = platform::data_dir();
         let version = platform::build_identity::current().version.clone();
-        std::process::exit(workspace::hosts::process::run(&data_dir, &version));
+        std::process::exit(features::hosts::run_host_engine(&data_dir, &version));
     }
     let isolated = std::env::var_os("PUPPYONE_LAB").is_some()
         || std::env::var_os("PUPPYONE_SCREENSHOT").is_some();
@@ -219,8 +218,7 @@ fn main() {
                 app::windows::application_name(),
                 platform::build_identity::current().packaged,
             );
-            features::hosts::suspend_leftover(cx);
-            features::hosts::start_window_agent_bridge(cx);
+            features::hosts::start_host(cx);
         }
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]

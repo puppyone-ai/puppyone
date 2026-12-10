@@ -37,8 +37,9 @@ pub use artifact_policy::{
     policy_for_artifact_kind, policy_for_path, policy_for_url,
 };
 pub use capabilities::{
-    AttachmentCapabilities, CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES,
-    DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind, ProviderCapability,
+    AttachmentCapabilities, CHANNEL1_PROTOCOL_VERSION, CHANNEL1_PROTOCOL_VERSION_V1,
+    CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES_PER_TURN,
+    MachineCapabilities, MachineKind, ProviderCapability, ProviderModelInfo,
 };
 pub use controls::{
     SessionBindingMode, SessionClosePolicy, SessionControlChoice, SessionControlKind,
@@ -60,8 +61,11 @@ pub use session_state::{
 };
 pub use stream::{IncrementalRunProjector, IncrementalStep};
 pub use types::{
-    ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, DurableRun, DurableRunState, DurableToolCall,
-    InlineAttachment, InputPart, RunArtifact, RunEvent, RunEventKind, SessionCommand,
-    SessionCommandOutcome, SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, SubmitTurn,
+    ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
+    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
+    HostManagedComputeInfo, HostModelConnectionInfo, InlineAttachment, InputPart,
+    ModelConnectionsRead, ProviderAccountStatus, RunArtifact, RunEvent, RunEventKind,
+    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
+    SessionPortErrorCode, SessionSummary, SessionVisibility, StageReferenceInput, SubmitTurn,
 };
 pub use wake::{ComputeWakeState, TeamSessionMeta};

@@ -1,10 +1,12 @@
-//! GPUI global projection over [`crate::agent::model_connections::ModelConnectionService`].
+//! GPUI global projection over [`crate::workspace::model_connections::ModelConnectionsPort`].
 //!
 //! Owns zero domain logic, zero HTTP requests, and zero lease state: it simply
-//! watches the `po-agent` authority's `watch::Receiver<Arc<ModelConnectionSnapshot>>`
+//! watches the authority's `watch::Receiver<Arc<ModelConnectionSnapshot>>`
 //! and notifies observing GPUI views whenever the snapshot revision advances.
-use crate::agent::model_connections::{ModelConnectionService, ModelConnectionSnapshot};
 use crate::cloud::auth::Broker;
+use crate::workspace::model_connections::{
+    ModelConnectionSnapshot, ModelConnectionsPort, create_model_connections_port,
+};
 use gpui::*;
 use std::sync::Arc;
 
@@ -12,12 +14,12 @@ struct StoreGlobal(Entity<ModelConnectionsStore>);
 impl Global for StoreGlobal {}
 
 pub struct ModelConnectionsStore {
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     snapshot: Arc<ModelConnectionSnapshot>,
 }
 
 impl ModelConnectionsStore {
-    fn attach(service: Arc<ModelConnectionService>, cx: &mut Context<Self>) -> Self {
+    fn attach(service: Arc<dyn ModelConnectionsPort>, cx: &mut Context<Self>) -> Self {
         let mut updates = service.subscribe();
         let snapshot = updates.borrow_and_update().clone();
         cx.spawn(async move |this, cx| {
@@ -38,7 +40,7 @@ impl ModelConnectionsStore {
         Self { service, snapshot }
     }
 
-    pub fn service(&self) -> Arc<ModelConnectionService> {
+    pub fn service(&self) -> Arc<dyn ModelConnectionsPort> {
         self.service.clone()
     }
 
@@ -47,11 +49,11 @@ impl ModelConnectionsStore {
     }
 
     pub fn set_payments(&self, enabled: bool) {
-        self.service.set_payments(enabled);
+        self.service.clone().set_payments(enabled);
     }
 
     pub fn refresh_managed(&self, force: bool) {
-        self.service.refresh_managed(force);
+        self.service.clone().refresh_managed(force);
     }
 
     pub fn reload_saved(&self, cx: &mut Context<Self>) {
@@ -67,12 +69,14 @@ impl ModelConnectionsStore {
 /// Installs the process-wide model-connections authority backed by `broker`
 /// (called once at app startup right after `features::cloud::account::install`).
 pub fn install(broker: Option<Arc<Broker>>, cx: &mut App) -> Entity<ModelConnectionsStore> {
-    let service = ModelConnectionService::new(crate::platform::data_dir(), broker);
+    #[cfg(test)]
+    crate::features::hosts::install_host_bootstrap();
+    let service = create_model_connections_port(crate::platform::data_dir(), broker);
     install_entity(service, cx)
 }
 
 fn install_entity(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     cx: &mut App,
 ) -> Entity<ModelConnectionsStore> {
     let entity = cx.new(|cx| ModelConnectionsStore::attach(service, cx));
@@ -80,10 +84,10 @@ fn install_entity(
     entity
 }
 
-/// Tests: install a store backed by a scripted [`ModelConnectionService`].
+/// Tests: install a store backed by a scripted [`ModelConnectionsPort`].
 #[cfg(test)]
 pub(crate) fn install_service(
-    service: Arc<ModelConnectionService>,
+    service: Arc<dyn ModelConnectionsPort>,
     cx: &mut App,
 ) -> Entity<ModelConnectionsStore> {
     install_entity(service, cx)
@@ -98,9 +102,17 @@ pub fn global(cx: &mut App) -> Entity<ModelConnectionsStore> {
     install(broker, cx)
 }
 
-/// Shared handle to the underlying `po-agent` [`ModelConnectionService`].
-pub fn service(cx: &mut App) -> Arc<ModelConnectionService> {
+/// Shared handle to the underlying [`ModelConnectionsPort`]
+/// (tests and captures).
+#[cfg(any(test, feature = "dev-capture"))]
+pub fn service(cx: &mut App) -> Arc<dyn ModelConnectionsPort> {
     global(cx).read(cx).service()
+}
+
+/// The authority, if the store is installed (never installs it).
+pub fn installed(cx: &App) -> Option<Arc<dyn ModelConnectionsPort>> {
+    cx.try_global::<StoreGlobal>()
+        .map(|store| store.0.read(cx).service())
 }
 
 /// Current snapshot if the store is installed.

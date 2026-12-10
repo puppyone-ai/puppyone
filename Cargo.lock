@@ -7148,14 +7148,17 @@ dependencies = [
  "objc2-core-video",
  "pdfium-render",
  "po-agent",
+ "po-client",
  "po-contracts",
  "po-file-bench",
  "po-platform",
- "po-session",
+ "po-provider-catalog",
+ "po-providers",
  "po-ui",
  "po-workspace",
  "portable-pty",
  "pulldown-cmark",
+ "puppyone-host",
  "raw-window-handle",
  "regex",
  "rusqlite",
@@ -7179,6 +7182,29 @@ dependencies = [
  "vte",
  "zed-reqwest",
  "zeroize",
+]
+
+[[package]]
+name = "po-client"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64",
+ "blake3",
+ "futures-util",
+ "getrandom 0.3.4",
+ "po-contracts",
+ "po-platform",
+ "po-workspace",
+ "pulldown-cmark",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -7244,11 +7270,13 @@ name = "po-mobile"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "po-client",
  "po-contracts",
  "po-platform",
- "po-session",
+ "po-provider-catalog",
  "po-workspace",
  "serde_json",
+ "tempfile",
  "tokio",
  "uniffi",
 ]
@@ -7302,6 +7330,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "tokio-util",
  "unicode-normalization",
  "url",
  "uuid",
@@ -7313,24 +7342,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "po-session"
+name = "po-provider-catalog"
 version = "0.1.0"
 dependencies = [
- "async-channel",
+ "po-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "po-providers"
+version = "0.1.0"
+dependencies = [
  "base64",
  "blake3",
+ "cap-std",
+ "ctor",
+ "encoding_rs",
  "futures-util",
  "getrandom 0.3.4",
+ "libc",
  "po-agent",
  "po-contracts",
  "po-platform",
+ "po-provider-catalog",
  "po-workspace",
- "pulldown-cmark",
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "similar",
  "tempfile",
  "tokio",
+ "tokio-util",
+ "unicode-normalization",
  "url",
  "uuid",
  "zed-reqwest",
@@ -7380,6 +7425,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "tokio-util",
  "url",
  "uuid",
  "webrtc",
@@ -7791,6 +7837,27 @@ name = "pulp-wasm-simd-flag"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
+
+[[package]]
+name = "puppyone-host"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "futures-util",
+ "po-client",
+ "po-contracts",
+ "po-platform",
+ "po-providers",
+ "po-workspace",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
 
 [[package]]
 name = "pxfm"

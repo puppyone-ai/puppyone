@@ -54,6 +54,7 @@ pub const REASONS: &[&str] = &[
     "database_schema_outdated",
     "workbench_connection_unavailable",
     "workbench_plan_required",
+    "workbench_hours_exhausted",
     "repository_target_mismatch",
     "workbench_provider_not_configured",
     "workbench_provider_authentication",
@@ -250,6 +251,8 @@ fn opening_reason(code: &str) -> Option<(&'static str, Action, bool)> {
         "workbench_disk_lost" => ("workspace-disk-lost", Action::Retry),
         "workbench_unavailable" => ("project-unavailable", Action::None),
         "workbench_plan_required" => ("workspace-plan-required", Action::Account),
+        // Out of computer hours: the Plan page sells more.
+        "workbench_hours_exhausted" => ("workspace-hours-exhausted", Action::Account),
         "repository_target_mismatch" => ("project-response-mismatch", Action::None),
         "workbench_provider_not_configured" | "workbench_provider_authentication" => {
             ("workspace-not-configured", Action::None)

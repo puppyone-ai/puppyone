@@ -160,7 +160,7 @@ fn renders_a_structured_tool_result_without_an_adapter_preview() {
 #[test]
 fn normalized_plan_text_is_visible_without_structured_steps() {
     use crate::agent::contract::dto::Part;
-    use crate::agent::runtimes::codex::codex_events::normalize_codex_notification;
+    use po_providers::agent::runtimes::codex::codex_events::normalize_codex_notification;
     use crate::features::chat_session::ui::activity::agent_activity_views::{
         ActivityView, ShellDetail, activity_view,
     };

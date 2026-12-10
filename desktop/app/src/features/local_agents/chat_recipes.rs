@@ -1,6 +1,6 @@
 //! The Agent Chat recipes of local Agents: derived strictly from registered
 //! [`crate::agent::contract::provider_catalog::ProviderSpec`] entries.
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
+use crate::agent::contract::local_installation::Installation;
 use crate::agent::contract::provider_catalog::{self, LocalChatRecipeEntry};
 
 /// One entry of the local Agent chat recipes list.
@@ -26,7 +26,7 @@ impl From<LocalChatRecipeEntry> for LocalAgentChatRecipe {
 /// All local Agent chat recipes in canonical alphabetical label order, derived
 /// from [`provider_catalog::local_chat_recipes`].
 pub fn local_agent_chat_recipes() -> Vec<LocalAgentChatRecipe> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_provider_catalog::install();
     provider_catalog::local_chat_recipes()
         .into_iter()
         .map(LocalAgentChatRecipe::from)
@@ -44,7 +44,7 @@ pub fn local_agent_id_for_agent_chat_runtime(runtime_id: &str) -> String {
 
 /// The Chat recipe (runtime id) of a detected installation.
 pub fn agent_chat_runtime_id(installation: &Installation) -> String {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_provider_catalog::install();
     if installation.bundled() {
         return provider_catalog::all_providers()
             .into_iter()
@@ -86,7 +86,24 @@ mod unit_tests {
     #[test]
     fn recipes_are_alphabetical_and_name_their_local_agent() {
         let recipes = local_agent_chat_recipes();
-        let ids: Vec<&str> = recipes.iter().map(|r| r.id.as_str()).collect();
+        // The products with code, in label order; every data-defined ACP
+        // product (`assets/agents/acp/<id>/`) is a local Agent too, wherever
+        // its label sorts, and adding one needs no change here.
+        let data_defined: Vec<&str> = po_contracts::acp_agents::builtin_acp_agents()
+            .iter()
+            .map(|agent| agent.id)
+            .collect();
+        for id in &data_defined {
+            assert!(
+                recipes.iter().any(|recipe| recipe.id == *id),
+                "{id} has no chat recipe"
+            );
+        }
+        let ids: Vec<&str> = recipes
+            .iter()
+            .map(|r| r.id.as_str())
+            .filter(|id| !data_defined.contains(id))
+            .collect();
         assert_eq!(
             ids,
             [

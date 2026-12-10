@@ -1,0 +1,16 @@
+//! Unified Channel 1 [`HostClient`] and [`HostHistorySource`]: one client type
+//! for every PuppyOne Host — this computer (local socket), another computer
+//! (SSH tunnel), a cloud computer (SSH tunnel with wake), and in-process test
+//! / capture hosts (duplex stream).
+//!
+//! Only the transport ([`Channel1Connector`]) differs; every RPC, push event
+//! subscription, display projection, file-reference flow, and session-control
+//! command speaks the exact same Channel 1 wire protocol.
+mod client;
+mod history;
+
+pub use client::{
+    Channel1Connector, DirectClientTransport, DuplexServiceTransport, HostClient,
+    LocalSocketTransport, SshHostTransport, inspection_from_capabilities,
+};
+pub use history::HostHistorySource;

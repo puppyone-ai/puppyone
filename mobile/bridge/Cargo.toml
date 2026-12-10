@@ -15,8 +15,15 @@ doctest = false
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace" }
-po-session = { path = "../../core/session" }
+po-client = { path = "../../core/client" }
+# Offline product metadata (names, icons, cloud CLI defaults) without linking
+# the Agent engine (`po-agent`) or adapters (`po-providers`).
+po-provider-catalog = { path = "../../core/provider-catalog" }
 async-channel = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 uniffi = "0.33"
+
+[dev-dependencies]
+po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+tempfile = "3"

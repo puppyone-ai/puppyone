@@ -43,10 +43,16 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
     assert!(remote.supports_durable_cursor);
     assert!(remote.attachments.images);
 
-    let cloud = MachineCapabilities::cloud_hosted();
+    let cloud = MachineCapabilities::cloud_computer(vec![ProviderCapability {
+        id: "puppyone-agent".into(),
+        display_name: "PuppyOne Agent".into(),
+        icon_key: Some("puppyone-agent".into()),
+        billing: ProviderBillingMode::ManagedBilled,
+        ..Default::default()
+    }]);
     assert_eq!(cloud.machine_kind, MachineKind::Cloud);
     assert!(!cloud.supports_provider_picker());
-    assert_eq!(cloud.providers[0].id, "cloud-pi");
+    assert_eq!(cloud.providers[0].id, "puppyone-agent");
     assert!(cloud.attachments.images);
     assert!(!cloud.attachments.files);
     assert!(cloud.collaboration.team_visibility);
@@ -56,7 +62,7 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
 
 #[test]
 fn submit_turn_validates_multimodal_attachments_against_capabilities() {
-    let cloud = MachineCapabilities::cloud_hosted();
+    let cloud = MachineCapabilities::cloud_computer(vec![]);
     let local = MachineCapabilities::local(vec![], true, false);
 
     // Cloud accepts text + workspace mention + up to 4 valid PNG/JPEG/GIF/WebP images.
@@ -813,7 +819,7 @@ fn project_durable_runs_handles_team_attribution_approvals_and_terminal_states()
 #[test]
 fn submit_turn_rejects_team_visibility_on_local_and_accepts_on_cloud() {
     let local_caps = MachineCapabilities::local(vec![], true, true);
-    let cloud_caps = MachineCapabilities::cloud_hosted();
+    let cloud_caps = MachineCapabilities::cloud_computer(vec![]);
     let shared_turn = SubmitTurn {
         request_id: "req-vis".into(),
         visibility: Some(SessionVisibility::Project),
@@ -971,4 +977,89 @@ fn a_display_feed_counts_only_real_changes_and_resets_lost_readers() {
     lost.apply(feed.read(lost.revision));
     assert_eq!(lost.display, display);
 }
+
+#[test]
+fn provider_model_info_carries_reasoning_efforts_and_v1_defaults_compat() {
+    use crate::agent::contract::dto::Model;
+
+    let runtime_model: Model = serde_json::from_value(json!({
+        "id": "gpt-5.4",
+        "model": "gpt-5.4",
+        "displayName": "GPT-5.4",
+        "description": "Flagship reasoning model",
+        "isDefault": true,
+        "variants": ["low", "medium", "high"],
+        "defaultVariant": "medium"
+    }))
+    .expect("runtime model");
+    let info = ProviderModelInfo::from_runtime_model(&runtime_model);
+    assert_eq!(info.id, "gpt-5.4");
+    assert_eq!(info.display_name.as_deref(), Some("GPT-5.4"));
+    assert!(info.is_default);
+    assert_eq!(info.reasoning_efforts, vec!["low", "medium", "high"]);
+    assert_eq!(info.default_reasoning_effort.as_deref(), Some("medium"));
+
+    let provider = ProviderCapability::from_catalog_with_models(
+        "codex",
+        "Codex",
+        Some("codex".into()),
+        vec![
+            info.clone(),
+            ProviderModelInfo {
+                id: "gpt-5.4-mini".into(),
+                display_name: Some("GPT-5.4 Mini".into()),
+                ..Default::default()
+            },
+        ],
+        vec!["agent".into()],
+    );
+    assert_eq!(provider.models, vec!["gpt-5.4", "gpt-5.4-mini"]);
+    assert_eq!(provider.model_infos.len(), 2);
+    assert_eq!(
+        provider.efforts_for_model("gpt-5.4"),
+        vec!["low", "medium", "high"]
+    );
+    assert_eq!(
+        provider.default_effort_for_model("gpt-5.4").as_deref(),
+        Some("medium")
+    );
+    assert!(provider.efforts_for_model("gpt-5.4-mini").is_empty());
+
+    let controls = provider.session_controls(Some("gpt-5.4"), Some("high"), Some("agent"));
+    let effort_ctrl = controls
+        .iter()
+        .find(|c| c.kind == SessionControlKind::Effort)
+        .expect("effort control surfaced for reasoning model");
+    assert_eq!(effort_ctrl.selected.as_deref(), Some("high"));
+    assert_eq!(
+        effort_ctrl
+            .options
+            .iter()
+            .map(|o| o.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["low", "medium", "high"]
+    );
+
+    // Legacy v1 capabilities JSON without protocolVersion / supportedOps / modelInfos
+    // deserializes cleanly with protocol_version == 1 and falls back to `models`.
+    let v1_json = json!({
+        "machineKind": "remote_host",
+        "providers": [{
+            "id": "codex",
+            "displayName": "Codex",
+            "models": ["o3"]
+        }]
+    });
+    let v1_caps: MachineCapabilities = serde_json::from_value(v1_json).expect("v1 caps");
+    assert_eq!(v1_caps.protocol_version, CHANNEL1_PROTOCOL_VERSION_V1);
+    assert!(!v1_caps.supports_protocol_v2());
+    assert!(v1_caps.supports_op("poll_events"));
+    assert!(!v1_caps.supports_op("subscribe_events"));
+    assert!(!v1_caps.supports_op("fork_session"));
+    let resolved = v1_caps.providers[0].resolved_models();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].id, "o3");
+    assert!(resolved[0].reasoning_efforts.is_empty());
+}
+
 

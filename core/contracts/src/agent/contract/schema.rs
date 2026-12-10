@@ -162,6 +162,7 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
                 "messageId",
                 compact_opaque_id(field("messageId"), "messageId")?,
             )
+            .opt("archived", optional_boolean(field("archived"), "archived")?)
             .opt(
                 "archiveNative",
                 optional_boolean(field("archiveNative"), "archiveNative")?,

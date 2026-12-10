@@ -316,7 +316,9 @@ impl Connection {
         let (folders, folder) = (self.host.folders.clone(), self.folder.clone());
         let terminal = match &run {
             super::exec::Run::Shell => Some(("shell", "shell".to_owned())),
-            super::exec::Run::Agent(launcher) => Some(("agent", launcher.clone())),
+            super::exec::Run::Agent(launcher) | super::exec::Run::SignIn(launcher) => {
+                Some(("agent", launcher.clone()))
+            }
             super::exec::Run::Command(_) => None,
         };
         let key = self
@@ -566,6 +568,17 @@ impl server::Handler for Connection {
             return session.channel_failure(id);
         };
         if let Some(launcher) = command.strip_prefix(&format!("{AGENT_COMMAND} ")) {
+            if launcher.ends_with(super::protocol::SIGN_IN_FLAG) {
+                let Some(agent) = super::protocol::signing_in(launcher) else {
+                    return session.channel_failure(id);
+                };
+                return self.start(
+                    id,
+                    super::exec::Run::SignIn(agent.to_owned()),
+                    Capability::Agent,
+                    session,
+                );
+            }
             let known = super::protocol::is_agent_launcher(launcher);
             if !known {
                 return session.channel_failure(id);
@@ -1062,7 +1075,9 @@ mod integration_tests {
             let args = match run {
                 super::super::exec::Run::Command(command) => vec!["-c".into(), command.clone()],
                 super::super::exec::Run::Shell => Vec::new(),
-                super::super::exec::Run::Agent(_) => return Err("launcher_unavailable"),
+                super::super::exec::Run::Agent(_) | super::super::exec::Run::SignIn(_) => {
+                    return Err("launcher_unavailable");
+                }
             };
             Ok(super::super::exec::Prepared {
                 program: "/bin/sh".into(),
@@ -1366,6 +1381,81 @@ mod integration_tests {
         // Anything but a launcher is refused.
         let refused = access.session("bash -c x", 80, 24).await.err().unwrap();
         assert_eq!(refused.code, "not_allowed");
+    }
+
+    /// What the host was asked to run, without running it.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<super::super::exec::Run>>);
+    #[cfg(unix)]
+    impl super::super::exec::Execution for Recording {
+        fn prepare(
+            &self,
+            _: &std::path::Path,
+            run: &super::super::exec::Run,
+        ) -> Result<super::super::exec::Prepared, &'static str> {
+            self.0.lock().unwrap().push(run.clone());
+            Ok(super::super::exec::Prepared {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "echo signing in".into()],
+                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            })
+        }
+    }
+
+    /// A person at another computer signs one of this computer's Agents in
+    /// over a terminal (`<launcher> --sign-in`): the host runs that Agent's
+    /// own sign-in, as an Agent of the folder; an Agent without one, or a
+    /// folder that does not allow Agents, is refused.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_computer_signs_an_agent_in_over_a_terminal() {
+        crate::workspace::hosts::testing::install_fixture_providers();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+        let (ca, host_key, user) = (new_key(), new_key(), new_key());
+        let recording = Arc::new(Recording::default());
+        let host = HostSsh::new(
+            Arc::new(HostIdentity {
+                account: ACCOUNT.into(),
+                device: DEVICE.into(),
+                key: host_key.clone(),
+            }),
+            Arc::new(Ca(ca.public_key().clone())),
+            Arc::new(Shared(root.clone(), Mutex::new(true))),
+            Some(recording.clone()),
+        );
+        let (a, b) = tokio::io::duplex(256 * 1024);
+        let watching = host.clone();
+        tokio::spawn(async move { host.serve(a, FOLDER.into()).await });
+        let window = (now() - 60, now() + 300);
+        let access = Access::connect(
+            b,
+            FOLDER,
+            user.clone(),
+            &certificate(&ca, &user, DEVICE, &format!("user:{ACCOUNT}"), window),
+            &public_line(&host_key),
+        )
+        .await
+        .unwrap();
+        let signing_in = access
+            .terminal(&super::super::protocol::sign_in_launcher("codex"), 80, 24)
+            .await
+            .unwrap();
+        assert_eq!(
+            recording.0.lock().unwrap().as_slice(),
+            [super::super::exec::Run::SignIn("codex".into())]
+        );
+        assert_eq!(watching.running()[0].kind, "agent");
+        assert_eq!(watching.running()[0].launcher, "codex");
+        let (out, _, status) = collect(signing_in).await;
+        assert!(out.contains("signing in"), "{out}");
+        assert_eq!(status, Some(0));
+        for refused in ["pi --sign-in", "shell --sign-in", "codex --sign-in --yes"] {
+            let error = access.terminal(refused, 80, 24).await.err().unwrap();
+            assert_eq!(error.code, "not_allowed", "{refused}");
+        }
+        assert_eq!(recording.0.lock().unwrap().len(), 1);
     }
 
     #[test]

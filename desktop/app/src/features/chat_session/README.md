@@ -8,8 +8,8 @@ Every chat conversation surface in PuppyOne (**this computer**, **another comput
 - **ONE workbench tab**: `UnifiedChatItem`
 - **ONE reusable GPUI primitive library**: `features/chat_session/ui/`
 - **ONE GPUI-free presentation domain**: `features/chat_session/domain/`, with the session
-  client `session/` and every session port but `local`, in the `po-session` crate
-  (`core/session/src/features/…`) so other front ends share them; this folder holds the views
+  client `session/` and every session port but `local`, in the `po-client` crate
+  (`core/client/src/features/…`) so other front ends share them; this folder holds the views
 - **ONE Provider-scoped billing / compute dock**: `features/chat_session/compute_dock.rs`
 
 ---
@@ -43,7 +43,7 @@ Execution Host (Where)            Agent Provider (Who & Billing Mode)
 | --- | --- | --- |
 | **Local (`This Mac`)** | `ManagedBilled` — `compute_dock.rs` active (Wallet / ManagedCompute or user custom ModelConnections) | `BringOwn` — Unbilled; user's local CLI login |
 | **Remote Host (`russh`)** | `ManagedBilled` — Host-side `puppyone-agent` billed identically via `ProviderCapability` | `BringOwn` — Unbilled; remote machine's CLI login |
-| **Cloud (`Sandbox / VM`)** | `ManagedBilled` — Hosted `cloud-pi` sandbox billed via PuppyOne Cloud account | `BringOwn` — Unbilled Cloud Personal BYO (`CloudByoSessionPort`); user's own CLI login |
+| **Cloud (`Sandbox / VM`)** | `ManagedBilled` — Hosted `cloud-pi` sandbox billed via PuppyOne Cloud account | `BringOwn` — Unbilled CLI on the Cloud Computer's PuppyOne Host (`CloudComputerSessionPort`); user's own CLI login |
 
 Single canonical provider registry: `po-contracts::agent::contract::provider_catalog` (`CANONICAL_PROVIDERS`, `ProviderBillingMode`, `lookup_provider`, `provider_billing_mode`, `canonical_icon_key`, `canonical_display_name`).
 
@@ -108,10 +108,9 @@ Layer 5: Adapters (src/features/session_ports/) — the way there and back only
                  serves the engine's display and status (snapshot.rs)
   remote_host/   another computer over SSH (Channel 1 wire client in
                  workspace/hosts/agent_session); runs → RunSessions
-  cloud_hosted/  PuppyOne Cloud's hosted Agent (`cloud-pi`): Hub, controller,
-                 transcript cache, History; Cloud runs → projection.rs → feed
-  cloud_byo/     a personal cloud computer running the user's own CLI Agent,
-                 with its BYO session store; same projection → feed
+  cloud_computer/ a cloud computer (built-in PuppyOne Agent + pinned CLIs)
+                 reached through its PuppyOne Host (Channel 1 relay via
+                 `LazyRemoteAgentSessionPort`)
   memory.rs      in-memory reference adapter (RunSource) for tests
 ================================================================================
                                       │
@@ -132,7 +131,7 @@ Machine-specific features stay machine-specific without leaking into the UI:
 - **One display channel**: every adapter serves the session's display through `read_display(session, after_revision)` → `Unchanged` / `Patches` / `Reset` (a reader too far behind gets the whole display). Machines that hold whole displays publish them to a `SnapshotDisplayFeed`, which diffs consecutive displays; machines that speak runs (another computer, the memory port) implement `RunSource` and `RunSessions` builds their display with `project_durable_runs`. The client folds the feed into one `FollowedDisplay` and never keeps run copies.
 - **Runs are receipts**: `submit` answers with the turn's run (idempotent by `request_id`), and `control` aims at a run; how the turn goes is read from the display.
 - **One behaviour suite**: `session_port::conformance` runs against all five adapters (local, remote host over a real `russh` loopback, Cloud hosted, Cloud BYO, memory): stable capabilities, idempotent submit by request id, the display follows a turn to its end (prompt shown, answered, completed, nothing new after, a late reader reads the same display), the session is listed, Stop ends a running turn.
-- **History through the interface**: each machine keeps its conversations where it likes — this computer in its runtimes' own stores (`local/engine/conversation_history_controller.rs`), the Cloud in its hosted catalog plus the BYO session files (`cloud_hosted/history.rs`), another computer behind its port (`PortHistory`). All of them build their rows and state with `session/history.rs`.
+- **History through the interface**: each machine keeps its conversations where it likes — this computer in its runtimes' own stores (`local/engine/conversation_history_controller.rs`), cloud computers and other computers behind their Host ports (`PortHistory`). All of them build their rows and state with `session/history.rs`.
 - There is **one path**: no legacy arm, no environment switch, no "if local".
 
 ---
@@ -203,9 +202,7 @@ src/
     │   │   ├── domain/ / infrastructure/host/
     │   ├── remote_host/                  ← port.rs, lazy.rs (names the computer when PuppyOne
     │   │                                    is not open there)
-    │   ├── cloud_hosted/                 ← Hub + controller, port, projection, History,
-    │   │                                    transcript cache
-    │   ├── cloud_byo/                    ← port, BYO session store
+    │   ├── cloud_computer/               ← Cloud Computer Host port, reach, wake
     │   └── memory.rs
     │
     ├── desktop_agent/workbench/          ← this computer's chat tabs (AgentChats)

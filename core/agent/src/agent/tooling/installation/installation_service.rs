@@ -189,7 +189,7 @@ impl InstallationService {
             // composition) must settle its receipt and release the scan slot.
             let outcome = std::panic::AssertUnwindSafe(async {
                 service.scan(generation).await.and_then(|snapshot| {
-                    snapshot.validate()?;
+                    snapshot.validate(&service.registry)?;
                     Ok(Arc::new(snapshot))
                 })
             })

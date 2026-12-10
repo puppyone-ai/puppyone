@@ -57,8 +57,8 @@ pub(super) enum Surface {
 
 impl Surface {
     /// Maps this right-column surface to the core wake-policy surface kind.
-    pub(super) const fn compute_surface(self) -> po_session::features::cloud::wake_policy::ComputeSurface {
-        use po_session::features::cloud::wake_policy::ComputeSurface;
+    pub(super) const fn compute_surface(self) -> po_client::features::cloud::wake_policy::ComputeSurface {
+        use po_client::features::cloud::wake_policy::ComputeSurface;
         match self {
             Self::Agent => ComputeSurface::ChatHistory,
             Self::Files => ComputeSurface::Files,
@@ -547,7 +547,7 @@ impl RightSidebar {
     /// or `CloudHistory`).
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
-            && po_session::features::cloud::wake_policy::surface_needs_compute(
+            && po_client::features::cloud::wake_policy::surface_needs_compute(
                 self.open(cx),
                 self.surface.compute_surface(),
             )

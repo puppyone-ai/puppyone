@@ -182,7 +182,9 @@ impl SettingsWorkspaceSurface {
     }
     /// `AccountAICredits`: the available balance and the top-up packs.
     fn compute_credits(&self, top_up: bool, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        use crate::features::model_connections::{ComputeReason as Reason, global_compute, money};
+        use crate::features::model_connections::{
+            ComputeReason as Reason, ComputeTopUp as TopUp, global_compute, money,
+        };
         let compute = global_compute(cx);
         let state = compute.read(cx);
         let reason = state.reason();
@@ -196,7 +198,23 @@ impl SettingsWorkspaceSurface {
             .as_ref()
             .map(|c| c.packs.clone())
             .unwrap_or_default();
-        let failed = state.failed();
+        let failed = state.failed().then(|| {
+            tr(if state.checkout_failed {
+                "agent.compute.checkoutUnavailable"
+            } else {
+                "agent.compute.paymentUnavailable"
+            })
+        });
+        let top_up_note = match state.top_up {
+            TopUp::Idle => None,
+            TopUp::Waiting => Some(SettingsNote::new(tr("agent.compute.topUpWaiting"))),
+            TopUp::Credited(credited) => Some(SettingsNote::new(tf(
+                "agent.compute.topUpCredited",
+                &[("amount", money(credited).into())],
+            ))),
+            TopUp::NotYet => Some(SettingsNote::new(tr("agent.compute.topUpNotYet"))),
+        }
+        .filter(|_| top_up && failed.is_none());
         let mut actions = h_flex().gap(px(8.));
         if top_up {
             for (index, pack) in packs.into_iter().enumerate() {
@@ -244,9 +262,8 @@ impl SettingsWorkspaceSurface {
                         ),
                     ),
             )
-            .when(failed, |d| {
-                d.child(SettingsNote::new(tr("agent.compute.paymentUnavailable")).danger())
-            })
+            .children(top_up_note)
+            .children(failed.map(|text| SettingsNote::new(text).danger()))
             .into_any_element()
     }
 }

@@ -6,7 +6,8 @@ use core::prelude::v1::test;
 fn disconnected_host_events_settle_scanning_as_failed(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let (host, _actual_events) = Host::with_factory(super::fixtures::service);
+    let (host, _actual_events) =
+        crate::features::hosts::adapt_installation_host_factory(super::fixtures::service);
     let (sender, events) = tokio::sync::mpsc::unbounded_channel();
     let store = cx.update(|cx| install(host, events, cx));
     assert!(store.read_with(cx, |s, _| s.scanning));
@@ -23,7 +24,7 @@ fn disconnected_host_events_settle_scanning_as_failed(cx: &mut TestAppContext) {
     cx.update(App::shutdown);
 }
 
-use crate::agent::tooling::installation::{
+use po_agent::agent::tooling::installation::{
     executable_resolver::{Observation, ResolutionContext, ResolvedCandidate, SearchContext},
     installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY,
     installation_service::InstallationService,
@@ -67,7 +68,7 @@ fn scripted(
     let (scan, scan_gates) = async_channel::unbounded::<()>();
     let (slow, slow_gates) = async_channel::unbounded::<()>();
     let count = scans.clone();
-    let (host, events) = Host::with_factory(move || {
+    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
         InstallationService::new(
             DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
             Rc::new(move |signal| {

@@ -182,6 +182,45 @@ impl Registry {
         self.save(&rows)?;
         Ok((folder, root))
     }
+    /// Keeps a folder the Cloud already registered as `folder_id` (a cloud
+    /// computer's workspace, shared when it enrolled), active, with what may
+    /// run there.
+    pub fn adopt(
+        &self,
+        owner: &Owner,
+        root: &Path,
+        folder_id: &str,
+        name: &str,
+        execution: Execution,
+    ) -> Result<PathBuf, String> {
+        let _serial = self.serial.lock().unwrap();
+        let name = name.trim();
+        if name.is_empty() || uuid::Uuid::parse_str(folder_id).is_err() {
+            return Err("Invalid host folder.".into());
+        }
+        let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err("Select a real directory.".into());
+        }
+        let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
+        let mut rows = self.load()?;
+        rows.retain(|r| {
+            !(self.mine(r, owner) && (r.folder_id == folder_id || r.root_path == root))
+        });
+        rows.push(Row {
+            deployment: self.deployment.clone(),
+            account_id: owner.account_id.clone(),
+            device_id: owner.device_id.clone(),
+            folder_id: folder_id.to_lowercase(),
+            root_path: root.clone(),
+            name: name.to_owned(),
+            writable: true,
+            state: "active".into(),
+            execution,
+        });
+        self.save(&rows)?;
+        Ok(root)
+    }
     /// Local enforcement follows the narrower access; view-only also ends
     /// every permission to run things.
     pub fn set_access(

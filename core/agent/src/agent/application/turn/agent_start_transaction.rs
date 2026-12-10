@@ -1,5 +1,6 @@
 //! `application/turn/agent-start-transaction.mjs`: executes one
 //! already-reserved start command and settles every ownership path.
+use crate::agent::runtime::adapter_commands::TurnStart;
 use super::super::agent_reference_policy::{
     OperationIdentity, PreparedInput, abandon_agent_turn_references, accept_agent_turn_references,
     begin_agent_turn_references, release_agent_reference_lease, revoke_agent_operation_references,
@@ -77,22 +78,16 @@ pub async fn execute_agent_start_transaction(
         }
         let references = prepared.references.clone();
         let adapter = session.adapter().ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
-        let start = Obj::new()
-            .set("prompt", prepared.prompt.as_str())
-            .set("clientUserMessageId", user_message_id(&session, &command_id))
-            .set("model", model.clone())
-            .opt("effort", effort.clone())
-            .set("mode", mode.clone())
-            .set("references", references.clone())
-            .set(
-                "attachments",
-                references.iter().filter(|r| r["kind"] == "staged-attachment").cloned().collect::<Vec<_>>(),
-            )
-            .set(
-                "contextReferences",
-                references.iter().filter(|r| r["kind"] == "workspace-entry").cloned().collect::<Vec<_>>(),
-            )
-            .build();
+        let start = TurnStart {
+            prompt: prepared.prompt.clone(),
+            client_user_message_id: user_message_id(&session, &command_id).as_str().map(str::to_owned),
+            model: model.clone(),
+            effort: effort.clone(),
+            mode: mode.clone(),
+            attachments: references.iter().filter(|r| r["kind"] == "staged-attachment").cloned().collect(),
+            context_references: references.iter().filter(|r| r["kind"] == "workspace-entry").cloned().collect(),
+            references: references.clone(),
+        };
         let result = adapter.start_turn(start).await?;
         let control = session.actor.control();
         if !runtime.is_current(&session)
@@ -103,7 +98,7 @@ pub async fn execute_agent_start_transaction(
                 "The Agent session changed before turn acceptance could be confirmed.",
             ));
         }
-        let turn_id = result["turnId"].as_str().unwrap_or("").to_string();
+        let turn_id = result.turn_id.clone();
         // The adapter's own `turn.started` names the conversation; one emitted
         // here never reaches that handler, so name it for both paths.
         apply_provisional_title(&session, &prepared.display_prompt);

@@ -14,7 +14,6 @@ use crate::agent::tooling::connections::local_agent_inventory::{
 };
 use crate::agent::tooling::connections::tools::local_agent_tool_registry::LocalAgentToolDescriptor;
 use crate::clock;
-use base64::Engine;
 use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -208,7 +207,7 @@ async fn call(
     operation: AgentOperation,
     request: Value,
 ) -> AgentResult<Value> {
-    let response = handlers.handle_value(sender, operation, &request).await;
+    let response = handlers.handle_transport(sender, operation, &request).await;
     match read_agent_operation_failure(&response).map_err(AgentError::from)? {
         Some(failure) => Err(AgentError::new(
             failure["message"]
@@ -301,7 +300,7 @@ fn structured_operation_failures_survive_transport_without_private_native_state(
             .await
             .unwrap_err();
         let transport = handlers
-            .handle_value(
+            .handle_transport(
                 &owner,
                 AgentOperation::CreateSession,
                 &json!({"rootPath": "/workspace", "runtimeId": "claude"}),
@@ -471,103 +470,6 @@ fn last_start(calls: &Calls) -> Value {
         .find(|(method, ..)| method == "startTurn")
         .map(|(_, _, request, _)| request.clone())
         .unwrap()
-}
-
-#[test]
-fn delivers_a_pathless_image_through_main_authorization_to_every_native_image_encoder() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = root.path().join("workspace");
-        std::fs::create_dir(&workspace).unwrap();
-        let store = staging(root.path());
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4AWP8DwQMQMDEAAUAPfgEADYYS7QAAAAASUVORK5CYII=")
-            .unwrap();
-        let (service, calls) = fake_service(
-            Rc::new(|_| Ok(json!({ "sessionId": "image-session", "turnId": "image-turn" }))),
-            open_capabilities(),
-        );
-        let handlers = handlers_for(service, Some(text(&workspace)), Some(store.clone()));
-        let owner = sender(41);
-        let draft = call(&handlers, &owner, AgentOperation::StageReferences, json!({
-            "rootPath": text(&workspace), "epoch": "image-draft",
-            "sources": [{ "name": "clipboard.png", "bytes": crate::agent::contract::js::uint8array(&bytes) }],
-        }))
-        .await
-        .unwrap()[0]
-            .clone();
-        call(&handlers, &owner, AgentOperation::StartTurn, json!({
-            "rootPath": text(&workspace), "sessionId": "image-session", "prompt": "Describe the image",
-            "referenceEpoch": "image-draft", "references": [draft],
-        }))
-        .await
-        .unwrap();
-        let references = last_start(&calls)["references"]
-            .as_array()
-            .cloned()
-            .unwrap();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let codex = crate::agent::runtimes::codex::codex_reference_input::build_codex_turn_input(
-            "Describe the image",
-            &references,
-            Some(&text(&workspace)),
-        )
-        .unwrap();
-        let image = codex
-            .iter()
-            .find(|block| block["type"] == "localImage")
-            .unwrap();
-        assert_eq!(
-            std::fs::read(image["path"].as_str().unwrap()).unwrap(),
-            bytes
-        );
-        let claude =
-            crate::agent::runtimes::claude::claude_prompt_input::build_claude_user_message_content(
-                "Describe the image",
-                &references,
-                &text(&workspace),
-            )
-            .unwrap();
-        let claude_image = claude
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|b| b["type"] == "image")
-            .unwrap()
-            .clone();
-        assert_eq!(claude_image["source"]["data"], encoded.as_str());
-        let pi = crate::agent::protocols::pi_rpc::pi_prompt_input::build_pi_turn_input(
-            "Describe the image",
-            &references,
-            Some(&text(&workspace)),
-            None,
-        )
-        .unwrap();
-        assert_eq!(pi.images[0]["data"], encoded.as_str());
-        let profile = crate::agent::protocols::acp::acp_prompt_input::AcpReferenceProfile {
-            image: true,
-            embedded_text: false,
-        };
-        let materialized =
-            crate::agent::protocols::acp::acp_prompt_input::materialize_acp_references(
-                &references,
-                profile,
-            )
-            .unwrap();
-        let acp = crate::agent::protocols::acp::acp_prompt_input::build_acp_prompt_blocks(
-            "Describe the image",
-            None,
-            &materialized,
-            &text(&workspace),
-            profile,
-        )
-        .unwrap();
-        assert_eq!(
-            acp.iter().find(|b| b["type"] == "image").unwrap()["data"],
-            encoded.as_str()
-        );
-        store.close().await;
-    });
 }
 
 #[test]

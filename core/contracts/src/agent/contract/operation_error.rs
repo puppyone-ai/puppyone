@@ -1,10 +1,16 @@
 //! `shared/agent-contract/operation-error.mjs`.
+use super::dto::OperationFailure;
 use super::validation::{
     Contract, assert_record, enum_value, optional_string, required_string, type_error,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const ACTIONS: &[&str] = &["sign-in", "refresh", "learn-more", "update"];
+
+/// A failure as an answer's payload: `{ agentFailure }`.
+pub fn failure_payload(failure: &OperationFailure) -> Value {
+    json!({ "agentFailure": failure })
+}
 
 /// Failures cross IPC as plain data; Electron does not preserve Error properties.
 pub fn read_agent_operation_failure(value: &Value) -> Contract<Option<Value>> {
