@@ -211,10 +211,31 @@ impl ReferenceIndex {
                 return resolved(i, false);
             }
         }
-        if let Some(matches) = self
+        // A target naming its extension (`notes.pdf`) only matches that file,
+        // never a same-titled document of another type (`notes.md`).
+        let named = basename(&path);
+        let titled = self
             .titles
-            .get(&normalize(strip_extension(basename(&path))).to_lowercase())
-        {
+            .get(&normalize(strip_extension(named)).to_lowercase())
+            .map(|matches| {
+                matches
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        !has_extension(named) || {
+                            let document = &self.documents[i];
+                            let name = if document.name.is_empty() {
+                                basename(&document.path)
+                            } else {
+                                &document.name
+                            };
+                            name.to_lowercase() == named.to_lowercase()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|matches| !matches.is_empty());
+        if let Some(matches) = titled {
             // Stable document order breaks ties, exactly as the sorted TS graph.
             let (_, &i) = matches
                 .iter()
@@ -246,6 +267,9 @@ fn proximity(path: &str, folder: &str) -> usize {
         .zip(folder.split('/'))
         .take_while(|(a, b)| a == b)
         .count()
+}
+fn has_extension(path: &str) -> bool {
+    strip_extension(basename(path)).len() < basename(path).len()
 }
 fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -288,13 +312,10 @@ fn candidates(raw: &str, folder: &str, navigation: bool) -> Vec<String> {
             continue;
         }
         let stem = strip_extension(&path);
-        let markdown =
-            path.to_lowercase().ends_with(".md") || path.to_lowercase().ends_with(".markdown");
+        // A path naming its extension is exact: `notes.pdf` never also tries
+        // `notes`, which the index keys to every same-named file (`notes.md`).
         let mut variants = vec![path.clone()];
-        if !navigation {
-            variants.push(stem.into());
-        }
-        if if navigation { stem == path } else { !markdown } {
+        if !has_extension(&path) {
             variants.extend([format!("{path}.md"), format!("{path}.markdown")]);
         }
         if navigation {
@@ -401,6 +422,34 @@ mod unit_tests {
         // A path (or a sibling) is never ambiguous.
         assert!(!index.resolve("a/note.md", "/b/Spec.md").ambiguous);
         assert!(!index.resolve("b/note.md", "Spec").ambiguous);
+    }
+
+    /// A note and its source share a title (`x.md` beside `原文/x.pdf`):
+    /// `[[x.pdf]]` opens the PDF, never the note itself through `x`.
+    #[test]
+    fn a_named_extension_matches_only_that_file() {
+        let note = "[原料]/散/摆脱学生思维-方法篇.md";
+        let pdf = "[原料]/原文/摆脱学生思维-方法篇.pdf";
+        let index = ReferenceIndex::complete(
+            [note, pdf]
+                .map(|path| Document {
+                    path: path.into(),
+                    name: basename(path).into(),
+                })
+                .to_vec(),
+        );
+        for target in ["摆脱学生思维-方法篇.pdf", "../原文/摆脱学生思维-方法篇.pdf"] {
+            let found = index.resolve(note, target);
+            assert_eq!(found.path.as_deref(), Some(pdf), "{target}");
+            assert!(!found.ambiguous, "{target}");
+        }
+        // Without an extension the title still finds the nearest file.
+        assert_eq!(
+            index.resolve(note, "摆脱学生思维-方法篇").path.as_deref(),
+            Some(note)
+        );
+        // An extension no file has is missing, not a same-titled file.
+        assert_eq!(index.resolve(note, "摆脱学生思维-方法篇.csv"), Resolution::default());
     }
 
     #[test]

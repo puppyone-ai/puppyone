@@ -328,11 +328,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/Report.csv",
+       "guide/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -341,11 +344,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/Report.csv",
+       "guide/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -565,11 +571,14 @@
      "target": "./Target.md?x=1#Heading",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Target.md",
+      "path": null,
       "candidates": [
-       "guide/Target.md"
+       "guide/Target.md?x=1",
+       "guide/Target",
+       "Target.md?x=1",
+       "Target"
       ]
      }
     },
@@ -1319,11 +1328,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/nested/Report.csv",
+       "guide/nested/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -1332,11 +1344,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/nested/Report.csv",
+       "guide/nested/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -1556,11 +1571,14 @@
      "target": "./Target.md?x=1#Heading",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Target.md",
+      "path": null,
       "candidates": [
-       "guide/Target.md"
+       "guide/nested/Target.md?x=1",
+       "guide/nested/Target",
+       "Target.md?x=1",
+       "Target"
       ]
      }
     },
@@ -2312,11 +2330,12 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -2325,11 +2344,12 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -2547,11 +2567,12 @@
      "target": "./Target.md?x=1#Heading",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Target.md",
+      "path": null,
       "candidates": [
-       "guide/Target.md"
+       "Target.md?x=1",
+       "Target"
       ]
      }
     },
@@ -3275,11 +3296,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "GUIDE/Report.csv",
+       "GUIDE/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -3288,11 +3312,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "GUIDE/Report.csv",
+       "GUIDE/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -3512,11 +3539,14 @@
      "target": "./Target.md?x=1#Heading",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Target.md",
+      "path": null,
       "candidates": [
-       "guide/Target.md"
+       "GUIDE/Target.md?x=1",
+       "GUIDE/Target",
+       "Target.md?x=1",
+       "Target"
       ]
      }
     },
@@ -4376,11 +4406,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/Report.csv",
+       "guide/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -4389,11 +4422,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/Report.csv",
+       "guide/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -5421,11 +5457,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/nested/Report.csv",
+       "guide/nested/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -5434,11 +5473,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "guide/nested/Report.csv",
+       "guide/nested/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -6452,11 +6494,12 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -6465,11 +6508,12 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -7451,11 +7495,14 @@
      "target": "Report.csv",
      "kind": "wiki",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "GUIDE/Report.csv",
+       "GUIDE/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
@@ -7464,11 +7511,14 @@
      "target": "Report.csv",
      "kind": "markdown",
      "expected": {
-      "exists": true,
+      "exists": false,
       "ambiguous": false,
-      "path": "guide/Report.json",
+      "path": null,
       "candidates": [
-       "guide/Report.json"
+       "GUIDE/Report.csv",
+       "GUIDE/Report",
+       "Report.csv",
+       "Report"
       ]
      }
     },
