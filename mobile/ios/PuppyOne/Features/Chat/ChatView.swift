@@ -15,7 +15,7 @@ struct ChatView: View {
     @FocusState private var typing: Bool
 
     enum ChatSheet: String, Identifiable {
-        case agent, attach, timeline
+        case agent, attach
         var id: String { rawValue }
     }
 
@@ -39,10 +39,10 @@ struct ChatView: View {
                             isCloud: c.isCloud,
                             computerId: c.id,
                             computerName: c.name,
+                            stamp: Turn.stamp(for: turn.startedAt, after: ti > 0 ? ch.turns[ti - 1].startedAt : nil),
                             expandedSteps: ch.expandedKeys(forTurn: ti),
                             onToggleStep: { key in ch.toggleStep(key) },
-                            onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
-                            showTimeline: { sheet = .timeline }
+                            onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) }
                         )
                         .equatable()
                     }
@@ -83,20 +83,36 @@ struct ChatView: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: 22))
                         .padding(.horizontal, 12)
                     }
-                    Composer(chat: ch, computer: c, draft: $draft, attachments: $attachments, typing: $typing,
-                             pickAgent: { sheet = .agent }, attach: { sheet = .attach })
+                    Composer(chat: ch, draft: $draft, attachments: $attachments, typing: $typing,
+                             attach: { sheet = .attach })
                 }
             }
             .navigationTitle(ch.t)
-            .navigationSubtitle("\(c.name) · \(ch.folderName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(expanded ? .hidden : .visible, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { menu(ch, c) } }
+            .toolbar {
+                // Who you're talking to, in one pill: tap it to change the Agent.
+                ToolbarItem(placement: .principal) {
+                    Button { sheet = .agent } label: {
+                        HStack(spacing: 7) {
+                            AgentMark(kind: ch.agent, size: 20)
+                            Text(ch.t).font(.headline).lineLimit(1)
+                        }
+                        .padding(.leading, 12).padding(.trailing, 16).frame(height: 44)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .accessibilityLabel("\(ch.t), \(ch.agent.name)")
+                    .accessibilityHint("Change the Agent")
+                    .accessibilityIdentifier("chat-title")
+                }
+                ToolbarItem(placement: .topBarTrailing) { menu(ch, c) }
+            }
             .sheet(item: $sheet) { s in
                 switch s {
                 case .agent: AgentPicker(chatId: id).presentationDetents([.medium, .large])
                 case .attach: AttachSheet(computer: c) { attachments.append($0) }.presentationDetents([.height(360)])
-                case .timeline: TimelineSheet(turn: ch.turns.last).presentationDetents([.medium, .large])
                 }
             }
             .sheet(isPresented: Binding(get: { ch.st == .approval && !approvalHidden && ch.turns.last?.ask != nil },
