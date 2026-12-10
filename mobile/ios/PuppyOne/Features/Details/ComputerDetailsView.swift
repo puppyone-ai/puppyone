@@ -1,18 +1,13 @@
 import SwiftUI
 
-/// What's on one computer, as pages you swipe between: Files, Screen (cloud computers) and Settings, where its
-/// History lives. A floating glass tab bar at the bottom names them; its lens follows your finger.
+/// Exploring one computer: its files and, on a cloud computer, its screen, as pages you swipe between under a
+/// floating glass tab bar whose lens follows your finger. Its settings open from the top right.
 struct ComputerView: View {
     @Environment(AppStore.self) private var store
     var cid: String
     @State private var tab: ComputerTab?
     /// Where the pager is, in pages, as it moves.
     @State private var pos: CGFloat?
-    @State private var renaming = false
-    @State private var newName = ""
-    @State private var lookPicker = false
-    @State private var confirmRestart = false
-    @State private var confirmDelete = false
 
     init(cid: String, start: ComputerTab = .files) {
         self.cid = cid
@@ -27,7 +22,7 @@ struct ComputerView: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     ForEach(Array(tabs.enumerated()), id: \.element) { i, t in
-                        page(t, c, near: abs(CGFloat(i) - at) < 1)
+                        page(t, c, near: abs(CGFloat(i) - at) < 1, tabBar: tabs.count > 1)
                             .containerRelativeFrame(.horizontal)
                             .id(t)
                     }
@@ -40,9 +35,12 @@ struct ComputerView: View {
                 g.containerSize.width > 0 ? g.contentOffset.x / g.containerSize.width : 0
             } action: { _, v in pos = v }
             .scrollIndicators(.hidden)
+            .scrollDisabled(tabs.count < 2)
             .background(Color(.systemGroupedBackground))
             .safeAreaInset(edge: .bottom) {
-                PageTabs(tabs: tabs, pos: at, title: { $0.title(c) }) { t in withAnimation(.snappy) { tab = t } }
+                if tabs.count > 1 {
+                    PageTabs(tabs: tabs, pos: at, title: { $0.title(c) }) { t in withAnimation(.snappy) { tab = t } }
+                }
             }
             .sensoryFeedback(.selection, trigger: tab)
             .onChange(of: tab) { _, t in if let t { store.navigator.computerTab[cid] = t } }
@@ -54,10 +52,84 @@ struct ComputerView: View {
                             ComputerMark(c, size: 18, busy: store.directory.isBusy(cid))
                             Text(c.name).font(.headline).lineLimit(1)
                         }
-                        Text(sel.title(c)).font(.caption).foregroundStyle(.secondary)
+                        if tabs.count > 1 {
+                            Text(sel.title(c)).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { store.navigator.path.append(.computerSettings(cid)) } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Settings")
+                    .accessibilityIdentifier("computer-settings")
+                }
             }
+        } else {
+            ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
+        }
+    }
+
+    /// One page. The screen only opens its stream while its page is (partly) on screen.
+    @ViewBuilder
+    private func page(_ t: ComputerTab, _ c: Computer, near: Bool, tabBar: Bool) -> some View {
+        List {
+            switch t {
+            case .files:
+                if store.capabilities.remoteFiles {
+                    CoreFilesTab(c: c)
+                } else {
+                    FilesTab(c: c)
+                }
+            case .screen:
+                if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(18)
+        // Room for the floating tab bar, so the last row can scroll clear of it.
+        .contentMargins(.bottom, tabBar ? 76 : 0, for: .scrollContent)
+    }
+}
+
+extension ComputerTab {
+    var symbol: String {
+        switch self {
+        case .files: "folder"
+        case .screen: "display"
+        }
+    }
+    func title(_ c: Computer) -> String {
+        switch self {
+        case .files: String(localized: "Files")
+        case .screen: String(localized: "Screen")
+        }
+    }
+    /// Phones see cloud computers' screens only, so your own computer is just its files.
+    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.files] }
+}
+
+/// A computer's settings, opened from the top right of exploring it: its name, look and sleep, its history,
+/// restart and delete.
+struct ComputerSettingsView: View {
+    @Environment(AppStore.self) private var store
+    var cid: String
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var lookPicker = false
+    @State private var confirmRestart = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        if let c = store.directory.computer(cid) {
+            List {
+                SettingsTab(c: c, rename: startRename, look: { lookPicker = true },
+                            restart: { confirmRestart = true }, delete: { confirmDelete = true })
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(18)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .alert("Rename Computer", isPresented: $renaming) {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
@@ -77,53 +149,10 @@ struct ComputerView: View {
         }
     }
 
-    /// One page. The screen only opens its stream while its page is (partly) on screen.
-    @ViewBuilder
-    private func page(_ t: ComputerTab, _ c: Computer, near: Bool) -> some View {
-        List {
-            switch t {
-            case .files:
-                if store.capabilities.remoteFiles {
-                    CoreFilesTab(c: c)
-                } else {
-                    FilesTab(c: c)
-                }
-            case .screen:
-                if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
-            case .settings:
-                SettingsTab(c: c, rename: startRename, look: { lookPicker = true },
-                            restart: { confirmRestart = true }, delete: { confirmDelete = true })
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(18)
-        // Room for the floating tab bar, so the last row can scroll clear of it.
-        .contentMargins(.bottom, 76, for: .scrollContent)
-    }
-
     private func startRename() {
         newName = store.directory.computer(cid)?.name ?? ""
         renaming = true
     }
-}
-
-extension ComputerTab {
-    var symbol: String {
-        switch self {
-        case .files: "folder"
-        case .screen: "display"
-        case .settings: "gearshape"
-        }
-    }
-    func title(_ c: Computer) -> String {
-        switch self {
-        case .files: String(localized: "Files")
-        case .screen: String(localized: "Screen")
-        case .settings: String(localized: "Settings")
-        }
-    }
-    /// Phones see cloud computers' screens only.
-    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.files, .settings] }
 }
 
 /// A computer's history, opened from its Settings. Your own computer's history is what changed in git.
@@ -179,6 +208,7 @@ struct PageTabs: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(title(t))
+                    .accessibilityIdentifier("tab-\(t.rawValue)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }

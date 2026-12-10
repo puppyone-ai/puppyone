@@ -183,6 +183,18 @@ impl Mobile {
     pub fn computers(&self) -> Vec<ComputerInfo> {
         self.shared.places.lock().unwrap().computers.clone()
     }
+    /// Makes a new Cloud Computer in the account's own Space and returns its
+    /// id. `operation` is one id per intent (a retry reuses it).
+    pub async fn create_computer(
+        &self,
+        name: String,
+        shape: String,
+        color: String,
+        operation: String,
+    ) -> Result<String, MobileError> {
+        let s = self.shared.clone();
+        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation)).await
+    }
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {
         places::load_sessions(&self.shared, computer_id);

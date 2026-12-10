@@ -23,26 +23,39 @@ struct ComputerPage: View {
         let sel = current ?? cid
         let here = store.directory.computer(sel)
         let canAdd = store.capabilities.createComputer
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(store.directory.computers) { c in
-                    ComputerChats(c: c)
-                        .containerRelativeFrame(.horizontal)
-                        .id(c.id)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(store.directory.computers) { c in
+                        ComputerChats(c: c)
+                            .containerRelativeFrame(.horizontal)
+                            .id(c.id)
+                    }
+                    if canAdd {
+                        NewComputerPage()
+                            .containerRelativeFrame(.horizontal)
+                            .id(Self.newPage)
+                    }
                 }
-                if canAdd {
-                    NewComputerPage()
-                        .containerRelativeFrame(.horizontal)
-                        .id(Self.newPage)
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $current)
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                g.containerSize.width > 0 ? g.contentOffset.x / g.containerSize.width : 0
+            } action: { _, v in pos = v }
+            .task {
+                // Opened from a tile on Home, the pager sometimes stays on the first page although `current` (and
+                // so the title) is the computer you tapped. Put it on that computer, without a slide.
+                await Task.yield()
+                let id = current ?? cid
+                if abs((pos ?? 0) - index(of: id)) > 0.01 {
+                    var jump = Transaction()
+                    jump.disablesAnimations = true
+                    withTransaction(jump) { proxy.scrollTo(id) }
                 }
             }
-            .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $current)
-        .onScrollGeometryChange(for: CGFloat.self) { g in
-            g.containerSize.width > 0 ? g.contentOffset.x / g.containerSize.width : 0
-        } action: { _, v in pos = v }
         .sensoryFeedback(.selection, trigger: current)
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))
@@ -102,8 +115,8 @@ private struct NewComputerPage: View {
     }
 }
 
-/// One computer's page in the pager: the computer, its name (which opens its menu) and line, Screen and
-/// Files beside it, then its chats.
+/// One computer's page in the pager: the computer, its name and what it's doing, one Explore button beside
+/// them (its files, screen and settings are all in there), then its chats.
 private struct ComputerChats: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -131,6 +144,7 @@ private struct ComputerChats: View {
                                 ComputerChatRow(chat: ch, dim: c.status == .offline)
                             }
                             .buttonStyle(RowStyle())
+                            .accessibilityIdentifier("chat-\(ch.id)")
                             .contextMenu {
                                 if store.capabilities.chatEdits {
                                     Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
@@ -152,26 +166,11 @@ private struct ComputerChats: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Button { if c.isCloud { open(.screen) } else { open(.files) } } label: {
-                BigComputer(c, size: 72)
-            }
-            .buttonStyle(.plain)
-            VStack(alignment: .leading, spacing: 2) {
-                // This computer's menu hangs off its name, like a title menu: not in the bar, which is every computer's.
-                Menu {
-                    Button { open(.files) } label: { Label("Files", systemImage: "folder") }
-                    if c.isCloud { Button { open(.screen) } label: { Label("Screen", systemImage: "display") } }
-                    Button { open(.settings) } label: { Label("Settings", systemImage: "gearshape") }
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(c.name).font(.system(size: 22, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
-                    }
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
-                }
+            Button(action: explore) { BigComputer(c, size: 72) }
                 .buttonStyle(.plain)
-                .accessibilityHint("Files, Screen and Settings")
+                .accessibilityLabel("Explore \(c.name)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.name).font(.system(size: 22, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
                 // Only when something is going on; an idle computer is just its name.
                 if let p = store.directory.presence[c.id], !p.text.isEmpty {
                     PresenceLine(p: p).font(.subheadline)
@@ -179,18 +178,20 @@ private struct ComputerChats: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 4)
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    if c.isCloud { GlassCircle(symbol: "display", label: "Screen", size: 40) { open(.screen) } }
-                    GlassCircle(symbol: "folder", label: "Files", size: 40) { open(.files) }
-                }
+            // The system's glass button: a hand-made `.glassEffect(.interactive())` here, inside the pager, took
+            // taps meant for this computer's button to the computer beside it.
+            Button(action: explore) {
+                Text("Explore").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("explore")
         }
         .padding(.leading, 18).padding(.trailing, 14).padding(.top, 6).padding(.bottom, 18)
     }
 
-    private func open(_ tab: ComputerTab) {
-        store.navigator.openComputerDetails(c.id, tab: tab)
+    /// Into the computer: its files first (or the page you were on last time).
+    private func explore() {
+        store.navigator.path.append(.computerDetails(c.id))
     }
 }
 
