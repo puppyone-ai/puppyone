@@ -64,6 +64,7 @@ fn refusal(status: u16) -> Refusal {
 pub(super) fn run(
     broker: &Arc<Broker>,
     environment: Environment,
+    entry: Entry,
     locale: &'static str,
     fence: &Fence,
 ) -> Result<()> {
@@ -86,6 +87,9 @@ pub(super) fn run(
         .append_pair("desktop_state", &state.0)
         .append_pair("desktop_callback", &callback)
         .append_pair("code_challenge", &challenge(&verifier.0));
+    if entry == Entry::SignUp {
+        url.query_pairs_mut().append_pair("mode", "signup");
+    }
     let stop = Stop(Arc::new(AtomicBool::new(false)));
     let (tx, rx) = mpsc::sync_channel::<Candidate>(8);
     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();

@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "Sua mensagem será enviada quando estiver pronto",
   "cloud.agentCompute.status.thenSignIn": "A página de login abre quando estiver pronto",
   "cloud.agentCompute.thisComputer": "seu computador na nuvem",
+  "cloud.auth.signUp": "Cadastre-se",
   "cloud.catalog.projectLimitReached": "Este espaço atingiu o limite de máquinas na Cloud. Faça upgrade do seu plano ou remova uma máquina existente para criar outra.",
   "cloud.computer.checkAgain": "Verificar novamente",
   "cloud.computer.hostNotAnswering": "Este computador na nuvem ainda não está pronto para Agents. Tente de novo em um minuto.",

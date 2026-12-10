@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "Deine Nachricht wird gesendet, sobald alles bereit ist",
   "cloud.agentCompute.status.thenSignIn": "Die Anmeldeseite öffnet sich, sobald alles bereit ist",
   "cloud.agentCompute.thisComputer": "diesem Cloud-Computer",
+  "cloud.auth.signUp": "Registrieren",
   "cloud.catalog.projectLimitReached": "Dieser Space hat sein Cloud-Computer-Limit erreicht. Upgrade deinen Tarif oder entferne einen vorhandenen Computer, um einen neuen zu erstellen.",
   "cloud.computer.checkAgain": "Erneut prüfen",
   "cloud.computer.hostNotAnswering": "Dieser Cloud-Computer ist noch nicht für Agents bereit. Versuch es in einer Minute noch einmal.",

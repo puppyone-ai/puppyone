@@ -8,6 +8,7 @@
 //! `new-menu` (list-end "New"), `context:<x>,<y>` (right click),
 //! `submenu` (Custom files), `project-menu`, `location-menu`, `changes`,
 //! `hidden-header` (the window without the Header, experimental),
+//! `sign-in` (`CloudSignInDialog`, as the Home dock's sign-in opens it),
 //! `agent`, `toggle-explorer`, `home`, `remember:<absolute path>` and
 //! `forget:<absolute path>` (a recent project), `create-project:<name>`
 //! (the create dialog with a fixed name), `git-diff:<path>` /
@@ -112,6 +113,8 @@ enum Step {
     /// `wait:<ms>`: let asynchronous content (a web page) settle.
     Wait(u64),
     HomeList,
+    /// `sign-in`: `CloudSignInDialog`, as the Home dock's sign-in opens it.
+    SignIn,
     /// `hosts-fixture`: the owner's other computers of
     /// `#homepage-computers-visual-smoke`, this one sharing three folders.
     HostsFixture,
@@ -278,6 +281,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                     }
                 }
                 "home-list" => Step::HomeList,
+                "sign-in" => Step::SignIn,
                 "hosts-fixture" => Step::HostsFixture,
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
@@ -843,6 +847,7 @@ impl Shell {
                     cx,
                 )
             }),
+            Step::SignIn => self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx)),
             Step::HomeList => self.prefs.store.update(cx, |p, cx| {
                 p.change(
                     |p| p.homepage_project_layout = crate::features::settings::HomepageLayout::List,

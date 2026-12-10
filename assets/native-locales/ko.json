@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "준비되면 메시지가 자동으로 전송됩니다",
   "cloud.agentCompute.status.thenSignIn": "준비되면 로그인 페이지가 자동으로 열립니다",
   "cloud.agentCompute.thisComputer": "이 클라우드 컴퓨터",
+  "cloud.auth.signUp": "회원가입",
   "cloud.catalog.projectLimitReached": "이 스페이스의 클라우드 머신 한도에 도달했습니다. 다른 머신을 만들려면 요금제를 업그레이드하거나 기존 머신을 삭제하세요.",
   "cloud.computer.checkAgain": "다시 확인",
   "cloud.computer.hostNotAnswering": "이 클라우드 컴퓨터는 아직 Agent를 실행할 준비가 되지 않았습니다. 1분 후에 다시 시도하세요.",
