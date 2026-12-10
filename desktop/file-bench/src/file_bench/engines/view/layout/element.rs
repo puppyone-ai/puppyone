@@ -654,7 +654,14 @@ impl Element for EditorElement {
         cx: &mut App,
     ) {
         let Prepainted { frame, hitbox } = prepainted;
-        window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        // A link a click follows shows the pointing hand (the product's
+        // `cursor: pointer` on rendered links); text shows the I-beam.
+        let cursor = if self.view.read(cx).pointer.over_link {
+            crate::theme::navigation_cursor()
+        } else {
+            CursorStyle::IBeam
+        };
+        window.set_cursor_style(cursor, hitbox);
 
         // Plugin underlays (e.g. FindPlugin match highlights, binary-searched
         // over visible viewport byte range, `TA-13`, `TA-20`).

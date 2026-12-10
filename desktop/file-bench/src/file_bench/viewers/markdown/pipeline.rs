@@ -55,6 +55,9 @@ pub(super) struct CachedDocDecos {
     pub(super) doc_key: u64,
     pub(super) dark: bool,
     pub(super) decorations: Rc<Decorations>,
+    /// `Parsed::anchor_signature` when decorated: a change restyles links
+    /// anywhere, so the document is redecorated whole, not incrementally.
+    pub(super) anchors: u64,
 }
 
 #[derive(Default)]
@@ -433,12 +436,16 @@ impl PipelineCache {
             .and_then(|p| (p.revision == state.revision).then_some(p.last_splice.clone()))
             .flatten();
 
+        let anchors = |p: &Option<Parsed>| p.as_ref().and_then(|p| p.anchor_signature(&state.doc));
+        let current = anchors(&self.parsed);
         let can_incremental = incremental_splice.as_ref().is_some_and(|(from_rev, _)| {
             cfg.live
                 && self.doc_decos.as_ref().is_some_and(|prev| {
                     prev.revision == *from_rev && prev.doc_key == doc_key && prev.dark == dark
+                        && current == Some(prev.anchors)
                 })
         });
+        let previous = self.doc_decos.as_ref().map_or(0, |d| d.anchors);
 
         let next_rc = if can_incremental
             && let Some((_, splice)) = incremental_splice
@@ -537,6 +544,7 @@ impl PipelineCache {
             doc_key,
             dark,
             decorations: Rc::clone(&next_rc),
+            anchors: anchors(&self.parsed).unwrap_or(previous),
         });
         next_rc
     }

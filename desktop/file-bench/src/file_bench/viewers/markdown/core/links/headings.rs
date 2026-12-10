@@ -90,6 +90,17 @@ impl Headings {
             .copied()
     }
 
+    /// Which fragments resolve, as one value (positions left out: moving a
+    /// heading does not change which links reach it).
+    pub fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut keys: Vec<&String> = self.0.keys().chain(self.1.keys()).collect();
+        keys.sort_unstable();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        keys.hash(&mut hasher);
+        hasher.finish()
+    }
+
     #[cfg(test)]
     pub(crate) fn entries(&self) -> &HashMap<String, usize> {
         &self.0
@@ -128,7 +139,12 @@ mod unit_tests {
         // The product's `RELATIVE_PREFIXES` lost `./` to `.//` in the
         // packages→src move (515d798cb), so it refuses `./Space Note.md`.
         // That is a regression of the move, not a policy: keep accepting it.
-        let reviewed = [("./Space Note.md", serde_json::json!("./Space Note.md"))];
+        // Likewise `Space Note.md`: a workspace path with a space renders as
+        // a link, so it must open as one (decorations and activation agree).
+        let reviewed = [
+            ("./Space Note.md", serde_json::json!("./Space Note.md")),
+            ("Space Note.md", serde_json::json!("Space Note.md")),
+        ];
         for case in fixture["urls"].as_array().unwrap() {
             let value = case["value"].as_str().unwrap();
             let expected = reviewed

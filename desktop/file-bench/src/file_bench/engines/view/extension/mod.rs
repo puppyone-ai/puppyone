@@ -157,11 +157,14 @@ pub trait EditorExtension: Any {
 
     /// The format owns recognition, edit/reveal policy and target resolution.
     /// Release may hit the label that the pointer selection just revealed.
+    /// `command` is the follow gesture of source text (⌘/Ctrl-click,
+    /// ⌘/Ctrl-Enter), where a plain click places the caret.
     fn link_at(
         &mut self,
         _state: &EditorState,
         _offset: usize,
         _release: bool,
+        _command: bool,
     ) -> Option<LinkActivation> {
         None
     }
@@ -604,9 +607,10 @@ impl ExtensionSet {
         state: &EditorState,
         offset: usize,
         release: bool,
+        command: bool,
     ) -> Option<LinkActivation> {
         for ext in &mut self.extensions {
-            if let Some(link) = ext.link_at(state, offset, release) {
+            if let Some(link) = ext.link_at(state, offset, release, command) {
                 return Some(link);
             }
         }

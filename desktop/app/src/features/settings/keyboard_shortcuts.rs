@@ -203,6 +203,7 @@ pub const ENTRIES: &[Entry] = &[
     bound("markdown.horizontalRule", Markdown, "editor.shortcuts.horizontalRule", &["markdown_editor::InsertHorizontalRule"]),
     bound("markdown.footnote", Markdown, "editor.shortcuts.footnote", &["markdown_editor::InsertFootnote"]),
     bound("markdown.referenceLink", Markdown, "editor.shortcuts.referenceLink", &["markdown_editor::InsertReferenceLink"]),
+    bound("markdown.openLinkAtCursor", Markdown, "settings.shortcuts.command.openLinkAtCursor", &["markdown_editor::OpenLinkAtCursor"]),
     handled("markdown.revealSource", Markdown, "settings.shortcuts.command.revealSource", |_| &["enter"]),
     handled("markdown.collapseSource", Markdown, "settings.shortcuts.command.collapseSource", |_| &["escape"]),
     handled("markdownTable.nextCell", MarkdownTable, "settings.shortcuts.command.nextCell", |_| &["tab"]),
@@ -641,6 +642,7 @@ mod component_tests {
             assert_eq!(keys("editing.redo"), redo);
             assert_eq!(keys("editing.indent"), [chord("secondary-]"), chord("tab")]);
             assert_eq!(keys("csv.openCellLink"), [chord("secondary-enter")]);
+            assert_eq!(keys("markdown.openLinkAtCursor"), [chord("secondary-enter")]);
             assert_eq!(
                 keys("agentsTerminal.sendMessage"),
                 [chord("secondary-enter"), chord("enter")]

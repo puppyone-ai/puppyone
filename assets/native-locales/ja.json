@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "このコンピューターでエージェントを開いて HTML を編集",
   "settings.shortcuts.command.openCellLink": "セル内のリンクを開く",
   "settings.shortcuts.command.openFile": "ファイルを開く／フォルダーを開閉",
+  "settings.shortcuts.command.openLinkAtCursor": "カーソル位置のリンクを開く",
   "settings.shortcuts.command.orderedList": "番号付きリスト",
   "settings.shortcuts.command.outdent": "インデントを減らす",
   "settings.shortcuts.command.paragraph": "段落",

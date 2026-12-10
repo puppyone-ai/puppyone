@@ -75,9 +75,11 @@ impl Builder<'_> {
                     self.hide(e.range.start..content.start, SourceSyntax::WikiLink, reveal);
                     self.hide(content.end..e.range.end, SourceSyntax::WikiLink, reveal);
                     let href = Some(SharedString::from(target.clone()));
-                    let resolved = (!target.starts_with('#'))
-                        .then(|| cx.references.map(|r| r.resolve(target)))
-                        .flatten();
+                    let resolved = if target.starts_with('#') {
+                        self.anchor(target)
+                    } else {
+                        cx.references.map(|r| r.resolve(target))
+                    };
                     let mut classes = Class::SYNTAX_LINK | Class::WIKI_LINK_LABEL;
                     if resolved.as_ref().is_some_and(|r| !r.exists) {
                         classes |= Class::IS_MISSING;
@@ -114,7 +116,11 @@ impl Builder<'_> {
                     if is_external(&href) {
                         classes |= Class::IS_EXTERNAL;
                     }
-                    let resolved = cx.references.and_then(|r| r.markdown(&href));
+                    let resolved = if href.trim_start().starts_with('#') {
+                        self.anchor(&href)
+                    } else {
+                        cx.references.and_then(|r| r.markdown(&href))
+                    };
                     if resolved.as_ref().is_some_and(|r| !r.exists) {
                         classes |= Class::IS_MISSING;
                     }
@@ -242,6 +248,20 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// An in-document link (`#Intro`): missing when no heading or id of
+    /// this document is named so.
+    fn anchor(&self, href: &str) -> Option<crate::file_bench::navigation::Resolution> {
+        let cx = self.cx;
+        let anchors = self
+            .anchors
+            .get_or_init(|| links::Headings::from_syntax(cx.doc, cx.syntax));
+        let exists = href.trim() == "#" || anchors.get(href.trim()).is_some();
+        Some(crate::file_bench::navigation::Resolution {
+            exists,
+            ..Default::default()
+        })
     }
 
     fn link_state(

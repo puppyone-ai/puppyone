@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "Abrir o Agent neste computador para editar HTML",
   "settings.shortcuts.command.openCellLink": "Abrir link da célula",
   "settings.shortcuts.command.openFile": "Abrir arquivo ou alternar pasta",
+  "settings.shortcuts.command.openLinkAtCursor": "Abrir link no cursor",
   "settings.shortcuts.command.orderedList": "Lista numerada",
   "settings.shortcuts.command.outdent": "Diminuir recuo",
   "settings.shortcuts.command.paragraph": "Parágrafo",

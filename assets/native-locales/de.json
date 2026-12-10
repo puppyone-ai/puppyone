@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "Agent auf diesem Computer öffnen, um HTML zu bearbeiten",
   "settings.shortcuts.command.openCellLink": "Link in Zelle öffnen",
   "settings.shortcuts.command.openFile": "Datei öffnen oder Ordner umschalten",
+  "settings.shortcuts.command.openLinkAtCursor": "Link am Cursor öffnen",
   "settings.shortcuts.command.orderedList": "Nummerierte Liste",
   "settings.shortcuts.command.outdent": "Einzug verkleinern",
   "settings.shortcuts.command.paragraph": "Absatz",

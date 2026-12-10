@@ -34,6 +34,14 @@ use std::{
 pub use super::core::commands::FORMAT_FEATURE_ID;
 pub const KEY_CONTEXT: &str = "MarkdownEditor";
 
+gpui::actions!(
+    markdown_editor,
+    [
+        /// `Mod-Enter`: follow the link at the caret (live and source mode).
+        OpenLinkAtCursor
+    ]
+);
+
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
 #[action(no_json)]
 struct RunFeatureKeybinding {
@@ -94,10 +102,20 @@ pub(super) fn register_markdown_keymap(cx: &mut App) {
             )]);
         }
     }
+    // Bound last so it is tried first: on a link `Mod-Enter` follows it;
+    // anywhere else the handler passes the key on (a table's new row, the
+    // view's blank line).
+    cx.bind_keys([KeyBinding::new("secondary-enter", OpenLinkAtCursor, c)]);
 }
 
 pub(super) fn bind_markdown_actions(root: Div, cx: &mut Context<EditorView>) -> Div {
-    bind_shortcut_actions(root, cx).on_action(cx.listener(
+    bind_shortcut_actions(root, cx)
+        .on_action(cx.listener(|view, _: &OpenLinkAtCursor, _, cx| {
+            if !view.follow_link_at_caret(cx) {
+                cx.propagate();
+            }
+        }))
+        .on_action(cx.listener(
         |view, action: &RunFeatureKeybinding, window, cx| {
             if let Some(feat) = MDX_FEATURES.get(action.feature_index)
                 && let Some(kb) = feat.keybindings().get(action.binding_index)

@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "이 컴퓨터에서 에이전트를 열어 HTML 편집",
   "settings.shortcuts.command.openCellLink": "셀의 링크 열기",
   "settings.shortcuts.command.openFile": "파일 열기 또는 폴더 펼침 전환",
+  "settings.shortcuts.command.openLinkAtCursor": "커서 위치의 링크 열기",
   "settings.shortcuts.command.orderedList": "번호 목록",
   "settings.shortcuts.command.outdent": "들여쓰기 줄이기",
   "settings.shortcuts.command.paragraph": "문단",

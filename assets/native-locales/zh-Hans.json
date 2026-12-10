@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "在这台电脑上打开 Agent 编辑 HTML",
   "settings.shortcuts.command.openCellLink": "打开单元格内链接",
   "settings.shortcuts.command.openFile": "打开文件或展开／收起文件夹",
+  "settings.shortcuts.command.openLinkAtCursor": "打开光标处的链接",
   "settings.shortcuts.command.orderedList": "有序列表",
   "settings.shortcuts.command.outdent": "减少缩进",
   "settings.shortcuts.command.paragraph": "普通段落",

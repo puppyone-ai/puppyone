@@ -605,9 +605,10 @@ fn link_activation_policy_caret_edit_mode_and_enter_editing(cx: &mut TestAppCont
     .join("\n");
     let state = EditorState::new(&policy_doc);
     let mut md = MarkdownExtension::new(true, Scale::Medium);
+    // The workspace's complete listing: a file it does not have is missing.
     md.references = Some(ReferenceContext {
         source: "note.md".into(),
-        index: Arc::new(ReferenceIndex::new(vec![
+        index: Arc::new(ReferenceIndex::complete(vec![
             NavDocument {
                 path: "note.md".into(),
                 name: "note.md".into(),

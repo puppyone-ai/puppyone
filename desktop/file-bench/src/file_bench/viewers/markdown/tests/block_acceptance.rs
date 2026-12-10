@@ -383,12 +383,12 @@ fn a_footnote_marker_jumps_to_its_counterpart() {
     };
     let mut ext = MarkdownExtension::new(false, Scale::Medium);
     let state = EditorState::new("a[^n] b\n\n[^n]: note\n");
-    let to_note = ext.link_at(&state, 2, false).unwrap();
+    let to_note = ext.link_at(&state, 2, false, false).unwrap();
     assert_eq!(
         (to_note.label, to_note.action),
         (1..5, LinkAction::Position(9))
     );
-    let back = ext.link_at(&state, 10, false).unwrap();
+    let back = ext.link_at(&state, 10, false, false).unwrap();
     assert_eq!((back.label, back.action), (9..14, LinkAction::Position(1)));
 }
 

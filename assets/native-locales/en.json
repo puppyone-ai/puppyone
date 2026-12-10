@@ -1059,6 +1059,7 @@
   "settings.shortcuts.command.openAgent": "Open Agent on this computer to Edit HTML",
   "settings.shortcuts.command.openCellLink": "Open link in cell",
   "settings.shortcuts.command.openFile": "Open file or toggle folder",
+  "settings.shortcuts.command.openLinkAtCursor": "Open link at cursor",
   "settings.shortcuts.command.orderedList": "Ordered list",
   "settings.shortcuts.command.outdent": "Decrease indentation",
   "settings.shortcuts.command.paragraph": "Paragraph",

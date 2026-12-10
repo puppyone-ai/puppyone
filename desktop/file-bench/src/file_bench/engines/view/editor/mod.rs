@@ -144,6 +144,8 @@ impl Default for BlinkState {
 pub(in crate::file_bench::engines::view) struct PointerState {
     pub drag: Option<Drag>,
     pub link_press: Option<super::interaction::pointer::LinkPress>,
+    /// The pointer is over a link a click would follow (pointing hand).
+    pub over_link: bool,
     pub reveal_caret: bool,
     /// Scroll the caret row to the middle (`scrollIntoView(..., { y: "center" })`).
     pub reveal_centered: bool,
