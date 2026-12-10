@@ -22,6 +22,12 @@ struct SettingsTab: View {
                 LabeledContent("Look") { ComputerMark(c, size: 26) }
             }
         }
+        Section {
+            NavigationLink(value: Route.history(c.id)) {
+                Label(c.isCloud ? "History" : "Changes", systemImage: "clock.arrow.circlepath")
+            }
+            .accessibilityIdentifier("computer-history")
+        }
         if c.isCloud {
             if canAct {
                 Section {

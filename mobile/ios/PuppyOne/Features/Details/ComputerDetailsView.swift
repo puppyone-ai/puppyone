@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What's on one computer, as pages you swipe between: Files, Screen (cloud computers), History and Settings.
-/// A floating glass tab bar at the bottom names them; its lens follows your finger.
+/// What's on one computer, as pages you swipe between: Files, Screen (cloud computers) and Settings, where its
+/// History lives. A floating glass tab bar at the bottom names them; its lens follows your finger.
 struct ComputerView: View {
     @Environment(AppStore.self) private var store
     var cid: String
@@ -90,14 +90,6 @@ struct ComputerView: View {
                 }
             case .screen:
                 if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
-            case .history:
-                if store.capabilities.remoteFiles {
-                    CoreHistoryTab(c: c)
-                } else if c.isCloud {
-                    HistoryTab(c: c)
-                } else {
-                    ChangesTab(c: c)
-                }
             case .settings:
                 SettingsTab(c: c, rename: startRename, look: { lookPicker = true },
                             restart: { confirmRestart = true }, delete: { confirmDelete = true })
@@ -105,6 +97,8 @@ struct ComputerView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(18)
+        // Room for the floating tab bar, so the last row can scroll clear of it.
+        .contentMargins(.bottom, 76, for: .scrollContent)
     }
 
     private func startRename() {
@@ -118,21 +112,44 @@ extension ComputerTab {
         switch self {
         case .files: "folder"
         case .screen: "display"
-        case .history: "clock.arrow.circlepath"
         case .settings: "gearshape"
         }
     }
-    /// Your own computer's history is what changed in git ("Changes").
     func title(_ c: Computer) -> String {
         switch self {
         case .files: String(localized: "Files")
         case .screen: String(localized: "Screen")
-        case .history: c.isCloud ? String(localized: "History") : String(localized: "Changes")
         case .settings: String(localized: "Settings")
         }
     }
     /// Phones see cloud computers' screens only.
-    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.files, .history, .settings] }
+    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.files, .settings] }
+}
+
+/// A computer's history, opened from its Settings. Your own computer's history is what changed in git.
+struct ComputerHistoryView: View {
+    @Environment(AppStore.self) private var store
+    var cid: String
+
+    var body: some View {
+        if let c = store.directory.computer(cid) {
+            List {
+                if store.capabilities.remoteFiles {
+                    CoreHistoryTab(c: c)
+                } else if c.isCloud {
+                    HistoryTab(c: c)
+                } else {
+                    ChangesTab(c: c)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(18)
+            .navigationTitle(c.isCloud ? "History" : "Changes")
+            .navigationBarTitleDisplayMode(.inline)
+        } else {
+            ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
+        }
+    }
 }
 
 /// A computer's pages as a floating glass tab bar; the lens slides with the pager.

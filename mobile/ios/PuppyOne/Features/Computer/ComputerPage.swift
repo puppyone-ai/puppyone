@@ -2,8 +2,11 @@ import SwiftUI
 
 /// A computer's page. Every computer sits in a row in the bar (this one lit); below, this one with its screen
 /// and what it's doing, then its chats. Swipe sideways, or tap another in the row, to go to the next computer.
+/// Past the last one waits an empty place for a new cloud computer, like the last page of a Home Screen.
 /// Typing at the bottom starts a new chat right here, so there is no "where does it run" step.
 struct ComputerPage: View {
+    /// The pager's id for the empty place after the last computer.
+    static let newPage = "+new"
     @Environment(AppStore.self) private var store
     @Environment(\.zoomSpace) private var zoom
     let cid: String
@@ -19,12 +22,18 @@ struct ComputerPage: View {
     var body: some View {
         let sel = current ?? cid
         let here = store.directory.computer(sel)
+        let canAdd = store.capabilities.createComputer
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(store.directory.computers) { c in
                     ComputerChats(c: c)
                         .containerRelativeFrame(.horizontal)
                         .id(c.id)
+                }
+                if canAdd {
+                    NewComputerPage()
+                        .containerRelativeFrame(.horizontal)
+                        .id(Self.newPage)
                 }
             }
             .scrollTargetLayout()
@@ -39,13 +48,12 @@ struct ComputerPage: View {
         .background(Color(.systemGroupedBackground))
         .safeAreaInset(edge: .bottom) {
             if let here {
-                ChatStarter(place: Place(cid: here.id, folder: here.folders.first), showPlace: false,
-                            placeholder: String(localized: "Message \(here.name)")) { id in
+                ChatStarter(place: Place(cid: here.id, folder: here.folders.first), showPlace: false) { id in
                     store.navigator.path.append(.chat(id))
                 }
             }
         }
-        .navigationTitle(here?.name ?? "")
+        .navigationTitle(here?.name ?? (sel == Self.newPage ? String(localized: "New Cloud Computer") : ""))
         .navigationBarTitleDisplayMode(.inline)
         // Sideways swipes belong to the pager; Home is only ever this button.
         .navigationBarBackButtonHidden(true)
@@ -57,15 +65,40 @@ struct ComputerPage: View {
                     .accessibilityIdentifier("home")
             }
             ToolbarItem(placement: .principal) {
-                ComputersCarousel(pos: pos ?? CGFloat(store.directory.computers.firstIndex { $0.id == sel } ?? 0), current: sel) { id in
+                ComputersCarousel(pos: pos ?? index(of: sel), current: sel, showsNew: canAdd) { id in
                     withAnimation(.snappy) { current = id }
                 }
             }
         }
         .zoomFrom(sel, in: zoom)
         .overlay {
-            if here == nil { ContentUnavailableView("Computer removed", systemImage: "desktopcomputer") }
+            if here == nil && sel != Self.newPage { ContentUnavailableView("Computer removed", systemImage: "desktopcomputer") }
         }
+    }
+
+    private func index(of id: String) -> CGFloat {
+        let list = store.directory.computers
+        return CGFloat(id == Self.newPage ? list.count : list.firstIndex { $0.id == id } ?? 0)
+    }
+}
+
+/// The empty place after the last computer: tap it to get a new cloud computer.
+private struct NewComputerPage: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        Button { store.navigator.path.append(.newComputer) } label: {
+            VStack(spacing: 8) {
+                NewComputerSlot(size: 132)
+                Text("New Cloud Computer").font(.headline).foregroundStyle(Color.accentColor)
+            }
+            .padding(24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("new-cloud-computer")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 80)
     }
 }
 
@@ -103,7 +136,7 @@ private struct ComputerChats: View {
                                     Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
                                 }
                             }
-                            if i < chats.count - 1 { Divider().padding(.leading, 60) }
+                            if i < chats.count - 1 { Divider().padding(.leading, 56) }
                         }
                     }
                     .background(Color(.secondarySystemGroupedBackground))
@@ -128,7 +161,6 @@ private struct ComputerChats: View {
                 Menu {
                     Button { open(.files) } label: { Label("Files", systemImage: "folder") }
                     if c.isCloud { Button { open(.screen) } label: { Label("Screen", systemImage: "display") } }
-                    Button { open(.history) } label: { Label(c.isCloud ? "History" : "Changes", systemImage: "clock.arrow.circlepath") }
                     Button { open(.settings) } label: { Label("Settings", systemImage: "gearshape") }
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -139,8 +171,11 @@ private struct ComputerChats: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Files, Screen, History and Settings")
-                PresenceLine(p: store.directory.presence[c.id] ?? .empty).font(.subheadline)
+                .accessibilityHint("Files, Screen and Settings")
+                // Only when something is going on; an idle computer is just its name.
+                if let p = store.directory.presence[c.id], !p.text.isEmpty {
+                    PresenceLine(p: p).font(.subheadline)
+                }
             }
             .layoutPriority(1)
             Spacer(minLength: 4)
@@ -159,7 +194,8 @@ private struct ComputerChats: View {
     }
 }
 
-/// A chat on a computer's page: who works on it, its title, the one line that says where it stands.
+/// A chat on a computer's page, on one line: who works on it, its title, and on the right when it last
+/// moved (or that it is working, or waiting for you).
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -169,13 +205,8 @@ private struct ComputerChatRow: View {
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
         HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 30).opacity(dim ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(chat.t).font(.body.weight(.medium)).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
-                Text(chat.previewText).font(.subheadline)
-                    .foregroundStyle(chat.st == .approval ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
-            }
+            AgentMark(kind: chat.agent, size: 26).opacity(dim ? 0.5 : 1)
+            Text(chat.t).font(.body).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
             Spacer(minLength: 8)
             switch chat.st {
             case .working: ProgressView()
@@ -185,7 +216,7 @@ private struct ComputerChatRow: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 70)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
 }

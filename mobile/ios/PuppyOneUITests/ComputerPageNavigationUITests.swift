@@ -39,6 +39,18 @@ final class ComputerPageNavigationUITests: XCTestCase {
         assertStillOn("To-Do-List", after: "A swipe left from ThinkPad")
     }
 
+    func testPastTheLastComputerWaitsANewCloudComputer() {
+        openComputer("studio", named: "Studio")
+
+        drag(from: CGVector(dx: 0.85, dy: 0.55), to: CGVector(dx: 0.1, dy: 0.55))
+        let add = app.buttons["new-cloud-computer"]
+        XCTAssertTrue(add.waitForExistence(timeout: 3), "No place for a new cloud computer after the last one")
+        XCTAssertFalse(home.exists, "A swipe left from the last computer went back to Home")
+
+        add.tap()
+        XCTAssertTrue(app.buttons["Create"].waitForExistence(timeout: 5), "Tapping it did not open New Cloud Computer")
+    }
+
     func testTheHomeButtonGoesBackToHome() {
         openComputer("mac", named: "ThinkPad")
         app.buttons["home"].tap()
