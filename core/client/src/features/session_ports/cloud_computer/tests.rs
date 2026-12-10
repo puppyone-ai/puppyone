@@ -532,6 +532,7 @@ fn reading_the_computer_wakes_nothing() {
 #[test]
 fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists_sessions() {
     use crate::agent::contract::session_port::MachineKind;
+    ensure_test_catalog();
 
     let built_in = built_in_agent();
     assert!(is_built_in_agent(&built_in));
@@ -782,4 +783,230 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     let computer = agents.project("proj-1").unwrap();
     assert_eq!(computer.cli_label("claude"), "Claude From Host");
     assert_eq!(computer.cli_icon_key("claude"), "claude-host-icon");
+}
+
+#[test]
+fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
+    use crate::agent::contract::session_port::{DisplayRead, FollowedDisplay};
+    ensure_test_catalog();
+
+    struct HistoryCloud {
+        opened: Mutex<usize>,
+        events: Mutex<Vec<Value>>,
+        last_state: Mutex<String>,
+        forbidden: Mutex<bool>,
+        event_after_queries: Mutex<Vec<String>>,
+    }
+
+    impl services::Transport for HistoryCloud {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            if request.path.ends_with("/personal-agent/open") {
+                *self.opened.lock().unwrap() += 1;
+                return Ok(json!({"personal_agent": {
+                    "id": "wb-1", "state": "running", "host_device_id": DEVICE,
+                }}));
+            }
+            if request.path.ends_with("/personal-agent") {
+                return Ok(json!({"personal_agent": {
+                    "id": "wb-1", "state": "paused", "host_device_id": DEVICE,
+                }}));
+            }
+            if *self.forbidden.lock().unwrap() {
+                return Err(Error::Status(403));
+            }
+            if request.path == format!("/hosts/devices/{DEVICE}/chat-history/sessions") {
+                let events = self.events.lock().unwrap();
+                let last_seq = events
+                    .iter()
+                    .filter_map(|e| e["sequence"].as_u64())
+                    .max()
+                    .unwrap_or(0);
+                return Ok(json!({
+                    "sessions": [{
+                        "id": "sess-sleep-1",
+                        "workspace_root": "/workspace",
+                        "provider_id": "puppyone-agent",
+                        "title": "Nightly audit",
+                        "last_state": *self.last_state.lock().unwrap(),
+                        "last_sequence": last_seq,
+                        "created_at": "2026-12-11T00:00:00Z",
+                        "updated_at": "2026-12-11T00:10:00Z"
+                    }]
+                }));
+            }
+            if request.path
+                == format!("/hosts/devices/{DEVICE}/chat-history/sessions/sess-sleep-1/events")
+            {
+                let after: u64 = request
+                    .query
+                    .iter()
+                    .find(|(k, _)| k == "after")
+                    .and_then(|(_, v)| v.parse().ok())
+                    .unwrap_or(0);
+                self.event_after_queries
+                    .lock()
+                    .unwrap()
+                    .push(after.to_string());
+                let events = self.events.lock().unwrap();
+                let last_seq = events
+                    .iter()
+                    .filter_map(|e| e["sequence"].as_u64())
+                    .max()
+                    .unwrap_or(0);
+                let filtered: Vec<Value> = events
+                    .iter()
+                    .filter(|e| e["sequence"].as_u64().unwrap_or(0) > after)
+                    .cloned()
+                    .collect();
+                return Ok(json!({
+                    "session": {
+                        "id": "sess-sleep-1",
+                        "workspace_root": "/workspace",
+                        "provider_id": "puppyone-agent",
+                        "title": "Nightly audit",
+                        "last_state": *self.last_state.lock().unwrap(),
+                        "last_sequence": last_seq,
+                        "created_at": "2026-12-11T00:00:00Z",
+                        "updated_at": "2026-12-11T00:10:00Z"
+                    },
+                    "events": filtered,
+                    "last_sequence": last_seq
+                }));
+            }
+            Err(Error::Status(404))
+        }
+    }
+
+    let cloud = Arc::new(HistoryCloud {
+        opened: Mutex::new(0),
+        events: Mutex::new(vec![
+            json!({
+                "sequence": 1,
+                "schema_version": 1,
+                "kind": "turn.started",
+                "turn_id": "turn-1",
+                "emitted_at": "2026-12-11T00:00:01Z",
+                "envelope": {"type": "turn.started", "turnId": "turn-1", "payload": {"prompt": "Check sleeping logs"}}
+            }),
+            json!({
+                "sequence": 2,
+                "schema_version": 1,
+                "kind": "tool.completed",
+                "turn_id": "turn-1",
+                "item_id": "call-1",
+                "emitted_at": "2026-12-11T00:00:02Z",
+                "envelope": {"type": "tool.completed", "turnId": "turn-1", "itemId": "call-1", "payload": {"name": "read_file", "callId": "call-1", "state": "completed", "outputText": "all good"}}
+            }),
+            json!({
+                "sequence": 3,
+                "schema_version": 1,
+                "kind": "assistant.delta",
+                "turn_id": "turn-1",
+                "item_id": "asst-1",
+                "emitted_at": "2026-12-11T00:00:03Z",
+                "envelope": {"type": "assistant.delta", "turnId": "turn-1", "itemId": "asst-1", "payload": {"delta": "Part 1 "}}
+            }),
+        ]),
+        last_state: Mutex::new("running".into()),
+        forbidden: Mutex::new(false),
+        event_after_queries: Mutex::new(Vec::new()),
+    });
+
+    let host = Arc::new(CloudHost::default());
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let hosts = Hosts::new(fake_with_agent_executor(root, host));
+    let client = Client::new(cloud.clone());
+    let access = Access {
+        client: client.clone(),
+        hosts: hosts.clone(),
+    };
+
+    // 1. ComputerAgents::probe_status loads session list from DB without waking.
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.probe_status("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
+    let computer = agents.project("proj-1").unwrap();
+    assert_eq!(computer.state, ComputerState::Asleep);
+    assert_eq!(computer.host_device_id.as_deref(), Some(DEVICE));
+    assert_eq!(computer.chats.len(), 1);
+    assert_eq!(computer.chats[0].id, "sess-sleep-1");
+    assert_eq!(computer.chats[0].title.as_deref(), Some("Nightly audit"));
+
+    // 2. CloudComputerSessionPort lists sessions and reads display without waking.
+    let reach_fn: Reach = {
+        let client = client.clone();
+        let hosts = hosts.clone();
+        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+    };
+    let port = CloudComputerSessionPort::new(
+        hosts,
+        reach_fn,
+        AgentChoice {
+            agent: built_in_agent(),
+            model: None,
+            effort: None,
+        },
+    )
+    .with_cloud_history(client, "proj-1".into(), computer.host_device_id.clone());
+
+    let listed = port.list_sessions(20).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "sess-sleep-1");
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "list_sessions must not wake");
+
+    let mut followed = FollowedDisplay::default();
+    let first_read = port.read_display(Some("sess-sleep-1"), 0).unwrap();
+    assert!(followed.apply(first_read), "first read must populate display");
+    let rev1 = followed.revision;
+    let text1 = format!("{:?}", followed.display.display());
+    assert!(text1.contains("Check sleeping logs"), "prompt missing: {text1}");
+    assert!(text1.contains("Part 1 "), "assistant delta missing: {text1}");
+    assert!(text1.contains("read_file"), "tool call missing: {text1}");
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "read_display must not wake");
+
+    // 3. Live turn appends incremental events; next read_display polls with after=3 without waking.
+    cloud.events.lock().unwrap().push(json!({
+        "sequence": 4,
+        "schema_version": 1,
+        "kind": "assistant.delta",
+        "turn_id": "turn-1",
+        "item_id": "asst-1",
+        "emitted_at": "2026-12-11T00:00:04Z",
+        "envelope": {"type": "assistant.delta", "turnId": "turn-1", "itemId": "asst-1", "payload": {"delta": "and Part 2."}}
+    }));
+    cloud.events.lock().unwrap().push(json!({
+        "sequence": 5,
+        "schema_version": 1,
+        "kind": "turn.completed",
+        "turn_id": "turn-1",
+        "emitted_at": "2026-12-11T00:00:05Z",
+        "envelope": {"type": "turn.completed", "turnId": "turn-1", "payload": {"status": "completed"}}
+    }));
+    *cloud.last_state.lock().unwrap() = "completed".into();
+
+    let second_read = port.read_display(Some("sess-sleep-1"), rev1).unwrap();
+    assert!(
+        !matches!(second_read, DisplayRead::Unchanged),
+        "incremental events must advance display"
+    );
+    assert!(followed.apply(second_read), "incremental read must apply cleanly");
+    let updated_json = format!("{:?}", followed.display.display());
+    assert!(
+        updated_json.contains("Part 1 and Part 2."),
+        "incremental delta must append cleanly without drop/duplication: {updated_json}"
+    );
+    assert_eq!(
+        *cloud.event_after_queries.lock().unwrap(),
+        vec!["0".to_owned(), "3".to_owned()],
+        "must poll strictly incrementally using cursor after=3"
+    );
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "incremental poll must not wake");
+
+    // 4. Forbidden/revoked device fails closed without waking.
+    *cloud.forbidden.lock().unwrap() = true;
+    let denied = port.read_display(Some("sess-other"), 0).unwrap_err();
+    assert_eq!(denied.code, SessionPortErrorCode::PermissionDenied);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "403 must not fall back to waking");
 }

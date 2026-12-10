@@ -116,6 +116,69 @@ struct CatalogEnvelope {
     agents: Vec<CatalogAgent>,
 }
 
+/// Persisted Host chat session metadata returned by
+/// `GET /hosts/devices/{device_id}/chat-history/sessions` (step 17g, read-only,
+/// never wakes a sleeping cloud computer).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct HostChatSessionRecord {
+    pub id: String,
+    #[serde(default)]
+    pub workspace_root: String,
+    #[serde(default)]
+    pub provider_id: String,
+    #[serde(default)]
+    pub provider_session_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub last_state: Option<String>,
+    #[serde(default)]
+    pub last_sequence: u64,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub archived_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+struct HostChatSessionsEnvelope {
+    #[serde(default)]
+    sessions: Vec<HostChatSessionRecord>,
+}
+
+/// One persisted append-only Host chat event returned by
+/// `GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct HostChatEventRecord {
+    #[serde(default)]
+    pub sequence: u64,
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub emitted_at: String,
+    #[serde(default)]
+    pub envelope: serde_json::Value,
+}
+
+/// Incremental page returned by
+/// `GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events?after=N`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct HostChatEventsPage {
+    pub session: HostChatSessionRecord,
+    #[serde(default)]
+    pub events: Vec<HostChatEventRecord>,
+    #[serde(default)]
+    pub last_sequence: u64,
+}
+
 /// Typed client for `/projects/{project_id}/workbench/personal-agent` status and wake.
 #[derive(Clone)]
 pub struct Client {
@@ -196,6 +259,53 @@ impl Client {
                 entry
             })
             .collect())
+    }
+
+    /// Lists non-deleted chat sessions persisted by `device_id`'s Host
+    /// (`GET /hosts/devices/{device_id}/chat-history/sessions`) without waking
+    /// a sleeping cloud computer.
+    pub fn list_host_chat_sessions(
+        &self,
+        device_id: &str,
+        limit: usize,
+    ) -> Result<Vec<HostChatSessionRecord>> {
+        let path = format!(
+            "/hosts/devices/{}/chat-history/sessions",
+            services::segment(device_id)?
+        );
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path,
+            query: vec![("limit".into(), limit.to_string())],
+            body: None,
+            idempotency_key: None,
+        })?;
+        let env: HostChatSessionsEnvelope = services::decode(value, "host chat history sessions")?;
+        Ok(env.sessions)
+    }
+
+    /// Reads ordered chat events strictly after `after` for one persisted
+    /// session (`GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events`)
+    /// without waking a sleeping cloud computer.
+    pub fn read_host_chat_events(
+        &self,
+        device_id: &str,
+        session_id: &str,
+        after: u64,
+    ) -> Result<HostChatEventsPage> {
+        let path = format!(
+            "/hosts/devices/{}/chat-history/sessions/{}/events",
+            services::segment(device_id)?,
+            services::segment(session_id)?
+        );
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path,
+            query: vec![("after".into(), after.to_string())],
+            body: None,
+            idempotency_key: None,
+        })?;
+        services::decode(value, "host chat history events")
     }
 }
 
@@ -311,5 +421,87 @@ mod unit_tests {
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].method, Method::GET);
         assert_eq!(reqs[0].path, "/projects/proj-1/agent-compute/catalog");
+    }
+
+    #[test]
+    fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
+        let transport = MockTransport::new(vec![
+            Ok(json!({
+                "sessions": [{
+                    "id": "sess-1",
+                    "workspace_root": "/workspace",
+                    "provider_id": "codex",
+                    "title": "Fix sleeping history",
+                    "last_state": "completed",
+                    "last_sequence": 4,
+                    "created_at": "2026-12-11T00:00:00Z",
+                    "updated_at": "2026-12-11T00:05:00Z",
+                    "archived_at": null
+                }]
+            })),
+            Ok(json!({
+                "session": {
+                    "id": "sess-1",
+                    "workspace_root": "/workspace",
+                    "provider_id": "codex",
+                    "title": "Fix sleeping history",
+                    "last_state": "completed",
+                    "last_sequence": 4,
+                    "created_at": "2026-12-11T00:00:00Z",
+                    "updated_at": "2026-12-11T00:05:00Z"
+                },
+                "events": [
+                    {
+                        "sequence": 3,
+                        "schema_version": 1,
+                        "kind": "assistant.completed",
+                        "turn_id": "turn-1",
+                        "item_id": "asst-1",
+                        "emitted_at": "2026-12-11T00:04:00Z",
+                        "envelope": {
+                            "type": "assistant.completed",
+                            "turnId": "turn-1",
+                            "payload": {"text": "Done without waking"}
+                        }
+                    }
+                ],
+                "last_sequence": 4
+            })),
+        ]);
+        let client = Client::new(transport.clone());
+
+        let sessions = client.list_host_chat_sessions("dev-1", 25).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "sess-1");
+        assert_eq!(sessions[0].provider_id, "codex");
+        assert_eq!(sessions[0].title.as_deref(), Some("Fix sleeping history"));
+        assert_eq!(sessions[0].last_sequence, 4);
+
+        let page = client.read_host_chat_events("dev-1", "sess-1", 2).unwrap();
+        assert_eq!(page.session.id, "sess-1");
+        assert_eq!(page.last_sequence, 4);
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0].sequence, 3);
+        assert_eq!(page.events[0].kind, "assistant.completed");
+
+        let reqs = transport.recorded.lock().unwrap();
+        assert_eq!(reqs[0].method, Method::GET);
+        assert_eq!(reqs[0].path, "/hosts/devices/dev-1/chat-history/sessions");
+        assert_eq!(reqs[0].query, vec![("limit".into(), "25".into())]);
+        assert_eq!(reqs[1].method, Method::GET);
+        assert_eq!(
+            reqs[1].path,
+            "/hosts/devices/dev-1/chat-history/sessions/sess-1/events"
+        );
+        assert_eq!(reqs[1].query, vec![("after".into(), "2".into())]);
+
+        assert!(matches!(
+            client.list_host_chat_sessions("../bad", 10),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            client.read_host_chat_events("dev-1", "../bad", 0),
+            Err(Error::Invalid(_))
+        ));
     }
 }

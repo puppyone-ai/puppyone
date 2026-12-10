@@ -17,6 +17,7 @@
 //! [`status_row`] says it under the composer.
 mod agents;
 mod catalog;
+mod history;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;

@@ -1,6 +1,7 @@
 //! [`CloudComputerSessionPort`]: a chat with one Agent CLI on the person's
 //! cloud computer, through the computer's PuppyOne Host.
 use super::catalog::{agent_icon_key, agent_label, is_built_in_agent};
+use super::history::{CloudHistoryFold, map_history_error, session_record_to_summary};
 use super::reach::Reach;
 use crate::agent::contract::provider_catalog::lookup_provider;
 use crate::agent::contract::session_port::{
@@ -11,8 +12,34 @@ use crate::agent::contract::session_port::{
 use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode};
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use crate::localization::tf;
+use crate::workspace::cloud::agent_compute_api::Client as CloudClient;
 use crate::workspace::hosts::remote::Hosts;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+struct CloudHistorySource {
+    client: CloudClient,
+    project_id: String,
+    device_id: Mutex<Option<String>>,
+    folds: Mutex<HashMap<String, CloudHistoryFold>>,
+}
+
+impl CloudHistorySource {
+    fn resolve_device_id(&self) -> Result<Option<String>, SessionPortError> {
+        if let Some(dev) = self.device_id.lock().unwrap().clone() {
+            return Ok(Some(dev));
+        }
+        let status = self
+            .client
+            .status(&self.project_id)
+            .map_err(map_history_error)?;
+        let dev = status.and_then(|wb| wb.host_device_id);
+        if let Some(ref id) = dev {
+            *self.device_id.lock().unwrap() = Some(id.clone());
+        }
+        Ok(dev)
+    }
+}
 
 /// Told which Agent the computer's Host said is not signed in there.
 pub type SignedOut = Arc<dyn Fn(&str) + Send + Sync>;
@@ -43,6 +70,7 @@ pub struct CloudComputerSessionPort {
     offered: Mutex<Option<MachineCapabilities>>,
     sessions: RunSessions,
     signed_out: Option<SignedOut>,
+    cloud_history: Option<CloudHistorySource>,
 }
 
 impl CloudComputerSessionPort {
@@ -55,7 +83,26 @@ impl CloudComputerSessionPort {
             offered: Mutex::default(),
             sessions: RunSessions::new(None),
             signed_out: None,
+            cloud_history: None,
         }
+    }
+
+    /// Enables owner-only non-waking history listing & incremental transcript
+    /// reading via `/hosts/devices/{device_id}/chat-history/*` while the cloud
+    /// computer is asleep (step 17g).
+    pub fn with_cloud_history(
+        mut self,
+        client: CloudClient,
+        project_id: String,
+        cached_device_id: Option<String>,
+    ) -> Self {
+        self.cloud_history = Some(CloudHistorySource {
+            client,
+            project_id,
+            device_id: Mutex::new(cached_device_id),
+            folds: Mutex::default(),
+        });
+        self
     }
 
     /// Calls `signed_out` when a turn finds the Agent not signed in on the
@@ -153,6 +200,21 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+        if let Some(host) = self.host.lock().unwrap().clone() {
+            return host.list_sessions(limit);
+        }
+        if let Some(history) = &self.cloud_history {
+            let Some(device_id) = history.resolve_device_id()? else {
+                return Ok(Vec::new());
+            };
+            match history.client.list_host_chat_sessions(&device_id, limit) {
+                Ok(records) => {
+                    return Ok(records.iter().map(session_record_to_summary).collect());
+                }
+                Err(err) if CloudClient::is_route_missing(&err) => {}
+                Err(err) => return Err(map_history_error(err)),
+            }
+        }
         self.host()?.list_sessions(limit)
     }
 
@@ -225,6 +287,49 @@ impl AgentSessionPort for CloudComputerSessionPort {
         session_id: Option<&str>,
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
+        if self.host.lock().unwrap().is_none()
+            && let Some(history) = &self.cloud_history
+            && let Some(sid) = session_id.filter(|id| !id.is_empty())
+        {
+            // Serve cached display immediately if the caller is behind our
+            // already-loaded revision (no extra HTTP round-trip).
+            let cached = self.sessions.read_cached_display(Some(sid), after_revision);
+            if !matches!(cached, DisplayRead::Unchanged) {
+                return Ok(cached);
+            }
+            let (already_loaded, should_poll, after_seq) = {
+                let folds = history.folds.lock().unwrap();
+                match folds.get(sid) {
+                    Some(fold) if fold.loaded => (true, fold.has_active_turn(), fold.last_sequence),
+                    _ => (false, true, 0),
+                }
+            };
+            if already_loaded && !should_poll {
+                return Ok(DisplayRead::Unchanged);
+            }
+            let Some(device_id) = history.resolve_device_id()? else {
+                return Ok(DisplayRead::Unchanged);
+            };
+            match history
+                .client
+                .read_host_chat_events(&device_id, sid, after_seq)
+            {
+                Ok(page) => {
+                    let runs = {
+                        let mut folds = history.folds.lock().unwrap();
+                        let fold = folds.entry(sid.to_owned()).or_default();
+                        fold.apply_page(&page);
+                        fold.runs()
+                    };
+                    for run in &runs {
+                        self.sessions.track(run);
+                    }
+                    return Ok(self.sessions.read_cached_display(Some(sid), after_revision));
+                }
+                Err(err) if CloudClient::is_route_missing(&err) => {}
+                Err(err) => return Err(map_history_error(err)),
+            }
+        }
         self.sessions.read_display(self, session_id, after_revision)
     }
 }

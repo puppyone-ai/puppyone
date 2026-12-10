@@ -20,6 +20,7 @@ use super::catalog::{
     agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents, cloud_computer_agent,
     is_built_in_agent,
 };
+use super::history::session_record_to_summary;
 use super::reach::{CloudComputerHost, is_no_host, reach_with};
 use super::wake::format_api_error;
 use super::{AgentChoice, Pace};
@@ -122,6 +123,7 @@ enum Outcome {
     Probe {
         status: Result<Option<PersonalAgentWorkbench>, ServiceError>,
         catalog: Option<Vec<CatalogAgent>>,
+        chats: Option<Vec<SessionSummary>>,
     },
     Reach(Result<Reached, SessionPortError>),
 }
@@ -149,7 +151,22 @@ impl Job {
                 } else {
                     None
                 };
-                Outcome::Probe { status, catalog }
+                // Step 17g: when the cloud computer is asleep but already has an
+                // enrolled Host device_id, list persisted sessions read-only
+                // from the Cloud DB without waking the VM.
+                let chats = match &status {
+                    Ok(Some(wb)) if !wb.is_running() && !wb.is_waking() => wb
+                        .host_device_id
+                        .as_deref()
+                        .and_then(|dev| client.list_host_chat_sessions(dev, LISTED_CHATS).ok())
+                        .map(|rows| rows.iter().map(session_record_to_summary).collect()),
+                    _ => None,
+                };
+                Outcome::Probe {
+                    status,
+                    catalog,
+                    chats,
+                }
             }
             Work::Reach {
                 access,
@@ -204,6 +221,9 @@ pub struct Computer {
     /// ..., `host`).
     pub phase: Arc<Mutex<Option<String>>>,
     pub reach_started_at: Option<Instant>,
+    /// The computer's enrolled PuppyOne Host device id, once learned from
+    /// status or reach (used to read persisted history without waking).
+    pub host_device_id: Option<String>,
     /// What its Host runs, once reached.
     pub offered: Option<Vec<ProviderCapability>>,
     /// The backend's pinned CLI catalog (`GET /projects/{id}/agent-compute/catalog`),
@@ -684,7 +704,11 @@ impl ComputerAgents {
     pub fn finish(&mut self, done: Done, access: Option<Access>) -> Step {
         let project = done.project;
         match done.outcome {
-            Outcome::Probe { status, catalog } => self.finish_probe(&project, status, catalog, access),
+            Outcome::Probe {
+                status,
+                catalog,
+                chats,
+            } => self.finish_probe(&project, status, catalog, chats, access),
             Outcome::Reach(result) => self.finish_reach(&project, result),
         }
     }
@@ -694,11 +718,20 @@ impl ComputerAgents {
         project: &str,
         result: Result<Option<PersonalAgentWorkbench>, ServiceError>,
         catalog: Option<Vec<CatalogAgent>>,
+        chats: Option<Vec<SessionSummary>>,
         access: Option<Access>,
     ) -> Step {
         let entry = self.entry(project);
         if let Some(catalog) = catalog {
             entry.catalog = Some(catalog);
+        }
+        if let Ok(Some(computer)) = &result
+            && let Some(device_id) = computer.host_device_id.as_ref()
+        {
+            entry.host_device_id = Some(device_id.clone());
+        }
+        if let Some(chats) = chats {
+            entry.chats = chats;
         }
         if entry.state != ComputerState::Checking {
             return Step::default();
@@ -740,6 +773,7 @@ impl ComputerAgents {
                 offered,
                 chats,
             }) => {
+                entry.host_device_id = Some(host.device_id.clone());
                 entry.state = ComputerState::Reached(host);
                 entry.offered = (!offered.is_empty()).then_some(offered);
                 if let Some(chats) = chats {

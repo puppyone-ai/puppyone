@@ -1,0 +1,446 @@
+//! Owner-only read-only cloud chat history projection (step 17g).
+//!
+//! Converts persisted `host_chat_record_sessions` / `host_chat_record_events`
+//! rows returned by `/hosts/devices/{device_id}/chat-history/*` into
+//! [`SessionSummary`] and [`DurableRun`] timelines so sleeping cloud computers
+//! render lists and transcripts without waking the VM.
+use crate::agent::contract::session_port::{
+    DurableRun, DurableRunState, DurableToolCall, SessionPortError, SessionPortErrorCode,
+    SessionSummary, SessionVisibility,
+};
+use crate::workspace::cloud::agent_compute_api::{
+    HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+};
+use crate::workspace::cloud::services::Error as ServiceError;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+/// Maps one persisted cloud chat-history session record to [`SessionSummary`].
+pub(crate) fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
+    let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
+    SessionSummary {
+        id: record.id.clone(),
+        title: record
+            .title
+            .as_ref()
+            .filter(|t| !t.trim().is_empty())
+            .cloned(),
+        provider_id,
+        visibility: SessionVisibility::Private,
+        owner_user_id: None,
+        owner_name: None,
+        updated_at: if record.updated_at.is_empty() {
+            record.created_at.clone()
+        } else {
+            record.updated_at.clone()
+        },
+        archived: record.archived_at.is_some(),
+    }
+}
+
+/// Maps HTTP errors from the owner-only read-only history endpoints into
+/// [`SessionPortError`] without triggering a compute wake fallback.
+pub(crate) fn map_history_error(error: ServiceError) -> SessionPortError {
+    match error.status_code() {
+        Some(401 | 403) => SessionPortError::new(
+            SessionPortErrorCode::PermissionDenied,
+            "Access to this cloud computer's chat history was denied.",
+            false,
+        ),
+        Some(404) => SessionPortError::not_found("Chat session was not found."),
+        _ => SessionPortError::unavailable("Unable to read cloud chat history right now."),
+    }
+}
+
+#[derive(Default)]
+struct TurnBuilder {
+    run: DurableRun,
+    text_slots: HashMap<String, String>,
+    text_order: Vec<String>,
+    tool_order: Vec<String>,
+    tools: HashMap<String, DurableToolCall>,
+}
+
+/// Incremental state folding append-only `host_chat_record_events` for one
+/// session into [`DurableRun`]s.
+#[derive(Default)]
+pub(crate) struct CloudHistoryFold {
+    pub loaded: bool,
+    pub last_sequence: u64,
+    turn_order: Vec<String>,
+    turns: HashMap<String, TurnBuilder>,
+    session_last_state: Option<String>,
+}
+
+impl CloudHistoryFold {
+    /// Applies one incrementally fetched page (`sequence > self.last_sequence`)
+    /// and returns `true` if any new event or state update changed the fold.
+    pub(crate) fn apply_page(&mut self, page: &HostChatEventsPage) -> bool {
+        let mut changed = !self.loaded;
+        self.loaded = true;
+        if page.session.last_state != self.session_last_state {
+            self.session_last_state = page.session.last_state.clone();
+            changed = true;
+        }
+        let mut events: Vec<&HostChatEventRecord> = page.events.iter().collect();
+        events.sort_by_key(|e| e.sequence);
+
+        let provider_id = (!page.session.provider_id.trim().is_empty())
+            .then(|| page.session.provider_id.clone());
+
+        for event in events {
+            if event.sequence <= self.last_sequence {
+                continue;
+            }
+            self.last_sequence = event.sequence;
+            changed = true;
+
+            let envelope = as_object(&event.envelope);
+            let payload = extract_payload(envelope);
+            let kind = if !event.kind.is_empty() {
+                event.kind.as_str()
+            } else {
+                envelope.get("type").and_then(Value::as_str).unwrap_or("")
+            };
+            let Some(turn_id) = first_non_empty(&[
+                event.turn_id.as_deref(),
+                envelope.get("turnId").and_then(Value::as_str),
+                payload.get("turnId").and_then(Value::as_str),
+            ]) else {
+                continue;
+            };
+
+            let turn_id = turn_id.to_owned();
+            if !self.turns.contains_key(&turn_id) {
+                let request_id = first_non_empty(&[
+                    payload.get("submissionId").and_then(Value::as_str),
+                    payload.get("requestId").and_then(Value::as_str),
+                    payload.get("request_id").and_then(Value::as_str),
+                ])
+                .unwrap_or(&turn_id)
+                .to_owned();
+                let created_at = if !event.emitted_at.is_empty() {
+                    event.emitted_at.clone()
+                } else {
+                    page.session.created_at.clone()
+                };
+                self.turn_order.push(turn_id.clone());
+                self.turns.insert(
+                    turn_id.clone(),
+                    TurnBuilder {
+                        run: DurableRun {
+                            id: turn_id.clone(),
+                            session_id: page.session.id.clone(),
+                            request_id,
+                            provider_id: provider_id.clone(),
+                            prompt: payload
+                                .get("prompt")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            state: DurableRunState::Running,
+                            sequence: event.sequence,
+                            visibility: SessionVisibility::Private,
+                            created_at: created_at.clone(),
+                            updated_at: created_at,
+                            ..DurableRun::default()
+                        },
+                        ..TurnBuilder::default()
+                    },
+                );
+            }
+
+            if let Some(builder) = self.turns.get_mut(&turn_id) {
+                builder.run.sequence = builder.run.sequence.max(event.sequence);
+                if !event.emitted_at.is_empty() {
+                    builder.run.updated_at = event.emitted_at.clone();
+                }
+                apply_event_to_turn(builder, event, payload, kind);
+            }
+        }
+
+        self.last_sequence = self.last_sequence.max(page.last_sequence);
+        if let Some(last_id) = self.turn_order.last()
+            && let Some(builder) = self.turns.get_mut(last_id)
+            && builder.run.state == DurableRunState::Running
+            && let Some(raw_state) = self.session_last_state.as_deref()
+        {
+            let mapped = map_run_state(raw_state, builder.run.state);
+            if mapped != builder.run.state {
+                builder.run.state = mapped;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn runs(&self) -> Vec<DurableRun> {
+        self.turn_order
+            .iter()
+            .filter_map(|id| self.turns.get(id).map(|b| b.run.clone()))
+            .collect()
+    }
+
+    pub(crate) fn has_active_turn(&self) -> bool {
+        self.turn_order
+            .last()
+            .and_then(|id| self.turns.get(id))
+            .is_some_and(|b| b.run.state.is_active())
+    }
+}
+
+fn as_object(value: &Value) -> &Map<String, Value> {
+    static EMPTY: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
+    value
+        .as_object()
+        .unwrap_or_else(|| EMPTY.get_or_init(Map::new))
+}
+
+fn extract_payload(envelope: &Map<String, Value>) -> &Map<String, Value> {
+    if let Some(payload) = envelope.get("payload").and_then(Value::as_object)
+        && !payload.is_empty()
+    {
+        return payload;
+    }
+    envelope
+}
+
+fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
+    candidates
+        .iter()
+        .flatten()
+        .copied()
+        .find(|s| !s.is_empty())
+}
+
+fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "queued" => DurableRunState::Queued,
+        "running" | "in_progress" | "active" => DurableRunState::Running,
+        "waiting_approval" | "needs_approval" => DurableRunState::WaitingApproval,
+        "publishing" => DurableRunState::Publishing,
+        "completed" | "finished" | "succeeded" | "done" | "idle" => DurableRunState::Succeeded,
+        "stopped" | "cancelled" | "canceled" | "interrupted" => DurableRunState::Stopped,
+        "failed" | "error" => DurableRunState::Failed,
+        "conflict" => DurableRunState::Conflict,
+        "outcome_unknown" | "outcome-unknown" => DurableRunState::OutcomeUnknown,
+        _ => fallback,
+    }
+}
+
+fn upsert_text_slot(builder: &mut TurnBuilder, key: &str, text: &str, append: bool) {
+    if !builder.text_slots.contains_key(key) {
+        builder.text_order.push(key.to_owned());
+    }
+    let next = if append {
+        let mut s = builder.text_slots.get(key).cloned().unwrap_or_default();
+        s.push_str(text);
+        s
+    } else {
+        text.to_owned()
+    };
+    builder.text_slots.insert(key.to_owned(), next);
+    let mut joined = String::new();
+    for slot in &builder.text_order {
+        if let Some(piece) = builder.text_slots.get(slot) {
+            joined.push_str(piece);
+        }
+    }
+    builder.run.assistant_text = joined;
+}
+
+fn map_tool_state(raw: Option<&str>, kind: &str) -> &'static str {
+    let lower = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    if lower == "waiting" || lower == "waiting_approval" || kind.contains("approval_requested") {
+        return "waiting";
+    }
+    if lower == "approved" {
+        return "approved";
+    }
+    if lower == "rejected" || lower == "declined" {
+        return "rejected";
+    }
+    if matches!(
+        lower.as_str(),
+        "completed" | "succeeded" | "failed" | "error" | "done"
+    ) || kind.ends_with(".completed")
+        || kind.ends_with(".failed")
+    {
+        return if lower == "failed" || lower == "error" || kind.ends_with(".failed") {
+            "failed"
+        } else {
+            "completed"
+        };
+    }
+    "executing"
+}
+
+fn apply_event_to_turn(
+    builder: &mut TurnBuilder,
+    event: &HostChatEventRecord,
+    payload: &Map<String, Value>,
+    kind: &str,
+) {
+    match kind {
+        "turn.started" => {
+            if let Some(prompt) = payload.get("prompt").and_then(Value::as_str)
+                && !prompt.is_empty()
+            {
+                builder.run.prompt = prompt.to_owned();
+            }
+            if let Some(req_id) = first_non_empty(&[
+                payload.get("submissionId").and_then(Value::as_str),
+                payload.get("requestId").and_then(Value::as_str),
+                payload.get("request_id").and_then(Value::as_str),
+            ]) {
+                builder.run.request_id = req_id.to_owned();
+            }
+            let raw = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            builder.run.state = map_run_state(raw, DurableRunState::Running);
+        }
+        "user.message" => {
+            if builder.run.prompt.is_empty()
+                && let Some(text) = first_non_empty(&[
+                    payload.get("text").and_then(Value::as_str),
+                    payload.get("content").and_then(Value::as_str),
+                ])
+            {
+                builder.run.prompt = text.to_owned();
+            }
+        }
+        "assistant.delta" | "text.delta" | "assistant.text_delta" => {
+            if let Some(delta) = first_non_empty(&[
+                payload.get("delta").and_then(Value::as_str),
+                payload.get("text").and_then(Value::as_str),
+            ]) {
+                let slot = event.item_id.as_deref().unwrap_or("assistant:default");
+                upsert_text_slot(builder, slot, delta, true);
+            }
+        }
+        "assistant.completed" | "assistant.message" => {
+            if let Some(text) = first_non_empty(&[
+                payload.get("text").and_then(Value::as_str),
+                payload.get("content").and_then(Value::as_str),
+            ]) {
+                let slot = event.item_id.as_deref().unwrap_or("assistant:default");
+                upsert_text_slot(builder, slot, text, false);
+            }
+        }
+        "turn.waiting_approval" | "approval.requested" => {
+            builder.run.state = DurableRunState::WaitingApproval;
+        }
+        "turn.completed" | "turn.failed" | "turn.stopped" | "turn.cancelled"
+        | "turn.interrupted" => {
+            let fallback = match kind {
+                "turn.completed" => DurableRunState::Succeeded,
+                "turn.failed" => DurableRunState::Failed,
+                _ => DurableRunState::Stopped,
+            };
+            let raw = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            builder.run.state = map_run_state(raw, fallback);
+            if builder.run.state == DurableRunState::Stopped {
+                builder.run.stop_requested = true;
+            }
+            if let Some(code) = first_non_empty(&[
+                payload.get("errorCode").and_then(Value::as_str),
+                payload.get("error_code").and_then(Value::as_str),
+                payload.get("code").and_then(Value::as_str),
+            ]) {
+                builder.run.error_code = Some(code.to_owned());
+            }
+        }
+        _ if kind.starts_with("tool.")
+            || (kind.starts_with("item.")
+                && (payload.contains_key("tool")
+                    || payload.contains_key("toolName")
+                    || payload.contains_key("name"))) =>
+        {
+            let src = payload
+                .get("tool")
+                .and_then(Value::as_object)
+                .filter(|m| !m.is_empty())
+                .unwrap_or(payload);
+            let call_id = first_non_empty(&[
+                src.get("callId").and_then(Value::as_str),
+                src.get("call_id").and_then(Value::as_str),
+                event.item_id.as_deref(),
+            ])
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("tool-{}", event.sequence));
+            let existing = builder.tools.get(&call_id).cloned();
+            let name = first_non_empty(&[
+                src.get("name").and_then(Value::as_str),
+                src.get("toolName").and_then(Value::as_str),
+                src.get("tool").and_then(Value::as_str),
+                existing.as_ref().map(|t| t.name.as_str()),
+            ])
+            .unwrap_or("tool")
+            .to_owned();
+            let input = src
+                .get("input")
+                .or_else(|| src.get("arguments"))
+                .cloned()
+                .or_else(|| existing.as_ref().map(|t| t.input.clone()))
+                .unwrap_or(Value::Null);
+            let state = map_tool_state(
+                first_non_empty(&[
+                    src.get("state").and_then(Value::as_str),
+                    src.get("status").and_then(Value::as_str),
+                ]),
+                kind,
+            )
+            .to_owned();
+            let output_text = first_non_empty(&[
+                src.get("outputText").and_then(Value::as_str),
+                src.get("output_text").and_then(Value::as_str),
+                src.get("output").and_then(Value::as_str),
+                src.get("text").and_then(Value::as_str),
+                src.get("error").and_then(Value::as_str),
+            ])
+            .map(str::to_owned)
+            .or_else(|| existing.as_ref().map(|t| t.output_text.clone()))
+            .unwrap_or_default();
+            let is_error = src
+                .get("isError")
+                .or_else(|| src.get("is_error"))
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| {
+                    kind.ends_with(".failed")
+                        || src
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .is_some_and(|e| !e.is_empty())
+                });
+            if !builder.tools.contains_key(&call_id) {
+                builder.tool_order.push(call_id.clone());
+            }
+            builder.tools.insert(
+                call_id.clone(),
+                DurableToolCall {
+                    call_id,
+                    name,
+                    input,
+                    state: state.clone(),
+                    output_text,
+                    media: existing.map(|t| t.media).unwrap_or_default(),
+                    is_error,
+                },
+            );
+            builder.run.tools = builder
+                .tool_order
+                .iter()
+                .filter_map(|id| builder.tools.get(id).cloned())
+                .collect();
+            if kind.contains("approval_requested") || state == "waiting" {
+                builder.run.state = DurableRunState::WaitingApproval;
+            }
+        }
+        _ => {}
+    }
+}

@@ -320,15 +320,21 @@ impl AgentsCore {
         };
         let core = Arc::downgrade(self);
         let project = computer_id.to_owned();
+        let cached_device_id = self
+            .agents
+            .lock()
+            .unwrap()
+            .project(computer_id)
+            .and_then(|p| p.host_device_id.clone());
         Ok(Arc::new(
-            CloudComputerSessionPort::new(access.hosts, reach, choice).on_signed_out(Arc::new(
-                move |agent: &str| {
+            CloudComputerSessionPort::new(access.hosts, reach, choice)
+                .with_cloud_history(access.client, computer_id.to_owned(), cached_device_id)
+                .on_signed_out(Arc::new(move |agent: &str| {
                     if let Some(core) = core.upgrade() {
                         core.agents.lock().unwrap().signed_out(&project, agent);
                         core.notify(&project);
                     }
-                },
-            )),
+                })),
         ))
     }
 
@@ -1048,6 +1054,131 @@ mod unit_tests {
                 .iter()
                 .any(|s| s.id == run.session_id && s.agent_id == built_in),
             "Host session list must expose built-in Agent chats on mobile: {infos:?}"
+        );
+        agents.leave();
+    }
+
+    #[test]
+    fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() {
+        use po_contracts::agent::contract::session_port::FollowedDisplay;
+        po_provider_catalog::install();
+
+        struct SleepingHistoryCloud {
+            opened: Mutex<usize>,
+        }
+        impl Transport for SleepingHistoryCloud {
+            fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
+                if request.path.ends_with("/personal-agent/open") {
+                    *self.opened.lock().unwrap() += 1;
+                    return Ok(json!({"personal_agent": {
+                        "id": "wb-1", "state": "running", "host_device_id": DEVICE,
+                    }}));
+                }
+                if request.path.ends_with("/personal-agent") {
+                    return Ok(json!({"personal_agent": {
+                        "id": "wb-1", "state": "paused", "host_device_id": DEVICE,
+                    }}));
+                }
+                if request.path == format!("/hosts/devices/{DEVICE}/chat-history/sessions") {
+                    return Ok(json!({
+                        "sessions": [{
+                            "id": "sess-mobile-sleep",
+                            "workspace_root": "/workspace",
+                            "provider_id": "codex",
+                            "title": "Mobile sleeping chat",
+                            "last_state": "completed",
+                            "last_sequence": 2,
+                            "created_at": "2026-12-11T00:00:00Z",
+                            "updated_at": "2026-12-11T00:02:00Z"
+                        }]
+                    }));
+                }
+                if request.path
+                    == format!(
+                        "/hosts/devices/{DEVICE}/chat-history/sessions/sess-mobile-sleep/events"
+                    )
+                {
+                    return Ok(json!({
+                        "session": {
+                            "id": "sess-mobile-sleep",
+                            "workspace_root": "/workspace",
+                            "provider_id": "codex",
+                            "title": "Mobile sleeping chat",
+                            "last_state": "completed",
+                            "last_sequence": 2,
+                            "created_at": "2026-12-11T00:00:00Z",
+                            "updated_at": "2026-12-11T00:02:00Z"
+                        },
+                        "events": [
+                            {
+                                "sequence": 1,
+                                "schema_version": 1,
+                                "kind": "turn.started",
+                                "turn_id": "t1",
+                                "emitted_at": "2026-12-11T00:00:01Z",
+                                "envelope": {"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Hello from phone"}}
+                            },
+                            {
+                                "sequence": 2,
+                                "schema_version": 1,
+                                "kind": "assistant.completed",
+                                "turn_id": "t1",
+                                "item_id": "a1",
+                                "emitted_at": "2026-12-11T00:00:02Z",
+                                "envelope": {"type": "assistant.completed", "turnId": "t1", "itemId": "a1", "payload": {"text": "Sleeping reply from DB"}}
+                            }
+                        ],
+                        "last_sequence": 2
+                    }));
+                }
+                Err(ServiceError::Status(404))
+            }
+        }
+
+        let cloud = Arc::new(SleepingHistoryCloud {
+            opened: Mutex::new(0),
+        });
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
+        let access = Access {
+            client: agent_compute_api::Client::new(cloud.clone()),
+            hosts: Hosts::new(fake_with_agent_executor(root, Arc::new(CloudHost))),
+        };
+        let core = AgentsCore::new(Pace::FAST);
+        core.set_access_provider(Arc::new(move || Some(access.clone())));
+        let events = RecordingEvents::new();
+        let handle = core.attach_events(events.clone());
+        let agents = Arc::new(MobileAgents { core, handle });
+
+        agents.probe_status("proj-1".into());
+        assert!(events.wait_until(Duration::from_secs(10), || {
+            !agents.core.chats("proj-1").is_empty()
+        }));
+        assert_eq!(*cloud.opened.lock().unwrap(), 0, "mobile probe must not wake");
+        let chats = agents.core.chats("proj-1");
+        assert_eq!(chats[0].id, "sess-mobile-sleep");
+
+        let port = agents
+            .core
+            .computer_port(
+                "proj-1",
+                AgentChoice {
+                    agent: "codex".into(),
+                    model: None,
+                    effort: None,
+                },
+            )
+            .unwrap();
+        let read = port.read_display(Some("sess-mobile-sleep"), 0).unwrap();
+        let mut followed = FollowedDisplay::default();
+        assert!(followed.apply(read), "mobile read_display must populate display");
+        let text = format!("{:?}", followed.display.display());
+        assert!(text.contains("Hello from phone"));
+        assert!(text.contains("Sleeping reply from DB"));
+        assert_eq!(
+            *cloud.opened.lock().unwrap(),
+            0,
+            "mobile read_display on sleeping cloud computer must not wake"
         );
         agents.leave();
     }
