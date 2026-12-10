@@ -104,7 +104,7 @@ fn a_second_host_for_the_same_data_leaves_at_once() {
         version: "0.6.0".into(),
         deployment: None,
         keys: KeyStorage::Files,
-        records: super::super::config::Records::Local,
+        records: crate::host::config::Records::Local,
         gated: false,
         enrollment: None,
         cli_manifest: None,

@@ -8,16 +8,16 @@ from test_runner import run_gate
 NATIVE = 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::'
 LIVE = 'agent::runtimes::e2e_live_tests::'
 CHECKS = {
-    'puppyone-native': ('po-agent', NATIVE + 'native_puppyone_http_approval_resume_stop_and_binding', ['native-probes']),
-    'handshake-codex': ('po-agent', LIVE + 'live_codex_handshake', ['live-tests']),
-    'handshake-claude': ('po-agent', LIVE + 'live_claude_handshake', ['live-tests']),
-    'handshake-cursor': ('po-agent', LIVE + 'live_cursor_handshake', ['live-tests']),
-    'handshake-pi': ('po-agent', LIVE + 'live_pi_handshake', ['live-tests']),
+    'puppyone-native': ('po-providers', NATIVE + 'native_puppyone_http_approval_resume_stop_and_binding', ['native-probes']),
+    'handshake-codex': ('po-providers', LIVE + 'live_codex_handshake', ['live-tests']),
+    'handshake-claude': ('po-providers', LIVE + 'live_claude_handshake', ['live-tests']),
+    'handshake-cursor': ('po-providers', LIVE + 'live_cursor_handshake', ['live-tests']),
+    'handshake-pi': ('po-providers', LIVE + 'live_pi_handshake', ['live-tests']),
     'pty': ('po-platform', 'platform::terminal::e2e_native_tests::real_pty_input_resize_and_cleanup', ['native-probes']),
-    'codex': ('po-agent', LIVE + 'live_codex_roundtrip_resume_and_stop', ['live-tests']),
-    'claude': ('po-agent', LIVE + 'live_claude_stream_and_resume', ['live-tests']),
-    'cursor': ('po-agent', LIVE + 'live_cursor_stream_and_resume', ['live-tests']),
-    'pi': ('po-agent', LIVE + 'live_pi_stream_and_resume', ['live-tests']),
+    'codex': ('po-providers', LIVE + 'live_codex_roundtrip_resume_and_stop', ['live-tests']),
+    'claude': ('po-providers', LIVE + 'live_claude_stream_and_resume', ['live-tests']),
+    'cursor': ('po-providers', LIVE + 'live_cursor_stream_and_resume', ['live-tests']),
+    'pi': ('po-providers', LIVE + 'live_pi_stream_and_resume', ['live-tests']),
 }
 INFERENCE = ('codex', 'claude', 'cursor', 'pi')
 HANDSHAKES = [f'handshake-{runtime}' for runtime in INFERENCE]

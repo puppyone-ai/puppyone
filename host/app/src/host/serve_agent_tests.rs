@@ -284,7 +284,7 @@ fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_clou
                 request.target
             );
             assert_eq!(request.header(CALLER_DEVICE_HEADER), Some(DEVICE));
-            assert_eq!(request.header(super::super::records::OWNER_HEADER), Some(ACCOUNT));
+            assert_eq!(request.header(crate::host::records::OWNER_HEADER), Some(ACCOUNT));
         }
     }
     if let Ok(path) = std::env::var("PUPPYONE_HOST_RECORDS_WIRE") {
@@ -355,7 +355,7 @@ fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
     let asked = managed.to("POST", &format!("/api/v1/hosts/devices/{DEVICE}/model-token"));
     assert!(!asked.is_empty());
     assert!(asked.iter().all(|r| r.header(CALLER_DEVICE_HEADER) == Some(DEVICE)
-        && r.header(super::super::records::OWNER_HEADER) == Some(ACCOUNT)));
+        && r.header(crate::host::records::OWNER_HEADER) == Some(ACCOUNT)));
     let sent = managed.to("POST", "/api/v1/ai/host/chat/completions");
     assert!(!sent.is_empty());
     for request in &sent {

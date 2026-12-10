@@ -234,13 +234,17 @@ fn drain(handle: &AgentHostHandle) {
 }
 
 #[cfg(test)]
-#[path = "serve_tests.rs"]
-mod integration_tests;
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
 
-#[cfg(test)]
-#[path = "serve_agent_tests.rs"]
-mod agent_tests;
+    #[path = "serve_tests.rs"]
+    mod serve;
 
-#[cfg(test)]
-#[path = "channel1_parity_tests.rs"]
-mod channel1_parity_tests;
+    #[path = "serve_agent_tests.rs"]
+    mod agent;
+
+    #[path = "channel1_parity_tests.rs"]
+    mod channel1_parity;
+}
