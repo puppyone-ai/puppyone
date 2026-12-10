@@ -3,6 +3,29 @@ use super::*;
 use core::prelude::v1::test;
 use std::{cell::Cell, future::Future};
 
+
+/// Installation definitions as fixtures (ids and catalog order only): the
+/// service is product-free, and the real catalog is the products crate's
+/// (`po-providers`) to test.
+static FIXTURE_REGISTRY: std::sync::LazyLock<InstallationRegistry> =
+    std::sync::LazyLock::new(|| {
+        Arc::new(
+            [
+                "codex",
+                "claude",
+                "opencode",
+                "pi",
+                "cursor",
+                "hermes",
+                "workbuddy-china",
+                "workbuddy-international",
+            ]
+            .iter()
+            .map(|id| InstallationDefinition::named(id, id, &[id]))
+            .collect(),
+        )
+    });
+
 fn run(future: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -44,7 +67,7 @@ fn found(id: &str) -> Observation {
 }
 fn create(resolve: Resolve) -> InstallationService {
     InstallationService::new(
-        DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+        FIXTURE_REGISTRY.clone(),
         Rc::new(|signal| Box::pin(async move { Ok(context(signal)) })),
         resolve,
         Rc::new(|| 1_000),
@@ -72,7 +95,7 @@ fn fast_results_are_replayed_to_late_observers_without_rescanning_or_waiting_for
     run(async {
         let gates = Rc::new(RefCell::new(HashMap::new()));
         let receivers = Rc::new(RefCell::new(HashMap::new()));
-        for definition in DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.iter() {
+        for definition in FIXTURE_REGISTRY.iter() {
             let (tx, rx) = oneshot::channel();
             gates.borrow_mut().insert(definition.id.clone(), tx);
             receivers.borrow_mut().insert(definition.id.clone(), rx);
@@ -127,7 +150,7 @@ fn disposal_cancels_context_and_rejects_queued_work_without_publishing_late_resu
         let (published, publish) = record();
         let (progress, observe) = record();
         let service = InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+            FIXTURE_REGISTRY.clone(),
             Rc::new(move |signal| {
                 *signal_copy.borrow_mut() = Some(signal.clone());
                 let rx = rx.borrow_mut().take().unwrap();
@@ -157,31 +180,6 @@ fn disposal_cancels_context_and_rejects_queued_work_without_publishing_late_resu
 }
 
 #[test]
-fn registry_order_is_canonical_and_includes_every_terminal_product() {
-    let ids: Vec<_> = DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY
-        .iter()
-        .map(|d| d.id.as_str())
-        .collect();
-    assert_eq!(
-        ids,
-        // Catalog order: the Provider registry's bundle order.
-        [
-            "codex",
-            "claude",
-            "opencode",
-            "pi",
-            "cursor",
-            "hermes",
-            "workbuddy-china",
-            "workbuddy-international",
-        ]
-    );
-    for entry in crate::agent::tooling::connections::legacy_local_agent_inventory::local_agents() {
-        assert!(ids.contains(&entry.id));
-    }
-}
-
-#[test]
 fn public_outcomes_are_path_free_stably_ordered_and_isolate_product_errors() {
     run(async {
         let calls = Rc::new(Cell::new(0));
@@ -207,7 +205,7 @@ fn public_outcomes_are_path_free_stably_ordered_and_isolate_product_errors() {
             .collect();
         assert_eq!(
             ids,
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY
+            FIXTURE_REGISTRY
                 .iter()
                 .map(|d| d.id.as_str())
                 .collect::<Vec<_>>()
@@ -268,7 +266,7 @@ fn failed_refresh_retains_evidence_until_definitive_absence_and_rejects_inconsis
             for invalid in [vec!["claude".into()], vec!["codex".into(), "codex".into()]] {
                 let mut malformed = (*failed).clone();
                 malformed.retained_agent_ids = invalid;
-                assert!(malformed.validate().is_err());
+                assert!(malformed.validate(&FIXTURE_REGISTRY).is_err());
             }
         }
         status.set(Status::NotFound);
@@ -380,7 +378,7 @@ fn explicit_refresh_during_initial_scan_guarantees_exactly_one_followup_scan() {
         let contexts = Rc::new(Cell::new(0));
         let count = contexts.clone();
         let service = InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+            FIXTURE_REGISTRY.clone(),
             Rc::new(move |signal| {
                 count.set(count.get() + 1);
                 let number = count.get();
@@ -498,7 +496,7 @@ fn a_panicking_scan_settles_and_does_not_poison_the_next_explicit_refresh() {
         let attempts = Rc::new(Cell::new(0));
         let seen = attempts.clone();
         let service = InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+            FIXTURE_REGISTRY.clone(),
             Rc::new(|signal| Box::pin(async move { Ok(context(signal)) })),
             immediate(|_| Ok(missing())),
             Rc::new(move || {
@@ -535,7 +533,7 @@ fn a_failed_refresh_retains_previous_evidence_and_releases_one_queued_refresh() 
         let wait = gate.clone();
         let (published, publish) = record();
         let service = InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+            FIXTURE_REGISTRY.clone(),
             Rc::new(move |signal| {
                 let pending = wait.borrow_mut().take();
                 Box::pin(async move {

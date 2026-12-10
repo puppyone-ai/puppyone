@@ -150,7 +150,7 @@ impl AgentRuntimeRegistry {
     }
 
     /// `registry.manifests()`: Main-process-only manifests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn manifests(&self) -> Vec<Value> {
         self.descriptors()
             .iter()

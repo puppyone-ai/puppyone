@@ -9,7 +9,7 @@ use super::errors::{
     should_fallback_to_legacy_http,
 };
 use super::*;
-use crate::agent::host::remote_byo::RemoteByoUpdate;
+use po_providers::remote_byo::RemoteByoUpdate;
 use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
 use crate::localization::{Arg, t, tf};
 use crate::workspace::cloud::agent_compute_api::{

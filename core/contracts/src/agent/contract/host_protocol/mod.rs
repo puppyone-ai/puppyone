@@ -303,20 +303,28 @@ pub fn read_frame(frame: &Value) -> SessionFrame {
     SessionFrame::read(frame)
 }
 
-/// Where the local Host listens on this computer: a socket only this user
-/// can open, and the token a client presents in its greeting (both mode
-/// 0600, in the app's data directory).
+/// The local Host endpoint's file name in the app's data directory.
+pub const LOCAL_HOST_SOCKET: &str = "agent-host.sock";
+/// The local Host token's file name in the app's data directory.
+pub const LOCAL_HOST_TOKEN: &str = "agent-host.token";
+
+/// Where the local Host listens on this computer: an endpoint only this
+/// user can open, and the token a client presents in its greeting (both
+/// private to the user, in the app's data directory). The platform's local
+/// IPC decides what the endpoint is: a socket at `socket` (moved under the
+/// home folder when the path is too long for a socket) or, on Windows, a
+/// file holding a loopback port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalHostPaths {
     pub socket: PathBuf,
     pub token: PathBuf,
 }
 
-/// The local Host's socket and token under `data_dir`.
+/// The local Host's endpoint and token under `data_dir`, by name.
 pub fn local_host_paths(data_dir: &Path) -> LocalHostPaths {
     LocalHostPaths {
-        socket: data_dir.join("agent-host.sock"),
-        token: data_dir.join("agent-host.token"),
+        socket: data_dir.join(LOCAL_HOST_SOCKET),
+        token: data_dir.join(LOCAL_HOST_TOKEN),
     }
 }
 

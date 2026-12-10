@@ -10,7 +10,7 @@ fn deserialize_provider_id<'de, D>(deserializer: D) -> Result<ProviderId, D::Err
 where
     D: Deserializer<'de>,
 {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_providers::install();
     let raw = String::deserialize(deserializer)?;
     Ok(resolve_provider_id_or_keep(&raw))
 }
@@ -19,7 +19,7 @@ fn deserialize_opt_provider_id<'de, D>(deserializer: D) -> Result<Option<Provide
 where
     D: Deserializer<'de>,
 {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_providers::install();
     let raw = Option::<String>::deserialize(deserializer)?;
     Ok(raw.map(|value| resolve_provider_id_or_keep(&value)))
 }
@@ -67,7 +67,7 @@ impl RetainedItem {
     /// Whether this retained chat belongs to a provider that is no longer
     /// registered in [`provider_catalog`].
     pub fn is_removed_provider(&self) -> bool {
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_providers::install();
         match self {
             Self::Chat { runtime, .. } => !is_registered_provider(runtime.as_str()),
             Self::Launcher | Self::Terminal { .. } => false,
@@ -77,7 +77,7 @@ impl RetainedItem {
     /// Canonical icon key for a retained chat or terminal tab, if its provider
     /// is currently registered.
     pub fn provider_icon_key(&self) -> Option<String> {
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_providers::install();
         match self {
             Self::Chat { runtime, .. } => provider_catalog::canonical_icon_key(runtime.as_str()),
             Self::Terminal { runtime, .. } => runtime
@@ -112,7 +112,7 @@ pub struct StoredProject {
 impl StoredProject {
     /// The project's saved state, when it is a valid one.
     pub fn read(saved: serde_json::Value) -> Option<Self> {
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_providers::install();
         serde_json::from_value::<Self>(saved)
             .ok()
             .filter(Self::validate)

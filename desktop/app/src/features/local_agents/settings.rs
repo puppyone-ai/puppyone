@@ -272,7 +272,7 @@ impl AgentSettings {
         let prefs = self.preferences.read(cx).state.clone();
         // The providers' picker order (a product's channels keep their
         // discovery order); terminal launchers name the agent.
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_providers::install();
         let order = |agent: &Installation| {
             crate::agent::contract::provider_catalog::lookup_provider(agent.runtime.canonical_id())
                 .map_or(u16::MAX, |spec| spec.picker_order)

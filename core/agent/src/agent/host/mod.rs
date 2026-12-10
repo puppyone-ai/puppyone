@@ -1,13 +1,11 @@
 //! The Agent host thread and its window bridge.
 pub mod agent_host;
 pub mod create_agent_runtime_host;
-#[cfg(unix)]
 pub mod host_server;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
 pub mod provider_registry;
-pub mod remote_byo;
 pub mod session_status;
 
 pub use session_status::{HostSessionState, SessionStatusObservation, derive_session_state};
@@ -22,7 +20,7 @@ pub use crate::agent::tooling::installation::installation_service::{
 };
 pub use installation_host::{InstallationEvent, InstallationHost, resolve_installation_now};
 
-mod terminal_launch;
+pub mod terminal_launch;
 pub use terminal_launch::{
     TerminalAgentLaunch, TerminalLaunchResolver, resolve_terminal_launch_now,
 };

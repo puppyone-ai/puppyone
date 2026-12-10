@@ -3,7 +3,7 @@
 //! effort wire strings. Names come from po-agent's provider catalog, which
 //! registers itself on first use.
 use crate::agent::contract::provider_catalog;
-use crate::agent::host::provider_registry::ensure_builtin_providers_registered;
+use po_providers::install as ensure_builtin_providers_registered;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 
 /// The CLIs a member can bring to a cloud computer, in picker order: every

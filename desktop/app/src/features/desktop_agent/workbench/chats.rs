@@ -41,7 +41,6 @@ struct WindowAgent {
 /// its turns outlive the window.
 enum WindowLink {
     InProcess(AgentHostHandle),
-    #[cfg(unix)]
     Host(po_session::features::session_ports::local::HostConnection),
 }
 
@@ -49,7 +48,6 @@ impl WindowAgent {
     fn authorize_roots(&self, roots: Vec<String>) {
         match &self.link {
             WindowLink::InProcess(handle) => handle.authorize_roots(self.window, roots),
-            #[cfg(unix)]
             WindowLink::Host(connection) => connection.authorize_roots(roots),
         }
     }
@@ -59,7 +57,6 @@ impl Drop for WindowAgent {
     fn drop(&mut self) {
         match &self.link {
             WindowLink::InProcess(handle) => handle.close_window(self.window),
-            #[cfg(unix)]
             WindowLink::Host(connection) => connection.close(),
         }
     }
@@ -294,19 +291,13 @@ impl AgentChats {
     fn agent_window(&mut self, cx: &mut App) -> Result<&WindowAgent, String> {
         if self.window.is_none() {
             let runtime = WindowUiRuntime::create(cx);
-            #[cfg(unix)]
-            let host = crate::features::hosts::host_engine::connect_window();
-            #[cfg(not(unix))]
-            let host: Option<std::convert::Infallible> = None;
+            let host = crate::features::hosts::connect_host_window();
             let (link, client) = match host {
-                #[cfg(unix)]
                 Some(connection) => {
                     let client =
                         AgentHostClient::connect(connection.clone(), self.window_id, &runtime);
                     (WindowLink::Host(connection), client)
                 }
-                #[cfg(not(unix))]
-                Some(never) => match never {},
                 None => {
                     let handle = agent_host(cx)?;
                     let client = AgentHostClient::connect(handle.clone(), self.window_id, &runtime);

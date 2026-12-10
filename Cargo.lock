@@ -7151,6 +7151,7 @@ dependencies = [
  "po-contracts",
  "po-file-bench",
  "po-platform",
+ "po-providers",
  "po-session",
  "po-ui",
  "po-workspace",
@@ -7313,6 +7314,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-providers"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blake3",
+ "cap-std",
+ "ctor",
+ "encoding_rs",
+ "futures-util",
+ "getrandom 0.3.4",
+ "libc",
+ "po-agent",
+ "po-contracts",
+ "po-platform",
+ "po-workspace",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
 name = "po-session"
 version = "0.1.0"
 dependencies = [
@@ -7324,6 +7355,7 @@ dependencies = [
  "po-agent",
  "po-contracts",
  "po-platform",
+ "po-providers",
  "po-workspace",
  "pulldown-cmark",
  "regex",

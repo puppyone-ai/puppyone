@@ -6,7 +6,7 @@
 //! answers other computers (Channel 1) from the same engine. A window
 //! connects to that socket first and falls back to its own in-process engine
 //! only when no Host answers.
-use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
+use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,7 +27,6 @@ fn switched_on(value: Option<&str>) -> bool {
 
 /// This window's connection to the Host's engine, when the switch is on and
 /// a Host answers.
-#[cfg(unix)]
 pub fn connect_window() -> Option<po_session::features::session_ports::local::HostConnection> {
     if !enabled() {
         return None;
@@ -51,7 +50,7 @@ pub fn connect_window() -> Option<po_session::features::session_ports::local::Ho
 /// socket opens, and Channel 1 drives the same engine. Returns the Host's
 /// exit code.
 pub fn run(data_dir: &Path, version: &str) -> i32 {
-    let handle = match AgentHostHandle::start_production(AgentHostOptions {
+    let handle = match start_production_host(AgentHostOptions {
         user_data_path: data_dir.to_path_buf(),
         app_version: version.to_string(),
         executable_path: std::env::current_exe()
@@ -65,7 +64,6 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
             return 1;
         }
     };
-    #[cfg(unix)]
     let serving = match crate::agent::host::host_server::HostServer::new(handle.clone(), version)
         .listen(data_dir)
     {
@@ -79,7 +77,6 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
     let executor = super::build_window_host_agent_executor(handle.clone());
     let code =
         crate::workspace::hosts::process::run_with_agent_executor(data_dir, version, Some(executor));
-    #[cfg(unix)]
     serving.stop();
     drain(&handle);
     code

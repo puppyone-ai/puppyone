@@ -107,7 +107,7 @@ impl RpcConnection for JsonlRpcConnection {
 }
 
 /// A scripted connection (the product tests' `FakeConnection`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::*;
     use crate::agent::domain::agent_error::AgentError;

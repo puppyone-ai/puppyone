@@ -174,7 +174,7 @@ pub fn sandboxed_agent_environment(
     launcher: &str,
     source: impl IntoIterator<Item = (String, String)>,
 ) -> Vec<(String, String)> {
-    use crate::agent::runtimes::puppyone_agent::puppyone_agent_environment::{
+    use crate::agent::security::sandbox_environment::{
         EXACT_ENVIRONMENT_KEYS, PUPPYONE_PROVIDER_ENVIRONMENT_KEYS,
     };
     const SHARED: &[&str] = &["PUPPYONE_", "XDG_", "LC_"];

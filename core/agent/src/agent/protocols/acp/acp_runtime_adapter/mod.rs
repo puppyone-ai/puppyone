@@ -66,7 +66,7 @@ use tokio::task::spawn_local;
 const METADATA_SETTLE_MS: u64 = 75;
 
 /// The readiness `environment`, or the host environment when absent.
-pub(crate) fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Option<String> + use<> {
+pub fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Option<String> + use<> {
     let environment = readiness
         .get("environment")
         .filter(|e| e.is_object())
@@ -81,7 +81,7 @@ pub(crate) fn readiness_environment(readiness: &Value) -> impl Fn(&str) -> Optio
 }
 
 /// `readiness.argsPrefix`.
-pub(crate) fn readiness_args_prefix(readiness: &Value) -> Vec<String> {
+pub fn readiness_args_prefix(readiness: &Value) -> Vec<String> {
     readiness
         .get("argsPrefix")
         .and_then(Value::as_array)

@@ -17,7 +17,7 @@ mod test_support;
 
 // The layers below the window, under the names the sources use.
 use gpui::*;
-use po_agent::agent;
+use po_providers::agent;
 use po_contracts::{clock, file_kind, formats, geometry, model, text, wake};
 use po_file_bench::{documents, file_bench, render_service, web_host};
 use po_platform::{localization, platform};
@@ -74,7 +74,7 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
-    agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_providers::install();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
     if std::env::args().nth(1).as_deref() == Some(platform::agent_activity::hook::FLAG) {
@@ -93,8 +93,8 @@ fn main() {
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
         let data_dir = platform::data_dir();
         let version = platform::build_identity::current().version.clone();
-        if features::hosts::host_engine::enabled() {
-            std::process::exit(features::hosts::host_engine::run(&data_dir, &version));
+        if features::hosts::host_engine_enabled() {
+            std::process::exit(features::hosts::run_host_engine(&data_dir, &version));
         }
         std::process::exit(workspace::hosts::process::run(&data_dir, &version));
     }

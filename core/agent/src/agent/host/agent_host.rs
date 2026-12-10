@@ -9,11 +9,11 @@ use crate::agent::application::agent_service::{AgentService, AgentServiceOptions
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
 use crate::agent::contract::dto::{OperationFailure, SessionFrame};
 use crate::agent::contract::host_protocol::failure_payload;
-use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest, AgentResponse};
+use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::host::create_agent_runtime_host::{
-    DefaultRuntimeHostOptions, create_default_agent_runtime_host,
-};
+use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
+use crate::agent::runtime::agent_runtime_registry::AgentRuntimeHost;
+use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use crate::agent::host::session_status::SessionStatusObservation;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
@@ -47,6 +47,9 @@ pub struct AgentHostServices {
     pub service: AgentService,
     pub attachment_store: Option<AgentAttachmentStore>,
 }
+
+/// A task the composition runs on the host thread.
+type HostTask = Box<dyn FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send>;
 
 /// Builds the services on the host thread.
 pub type ServicesFactory = Box<dyn FnOnce(WindowRoots) -> AgentResult<AgentHostServices> + Send>;
@@ -87,10 +90,8 @@ enum Command {
     InvalidateReadiness {
         runtime_id: Option<String>,
     },
-    WatchModelConnections {
-        updates: tokio::sync::watch::Receiver<
-            Arc<crate::agent::model_connections::ModelConnectionSnapshot>,
-        >,
+    Spawn {
+        task: HostTask,
     },
     Shutdown {
         reply: oneshot::Sender<()>,
@@ -102,19 +103,6 @@ enum Command {
 pub struct AgentHostHandle {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     roots: WindowRoots,
-}
-
-/// The production composition's paths and identity.
-#[derive(Clone, Default)]
-pub struct AgentHostOptions {
-    pub user_data_path: PathBuf,
-    /// Process-wide unified Model Connections & Managed Compute authority.
-    pub model_connections: Option<Arc<crate::agent::model_connections::ModelConnectionService>>,
-    /// The account PuppyOne compute bills (fallback when `model_connections` is `None`).
-    pub compute_account: Option<crate::agent::model_connections::ComputeAccountRef>,
-    pub app_version: String,
-    pub app_path: Option<String>,
-    pub executable_path: Option<String>,
 }
 
 impl AgentHostHandle {
@@ -243,15 +231,8 @@ impl AgentHostHandle {
                                     .service
                                     .invalidate_runtime_readiness(runtime_id.as_deref());
                             }
-                            Command::WatchModelConnections { mut updates } => {
-                                let services = services.clone();
-                                tokio::task::spawn_local(async move {
-                                    while updates.changed().await.is_ok() {
-                                        services.service.invalidate_runtime_readiness(Some(
-                                            crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
-                                        ));
-                                    }
-                                });
+                            Command::Spawn { task } => {
+                                tokio::task::spawn_local(task());
                             }
                             Command::Shutdown { reply } => {
                                 // Drain any already-queued CloseWindow cleanup tasks before closing stores.
@@ -277,16 +258,15 @@ impl AgentHostHandle {
         Ok(Self { commands, roots })
     }
 
-    /// Starts the production composition.
-    pub fn start_production(options: AgentHostOptions) -> AgentResult<Self> {
-        let model_connections = options.model_connections.clone();
-        let handle = Self::start(Box::new(move |roots| production_services(options, roots)))?;
-        if let Some(service) = model_connections {
-            let _ = handle.commands.send(Command::WatchModelConnections {
-                updates: service.subscribe(),
-            });
-        }
-        Ok(handle)
+    /// Runs `task` on the host thread (beside every Agent object), e.g. a
+    /// watcher the composition adds.
+    pub fn spawn_on_host(
+        &self,
+        task: impl FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send + 'static,
+    ) {
+        let _ = self.commands.send(Command::Spawn {
+            task: Box::new(task),
+        });
     }
 
     /// Invalidates cached runtime readiness inspections (e.g. when model
@@ -473,19 +453,33 @@ pub fn window_root_authorizer(roots: WindowRoots) -> AuthorizeWorkspaceRoot {
     })
 }
 
-/// The product composition (`electron/main.mjs`'s Agent services).
-fn production_services(
-    options: AgentHostOptions,
+/// The engine's paths and identity.
+#[derive(Clone, Default)]
+pub struct EngineOptions {
+    pub user_data_path: PathBuf,
+    pub app_version: String,
+}
+
+/// What the installed products add to the engine: the runtime registry and
+/// the title summarizer.
+pub struct EngineRuntimes {
+    pub registry: AgentRuntimeHost,
+    pub title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+}
+
+/// The engine composition (`electron/main.mjs`'s Agent services) on the host
+/// thread: its stores, the Agent service and the local inventory, around the
+/// runtimes `runtimes` builds from the shared login-shell environment.
+pub fn engine_services(
+    options: EngineOptions,
+    runtimes: impl FnOnce(CachedCommandEnvironment) -> AgentResult<EngineRuntimes>,
     roots: WindowRoots,
 ) -> AgentResult<AgentHostServices> {
     let runtime_data = options.user_data_path.join("agent-runtime");
     crate::agent::tooling::discovery::executable_fingerprint_cache::configure_global_fingerprint_cache(
         runtime_data.join("executable-probe-cache.json"),
     );
-    let command_environment =
-        crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment::new(
-            None, None, None,
-        );
+    let command_environment = CachedCommandEnvironment::new(None, None, None);
     let event_cache = EphemeralAgentSessionCache::new(Some(&options.user_data_path), None, None);
     let catalog = AgentConversationCatalog::new(CatalogOptions {
         file_path: runtime_data.join("conversations.json"),
@@ -493,63 +487,10 @@ fn production_services(
     })?;
     let chat_records = ChatRecordStore::open(runtime_data.join("chats.sqlite"));
     let repository = AgentSessionRepository::new(event_cache, catalog.clone());
-    // The Built-in Agent runs its kernel in process: the native harness
-    // serves the bundled worker's protocol, and its leases come from this
-    // app's model connections.
-    use crate::agent::runtimes::puppyone_agent::{native_kernel, native_model_connections};
-    let user_data = options.user_data_path.to_string_lossy().into_owned();
-    let (model_connection_port, puppyone_agent_spawner, title_summarizer): (
-        Rc<dyn crate::agent::runtimes::puppyone_agent::model_connection_binding::ModelConnectionPort>,
-        crate::agent::transports::jsonl_rpc_connection::Spawner,
-        Rc<dyn crate::agent::application::session::title_summarizer::SessionTitleSummarizer>,
-    ) = if let Some(service) = options.model_connections.clone() {
-        (
-            Rc::new(native_model_connections::ServiceModelConnectionPort(
-                service.clone(),
-            )),
-            native_kernel::native_kernel_spawner(native_kernel::service_complete(service.clone())),
-            Rc::new(
-                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_service(
-                    service,
-                ),
-            ),
-        )
-    } else {
-        let compute = options
-            .compute_account
-            .clone()
-            .unwrap_or_else(|| {
-                std::sync::Arc::new(crate::agent::model_connections::NoComputeAccount)
-            });
-        (
-            Rc::new(native_model_connections::NativeModelConnectionPort::new(
-                native_model_connections::configured_connections(compute.clone()),
-            )),
-            native_kernel::native_kernel_spawner(native_kernel::configured_complete(compute.clone())),
-            Rc::new(
-                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_account(
-                    compute,
-                ),
-            ),
-        )
-    };
-    let registry = create_default_agent_runtime_host(DefaultRuntimeHostOptions {
-        app_version: Some(options.app_version.clone()),
-        app_path: options.app_path.clone(),
-        user_data_path: Some(user_data.clone()),
-        executable_path: options.executable_path.clone(),
-        command_environment: Some(command_environment.clone()),
-        model_connection_port: Some(model_connection_port),
-        kernel_spawner: Some(puppyone_agent_spawner),
-        ..Default::default()
-    }
-    .with_discovery(
-        crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
-        Rc::new(native_kernel::create_native_kernel_discovery(
-            user_data,
-            options.executable_path.clone().unwrap_or_default(),
-        )),
-    ))?;
+    let EngineRuntimes {
+        registry,
+        title_summarizer,
+    } = runtimes(command_environment.clone())?;
     {
         // Pre-warm the shared login-shell environment off the UI path right
         // after host start. No Agent is asked anything here: an Agent's
@@ -588,7 +529,7 @@ fn production_services(
             attachment_store: Some(Rc::new(attachment_store.clone())),
             process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),
         },
-        Some(title_summarizer),
+        title_summarizer,
         None,
     );
     let inventory = create_local_agent_inventory(LocalAgentInventoryOptions {

@@ -48,7 +48,7 @@ fn launcher_name(runtime: Option<Runtime>) -> Option<String> {
     let Some(runtime) = runtime else {
         return Some("terminal.launcher.shell.name".into());
     };
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_providers::install();
     crate::agent::contract::provider_catalog::lookup_provider(runtime.canonical_id())?
         .terminal_launcher_name_key
         .map(std::borrow::Cow::into_owned)

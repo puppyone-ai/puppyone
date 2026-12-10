@@ -422,7 +422,7 @@ impl PiRpcRuntimeAdapter {
     }
 
     /// `adapter.hasActiveProcess()`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_active_process(&self) -> bool {
         !self.0.clients.borrow().is_empty()
     }

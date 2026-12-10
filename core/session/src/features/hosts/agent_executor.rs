@@ -24,7 +24,7 @@ use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, DurableToolCall, IncrementalRunProjector, IncrementalStep,
     ProviderCapability, SessionPortError, SessionSummary, SubmitTurn,
 };
-use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
+use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use crate::workspace::hosts::agent_session::{
     HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
     is_home_directory,
@@ -765,7 +765,7 @@ impl AgentHostRuntimeDriver {
                     .map(|p| p.to_string_lossy().into_owned()),
                 ..AgentHostOptions::default()
             };
-            let handle = AgentHostHandle::start_production(options).map_err(|e| e.to_string())?;
+            let handle = start_production_host(options).map_err(|e| e.to_string())?;
             Self::attach_virtual_window(&handle, &self.dispatcher);
             Ok(handle)
         });

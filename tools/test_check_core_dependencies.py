@@ -117,6 +117,54 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
 
 
+class EngineHasNoProductsTests(unittest.TestCase):
+    def check(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return MOD.engine_product_problems(root)
+
+    def test_products_live_in_the_providers_crate_on_top_of_the_engine(self) -> None:
+        found = self.check(
+            {
+                "core/agent/Cargo.toml": crate("po-agent", '[dependencies]\npo-contracts = { path = "../contracts" }\n'),
+                "core/agent/src/agent/host/mod.rs": "use crate::agent::runtime::provider_bundle::ProviderBundle;\n",
+                "core/providers/Cargo.toml": crate("po-providers", '[dependencies]\npo-agent = { path = "../agent" }\n'),
+                "core/providers/src/agent/runtimes/codex/mod.rs": "pub mod bundle;\n",
+            }
+        )
+        self.assertEqual(found, [])
+
+    def test_the_engine_may_not_depend_on_or_hold_or_name_a_product_module(self) -> None:
+        found = self.check(
+            {
+                "core/agent/Cargo.toml": crate(
+                    "po-agent",
+                    '[dependencies]\npo-providers = { path = "../providers" }\n'
+                    '[dev-dependencies]\nproducts = { package = "po-providers", path = "../providers" }\n',
+                ),
+                "core/agent/src/agent/runtimes/codex/mod.rs": "pub mod bundle;\n",
+                "core/agent/src/agent/host/agent_host.rs": (
+                    "// crate::agent::runtimes in a comment is fine\n"
+                    "use crate::agent::runtimes::codex::bundle;\n"
+                ),
+                "core/providers/Cargo.toml": crate("po-providers", '[dependencies]\npo-agent = { path = "../agent" }\n'),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/agent/Cargo.toml [dependencies] po-providers: the Agent engine may not depend on the products",
+                "core/agent/Cargo.toml [dev-dependencies] products: the Agent engine may not depend on the products",
+                "core/agent/src/agent/host/agent_host.rs:2: names a product module (crate::agent::runtimes)",
+                "core/agent/src/agent/runtimes: product code inside the Agent engine (move it to core/providers)",
+            ],
+        )
+
+
 class ClientEngineReferenceTests(unittest.TestCase):
     def check(self, files: dict[str, str], baseline: dict[str, int] | None = None) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:

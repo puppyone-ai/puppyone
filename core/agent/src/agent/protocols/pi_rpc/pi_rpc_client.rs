@@ -696,7 +696,7 @@ impl PiClient for PiRpcClient {
 }
 
 /// A scripted Pi client (the product tests' `FakePiClient`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::*;
     use std::cell::RefCell;

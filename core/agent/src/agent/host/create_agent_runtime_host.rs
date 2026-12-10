@@ -2,7 +2,7 @@
 //! from Provider bundles. It names no product: each bundle builds its own
 //! runtimes from the shared [`RuntimeBuildContext`].
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::model_connections::port::ModelConnectionPort;
+use crate::agent::runtime::model_connection_port::ModelConnectionPort;
 use crate::agent::protocols::acp::acp_runtime_adapter::Logger;
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_registry::{
@@ -12,9 +12,6 @@ use crate::agent::runtime::provider_bundle::{ProviderBundle, RuntimeBuildContext
 use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use std::collections::HashMap;
 use std::rc::Rc;
-
-/// `DEFAULT_AGENT_RUNTIME_ID`.
-pub const DEFAULT_AGENT_RUNTIME_ID: &str = "codex";
 
 /// `createDefaultAgentRuntimeHost({ … })`.
 #[derive(Clone, Default)]
@@ -42,7 +39,8 @@ impl DefaultRuntimeHostOptions {
     }
 }
 
-/// `createDefaultAgentRuntimeHost(options)`: the built-in products.
+/// `createDefaultAgentRuntimeHost(options)`: the installed built-in
+/// products.
 pub fn create_default_agent_runtime_host(
     options: DefaultRuntimeHostOptions,
 ) -> AgentResult<AgentRuntimeHost> {
@@ -82,7 +80,8 @@ pub fn create_agent_runtime_host(
         definitions.extend(runtimes.definitions);
         refreshes.extend(runtimes.on_refresh);
     }
-    let registry = AgentRuntimeRegistry::new(definitions, Some(DEFAULT_AGENT_RUNTIME_ID), None)?;
+    let default_runtime_id = crate::agent::host::provider_registry::default_runtime_id();
+    let registry = AgentRuntimeRegistry::new(definitions, default_runtime_id, None)?;
     registry.set_on_refresh(Rc::new(move || {
         env_cache.invalidate();
         for refresh in &refreshes {
@@ -94,5 +93,5 @@ pub fn create_agent_runtime_host(
 }
 
 #[cfg(test)]
-#[path = "create_agent_runtime_host/tests.rs"]
+#[path = "create_agent_runtime_host_tests.rs"]
 mod unit_tests;

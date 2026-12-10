@@ -193,7 +193,7 @@ impl AgentSessionActor {
         Ok(actor)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn display(&self) -> &AgentDisplay {
         &self.display
     }
@@ -596,7 +596,7 @@ impl SessionActor {
     }
 
     /// `actor.display`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn display(&self) -> AgentDisplay {
         self.read(|actor| actor.display().clone())
     }

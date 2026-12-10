@@ -10,7 +10,7 @@ use super::errors::{
     log_personal_agent_error, should_fallback_to_legacy_http, wb_phase_tag,
 };
 use crate::agent::agent_error::AgentError;
-use crate::agent::host::remote_byo::{
+use po_providers::remote_byo::{
     RemoteByoInspection, RemoteExecConnector, RemoteExecTransport, RemoteProcessConfig,
     ScreenSocketExecTransport, inspect_remote_byo_local,
 };

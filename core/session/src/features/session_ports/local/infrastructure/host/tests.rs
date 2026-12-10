@@ -184,6 +184,5 @@ fn an_unopened_project_fails_with_the_structured_operation_failure() {
 
 /// The same client over the local Host socket instead of the in-process
 /// engine thread.
-#[cfg(unix)]
-#[path = "socket_tests.rs"]
+#[path = "tests/socket.rs"]
 mod socket;

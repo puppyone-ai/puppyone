@@ -22,6 +22,12 @@ tools/client-engine-baseline.json. A file may only lose engine references:
 a new file that reaches the engine, or more references in a baselined one,
 fails. `crate::agent::contract` is the shared contract, not the engine.
 
+It also keeps the products out of the Agent engine. Every Agent product
+(its Provider: runtime, adapter, installation, setup) lives in po-providers
+(core/providers), which builds on po-agent; po-agent (core/agent) may not
+depend on po-providers, hold a `src/agent/runtimes/` folder, or name a
+product module (`crate::agent::runtimes`) in its sources.
+
 Usage:
   python3 tools/check-core-dependencies.py
   python3 tools/check-core-dependencies.py --write-baseline   # after removing references
@@ -42,11 +48,21 @@ REACH = {"core": ("core", "vendor"), "mobile": ("core", "mobile", "vendor")}
 # The client crate's sources (po-session today, po-client after the rename).
 CLIENT_SOURCES = ("core/session/src", "core/client/src")
 ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
-# `crate::agent::<module>` (po-agent, aliased in the client's lib.rs), a
-# grouped `crate::agent::{…}` import, or `po_agent::` itself.
-ENGINE_REFERENCE = re.compile(r"\bcrate::agent::(\{|[A-Za-z_][A-Za-z0-9_]*)|\bpo_agent::")
-# The client crate's root re-exports po-agent's module tree under `agent`.
-ENGINE_ALIAS = "pub(crate) use po_agent::agent;"
+# `crate::agent::<module>` (the engine's tree, aliased in the client's
+# lib.rs), a grouped `crate::agent::{…}` import, or `po_agent::` /
+# `po_providers::` (the engine with the products) itself.
+ENGINE_REFERENCE = re.compile(
+    r"\bcrate::agent::(\{|[A-Za-z_][A-Za-z0-9_]*)|\bpo_(?:agent|providers)::"
+)
+# The client crate's root re-exports the engine's module tree under `agent`
+# (po-providers' tree is po-agent's with the products added).
+ENGINE_ALIASES = {"pub(crate) use po_agent::agent;", "pub(crate) use po_providers::agent;"}
+
+
+# The engine crate and the crate that holds the products.
+ENGINE_DIR = Path("core/agent")
+PROVIDERS_PACKAGE = "po-providers"
+PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
 
 
 def load(path: Path) -> dict:
@@ -127,12 +143,41 @@ def engine_references(root: Path = ROOT) -> dict[str, int]:
         for path in sorted(base.rglob("*.rs")):
             rel = path.relative_to(root).as_posix()
             for line in path.read_text(encoding="utf-8").splitlines():
-                if line.strip() == ENGINE_ALIAS:
+                if line.strip() in ENGINE_ALIASES:
                     continue
                 for match in ENGINE_REFERENCE.finditer(line):
                     if match.group(1) != "contract":
                         counts[rel] += 1
     return dict(sorted(counts.items()))
+
+
+def engine_product_problems(root: Path = ROOT) -> list[str]:
+    """The Agent engine crate holds, names or depends on no product."""
+    problems = []
+    manifest = root / ENGINE_DIR / "Cargo.toml"
+    if manifest.is_file():
+        rel = manifest.relative_to(root).as_posix()
+        for table, key, spec in dependencies(load(manifest)):
+            package = spec.get("package", key) if isinstance(spec, dict) else key
+            if package == PROVIDERS_PACKAGE:
+                problems.append(
+                    f"{rel} [{table}] {key}: the Agent engine may not depend on the products"
+                )
+    source = root / ENGINE_DIR / "src"
+    if source.is_dir():
+        for path in sorted(source.rglob("*.rs")):
+            rel = path.relative_to(root).as_posix()
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("//", 1)[0]
+                if PRODUCT_MODULE.search(code):
+                    problems.append(f"{rel}:{number}: names a product module (crate::agent::runtimes)")
+    products = source / "agent" / "runtimes"
+    if products.is_dir():
+        problems.append(
+            f"{products.relative_to(root).as_posix()}: product code inside the Agent engine"
+            " (move it to core/providers)"
+        )
+    return problems
 
 
 def load_engine_baseline(root: Path = ROOT) -> dict[str, int]:
@@ -165,6 +210,12 @@ def main() -> int:
     if problems:
         print("core / mobile must not depend on GPUI or the desktop:")
         for problem in problems:
+            print(f"  {problem}")
+        return 1
+    products = engine_product_problems(ROOT)
+    if products:
+        print("the Agent engine must hold no product:")
+        for problem in products:
             print(f"  {problem}")
         return 1
     engine = engine_problems(ROOT)

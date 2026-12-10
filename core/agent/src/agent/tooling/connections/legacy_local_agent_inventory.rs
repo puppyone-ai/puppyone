@@ -145,7 +145,9 @@ pub fn discover_with_evidence() -> Inventory {
     let dirs = search_dirs();
     discover_from(|agent| locate(agent, &dirs))
 }
-fn discover_from(
+/// The inventory over the installed products, with `locate` probing each
+/// one (the products' tests probe fixtures instead of the real disk).
+pub fn discover_from(
     mut locate: impl FnMut(&LocalAgent) -> std::io::Result<Option<PathBuf>>,
 ) -> Inventory {
     let mut installations = Vec::new();
@@ -229,46 +231,6 @@ mod integration_tests {
         let found = discover_from(|_| Ok(None)).installations;
         assert_eq!(found.last().unwrap().id, BUILT_IN_AGENT_ID);
         assert_eq!(found.last().unwrap().label, "Built-in Agent");
-    }
-    #[test]
-    fn installation_inventory_keeps_failed_probes_distinct_from_absence() {
-        let result = discover_from(|agent| match agent.id {
-            "claude" => Ok(Some(PathBuf::from("/fixture/claude"))),
-            "codex" => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-            _ => Ok(None),
-        });
-        assert_eq!(
-            result
-                .installations
-                .iter()
-                .map(|a| a.id)
-                .collect::<Vec<_>>(),
-            vec!["claude", BUILT_IN_AGENT_ID]
-        );
-        assert_eq!(result.observations.len(), 8);
-        assert_eq!(
-            result.observations[0],
-            Observation::new("claude", ObservationStatus::Found)
-        );
-        assert_eq!(
-            result.observations[1],
-            Observation {
-                id: "codex".into(),
-                status: ObservationStatus::Failed,
-                failure: Some(ObservationFailure::Product)
-            }
-        );
-        assert!(
-            result.observations[2..]
-                .iter()
-                .all(|o| o.status == ObservationStatus::NotFound && o.failure.is_none())
-        );
-        assert!(
-            !result
-                .observations
-                .iter()
-                .any(|o| o.id == BUILT_IN_AGENT_ID)
-        );
     }
     #[cfg(unix)]
     #[test]

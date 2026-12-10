@@ -1,7 +1,7 @@
 //! The process's Agent host (`electron/main.mjs`'s Agent services): started
 //! when a window first needs it, and drained before the app quits
 //! (`agent-shutdown.mjs` holds quit until sessions and processes end).
-use crate::agent::host::agent_host::{AgentHostHandle, AgentHostOptions};
+use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use gpui::{App, Global};
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub fn agent_host(cx: &mut App) -> Result<AgentHostHandle, String> {
         return Ok(handle.clone());
     }
     let model_connections = crate::features::model_connections::service(cx);
-    let handle = AgentHostHandle::start_production(AgentHostOptions {
+    let handle = start_production_host(AgentHostOptions {
         user_data_path: crate::platform::data_dir(),
         compute_account: None,
         model_connections: Some(model_connections),

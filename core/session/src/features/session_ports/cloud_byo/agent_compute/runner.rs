@@ -10,7 +10,7 @@ use super::super::turn::{ByoTurn, ByoTurnStarter, PersonalByoStreamHandle};
 use super::errors::{format_api_error, should_fallback_to_legacy_http};
 use super::lifecycle::{Pace, issue_exec_ticket_with_wake, run_personal_byo_turn};
 use crate::agent::agent_error::AgentError;
-use crate::agent::host::remote_byo::{
+use po_providers::remote_byo::{
     RemoteByoTurnRequest, RemoteByoUpdate, RemoteExecConnector, RemoteExecTransport,
     RemoteProcessConfig, ScreenSocketExecTransport, run_remote_byo_turn_local,
 };

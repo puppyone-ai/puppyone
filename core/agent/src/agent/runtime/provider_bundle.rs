@@ -5,7 +5,7 @@
 //! activity and registration, runtime definitions) is derived from it.
 //! Adding a product is its folder plus one line in the registry.
 use crate::agent::contract::provider_catalog::ProviderSpec;
-use crate::agent::model_connections::port::ModelConnectionPort;
+use crate::agent::runtime::model_connection_port::ModelConnectionPort;
 use crate::agent::protocols::acp::acp_runtime_adapter::Logger;
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_registry::{RuntimeDefinition, RuntimeDiscovery};

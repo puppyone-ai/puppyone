@@ -464,7 +464,7 @@ pub fn compare_versions(left: &str, right: &str) -> i32 {
 
 /// Shared readiness projection for external local runtimes:
 /// `{ provider, runtimeId, source, compatibility, ...readiness, selectable?, message, diagnostic? }`.
-pub(crate) fn runtime_readiness(
+pub fn runtime_readiness(
     runtime_id: &str,
     discovered: &Value,
     readiness: &Value,

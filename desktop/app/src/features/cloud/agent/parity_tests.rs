@@ -12,7 +12,7 @@ use super::HostedChats;
 use crate::features::session_ports::HostedHistory;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
 use crate::agent::contract::session_port::{AgentSessionPort, InputPart, MachineCapabilities};
-use crate::agent::host::remote_byo::RemoteByoUpdate;
+use po_providers::remote_byo::RemoteByoUpdate;
 use crate::cloud::auth::Cancellation;
 use crate::cloud::auth::model::ApiRequest;
 use crate::features::agent_bench::{AgentBenchItem, RetainedItem};

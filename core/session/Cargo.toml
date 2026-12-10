@@ -12,6 +12,7 @@ doctest = false
 po-agent = { path = "../agent" }
 po-contracts = { path = "../contracts" }
 po-platform = { path = "../platform" }
+po-providers = { path = "../providers" }
 po-workspace = { path = "../workspace" }
 async-channel = "2"
 base64 = "0.22"
@@ -29,11 +30,12 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 po-agent = { path = "../agent", features = ["test-support"] }
 po-platform = { path = "../platform", features = ["test-support"] }
+po-providers = { path = "../providers", features = ["test-support"] }
 po-workspace = { path = "../workspace", features = ["test-support"] }
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [features]
-dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-workspace/dev-capture"]
-test-support = ["po-agent/test-support", "po-platform/test-support", "po-workspace/test-support"]
+dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-providers/dev-capture", "po-workspace/dev-capture"]
+test-support = ["po-agent/test-support", "po-platform/test-support", "po-providers/test-support", "po-workspace/test-support"]

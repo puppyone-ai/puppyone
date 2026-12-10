@@ -71,24 +71,3 @@ fn intern(id: String) -> &'static str {
     ids.insert(leaked);
     leaked
 }
-
-#[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn handles_resolve_aliases_to_one_interned_canonical_id() {
-        let a = Runtime::from_icon_key("claude-code").unwrap();
-        let b = Runtime::from_icon_key("claude").unwrap();
-        assert_eq!(a, b);
-        assert!(std::ptr::eq(a.canonical_id(), b.canonical_id()));
-        assert_eq!(a, Runtime::from_static("claude"));
-        assert!(Runtime::from_icon_key("not-a-provider").is_none());
-        assert!(Runtime::PUPPYONE.is_built_in());
-        assert_eq!(
-            Runtime::from_icon_key("built-in-agent"),
-            Some(Runtime::PUPPYONE)
-        );
-    }
-}

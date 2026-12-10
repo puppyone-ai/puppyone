@@ -1,8 +1,10 @@
 [workspace]
 # PuppyOne's Rust. core/ has no UI and is what desktop and mobile share:
-# po-contracts ← po-platform ← po-workspace ← po-agent (every Agent CLI's
-# adapters) ← po-session (the application layer: chats, where they run, the
-# Cloud stores, settings). desktop/ is the GPUI app: po-ui, po-file-bench
+# po-contracts ← po-platform ← po-workspace ← po-agent (the Agent engine:
+# sessions, turns, protocols, transports; it names no product) ←
+# po-providers (the Agent products: one folder per product, installed into
+# the engine's registries) ← po-session (the application layer: chats,
+# where they run, the Cloud stores, settings). desktop/ is the GPUI app: po-ui, po-file-bench
 # and po-app (the binary). tools/check-core-dependencies.py keeps GPUI and
 # desktop/ out of core/ and mobile/.
 # mobile/bridge (po-mobile) is the phone apps' orchestration over core;

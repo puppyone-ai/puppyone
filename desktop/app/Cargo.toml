@@ -15,6 +15,7 @@ po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
 po-session = { path = "../../core/session" }
 po-agent = { path = "../../core/agent" }
+po-providers = { path = "../../core/providers" }
 po-ui = { path = "../ui" }
 po-file-bench = { path = "../file-bench" }
 url = "2.5"
@@ -94,6 +95,7 @@ gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 # The window's tests drive the Agent host's and the Workspace's test doubles.
 po-platform = { path = "../../core/platform", features = ["test-support"] }
 po-agent = { path = "../../core/agent", features = ["test-support"] }
+po-providers = { path = "../../core/providers", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
 po-session = { path = "../../core/session", features = ["test-support"] }
 po-file-bench = { path = "../file-bench", features = ["test-support"] }
@@ -113,6 +115,7 @@ dev-capture = [
     "po-workspace/dev-capture",
     "po-session/dev-capture",
     "po-agent/dev-capture",
+    "po-providers/dev-capture",
     "po-ui/dev-capture",
     "po-file-bench/dev-capture",
 ]
@@ -121,12 +124,14 @@ native-probes = [
     "po-platform/native-probes",
     "po-workspace/native-probes",
     "po-agent/native-probes",
+    "po-providers/native-probes",
     "po-ui/native-probes",
     "po-file-bench/native-probes",
 ]
 live-tests = [
     "po-workspace/live-tests",
     "po-agent/live-tests",
+    "po-providers/live-tests",
 ]
 perf-bench = [
     "po-contracts/perf-bench",

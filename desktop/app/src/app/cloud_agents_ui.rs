@@ -76,7 +76,7 @@ pub(super) struct Look {
 /// The brand the Agent chose, else the one its name names; none for an
 /// Agent that chose "other", which is drawn as its own creature.
 pub(super) fn agent_brand(name: &str, avatar: Option<&str>) -> Option<agent_brands::Brand> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    po_providers::install();
     if avatar == Some("other") {
         None
     } else {
