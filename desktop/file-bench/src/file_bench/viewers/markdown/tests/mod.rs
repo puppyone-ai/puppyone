@@ -46,6 +46,7 @@ mod component_tests {
     mod inline_acceptance;
     mod inline_html_acceptance;
     mod inline_html_break_acceptance;
+    mod link_completion_acceptance;
     mod linked_image_acceptance;
     mod mdx_acceptance;
     mod media_isolation_acceptance;

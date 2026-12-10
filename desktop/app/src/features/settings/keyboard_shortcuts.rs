@@ -323,6 +323,12 @@ pub const UNLISTED: &[&str] = &[
     "markdown_selection_toolbar::LastControl",
     "markdown_selection_toolbar::ActivateControl",
     "markdown_selection_toolbar::CloseSelectionToolbar",
+    // Link completion: bound only while its suggestion list shows under
+    // the caret, to move in the list, accept a suggestion and close it.
+    "markdown_link_completion::PreviousSuggestion",
+    "markdown_link_completion::NextSuggestion",
+    "markdown_link_completion::AcceptSuggestion",
+    "markdown_link_completion::CloseSuggestions",
     // ⌘V on the Homepage keeps its paste; a template link opens its card.
     "shell::PasteTemplateLink",
 ];

@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     file_bench::{
-        navigation::{ReferenceContext, Resolution},
+        navigation::{CompletionContext, ReferenceContext, Resolution},
         registry::DocumentAssets,
         engines::text::{
             buffer::Buffer,
@@ -63,6 +63,11 @@ pub struct ToggleLivePreview;
 /// Typed configuration `StateEffect`: update workspace link-graph context (`TA-21`).
 #[derive(Clone)]
 pub struct SetReferences(pub Option<ReferenceContext>);
+
+/// Typed configuration `StateEffect`: what link completion offers besides
+/// the references (other documents' headings and columns).
+#[derive(Clone)]
+pub struct SetCompletion(pub Option<CompletionContext>);
 
 /// Typed configuration `StateEffect`: update document media asset resolver (`TA-21`).
 #[derive(Clone)]

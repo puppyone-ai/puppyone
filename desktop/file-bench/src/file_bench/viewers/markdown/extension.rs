@@ -71,6 +71,8 @@ pub struct MarkdownExtension {
     /// The Sub Theme the theme was resolved under (`tokens::theme_key`).
     theme_key: u64,
     pub(super) cache: Rc<RefCell<PipelineCache>>,
+    /// What link completion reads (`boundaries::link_completion`).
+    completion: Rc<RefCell<boundaries::CompletionInputs>>,
 }
 
 impl MarkdownExtension {
@@ -91,6 +93,7 @@ impl MarkdownExtension {
             test_features: None,
             theme_key: crate::file_bench::tokens::theme_key(),
             cache: Rc::new(RefCell::new(PipelineCache::default())),
+            completion: Rc::default(),
         }
     }
 
@@ -244,6 +247,9 @@ impl EditorExtension for MarkdownExtension {
         plugins.push(addons::selection_toolbar::SelectionToolbarAddon::install(
             toolbar, live,
         ));
+        let inputs = Rc::clone(&self.completion);
+        let completion = boundaries::link_completion(Rc::downgrade(&self.cache), inputs);
+        plugins.push(addons::link_completion::install(completion));
     }
 
     fn apply_effects(
@@ -258,6 +264,7 @@ impl EditorExtension for MarkdownExtension {
             changed = true;
         }
         for eff in effects {
+            self.completion.borrow_mut().apply(eff);
             if let Some(dialect) = eff.downcast_ref::<SetDialect>() {
                 changed |= self.set_dialect(dialect.0);
             }
@@ -588,12 +595,5 @@ impl EditorExtension for MarkdownExtension {
             )
         })
         .flatten()
-    }
-}
-
-#[cfg(test)]
-impl MarkdownExtension {
-    pub(crate) fn config_epoch_for_tests(&self) -> u64 {
-        self.cache.borrow().config_epoch
     }
 }

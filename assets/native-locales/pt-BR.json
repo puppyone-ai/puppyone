@@ -225,6 +225,7 @@
   "editor.controls.source": "Código-fonte",
   "editor.csv.copyLinkToCell": "Copiar link para a célula",
   "editor.csv.copyLinkToRow": "Copiar link para a linha",
+  "editor.linkCompletion.label": "Sugestões de links",
   "editor.outline.headings": "Títulos do documento",
   "editor.outline.label": "Estrutura do documento",
   "editor.outline.untitled": "Sem título",

@@ -71,6 +71,8 @@ ADDON_CORE_PORTS = (
     ("interaction", "outline"),
     # The selection toolbar reads its model and runs its commands.
     ("interaction", "selection_toolbar"),
+    # Link completion reads its suggestions and the edit accepting one makes.
+    ("interaction", "link_completion"),
     ("localization",),
     ("syntax", "block_boundaries"),
     ("syntax", "insert_boundaries"),

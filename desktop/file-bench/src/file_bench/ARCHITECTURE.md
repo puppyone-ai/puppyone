@@ -298,6 +298,11 @@ markdown/
     interaction/selection_toolbar.rs  the selection toolbar's model, commands
                    and placement (pure; block types and highlight colours are
                    `commands/selection.rs`, `commands/highlight.rs`)
+    interaction/link_completion/  what `[[` / `](` completion suggests (files
+                   ranked by `rank.rs`, headings, table columns), the edit
+                   accepting one makes (`target.rs`: shortest wiki target,
+                   relative destination, heading fragment) and the list's
+                   placement (pure)
   style/           one typed style per element type + the line cascade + marks
     surface.rs body.rs heading.rs inline.rs blockquote.rs list.rs block.rs
     cascade.rs     the product's line CSS in cascade order
@@ -323,7 +328,8 @@ markdown/
   addons/          optional workflow add-ons installed only by markdown/mod.rs
                    (e.g. ai_review/, block_drag/, image_drop/, heading_outline/ — the
                    heading rail and its centred heading list, selection_toolbar/ — the
-                   floating formatting bar and its block / highlight menus), isolated to explicit
+                   floating formatting bar and its block / highlight menus,
+                   link_completion/ — the suggestion list under the caret), isolated to explicit
                    core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`)
   features/        12 independent vertical slices (zero cross-feature imports)
     front_matter/  YAML front matter property table + source reveal while focused

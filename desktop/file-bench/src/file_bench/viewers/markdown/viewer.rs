@@ -12,13 +12,14 @@ use crate::{
             buffer::Buffer, history::minimal_diff_buffers_utf16, selection::Selection,
         },
         engines::view::{EditorView, editor::EditorEvent, extension::config_transaction},
+        navigation::{CompletionContext, ReferenceContext},
         registry::{
             DocumentDrop, HostCommand, MarkdownCommand, PaneEntries, PaneItemId, PaneSegmentId,
             SurfaceEvent, SurfaceEvents, SurfaceRequest, ViewerSurface,
         },
         viewers::markdown::{
-            FormatCommand, MarkdownExtension, SetAssets, SetDialect, SetLivePreview, SetReferences,
-            ToggleLivePreview, format_command,
+            FormatCommand, MarkdownExtension, SetAssets, SetCompletion, SetDialect, SetLivePreview,
+            SetReferences, ToggleLivePreview, format_command,
         },
         workbench::{
             find::FindEvent,
@@ -277,14 +278,13 @@ impl ViewerSurface for TextSurface {
             source.rebind_name(name, cx);
         }
     }
-    fn set_reference_context(
-        &self,
-        context: Option<crate::file_bench::navigation::ReferenceContext>,
-        cx: &mut App,
-    ) {
-        self.editor.update(cx, |e, cx| {
-            e.dispatch(config_transaction(SetReferences(context)), cx);
-        });
+    fn set_reference_context(&self, context: Option<ReferenceContext>, cx: &mut App) {
+        let tr = config_transaction(SetReferences(context));
+        self.editor.update(cx, |e, cx| e.dispatch(tr, cx));
+    }
+    fn set_completion_context(&self, context: Option<CompletionContext>, cx: &mut App) {
+        let tr = config_transaction(SetCompletion(context));
+        self.editor.update(cx, |e, cx| e.dispatch(tr, cx));
     }
 
     fn element(&self) -> AnyElement {

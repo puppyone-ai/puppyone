@@ -225,6 +225,7 @@
   "editor.controls.source": "ソースコード",
   "editor.csv.copyLinkToCell": "セルへのリンクをコピー",
   "editor.csv.copyLinkToRow": "行へのリンクをコピー",
+  "editor.linkCompletion.label": "リンクの候補",
   "editor.outline.headings": "ドキュメントの見出し",
   "editor.outline.label": "ドキュメントのアウトライン",
   "editor.outline.untitled": "無題",

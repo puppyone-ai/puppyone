@@ -225,6 +225,7 @@
   "editor.controls.source": "소스 코드",
   "editor.csv.copyLinkToCell": "셀 링크 복사",
   "editor.csv.copyLinkToRow": "행 링크 복사",
+  "editor.linkCompletion.label": "링크 제안",
   "editor.outline.headings": "문서 제목",
   "editor.outline.label": "문서 개요",
   "editor.outline.untitled": "제목 없음",

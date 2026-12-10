@@ -36,8 +36,8 @@ mod widget_source;
 
 pub use self::{
     config::{
-        FORMAT_FEATURE_ID, KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences,
-        ToggleLivePreview, format_command,
+        FORMAT_FEATURE_ID, KEY_CONTEXT, SetAssets, SetCompletion, SetDialect, SetLivePreview,
+        SetReferences, ToggleLivePreview, format_command,
     },
     core::{
         commands::{FormatCommand, block_move::set_enabled as set_block_drag_enabled},
@@ -60,6 +60,13 @@ pub use self::{
 
 #[cfg(test)]
 use crate::file_bench::engines::view::EditorView;
+
+#[cfg(test)]
+impl MarkdownExtension {
+    pub(crate) fn config_epoch_for_tests(&self) -> u64 {
+        self.cache.borrow().config_epoch
+    }
+}
 
 #[cfg(test)]
 pub(crate) fn begin_block_drag_for_tests(
