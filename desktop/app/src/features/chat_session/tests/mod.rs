@@ -13,13 +13,12 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::chat_session::WorkspaceMediaSource;
-use crate::features::session_ports::CloudAgentSessionPort;
+use crate::features::session_ports::cloud_computer::{
+    AgentChoice, CloudComputerHost, CloudComputerSessionPort, built_in_agent,
+};
 use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
-use crate::workspace::cloud::agent::{
-    Client as CloudClient, Error as CloudError, Event as CloudEvent, Transport,
-};
 use crate::features::session_ports::RemoteAgentSessionPort;
 use crate::workspace::hosts::agent_session::{
     HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
@@ -98,56 +97,37 @@ impl HostAgentExecutor for ParityHostExecutor {
     }
 }
 
-struct ParityCloudTransport;
-impl Transport for ParityCloudTransport {
-    fn request(
-        &self,
-        req: crate::cloud::auth::model::ApiRequest,
-    ) -> Result<serde_json::Value, CloudError> {
-        if req.path.ends_with("/agents/runs") && req.method == "POST" {
-            let body = req.body.unwrap_or_else(|| json!({}));
-            let prompt = body["prompt"].as_str().unwrap_or("").to_owned();
-            let imgs = body["attachments"]
-                .as_array()
-                .map(Vec::len)
-                .unwrap_or(0);
-            return Ok(json!({
-                "id": "cloud-run-1",
-                "project_id": "proj-parity",
-                "workbench_id": "wb-parity",
-                "agent_id": "agent-parity",
-                "session_id": "cloud-sess-1",
-                "request_id": body["request_id"].as_str().unwrap_or("req"),
-                "state": "succeeded",
-                "prompt": prompt,
-                "sequence": 1,
-                "snapshot": {
-                    "text": format!("cloud-reply:{prompt} (imgs={imgs})")
-                },
-                "tools": [{
-                    "call_id": "cloud-call-1",
-                    "name": "browser_screenshot",
-                    "input": { "path": "shots/cloud.png" },
-                    "state": "completed",
-                    "result": {
-                        "content": [
-                            { "type": "text", "text": "Captured shots/cloud.png" },
-                            { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" }
-                        ],
-                        "isError": false
-                    }
-                }]
-            }));
-        }
-        Ok(json!({ "data": [] }))
+struct ParityCloudHostExecutor;
+impl HostAgentExecutor for ParityCloudHostExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability {
+            id: built_in_agent(),
+            display_name: "PuppyOne Agent".into(),
+            icon_key: Some("puppyone-agent".into()),
+            ..Default::default()
+        }]
     }
-    fn events(
-        &self,
-        _: &str,
-        _: u64,
-        _: &crate::cloud::auth::Cancellation,
-    ) -> Result<Vec<CloudEvent>, CloudError> {
-        Ok(Vec::new())
+    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        let prompt = ctx.turn.prompt_text();
+        let imgs = ctx.turn.image_attachments().len();
+        Ok(HostExecutionOutput {
+            assistant_text: format!("cloud-reply:{prompt} (imgs={imgs})"),
+            tools: vec![DurableToolCall {
+                call_id: "cloud-call-1".into(),
+                name: "browser_screenshot".into(),
+                input: json!({ "path": "shots/cloud.png" }),
+                state: "completed".into(),
+                output_text: "Captured shots/cloud.png".into(),
+                media: vec![ActivityMedia {
+                    mime_type: "image/png".into(),
+                    data_base64: "iVBORw0KGgo=".into(),
+                    alt: Some("Cloud screenshot".into()),
+                }],
+                is_error: false,
+            }],
+            state: DurableRunState::Succeeded,
+            error_code: None,
+        })
     }
 }
 
@@ -209,16 +189,27 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     let local: Arc<dyn AgentSessionPort> =
         Arc::new(MemorySessionPort::new(local_caps, Arc::new(EchoLocalBackend)));
 
-    let (remote_port, remote_media, hosts) = build_remote_host_pair(remote_root);
+    let (remote_port, remote_media, hosts) = build_remote_host_pair(remote_root.clone());
     let remote: Arc<dyn AgentSessionPort> = remote_port;
 
-    let cloud: Arc<dyn AgentSessionPort> = Arc::new(CloudAgentSessionPort::new(
-        CloudClient::new(
-            Arc::new(ParityCloudTransport),
-            "proj-parity".into(),
-            "wb-parity".into(),
-        ),
-        None,
+    let cloud_hosts = Hosts::new(fake_with_agent_executor(
+        remote_root,
+        Arc::new(ParityCloudHostExecutor),
+    ));
+    let cloud: Arc<dyn AgentSessionPort> = Arc::new(CloudComputerSessionPort::new(
+        cloud_hosts.clone(),
+        Arc::new(|| {
+            Ok(CloudComputerHost {
+                device_id: DEVICE.into(),
+                folder_id: FOLDER.into(),
+                name: "Cloud Computer".into(),
+            })
+        }),
+        AgentChoice {
+            agent: built_in_agent(),
+            model: None,
+            effort: None,
+        },
     ));
 
     vec![
@@ -241,7 +232,7 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
             kind: MachineKind::Cloud,
             port: cloud,
             media: None,
-            _keep_hosts: None,
+            _keep_hosts: Some(cloud_hosts),
         },
     ]
 }
@@ -771,7 +762,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
 
     // 1. Approval + Team visibility + AgentBench mount + dynamic Channel 2 media upgrade.
     let port = Arc::new(CollaborativeCloudPort {
-        caps: MachineCapabilities::cloud_hosted(),
+        caps: MachineCapabilities::cloud_computer(Vec::new()),
         runs: Mutex::new(Vec::new()),
         approved_calls: Mutex::new(Vec::new()),
         taken_over: AtomicBool::new(false),
@@ -880,7 +871,7 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
 
     // 2. Teammate-owned session starts read-only and unlocks via Takeover.
     let teammate_port = Arc::new(CollaborativeCloudPort {
-        caps: MachineCapabilities::cloud_hosted(),
+        caps: MachineCapabilities::cloud_computer(Vec::new()),
         runs: Mutex::new(vec![DurableRun {
             id: "run-teammate".into(),
             session_id: "sess-team-2".into(),

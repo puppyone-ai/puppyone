@@ -29,7 +29,8 @@ pub use agents::{
     Access, Computer, ComputerAgents, ComputerState, Done, Job, Readiness, SignIn, Step,
 };
 pub use catalog::{
-    account_name, agent_icon_key, agent_label, cloud_agent, cloud_agents, plan_name,
+    account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents,
+    cloud_computer_agent, is_built_in_agent, plan_name,
 };
 pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
 pub use reach::{CloudComputerHost, HOST_PHASE, Reach, is_no_host, reach, reach_with};

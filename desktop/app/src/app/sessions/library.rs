@@ -879,14 +879,15 @@ impl Library {
     }
 
     /// Reconciles the chats a cloud computer's Host keeps for `project_id`
-    /// (its own CLIs' chats: Codex, Claude Code, ...) into `Library`, keeping
-    /// each chat's CLI, user-arranged Cards/Spaces, and deletion tombstones
-    /// (`dismissed_cloud`). Chats of anything else are left alone.
+    /// (both the built-in PuppyOne Agent and pinned CLIs) into `Library`,
+    /// keeping each chat's Agent, user-arranged Cards/Spaces, and deletion
+    /// tombstones (`dismissed_cloud`).
     pub fn reconcile_cloud_computer_chats(
         &mut self,
         project_id: &str,
         chats: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
+        use crate::agent::connections::legacy_runtime_registry::Runtime;
         let mut changed = false;
         let machine = Machine::cloud(project_id);
         for chat in chats {
@@ -896,14 +897,19 @@ impl Library {
             let Some(agent) = chat
                 .provider_id
                 .as_deref()
-                .and_then(crate::features::cloud::agent_compute::cloud_agent)
+                .map(crate::features::cloud::agent_compute::cloud_computer_agent)
+                .unwrap_or_else(|| Some(crate::features::cloud::agent_compute::built_in_agent()))
             else {
                 continue;
             };
-            let Some(runtime) = crate::features::cloud::agent_compute::agent_runtime(&agent) else {
-                continue;
+            let runtime = if crate::features::cloud::agent_compute::is_built_in_agent(&agent) {
+                Runtime::PUPPYONE.to_provider_id()
+            } else {
+                let Some(rt) = crate::features::cloud::agent_compute::agent_runtime(&agent) else {
+                    continue;
+                };
+                rt.to_provider_id()
             };
-            let runtime = runtime.to_provider_id();
             let title = chat
                 .title
                 .as_deref()
@@ -1038,6 +1044,7 @@ impl Library {
     /// the server's loaded session list (for example, because their owner
     /// locked them to "Only me"). Returns the removed session ids so any open
     /// tabs can be closed cleanly.
+    #[allow(dead_code)]
     pub fn prune_absent_teammate_cloud_sessions(
         &mut self,
         project_id: &str,
@@ -1888,15 +1895,22 @@ mod unit_tests {
                 updated_at: "2026-12-07T01:00:05Z".into(),
                 ..SessionSummary::default()
             },
-            // Not one of the computer's CLIs: left alone.
+            SessionSummary {
+                id: "host-session-builtin".into(),
+                title: Some("Built-in on Host".into()),
+                provider_id: Some("puppyone-agent".into()),
+                updated_at: "2026-12-07T01:00:01Z".into(),
+                ..SessionSummary::default()
+            },
+            // Not one of the computer's agents: left alone.
             SessionSummary {
                 id: "host-session-other".into(),
-                provider_id: Some("puppyone-agent".into()),
+                provider_id: Some("unknown-external-agent".into()),
                 ..SessionSummary::default()
             },
         ];
         assert!(l.reconcile_cloud_computer_chats("proj-bondi", &chats));
-        assert_eq!(l.cards.len(), 1);
+        assert_eq!(l.cards.len(), 2);
         let session = &l.cards[0].sessions[0];
         assert!(!session.is_draft());
         assert_eq!(
@@ -1912,8 +1926,12 @@ mod unit_tests {
                 runtime_id: Some("codex".into()),
             })
         );
+        assert_eq!(
+            l.cards[1].sessions[0].thread_id(),
+            Some("host-session-builtin")
+        );
 
-        // Hosted server reconciliation never overwrites or removes the CLI's card.
+        // Hosted server reconciliation never overwrites or removes the Host's cards.
         let hosted = vec![crate::workspace::cloud::agent::Session {
             id: "hosted-1".into(),
             agent_id: "agent-1".into(),
@@ -1930,7 +1948,7 @@ mod unit_tests {
             l.prune_absent_teammate_cloud_sessions("proj-bondi", "user-me", &present)
                 .is_empty()
         );
-        assert_eq!(l.cards.len(), 2);
+        assert_eq!(l.cards.len(), 3);
 
         // Persisting and reloading workbench library keeps the Codex card intact.
         let saved_json = super::super::persistence::to_saved(&l).expect("serializes");

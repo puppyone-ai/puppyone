@@ -172,7 +172,7 @@ Layer 2: Unified Chat Presentation Layer + Symmetric Zero-UI Host Drivers
          │     · this computer:    session_ports/local/ (the po-agent engine)
          │     · another computer: session_ports/remote_host/ over
          │                         workspace/hosts/agent_session/ (+ hosts/agent_executor.rs there)
-         │     · Cloud:            session_ports/{cloud_hosted, cloud_computer}/
+         │     · Cloud:            session_ports/cloud_computer/ (Cloud Computer Host)
          │     + AgentBench (contribution-neutral) + MachinePool::ControlPlane
          │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
          └── ContextCore (Channel 2 — Workspace / ResourcePort)
@@ -218,9 +218,9 @@ Every Agent Provider is registered once in `po-contracts::agent::contract::provi
                          │             │              │
              ┌───────────▼───┐  ┌──────▼───────┐  ┌──▼───────────────┐
              │ session_ports │  │session_ports │  │ session_ports/   │
-             │ /local        │  │/remote_host  │  │ cloud_hosted,    │
-             │ (po-agent     │  │(SSH Channel 1│  │ cloud_computer   │
-             │  engine)      │  │ client)      │  │                  │
+             │ /local        │  │/remote_host  │  │ cloud_computer   │
+             │ (po-agent     │  │(SSH Channel 1│  │ (Cloud Computer  │
+             │  engine)      │  │ client)      │  │  Host Channel 1) │
              └───────┬───────┘  └──────┬───────┘  └────────┬─────────┘
                      └────────┬────────┘                   │
                               ▼                            ▼
@@ -293,10 +293,10 @@ deterministic `StorageId` (`workspace::cloud::storage_identity(&binding, project
 - **Zero-handshake construction**: `AgentTarget::control_plane(broker, binding, project_id)`
   derives the exact same `StorageId` (`puppyone-cloud://<api>/<user>/<project>/root/`)
   as an opened Cloud `Workspace` with **zero network calls** and `workbench: None`.
-- **Single stable `Hub` identity**: `HostedChats` indexes Hubs by
-  `(storage, binding.instance, binding.epoch)` — never by ephemeral `workbench_id`.
-  When Compute Plane later becomes `Live`, `Hub::attach_workbench(workbench_id)`
-  upgrades the existing `Hub` in place with zero tab teardown and zero history reset.
+- **Single stable project slot**: `CloudComputerChats` indexes each Cloud
+  Computer by `project_id` — never by ephemeral `workbench_id`. When Compute
+  Plane later becomes `Live`, `MachinePool::mark_live` updates the existing
+  project slot in place with zero tab teardown and zero history reset.
 - **Full read & observation without compute**: Listing sessions
   (`/agents/sessions`), loading transcripts (`/agents/sessions/{id}/runs`),
   streaming active runs (`/agents/runs/{id}/events`), stopping runs, approvals,
@@ -451,7 +451,6 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
 |                ├── LocalHostSessionPort   (this computer: po-agent engine;           |
 |                │     SessionBindingMode, tab lease, ModelConnections, Seeded)        |
 |                ├── RemoteAgentSessionPort (Other Computer over russh Channel 1)      |
-|                ├── CloudHostedSessionPort (cloud-pi: Hub + SWR + SSE + Team)         |
 |                └── CloudComputerSessionPort (Cloud Computer Host: Channel 1 relay)   |
 +========================+======================================+======================+
                          | Channel 1: Session / Run Lifecycle   | Channel 2: Workspace
@@ -571,12 +570,12 @@ Both cores keep multiple Cloud Machines hot simultaneously with zero teardown on
 switch:
 
 ### `MachinePool` (`src/app/agent_bench/machine_pool.rs`)
-- **Control Plane (`HostedChats`)**: Instant per-project `Hub` + persistent
-  `watch_history` subscription (`A ↔ B ↔ This Mac` = `0ms` Hub reuse).
+- **Chat Plane (`CloudComputerChats`)**: Instant per-project registration and
+  `CloudComputerSessionPort` (built-in Agent + CLIs over Cloud Computer Host
+  SSH Channel 1).
 - **Compute Plane (`ComputeState`)**: Independent per-project sandbox FSM
   (`Sleeping → Waking { generation } → Live { workbench_id } | Failed(reason)`).
-  Attaching a live `workbench_id` upgrades the existing Control-Plane `Hub` in
-  place via `Hub::attach_workbench`.
+  Attaching a live `workbench_id` updates the project slot in place.
 
 ### `WorkspacePool` (`src/documents/workspace_pool.rs`)
 - Bounded LRU pool (capacity 6) of live, authorized Cloud `Arc<Workspace>`

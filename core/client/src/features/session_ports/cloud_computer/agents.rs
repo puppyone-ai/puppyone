@@ -16,7 +16,7 @@
 //! CLI is signed in is what the Host says: it runs the ones that are, and a
 //! turn of one that is not comes back refused
 //! ([`ComputerAgents::signed_out`]).
-use super::catalog::cloud_agent;
+use super::catalog::{built_in_agent, cloud_agent, cloud_computer_agent, is_built_in_agent};
 use super::reach::{CloudComputerHost, is_no_host, reach_with};
 use super::wake::format_api_error;
 use super::{AgentChoice, Pace};
@@ -38,7 +38,7 @@ use std::time::Instant;
 /// The canonical id of one of the computer's Agents (`copilot` is
 /// `github-copilot`); anything else as given.
 fn canonical(agent: &str) -> String {
-    cloud_agent(agent).unwrap_or_else(|| agent.to_owned())
+    cloud_computer_agent(agent).unwrap_or_else(|| agent.to_owned())
 }
 
 /// What a job needs to reach the person's cloud computers: their Cloud
@@ -229,7 +229,10 @@ pub enum Readiness {
 impl Computer {
     /// What the computer's Host offers for `agent`, once reached.
     pub fn offered(&self, agent: &str) -> Option<&ProviderCapability> {
-        self.offered.as_ref()?.iter().find(|p| p.id == agent)
+        self.offered
+            .as_ref()?
+            .iter()
+            .find(|p| p.id == agent || (is_built_in_agent(agent) && is_built_in_agent(&p.id)))
     }
 
     pub fn readiness(&self, agent: &str) -> Readiness {
@@ -238,6 +241,13 @@ impl Computer {
             ComputerState::Unsupported => return Readiness::Unsupported,
             ComputerState::Failed(message) => return Readiness::Failed(message.clone()),
             _ => {}
+        }
+        if is_built_in_agent(agent) {
+            return match self.state {
+                ComputerState::Checking | ComputerState::Reaching => Readiness::Preparing,
+                ComputerState::Reached(_) => Readiness::Ready,
+                _ => Readiness::Unknown,
+            };
         }
         if self.signing_in.as_deref() == Some(agent) {
             return Readiness::SigningIn;
@@ -290,20 +300,32 @@ impl Computer {
         }]
     }
 
-    /// The Agent chosen for new chats on this computer, and how.
+    /// The Agent chosen for new chats on this computer (`Some` when a CLI is
+    /// selected; `None` when the default built-in PuppyOne Agent is active).
     pub fn active_selection(&self) -> Option<AgentChoice> {
         let agent = self.selected.clone()?;
+        Some(self.choice_for(&agent))
+    }
+
+    /// The effective Agent choice for new chats on this computer: the chosen
+    /// CLI if one is selected, otherwise the built-in PuppyOne Agent.
+    pub fn effective_choice(&self) -> AgentChoice {
+        let agent = self.selected.clone().unwrap_or_else(built_in_agent);
+        self.choice_for(&agent)
+    }
+
+    fn choice_for(&self, agent: &str) -> AgentChoice {
         let model = self
-            .controls_for(&agent, None)
+            .controls_for(agent, None)
             .into_iter()
             .find(|c| c.id == AgentSessionControlId::Model)
             .and_then(|c| c.value)
-            .or_else(|| self.models.get(&agent).cloned());
-        Some(AgentChoice {
-            effort: self.efforts.get(&agent).cloned(),
-            agent,
+            .or_else(|| self.models.get(agent).cloned());
+        AgentChoice {
+            effort: self.efforts.get(agent).cloned(),
+            agent: agent.to_owned(),
             model,
-        })
+        }
     }
 
     /// Reaching it is under way.
@@ -451,11 +473,13 @@ impl ComputerAgents {
         self.reach(project_id, access)
     }
 
-    /// Picks a model or reasoning effort for the computer's chosen Agent.
+    /// Picks a model or reasoning effort for the computer's chosen Agent (or
+    /// the built-in Agent when no CLI is selected).
     pub fn select_control(&mut self, project_id: &str, id: AgentSessionControlId, value: String) {
-        if let Some(agent) = self.selected_agent(project_id) {
-            self.select_control_for(project_id, &agent, id, value);
-        }
+        let agent = self
+            .selected_agent(project_id)
+            .unwrap_or_else(built_in_agent);
+        self.select_control_for(project_id, &agent, id, value);
     }
 
     /// Picks a model or reasoning effort for a chat of `agent`.

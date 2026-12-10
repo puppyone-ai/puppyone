@@ -7,8 +7,8 @@
 //!   Android) and its loopback PKCE sign-in; the app opens the URL it is given.
 //! - [`places`]: the account's computers (each Cloud Computer is a Cloud
 //!   Project, grouped by Space) and the Agent sessions on each.
-//! - [`chat`]: one open chat — desktop's session client over the Cloud's
-//!   hosted Agent — and its conversation, projected for a phone.
+//! - [`chat`]: one open chat — desktop's session client over the cloud
+//!   computer's PuppyOne Host — and its conversation, projected for a phone.
 //! - [`files`]: a computer's files, live from its Cloud Workspace, and its
 //!   saved versions from the Control Plane.
 //! - [`screen`]: a computer's live screen over core's RFB client, and the
@@ -88,12 +88,10 @@ pub(crate) struct Shared {
     pub broker: Arc<Broker>,
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
-    /// Core's warm Hubs: one per computer and sign-in, shared by its chats and its chat list.
-    pub hubs: Mutex<po_client::features::session_ports::cloud_hosted::HubPool>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
-    /// The own CLIs (Claude Code, Codex, GitHub Copilot) on each cloud
-    /// computer, run by its PuppyOne Host.
+    /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
+    /// run by each computer's PuppyOne Host.
     pub agents: Arc<agents::AgentsCore>,
 }
 
@@ -143,7 +141,6 @@ impl Mobile {
             broker,
             events,
             places: Mutex::new(places::State::default()),
-            hubs: Mutex::default(),
             files: Mutex::default(),
             agents: agents::AgentsCore::new(Pace::REAL),
         });
@@ -152,6 +149,16 @@ impl Mobile {
             let s = weak_shared.upgrade()?;
             agents::capture_access(&s)
         }));
+        let weak_events = Arc::downgrade(&shared);
+        shared
+            .agents
+            .set_sessions_listener(Arc::new(move |computer_id: &str| {
+                if let Some(s) = weak_events.upgrade() {
+                    s.events.changed(Change::Sessions {
+                        computer_id: computer_id.to_owned(),
+                    });
+                }
+            }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))
     }

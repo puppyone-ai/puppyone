@@ -1,22 +1,25 @@
-//! `useCloudAgentWorkspace` and `CloudAgentWorkbench.prepare`: the hosted
-//! targets' Hubs (one per binding and workbench), the location shown, and
-//! its chats and History.
+//! Multi-machine Cloud Computer chat registry (`CloudComputerChats`): tracks
+//! connected Cloud Projects, Channel 2 media sources, and opens every Cloud
+//! Computer chat (both the built-in PuppyOne Agent and pinned CLIs) over the
+//! computer's PuppyOne Host (`CloudComputerSessionPort`).
 use super::picker::attach_cloud_picker;
 use crate::agent::connections::legacy_local_agent_inventory::Installation;
 use crate::agent::connections::legacy_runtime_registry::Runtime;
-use crate::agent::contract::session_port::{AgentSessionPort, InputPart};
-use crate::features::chat_session::{HistoryBrowser, WorkspaceMediaSource};
-use crate::features::chat_session::{
-    UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
+use crate::agent::contract::dto::SessionMetadata;
+use crate::agent::contract::session_port::{
+    AgentSessionPort, AttachmentKind, InlineAttachment, InputPart,
 };
-use crate::features::session_ports::HostedHistory;
-use crate::features::session_ports::{
-    CloudHostedSessionPort, HOSTED_AGENT_LABEL as LABEL, HOSTED_INSTALLATION_ID as INSTALLATION_ID,
-    HOSTED_RUNTIME_ID, Hub, HubPool,
+use crate::features::chat_session::{
+    HistoryBrowser, PortHistory, UnifiedChatConversation, UnifiedChatItem,
+    UnifiedSessionController, WorkspaceMediaSource,
+};
+use crate::features::cloud::agent_compute::{
+    self, AgentChoice, agent_label, built_in_agent, cloud_computer_name, global_computer_agents,
+    is_built_in_agent,
 };
 use crate::wake::Wake;
 use crate::workspace::Workspace;
-use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment, Session};
+use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,33 +27,43 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// `CLOUD_AGENT_LABEL`'s creation recipe: the only runtime a Cloud launcher
-/// offers (no local discovery, no terminal).
+/// Display label of the default built-in Agent on a Cloud Computer.
+pub const CLOUD_AGENT_LABEL: &str = "Puppyone Agent";
+/// Icon key of the default built-in Agent on a Cloud Computer.
+pub const CLOUD_AGENT_ICON_KEY: &str = "puppyone-agent";
+/// Synthetic installation id of the default built-in Agent in Cloud pickers.
+pub const CLOUD_AGENT_INSTALLATION_ID: &str = "puppyone-cloud-agent";
+
+/// The built-in Agent's creation recipe for a Cloud Computer launcher.
 pub fn hosted_installation() -> Installation {
     Installation {
         runtime: Runtime::PUPPYONE,
-        id: INSTALLATION_ID,
-        label: LABEL.into(),
+        id: CLOUD_AGENT_INSTALLATION_ID,
+        label: CLOUD_AGENT_LABEL.into(),
         executable: PathBuf::new(),
         chat: true,
     }
 }
 
-/// The hosted Agent's multi-machine Hub pool in one window.
+struct CloudProjectSlot {
+    isolated_root: PathBuf,
+    current_user: Option<String>,
+    team_machine: bool,
+    workbench: Option<String>,
+}
+
+/// Multi-machine Cloud Computer chat registry in one window.
 ///
-/// Retains one warm [`Hub`] per `(storage, account binding, workbench)` so
-/// multiple Cloud Machines stay live concurrently in ADE View while IDE View
-/// continues to focus one isolated project slot via [`Self::open`] / [`Self::close`].
+/// Tracks per-project metadata (isolated IDE workbench root, signed-in user,
+/// team-machine flag, attached workbench id) and Channel 2 media sources while
+/// every conversation runs over the computer's PuppyOne Host
+/// (`CloudComputerSessionPort`).
 #[derive(Default)]
-pub struct HostedChats {
-    /// The isolated hosted location shown in IDE View (single-project sidebar).
-    hosted: Option<Arc<Hub>>,
-    /// All warm Hubs (core's [`HubPool`], keyed by storage and sign-in) so
-    /// upgrading a Control-Plane Hub with a newly woken `workbench_id` mutates
-    /// it in place without replacing the Hub or tearing down open tabs.
-    hubs: HubPool,
-    /// Latest live `(Hub, isolated_root)` indexed by Cloud Machine `project_id`.
-    by_project: HashMap<String, (Arc<Hub>, PathBuf)>,
+pub struct CloudComputerChats {
+    /// Focused Cloud Project in IDE View's isolated right-sidebar slot.
+    focused: Option<String>,
+    /// Registered Cloud Projects indexed by `project_id`.
+    projects: HashMap<String, CloudProjectSlot>,
     /// Channel 2 media sources per Cloud Machine `project_id`.
     media_sources: HashMap<String, WorkspaceMediaSource>,
     /// Live Cloud conversations indexed by `project_id` so newly attached
@@ -58,80 +71,106 @@ pub struct HostedChats {
     conversations: RefCell<HashMap<String, Vec<WeakEntity<UnifiedChatConversation>>>>,
 }
 
-impl HostedChats {
-    /// Registers (or reuses/upgrades in place) a warm [`Hub`] for `target` in
-    /// the multi-machine pool without disturbing any other Cloud Machine's Hub.
-    ///
-    /// When `target.workbench` is `None`, registers the zero-latency Chat
-    /// Control Plane immediately; when `Some(workbench_id)` arrives later,
-    /// attaches it to the exact same `Hub` in place.
-    pub fn register(
-        &mut self,
-        target: AgentTarget,
-        published: Box<dyn Fn() + Send + Sync>,
-    ) -> (Arc<Hub>, PathBuf) {
-        let hub = self.hubs.register(&target, published);
+impl CloudComputerChats {
+    /// Registers (or updates in place) `target` in the multi-machine registry
+    /// without disturbing any other Cloud Machine.
+    pub fn register(&mut self, target: &AgentTarget) -> (PathBuf, bool) {
         let isolated_root = PathBuf::from(format!(
             "puppyone-cloud-agent-{}",
             blake3::hash(target.storage.as_bytes()).to_hex()
         ));
-        self.by_project
-            .insert(target.project, (hub.clone(), isolated_root.clone()));
-        (hub, isolated_root)
+        if let Some(slot) = self.projects.get_mut(&target.project) {
+            slot.current_user = Some(target.binding.user.clone());
+            if target.workbench.is_some() {
+                slot.workbench = target.workbench.clone();
+            }
+            return (slot.isolated_root.clone(), false);
+        }
+        self.projects.insert(
+            target.project.clone(),
+            CloudProjectSlot {
+                isolated_root: isolated_root.clone(),
+                current_user: Some(target.binding.user.clone()),
+                team_machine: false,
+                workbench: target.workbench.clone(),
+            },
+        );
+        (isolated_root, true)
     }
 
-    /// The hosted Project's Agent: tabs persist per API, account and
-    /// target; one Hub per binding and workbench. The Workbench location of
-    /// its tabs.
-    #[allow(dead_code)]
-    pub fn open(&mut self, target: AgentTarget, published: Box<dyn Fn() + Send + Sync>) -> PathBuf {
-        let (hub, isolated_root) = self.register(target, published);
-        self.hosted = Some(hub);
-        isolated_root
-    }
-
-    /// The hosted location over `hub` (tests and dev captures).
+    /// Registers a test/dev-capture Cloud Project directly as focused.
     #[cfg(any(test, feature = "dev-capture"))]
-    pub fn open_hub(&mut self, hub: Arc<Hub>) {
-        let root = PathBuf::from(format!("puppyone-cloud-agent-test-{}", hub.project()));
-        self.by_project
-            .insert(hub.project().to_owned(), (hub.clone(), root));
-        self.hosted = Some(hub);
+    pub fn register_test_project(&mut self, project_id: &str) -> PathBuf {
+        let root = PathBuf::from(format!("puppyone-cloud-agent-test-{project_id}"));
+        self.projects.insert(
+            project_id.to_owned(),
+            CloudProjectSlot {
+                isolated_root: root.clone(),
+                current_user: None,
+                team_machine: false,
+                workbench: Some("wb-test".into()),
+            },
+        );
+        self.focused = Some(project_id.to_owned());
+        root
     }
 
-    /// Looks up a warm [`Hub`] in the multi-machine pool by Cloud Machine `project_id`.
-    pub fn hub_for(&self, project_id: &str) -> Option<Arc<Hub>> {
-        self.by_project
+    pub fn has_project(&self, project_id: &str) -> bool {
+        self.projects.contains_key(project_id)
+    }
+
+    #[cfg(test)]
+    pub fn has_workbench(&self, project_id: &str) -> bool {
+        self.projects
             .get(project_id)
-            .map(|(hub, _)| hub.clone())
-            .or_else(|| {
-                self.hosted
-                    .as_ref()
-                    .filter(|h| h.project() == project_id)
-                    .cloned()
-            })
+            .is_some_and(|slot| slot.workbench.is_some())
     }
 
-    /// Returns the isolated IDE workbench root for a warm Cloud Machine, if present.
+    pub fn detach_workbench(&mut self, project_id: &str) -> bool {
+        if let Some(slot) = self.projects.get_mut(project_id)
+            && slot.workbench.is_some()
+        {
+            slot.workbench = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_team_machine(&mut self, project_id: &str, team: bool) {
+        if let Some(slot) = self.projects.get_mut(project_id) {
+            slot.team_machine = team;
+        }
+    }
+
+    pub fn is_team_machine(&self, project_id: &str) -> bool {
+        self.projects
+            .get(project_id)
+            .is_some_and(|slot| slot.team_machine)
+    }
+
+    pub fn current_user(&self, project_id: &str) -> Option<&str> {
+        self.projects
+            .get(project_id)
+            .and_then(|slot| slot.current_user.as_deref())
+    }
+
     pub fn root_for(&self, project_id: &str) -> Option<PathBuf> {
-        self.by_project
+        self.projects
             .get(project_id)
-            .map(|(_, root)| root.clone())
+            .map(|slot| slot.isolated_root.clone())
     }
 
-    /// Focuses an already-warm Cloud Machine as the active isolated IDE target.
     pub fn focus_project(&mut self, project_id: &str) -> bool {
-        if let Some(hub) = self.hub_for(project_id) {
-            self.hosted = Some(hub);
+        if self.projects.contains_key(project_id) {
+            self.focused = Some(project_id.to_owned());
             true
         } else {
             false
         }
     }
 
-    /// All Cloud Machine `project_id`s currently warm in this window's pool.
     pub fn warm_projects(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.by_project.keys().cloned().collect();
+        let mut ids: Vec<String> = self.projects.keys().cloned().collect();
         ids.sort();
         ids
     }
@@ -159,164 +198,40 @@ impl HostedChats {
         }
     }
 
-    /// Drops a single deleted Cloud Computer's warm Hub, media source and
-    /// live conversation handles without disturbing other Cloud Computers.
     pub fn remove_project(&mut self, project_id: &str) {
-        if self
-            .hosted
-            .as_ref()
-            .is_some_and(|hub| hub.project() == project_id)
-        {
-            self.hosted = None;
+        if self.focused.as_deref() == Some(project_id) {
+            self.focused = None;
         }
-        self.by_project.remove(project_id);
-        self.hubs.remove_project(project_id);
+        self.projects.remove(project_id);
         self.media_sources.remove(project_id);
         self.conversations.borrow_mut().remove(project_id);
     }
 
-    /// Drops every warm Hub in this window (used when Cloud authority is revoked
-    /// or the signed-in account changes).
     pub fn clear_all(&mut self) {
-        self.hosted = None;
-        self.by_project.clear();
-        self.hubs.clear();
+        self.focused = None;
+        self.projects.clear();
         self.media_sources.clear();
         self.conversations.borrow_mut().clear();
-        crate::features::session_ports::clear_transcript_memory();
     }
 
-    /// The hosted location's Hub.
-    #[allow(dead_code)]
-    pub fn hub(&self) -> Option<Arc<Hub>> {
-        self.hosted.clone()
-    }
-
-    /// The hosted Project whose Agent is shown.
     pub fn project(&self) -> Option<String> {
-        self.hosted.as_ref().map(|hub| hub.project().to_owned())
+        self.focused.clone()
     }
 
-    /// A local project is shown (leaves the isolated IDE slot while keeping
-    /// warm Cloud Hubs cached in `by_project` / `hubs`).
     pub fn close(&mut self) {
-        self.hosted = None;
+        self.focused = None;
     }
 
-    /// Whether the isolated hosted Agent slot is shown.
     pub fn is_open(&self) -> bool {
-        self.hosted.is_some()
+        self.focused.is_some()
     }
 
-    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
-    /// inside `tab_root` (used by ADE View's multi-machine global workbench).
-    #[allow(clippy::too_many_arguments)]
-    pub fn chat_for_project(
-        &self,
-        project_id: &str,
-        tab_root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        shared: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        self.chat_for_project_with_attachments(
-            project_id,
-            tab_root,
-            key,
-            session,
-            initial_prompt,
-            Vec::new(),
-            shared,
-            window,
-            cx,
-        )
-    }
-
-    /// Creates a hosted chat tab for a specific warm Cloud Machine `project_id`
-    /// with optional initial prompt text and/or multimodal image attachments.
-    #[allow(clippy::too_many_arguments)]
-    pub fn chat_for_project_with_attachments(
-        &self,
-        project_id: &str,
-        tab_root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        initial_attachments: Vec<CloudAttachment>,
-        shared: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        let hub = self
-            .hub_for(project_id)
-            .ok_or_else(|| format!("Cloud machine {project_id} is not connected yet."))?;
-        self.chat_with_hub(
-            hub,
-            tab_root,
-            key,
-            session,
-            initial_prompt,
-            initial_attachments,
-            shared,
-            window,
-            cx,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn chat_with_hub(
-        &self,
-        hub: Arc<Hub>,
-        root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        initial_attachments: Vec<CloudAttachment>,
-        shared: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        let project_id = hub.project().to_owned();
-        let current_user = hub.current_user().map(str::to_owned);
-        let media_source = self.media_sources.get(&project_id).cloned();
-        let initial_sid = session.as_ref().map(|s| s.id.clone());
-        let port = Arc::new(CloudHostedSessionPort::new(
-            hub.clone(),
-            key,
-            session,
-            shared,
-        )?);
-        let prompt = initial_prompt.unwrap_or_default();
-        port.submit_initial_with_attachments(prompt, initial_attachments);
-        let (wake, changes) = Wake::channel();
-        let port_dyn: Arc<dyn AgentSessionPort> = port;
-        let controller = UnifiedSessionController::new(port_dyn, initial_sid, current_user, wake);
-        let project_for_sync = project_id.clone();
-        let project_id_for_picker = project_id.clone();
-        let conversation = cx.new(|cx| {
-            let mut conv =
-                UnifiedChatConversation::new(controller, changes, media_source, window, cx);
-            attach_cloud_picker(&mut conv, project_id_for_picker, None, window, cx);
-            attach_chat_app_sync(&mut conv, project_for_sync, window, cx);
-            conv
-        });
-        {
-            let mut map = self.conversations.borrow_mut();
-            let list = map.entry(project_id).or_default();
-            list.retain(|weak| weak.upgrade().is_some());
-            list.push(conversation.downgrade());
-        }
-        Ok(UnifiedChatItem::new(conversation, root.to_path_buf()))
-    }
-
-    /// Opens a fresh or restored chat of `agent` (one of the computer's CLIs)
-    /// on `project_id`'s cloud computer, through the computer's PuppyOne Host
-    /// ([`CloudComputerSessionPort`](crate::features::cloud::agent_compute::CloudComputerSessionPort)).
-    /// Opening it wakes nothing; its first turn (or reading a restored one)
-    /// reaches the computer.
+    /// Opens a fresh or restored chat on `project_id`'s cloud computer (either
+    /// the built-in PuppyOne Agent or one of the computer's pinned CLIs)
+    /// through the computer's PuppyOne Host ([`CloudComputerSessionPort`]).
+    ///
+    /// Opening an empty draft wakes nothing; its first turn (or restoring a
+    /// saved session) reaches the computer's Host over SSH Channel 1.
     #[allow(clippy::too_many_arguments)]
     pub fn computer_chat_for_project(
         &self,
@@ -326,24 +241,29 @@ impl HostedChats {
         agent: &str,
         model: Option<String>,
         initial_prompt: Option<String>,
+        initial_attachments: Vec<CloudAttachment>,
+        shared: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
-        let store = crate::features::cloud::agent_compute::global_computer_agents(cx);
+        let store = global_computer_agents(cx);
         let effort = store
             .read(cx)
             .project(project_id)
             .and_then(|p| p.efforts.get(agent).cloned());
-        let choice = crate::features::cloud::agent_compute::AgentChoice {
+        let choice = AgentChoice {
             agent: agent.to_owned(),
             model,
             effort,
         };
-        let port = crate::features::cloud::agent_compute::store::computer_port(
-            &store, project_id, choice, cx,
-        )?;
-        let current_user =
-            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
+        let port = agent_compute::store::computer_port(&store, project_id, choice, cx)?;
+        let current_user = self
+            .current_user(project_id)
+            .map(str::to_owned)
+            .or_else(|| {
+                crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user)
+            });
+        let media_source = self.media_sources.get(project_id).cloned();
         let (wake, changes) = Wake::channel();
         let port_dyn: Arc<dyn AgentSessionPort> = port.clone();
         let controller = UnifiedSessionController::new(
@@ -352,15 +272,38 @@ impl HostedChats {
             current_user,
             wake,
         );
+        if restore_session_id.is_none() && shared {
+            controller.set_shared(true);
+        }
+        let mut parts: Vec<InputPart> = Vec::new();
         if let Some(prompt) = initial_prompt
             && !prompt.trim().is_empty()
         {
-            let _ = controller.submit(vec![InputPart::Text { text: prompt }]);
+            parts.push(InputPart::Text { text: prompt });
         }
+        for att in initial_attachments {
+            parts.push(InputPart::Attachment(InlineAttachment {
+                kind: AttachmentKind::Image,
+                name: att.name,
+                mime_type: att.mime_type,
+                data_base64: att.data_base64,
+            }));
+        }
+        let has_initial_submit = !parts.is_empty();
+        if has_initial_submit {
+            let _ = controller.submit(parts);
+        }
+        let built_in = is_built_in_agent(agent);
+        let pinned = restore_session_id.is_some() || has_initial_submit || !built_in;
         let project = project_id.to_owned();
+        let project_for_sync = project_id.to_owned();
         let conversation = cx.new(|cx| {
-            let mut conv = UnifiedChatConversation::new(controller, changes, None, window, cx);
-            attach_cloud_picker(&mut conv, project, Some(port), window, cx);
+            let mut conv =
+                UnifiedChatConversation::new(controller, changes, media_source, window, cx);
+            attach_cloud_picker(&mut conv, project, port, pinned, window, cx);
+            if built_in {
+                attach_chat_app_sync(&mut conv, project_for_sync, window, cx);
+            }
             conv
         });
         {
@@ -372,145 +315,40 @@ impl HostedChats {
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
-    /// `CloudAgentWorkbench.prepare(id, session)`: a hosted chat of the
-    /// location `root` whose receipts persist under `key`; a History
-    /// `session` opens it.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn chat(
-        &mut self,
-        root: &Path,
-        key: &str,
-        session: Option<Session>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        self.chat_with_prompt(root, key, session, None, window, cx)
-    }
-
-    /// Creates a hosted chat tab and optionally submits an initial prompt right
-    /// away (used by the L1 composer-first launcher).
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn chat_with_prompt(
-        &mut self,
-        root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        self.chat_with_options(root, key, session, initial_prompt, false, window, cx)
-    }
-
-    /// Creates a hosted chat tab with explicit team-channel visibility (`shared`)
-    /// and optional initial prompt.
-    #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn chat_with_options(
-        &mut self,
-        root: &Path,
-        key: &str,
-        session: Option<Session>,
-        initial_prompt: Option<String>,
-        shared: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        let hub = self
-            .hosted
-            .clone()
-            .ok_or_else(|| String::from("The hosted Agent is not open."))?;
-        self.chat_with_hub(
-            hub,
-            root,
-            key,
-            session,
-            initial_prompt,
-            Vec::new(),
-            shared,
-            window,
-            cx,
-        )
-    }
-
-    /// The hosted History's conversation `id` on the focused isolated Hub.
-    #[allow(dead_code)]
-    pub fn session(&self, id: &str) -> Option<Session> {
-        self.hosted
-            .as_ref()?
-            .history()
-            .sessions
-            .into_iter()
-            .find(|s| s.id == id)
-    }
-
-    /// Looks up conversation `id` in a specific warm Cloud Machine's history.
-    pub fn session_for_project(&self, project_id: &str, id: &str) -> Option<Session> {
-        self.hub_for(project_id)?
-            .history()
-            .sessions
-            .into_iter()
-            .find(|s| s.id == id)
-    }
-
-    /// All cached sessions for a specific warm Cloud Machine, newest activity first.
-    pub fn sessions_for_project(&self, project_id: &str) -> Vec<Session> {
-        let Some(hub) = self.hub_for(project_id) else {
-            return Vec::new();
-        };
-        let mut sessions = hub.history().sessions;
-        sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        sessions
-    }
-
-    /// Cached hosted recent sessions (pure memory/disk read, no network calls).
-    #[allow(dead_code)]
-    pub fn cached_recent_sessions(
-        &self,
-        excluded: &[String],
-        limit: usize,
-    ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        let Some(hub) = self.hosted.as_ref() else {
-            return Vec::new();
-        };
-        Self::recent_from_hub(hub, excluded, limit)
-    }
-
-    /// Cached hosted recent sessions for a specific warm Cloud Machine.
+    /// Cached recent sessions reported by `project_id`'s Host, newest first
+    /// (pure memory read, no network calls).
     pub fn cached_recent_sessions_for_project(
         &self,
         project_id: &str,
         excluded: &[String],
         limit: usize,
-    ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        let Some(hub) = self.hub_for(project_id) else {
+        cx: &App,
+    ) -> Vec<SessionMetadata> {
+        let Some(store) = cx.try_global::<agent_compute::store::GlobalComputerAgents>() else {
             return Vec::new();
         };
-        Self::recent_from_hub(&hub, excluded, limit)
-    }
-
-    fn recent_from_hub(
-        hub: &Hub,
-        excluded: &[String],
-        limit: usize,
-    ) -> Vec<crate::agent::contract::dto::SessionMetadata> {
-        let mut combined: Vec<crate::agent::contract::dto::SessionMetadata> = hub
-            .history()
-            .sessions
-            .into_iter()
+        let Some(project) = store.0.read(cx).project(project_id) else {
+            return Vec::new();
+        };
+        let mut combined: Vec<SessionMetadata> = project
+            .chats
+            .iter()
             .filter(|s| !excluded.contains(&s.id))
-            .map(|s| crate::agent::contract::dto::SessionMetadata {
-                id: s.id,
-                title: s
-                    .title
-                    .as_deref()
-                    .and_then(crate::agent::contract::display_state::sanitize_session_title)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| LABEL.into()),
-                updated_at: s.updated_at,
-                updated_at_known: Some(true),
-                runtime_id: Some(HOSTED_RUNTIME_ID.into()),
-                ..Default::default()
+            .map(|s| {
+                let runtime_id = s.provider_id.clone().unwrap_or_else(built_in_agent);
+                SessionMetadata {
+                    id: s.id.clone(),
+                    title: s
+                        .title
+                        .as_deref()
+                        .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| agent_label(&runtime_id)),
+                    updated_at: s.updated_at.clone(),
+                    updated_at_known: Some(true),
+                    runtime_id: Some(runtime_id),
+                    ..Default::default()
+                }
             })
             .collect();
         combined.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -518,33 +356,30 @@ impl HostedChats {
         combined
     }
 
-    /// `CloudAgentHistory`: the hosted target's locators, which need no
-    /// discovery permission.
-    #[allow(dead_code)]
-    pub fn history_browser(
-        &self,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Entity<HistoryBrowser>> {
-        let hub = self.hosted.clone()?;
-        Some(cx.new(|cx| HistoryBrowser::new(Rc::new(HostedHistory(hub)), true, window, cx)))
-    }
-
-    /// `CloudAgentHistory` browser for a specific warm Cloud Machine.
+    /// History browser for `project_id`, listing conversations directly from
+    /// the computer's PuppyOne Host over Channel 1 ([`PortHistory`]).
     pub fn history_browser_for_project(
         &self,
         project_id: &str,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<HistoryBrowser>> {
-        let hub = self.hub_for(project_id)?;
-        Some(cx.new(|cx| HistoryBrowser::new(Rc::new(HostedHistory(hub)), true, window, cx)))
+        let store = global_computer_agents(cx);
+        let choice = AgentChoice {
+            agent: built_in_agent(),
+            model: None,
+            effort: None,
+        };
+        let port: Arc<dyn AgentSessionPort> =
+            agent_compute::store::computer_port(&store, project_id, choice, cx).ok()?;
+        let name = cloud_computer_name(project_id, cx);
+        let history = PortHistory::new(port, name);
+        Some(cx.new(|cx| HistoryBrowser::new(Rc::new(history), true, window, cx)))
     }
 }
 
 /// Wires bidirectional chat-thread sync state and IM speaker attribution ONLY
-/// onto built-in Cloud Agent conversations (`chat_with_hub`). Never attached to
-/// a cloud computer's CLI chats (Claude Code / Codex) or Local conversations.
+/// onto built-in PuppyOne Agent conversations on a Cloud Computer.
 fn attach_chat_app_sync(
     conv: &mut UnifiedChatConversation,
     project_id: String,

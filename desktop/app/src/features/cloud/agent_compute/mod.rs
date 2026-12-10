@@ -23,8 +23,9 @@ pub use picker_rows::{
 #[allow(unused_imports)]
 pub use po_client::features::session_ports::cloud_computer::{
     AgentChoice, CloudComputerSessionPort, ComputerAgents, Readiness, SignIn, StatusAction,
-    StatusRow, StatusTone, account_name, agent_icon_key, agent_label, cloud_agent, cloud_agents,
-    plan_name, status_row as cloud_status_row_model, status_row_for,
+    StatusRow, StatusTone, account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent,
+    cloud_agents, cloud_computer_agent, is_built_in_agent, plan_name,
+    status_row as cloud_status_row_model, status_row_for,
 };
 #[allow(unused_imports)]
 pub use status_row::{cloud_computer_name, render_cloud_status_row};
@@ -63,19 +64,30 @@ pub fn cloud_agent_installation(agent: &str) -> Option<Installation> {
 /// (a session of the computer's own record, now gone).
 const BEFORE_HOST_SESSION_PREFIX: &str = "byo-session-";
 
-/// A saved chat tab of one of a cloud computer's CLIs: its Agent and the
-/// Host session to restore (none for a chat saved before cloud computers ran
-/// a Host: it reopens new). `None` for any other saved chat.
+/// A saved chat tab of one of a cloud computer's Agents (built-in PuppyOne
+/// Agent or pinned CLI): its Agent and the Host session to restore (`None` for
+/// chats saved before cloud computers ran a Host — legacy `cloud-pi` and
+/// `byo-session-*` — which reopen as fresh built-in/CLI chats on Host).
 pub fn retained_computer_chat(
     runtime_id: Option<&str>,
     runtime: &str,
     thread: Option<&str>,
 ) -> Option<(String, Option<String>)> {
-    let agent = runtime_id
+    if let Some(agent) = runtime_id
         .and_then(cloud_agent)
-        .or_else(|| cloud_agent(runtime))?;
-    let thread = thread
-        .filter(|t| !t.starts_with(BEFORE_HOST_SESSION_PREFIX))
-        .map(str::to_owned);
-    Some((agent, thread))
+        .or_else(|| cloud_agent(runtime))
+    {
+        let thread = thread
+            .filter(|t| !t.starts_with(BEFORE_HOST_SESSION_PREFIX))
+            .map(str::to_owned);
+        return Some((agent, thread));
+    }
+    if runtime_id.is_some_and(is_built_in_agent) || is_built_in_agent(runtime) {
+        let legacy_cloud_pi = runtime_id == Some("cloud-pi");
+        let thread = (!legacy_cloud_pi)
+            .then(|| thread.map(str::to_owned))
+            .flatten();
+        return Some((built_in_agent(), thread));
+    }
+    None
 }

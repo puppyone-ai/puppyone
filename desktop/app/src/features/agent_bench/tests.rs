@@ -4,75 +4,123 @@ use std::cell::{Cell, RefCell};
 /// `{ kind: "blocked" }` and "closing never stops": an unconfirmed
 /// submission keeps its tab; a confirmed running one closes unasked.
 #[gpui::test]
-fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppContext) {
-    use crate::agent::contract::session_port::InputPart;
-    use crate::cloud::auth::Cancellation;
-    use crate::cloud::auth::model::ApiRequest;
-    use crate::features::chat_session::{UnifiedChatConversation, UnifiedSessionController};
-    use crate::features::cloud::{HostedChats, Hub};
-    use crate::workspace::cloud::agent::Client;
-    use crate::workspace::cloud::agent::Error;
-    use crate::workspace::cloud::agent::Event;
-    use crate::workspace::cloud::agent::Transport;
-    use serde_json::{Value, json};
+fn a_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::{
+        AgentSessionPort, DisplayRead, DurableRun, DurableRunState, InputPart, MachineCapabilities,
+        RunEvent, RunSessions, RunSource, SessionClosePolicy, SessionControlAction,
+        SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary, SubmitTurn,
+    };
+    use crate::features::chat_session::{
+        UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController,
+    };
+    use crate::wake::Wake;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     };
-    #[derive(Default)]
-    struct Script {
+
+    struct BlockingPort {
         accept: AtomicBool,
-        paths: Mutex<Vec<String>>,
+        stopped: AtomicBool,
+        unconfirmed: AtomicBool,
+        runs: Mutex<Vec<DurableRun>>,
+        sessions: RunSessions,
     }
-    impl Transport for Script {
-        fn request(&self, request: ApiRequest) -> Result<Value, Error> {
-            self.paths.lock().unwrap().push(request.path.clone());
-            let failure = |status, unknown| Error {
-                status,
-                code: None,
-                request_id: None,
-                unknown,
-                message: "scripted".into(),
-            };
+    impl AgentSessionPort for BlockingPort {
+        fn capabilities(&self) -> MachineCapabilities {
+            let mut caps = MachineCapabilities::cloud_computer(Vec::new());
+            caps.close_policy = SessionClosePolicy::BlockWhileUnconfirmed;
+            caps
+        }
+        fn list_sessions(&self, _: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+            Ok(Vec::new())
+        }
+        fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
             if !self.accept.load(Ordering::SeqCst) {
-                return Err(failure(None, true));
+                self.unconfirmed.store(true, Ordering::SeqCst);
+                return Err(SessionPortError::new(
+                    SessionPortErrorCode::OutcomeUnknown,
+                    "scripted network loss",
+                    true,
+                ));
             }
-            if request.path.starts_with("/agents/requests/") {
-                return Err(failure(Some(404), false));
-            }
-            let id = request
-                .body
-                .map_or("req".into(), |b| b["request_id"].clone());
-            Ok(
-                json!({"id": "run-1", "project_id": "project-a", "workbench_id": "wb-1",
-                "agent_id": "agent-1", "session_id": "session-1", "request_id": id,
-                "prompt": "hello", "state": "running", "sequence": 1}),
-            )
+            let prompt = turn.prompt_text();
+            let run = DurableRun {
+                id: "run-1".into(),
+                session_id: "session-1".into(),
+                request_id: turn.request_id,
+                prompt,
+                state: DurableRunState::Running,
+                sequence: 1,
+                ..Default::default()
+            };
+            self.runs.lock().unwrap().push(run.clone());
+            self.sessions.track(&run);
+            self.unconfirmed.store(false, Ordering::SeqCst);
+            Ok(run)
         }
-        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            Ok(vec![])
+        fn retry(&self) -> Result<(), SessionPortError> {
+            if self.accept.load(Ordering::SeqCst) {
+                self.unconfirmed.store(false, Ordering::SeqCst);
+                Ok(())
+            } else {
+                Err(SessionPortError::new(
+                    SessionPortErrorCode::OutcomeUnknown,
+                    "still offline",
+                    true,
+                ))
+            }
+        }
+        fn control(
+            &self,
+            _: &str,
+            action: SessionControlAction,
+        ) -> Result<DurableRun, SessionPortError> {
+            if matches!(action, SessionControlAction::Stop) {
+                self.stopped.store(true, Ordering::SeqCst);
+            }
+            Err(SessionPortError::unsupported("test"))
+        }
+        fn status(&self, session_id: Option<&str>) -> SessionStatus {
+            let mut status = self.sessions.status(session_id);
+            status.can_release = !self.unconfirmed.load(Ordering::SeqCst);
+            status
+        }
+        fn read_display(
+            &self,
+            session_id: Option<&str>,
+            after_revision: u64,
+        ) -> Result<DisplayRead, SessionPortError> {
+            self.sessions.read_display(self, session_id, after_revision)
         }
     }
+    impl RunSource for BlockingPort {
+        fn get_runs(&self, _: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+            Ok(self.runs.lock().unwrap().clone())
+        }
+        fn poll_events(&self, _: &str, _: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+            Ok(Vec::new())
+        }
+    }
+
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
-    let script = Arc::new(Script::default());
-    let dir = tempfile::tempdir().unwrap();
-    let hub = Hub::new(
-        Client::new(script.clone(), "project-a".into(), "wb-1".into()),
-        "puppyone-cloud://test/blocked".into(),
-        dir.path().to_path_buf(),
-        Box::new(|| {}),
-    );
+    let port = Arc::new(BlockingPort {
+        accept: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        unconfirmed: AtomicBool::new(false),
+        runs: Mutex::new(Vec::new()),
+        sessions: RunSessions::new(None),
+    });
     let (view, cx) = cx.add_window_view(AgentBench::new);
-    // The hosted contribution's chat, placed as its launcher would.
-    let mut hosted = HostedChats::default();
-    hosted.open_hub(hub);
     view.update_in(cx, |s, w, cx| {
         let root = PathBuf::from(format!("cloud-test-{}", uuid::Uuid::new_v4()));
         s.attach(root.clone(), cx);
         s.project_mut().unwrap().loading = false;
-        let item = hosted.chat(&root, "tab:0", None, w, cx).unwrap();
+        let (wake, changes) = Wake::channel();
+        let ctrl = UnifiedSessionController::new(port.clone(), None, None, wake);
+        let conv = cx.new(|cx| UnifiedChatConversation::new(ctrl, changes, None, w, cx));
+        let item = UnifiedChatItem::new(conv, root);
         s.place(0, None, Rc::new(item), cx);
     });
     let (tab, chat) = view.read_with(cx, |s, _| {
@@ -88,7 +136,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
                     .map(|chat| (*id, chat)),
                 _ => None,
             })
-            .expect("a hosted chat")
+            .expect("a chat")
     });
     let settle = |cx: &mut VisualTestContext, what: &str, ready: &dyn Fn(&App) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -101,7 +149,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    let hosted =
+    let check =
         |cx: &App, f: &dyn Fn(&UnifiedSessionController) -> bool| f(chat.read(cx).controller());
     chat.update(cx, |c, _| {
         let _ = c.controller().submit(vec![InputPart::Text {
@@ -109,14 +157,13 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
         }]);
     });
     settle(cx, "the lost receipt", &|cx| {
-        hosted(cx, &|c| {
+        check(cx, &|c| {
             let state = c.snapshot();
             (state.error.is_some() || state.diagnostic.is_some())
                 && !state.submitting
                 && !c.can_release()
         })
     });
-    // The conversation draws its status, transcript and composer.
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
@@ -130,10 +177,10 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
         s.dismiss_close(cx);
     });
     // The retry confirms; the running tab now closes without asking.
-    script.accept.store(true, Ordering::SeqCst);
+    port.accept.store(true, Ordering::SeqCst);
     chat.update(cx, |c, _| c.controller().retry());
     settle(cx, "the confirmation", &|cx| {
-        hosted(cx, &|c| c.can_release())
+        check(cx, &|c| c.can_release())
     });
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
@@ -143,14 +190,7 @@ fn a_hosted_chat_with_an_unconfirmed_submission_cannot_close(cx: &mut TestAppCon
         assert_eq!(s.confirm, None);
         assert!(!s.project().unwrap().content.contains_key(&tab));
     });
-    assert!(
-        !script
-            .paths
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|p| p.ends_with("/stop"))
-    );
+    assert!(!port.stopped.load(Ordering::SeqCst));
 }
 #[gpui::test]
 fn project_switch_retains_tabs_without_starting_a_process(cx: &mut TestAppContext) {

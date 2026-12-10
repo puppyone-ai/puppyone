@@ -516,7 +516,9 @@ impl Sessions {
     }
 
     /// Locks (`shared = false`) or shares (`shared = true`) one of the signed-in
-    /// user's Cloud tasks on `project_id`, updating the server and local library.
+    /// user's Cloud tasks on `project_id` in the local sidebar library.
+    /// (Legacy Cloud Pi per-session HTTP visibility mutation was retired in
+    /// Step 15; Host-backed team visibility sharing is pending product decision.)
     pub fn set_cloud_session_visibility(
         &mut self,
         project_id: String,
@@ -524,78 +526,27 @@ impl Sessions {
         shared: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(hub) = self.launcher.read(cx).hub_for_cloud(&project_id) else {
-            return;
-        };
-        let (tx, rx) = async_channel::bounded(1);
-        hub.set_session_visibility(
-            thread_id.clone(),
-            shared,
-            Box::new(move |result| {
-                let _ = tx.send_blocking(result);
-            }),
-        );
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(updated)) = rx.recv().await {
-                let _ = this.update(cx, |s, cx| {
-                    if s.library.set_cloud_session_shared(
-                        &project_id,
-                        &thread_id,
-                        updated.is_shared(),
-                    ) {
-                        s.persist();
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        if self
+            .library
+            .set_cloud_session_shared(&project_id, &thread_id, shared)
+        {
+            self.persist();
+        }
+        cx.notify();
     }
 
-    /// Reconciles live Cloud Machine sessions from `MachinePool` into `Library`
+    /// Reconciles live Cloud Computer Host sessions into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Sync live workbench tabs first so any newly assigned server thread_id
-        // is already recorded in `self.library` before reconciling Hub history.
+        // is already recorded in `self.library` before reconciling Host chats.
         self.refresh(cx);
-        let live_sessions = self.launcher.read(cx).all_live_cloud_sessions();
         let mut changed = false;
-        let mut tabs_to_close = Vec::new();
-        for (project_id, sessions) in live_sessions {
-            changed |= self
-                .library
-                .reconcile_cloud_sessions(&project_id, &sessions);
-            let hub = self.launcher.read(cx).hub_for_cloud(&project_id);
-            if let Some(hub) = hub
-                && hub.history().loaded
-                && let Some(me) = hub.current_user()
-            {
-                let present: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-                let vanished =
-                    self.library
-                        .prune_absent_teammate_cloud_sessions(&project_id, me, &present);
-                if !vanished.is_empty() {
-                    changed = true;
-                    for session_id in vanished {
-                        self.unread.remove(&session_id);
-                        self.recent.retain(|r| r != &session_id);
-                        if let Some(live) = self.live.get(&session_id)
-                            && !live.state.busy()
-                        {
-                            tabs_to_close.push(live.tab);
-                        }
-                    }
-                }
-            }
-        }
         let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
         for (project_id, chats) in computer_chats {
             changed |= self
                 .library
                 .reconcile_cloud_computer_chats(&project_id, &chats);
-        }
-        for tab in tabs_to_close {
-            self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
         }
         if changed {
             self.persist();
@@ -2138,6 +2089,16 @@ impl Sessions {
 
 #[cfg(test)]
 impl Sessions {
+    pub(in crate::app) fn reconcile_cloud_sessions_for_test(
+        &mut self,
+        project_id: &str,
+        sessions: &[crate::workspace::cloud::agent::Session],
+        cx: &mut Context<Self>,
+    ) {
+        self.library.reconcile_cloud_sessions(project_id, sessions);
+        cx.notify();
+    }
+
     /// Cards in the order they show: their Space's name (none when loose)
     /// and their sessions' titles ("" for a new conversation).
     pub(in crate::app) fn cards_for_test(&self) -> Vec<(Option<String>, Vec<String>)> {
@@ -2328,7 +2289,7 @@ impl Sessions {
                 .to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),
-            runtime_id: Some("cloud-pi".into()),
+            runtime_id: Some(crate::features::cloud::agent_compute::built_in_agent()),
         });
         let card = Card::of(Machine::cloud(project_id), None, session);
         let id = card.id.clone();

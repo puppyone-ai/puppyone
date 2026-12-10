@@ -4,7 +4,8 @@
 //! refusing a turn of any other for its sign-in.
 use super::store::ComputerAgentStore;
 use crate::agent::contract::session_port::{
-    DurableRunState, ProviderCapability, SessionPortError, SessionPortErrorCode,
+    DurableRun, DurableRunState, ProviderCapability, SessionPortError, SessionPortErrorCode,
+    SessionSummary,
 };
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
@@ -16,9 +17,10 @@ use crate::workspace::hosts::remote::Hosts;
 use crate::workspace::hosts::testing::{DEVICE, fake_with_agent_executor};
 use gpui::{App, Entity};
 use po_client::features::session_ports::cloud_computer::{
-    Access, agent_icon_key, agent_label, cloud_agent,
+    Access, agent_icon_key, agent_label, built_in_agent, cloud_agent, is_built_in_agent,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -70,6 +72,14 @@ pub(crate) struct CloudHost {
     signed_in: Mutex<Vec<String>>,
     /// The `(agent, prompt)` of every turn it ran.
     pub turns: Mutex<Vec<(String, String)>>,
+    /// Number of inline image attachments received on each turn.
+    pub turn_images: Mutex<Vec<usize>>,
+    /// Pre-seeded sessions listed over Channel 1 (`list_sessions`).
+    sessions: Mutex<Vec<SessionSummary>>,
+    /// Pre-seeded runs served over Channel 1 (`get_runs` / `open_session`).
+    runs: Mutex<HashMap<String, Vec<DurableRun>>>,
+    /// Session IDs requested via `get_runs` (including unknown ones).
+    pub opened_sessions: Mutex<Vec<String>>,
 }
 
 impl CloudHost {
@@ -84,6 +94,14 @@ impl CloudHost {
             .lock()
             .unwrap()
             .push(cloud_agent(agent).unwrap());
+    }
+
+    /// Seeds a pre-existing session and its durable runs on the Host so
+    /// `list_sessions` and `open_session` return them over Channel 1.
+    pub fn seed_session(&self, summary: SessionSummary, runs: Vec<DurableRun>) {
+        let id = summary.id.clone();
+        self.sessions.lock().unwrap().push(summary);
+        self.runs.lock().unwrap().insert(id, runs);
     }
 }
 
@@ -104,30 +122,61 @@ impl HostAgentExecutor for CloudHost {
     }
 
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
-        let agent = ctx
-            .turn
-            .provider_id
-            .as_deref()
-            .and_then(cloud_agent)
-            .unwrap_or_default();
-        if !self.signed_in.lock().unwrap().contains(&agent) {
-            return Err(SessionPortError::new(
-                SessionPortErrorCode::Unauthorized,
-                format!("Sign in to {agent}, then try again."),
-                false,
-            ));
-        }
+        let raw = ctx.turn.provider_id.as_deref().unwrap_or_default();
+        let agent = if raw.is_empty() || is_built_in_agent(raw) {
+            built_in_agent()
+        } else {
+            let cli = cloud_agent(raw).unwrap_or_default();
+            if !self.signed_in.lock().unwrap().contains(&cli) {
+                return Err(SessionPortError::new(
+                    SessionPortErrorCode::Unauthorized,
+                    format!("Sign in to {cli}, then try again."),
+                    false,
+                ));
+            }
+            cli
+        };
         let prompt = ctx.turn.prompt_text();
         self.turns
             .lock()
             .unwrap()
             .push((agent.clone(), prompt.clone()));
+        self.turn_images
+            .lock()
+            .unwrap()
+            .push(ctx.turn.image_attachments().len());
         Ok(HostExecutionOutput {
             assistant_text: format!("{agent} ran {prompt}"),
             tools: Vec::new(),
             state: DurableRunState::Succeeded,
             error_code: None,
         })
+    }
+
+    fn list_sessions(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        limit: usize,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        let seeded = self.sessions.lock().unwrap();
+        if seeded.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(seeded.iter().take(limit).cloned().collect()))
+    }
+
+    fn get_runs(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        session_id: &str,
+    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        self.opened_sessions
+            .lock()
+            .unwrap()
+            .push(session_id.to_owned());
+        Ok(self.runs.lock().unwrap().get(session_id).cloned())
     }
 }
 
@@ -147,6 +196,10 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     let host = Arc::new(CloudHost {
         signed_in: Mutex::new(Vec::new()),
         turns: Mutex::default(),
+        turn_images: Mutex::default(),
+        sessions: Mutex::default(),
+        runs: Mutex::default(),
+        opened_sessions: Mutex::default(),
     });
     for agent in signed_in {
         host.sign_in(agent);

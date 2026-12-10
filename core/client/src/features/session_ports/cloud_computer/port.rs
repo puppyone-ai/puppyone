@@ -1,11 +1,12 @@
 //! [`CloudComputerSessionPort`]: a chat with one Agent CLI on the person's
 //! cloud computer, through the computer's PuppyOne Host.
+use super::catalog::{agent_icon_key, agent_label, is_built_in_agent};
 use super::reach::Reach;
 use crate::agent::contract::provider_catalog::lookup_provider;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, ProviderCapability, RunEvent,
-    RunSessions, RunSource, SessionControlAction, SessionPortError, SessionStatus, SessionSummary,
-    SubmitTurn,
+    AgentSessionPort, CollaborationCapabilities, DisplayRead, DurableRun, MachineCapabilities,
+    MachineKind, ProviderCapability, RunEvent, RunSessions, RunSource, SessionControlAction,
+    SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode};
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
@@ -111,7 +112,13 @@ impl CloudComputerSessionPort {
                 Vec::new(),
                 Vec::new(),
             ),
-            None => ProviderCapability::from_catalog(agent.clone(), agent, None, vec![], vec![]),
+            None => ProviderCapability::from_catalog(
+                agent.clone(),
+                agent_label(&agent),
+                Some(agent_icon_key(&agent)),
+                vec![],
+                vec![],
+            ),
         }
     }
 }
@@ -125,8 +132,18 @@ impl AgentSessionPort for CloudComputerSessionPort {
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or_else(|| MachineCapabilities::remote_host(Vec::new()));
-        capabilities.providers.retain(|p| p.id == agent);
+            .unwrap_or_else(|| MachineCapabilities::cloud_computer(Vec::new()));
+        capabilities.machine_kind = MachineKind::Cloud;
+        capabilities.supports_compute_wake = true;
+        capabilities.attachments.files = false;
+        capabilities.collaboration = CollaborationCapabilities {
+            team_visibility: true,
+            takeover: true,
+            multi_sender: true,
+        };
+        capabilities
+            .providers
+            .retain(|p| p.id == agent || (is_built_in_agent(&agent) && is_built_in_agent(&p.id)));
         if capabilities.providers.is_empty() {
             capabilities.providers.push(self.catalog_entry());
         }
@@ -144,9 +161,12 @@ impl AgentSessionPort for CloudComputerSessionPort {
         turn.model_id = turn.model_id.or(choice.model);
         turn.effort = turn.effort.or(choice.effort);
         let run = self.host()?.submit(turn)?;
-        // The Host refuses a turn of an Agent nobody signed in there before
-        // it runs: it fails at once.
-        if run.state == DurableRunState::Failed && run.error_code.as_deref() == Some(UNAUTHORIZED) {
+        // The Host refuses a turn of a CLI nobody signed in there before it
+        // runs: it fails at once.
+        if run.state == DurableRunState::Failed
+            && run.error_code.as_deref() == Some(UNAUTHORIZED)
+            && !is_built_in_agent(&agent)
+        {
             if let Some(signed_out) = &self.signed_out {
                 signed_out(&agent);
             }

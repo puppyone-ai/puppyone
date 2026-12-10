@@ -1,11 +1,10 @@
 //! One open chat, run by desktop's own session client
-//! ([`UnifiedSessionController`]) over the Cloud's hosted Agent
-//! ([`CloudHostedSessionPort`] on a per-computer [`Hub`]) or over one of the
-//! computer's own CLIs on its PuppyOne Host (core's `CloudComputerSessionPort`):
-//! history, the running turn as it streams, send, stop and approvals, without
-//! waking the computer until a turn (or a CLI chat's saved conversation)
-//! needs it. What the phone shows is the session's display projected per
-//! turn, with the same step labels and lanes desktop's chat uses.
+//! ([`UnifiedSessionController`]) over the cloud computer's PuppyOne Host
+//! (core's `CloudComputerSessionPort`, for both the built-in PuppyOne Agent
+//! and the computer's pinned CLIs): history, the running turn as it streams,
+//! send, stop and approvals, without waking the computer until a turn (or a
+//! saved conversation) needs it. What the phone shows is the session's display
+//! projected per turn, with the same step labels and lanes desktop's chat uses.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -30,9 +29,9 @@ use po_client::features::chat_session::domain::transcript_rows::{
 };
 use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::features::chat_session::session::UnifiedSessionController;
-use po_client::features::session_ports::cloud_computer::{AgentChoice, cloud_agent};
-use po_client::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub};
-use po_workspace::workspace::cloud::agent;
+use po_client::features::session_ports::cloud_computer::{
+    AgentChoice, built_in_agent, cloud_agent,
+};
 
 use crate::markdown::{self, MdBlockInfo};
 use crate::{MobileError, Shared};
@@ -139,35 +138,26 @@ pub(crate) fn open(
     effort: Option<String>,
     events: Arc<dyn ChatEvents>,
 ) -> Result<Arc<LiveChat>, MobileError> {
-    let binding = shared.broker.signed_in_binding().ok_or(MobileError::Failed { reason: "Not signed in.".into() })?;
-    let target = agent::AgentTarget::control_plane(shared.broker.clone(), binding.clone(), computer_id.clone())
-        .ok_or(MobileError::Failed { reason: "This computer can’t be reached.".into() })?;
-    let port: Arc<dyn AgentSessionPort> =
-        if let Some(agent) = cli_id.as_deref().and_then(cloud_agent) {
-            // One of the computer's own CLIs: new, or its saved chat on the
-            // computer's Host.
-            let (saved_model, saved_effort) = shared.agents.chosen(&computer_id, &agent);
-            let choice = AgentChoice {
-                agent,
-                model: model.filter(|m| !m.trim().is_empty()).or(saved_model),
-                effort: effort.filter(|e| !e.trim().is_empty()).or(saved_effort),
-            };
-            shared
-                .agents
-                .computer_port(&computer_id, choice)
-                .map_err(|reason| MobileError::Failed { reason })?
-        } else {
-            let hub = hub(shared, &target);
-            let saved = session_id
-                .as_ref()
-                .and_then(|id| hub.history().sessions.into_iter().find(|s| &s.id == id));
-            let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
-            // Receipts of messages on their way out persist per chat, as desktop's tabs do.
-            let key = format!("mobile:{}", session_id.clone().unwrap_or_else(uuid_like));
-            let port = CloudHostedSessionPort::new(hub, &key, saved, shared_session)
-                .map_err(|reason| MobileError::Failed { reason })?;
-            Arc::new(port)
-        };
+    let binding = shared
+        .broker
+        .signed_in_binding()
+        .ok_or(MobileError::Failed {
+            reason: "Not signed in.".into(),
+        })?;
+    let agent = cli_id
+        .as_deref()
+        .and_then(cloud_agent)
+        .unwrap_or_else(built_in_agent);
+    let (saved_model, saved_effort) = shared.agents.chosen(&computer_id, &agent);
+    let choice = AgentChoice {
+        agent,
+        model: model.filter(|m| !m.trim().is_empty()).or(saved_model),
+        effort: effort.filter(|e| !e.trim().is_empty()).or(saved_effort),
+    };
+    let port: Arc<dyn AgentSessionPort> = shared
+        .agents
+        .computer_port(&computer_id, choice)
+        .map_err(|reason| MobileError::Failed { reason })?;
 
     let (wake, changes) = Wake::channel();
     let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
@@ -184,41 +174,12 @@ pub(crate) fn open(
     Ok(Arc::new(LiveChat { controller, closed }))
 }
 
-/// The computer's Hub for this sign-in, from core's `HubPool` (desktop's
-/// `HostedChats::register` uses the same pool). A Hub built here is watched:
-/// whenever its chat list changes the app hears `Change::Sessions`.
-pub(crate) fn hub(shared: &Arc<Shared>, target: &agent::AgentTarget) -> Arc<Hub> {
-    let s = Arc::downgrade(shared);
-    let project = target.project.clone();
-    // The computer's chats changed (a new one, a new title): read its list again.
-    let published: Box<dyn Fn() + Send + Sync> = Box::new(move || {
-        if let Some(s) = s.upgrade() {
-            crate::places::load_sessions(&s, project.clone());
-        }
-    });
-    let (hub, built) = {
-        let mut pool = shared.hubs.lock().unwrap();
-        let built = !pool.is_warm(target);
-        (pool.register(target, published), built)
-    };
-    if built {
-        let (wake, changes) = Wake::channel();
-        hub.watch_history(wake);
-        let s = Arc::downgrade(shared);
-        let computer_id = target.project.clone();
-        std::thread::spawn(move || {
-            while changes.recv_blocking().is_ok() {
-                let Some(s) = s.upgrade() else { break };
-                s.events.changed(crate::Change::Sessions { computer_id: computer_id.clone() });
-            }
-        });
-    }
-    hub
-}
-
 fn uuid_like() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     format!("new-{nanos:x}")
 }
 

@@ -1027,8 +1027,8 @@ impl Shell {
             .update(cx, |f, cx| f.ensure(enabled, own_device, cx));
     }
 
-    /// Attaches the zero-latency Chat Control Plane (`Hub`) and refreshes
-    /// Cloud session history for `project_id` with ZERO sandbox/compute wake.
+    /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
+    /// sessions for `project_id` with ZERO sandbox/compute wake.
     pub(in crate::app) fn sync_cloud_sessions(
         &mut self,
         project_id: String,
@@ -1038,12 +1038,10 @@ impl Shell {
             return;
         }
         self.agent.launcher.update(cx, |l, cx| {
-            if l.ensure_cloud_chat_plane(&project_id, cx)
-                && let Some(hub) = l.hub_for_cloud(&project_id)
-            {
-                hub.refresh_history();
-            }
+            l.ensure_cloud_chat_plane(&project_id, cx);
         });
+        crate::features::cloud::global_computer_agents(cx)
+            .update(cx, |store, cx| store.probe_status(&project_id, cx));
         crate::features::cloud::global_chat_sessions(cx)
             .update(cx, |idx, cx| idx.refresh_project(&project_id, cx));
     }

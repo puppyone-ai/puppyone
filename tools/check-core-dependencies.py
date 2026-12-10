@@ -98,8 +98,9 @@ ENGINE_DIR = Path("core/agent")
 PROVIDERS_PACKAGE = "po-providers"
 PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
 
-# Retired Cloud BYO compatibility layer names (Step 14g): must not reappear anywhere
-# in the repository (outside target/ and the guard + its own unit tests).
+# Retired Cloud BYO (Step 14g) and Cloud Hosted (Step 15d) compatibility layer
+# names: must not reappear anywhere in the repository (outside target/ and the
+# guard + its own unit tests).
 RETIRED_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("cloud_byo", re.compile(r"\bcloud_byo\b")),
     ("RemoteByoDriver", re.compile(r"\bRemoteByoDriver\b")),
@@ -109,6 +110,12 @@ RETIRED_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("CloudByoSessionPort", re.compile(r"\bCloudByoSessionPort\b")),
     ("agent_exec_stream", re.compile(r"\bagent_exec_stream\b")),
     ("remote_process_spawner", re.compile(r"\bremote_process_spawner\b")),
+    ("cloud_hosted", re.compile(r"\bcloud_hosted\b")),
+    ("CloudHostedSessionPort", re.compile(r"\bCloudHostedSessionPort\b")),
+    ("CloudAgentSessionPort", re.compile(r"\bCloudAgentSessionPort\b")),
+    ("HostedHistory", re.compile(r"\bHostedHistory\b")),
+    ("HubPool", re.compile(r"\bHubPool\b")),
+    ("HostedChats", re.compile(r"\bHostedChats\b")),
 )
 RETIRED_NAME_SKIP_DIRS = {
     ".git",

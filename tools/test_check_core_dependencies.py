@@ -346,6 +346,29 @@ class RetiredNameGuardTests(unittest.TestCase):
             ],
         )
 
+    def test_retired_cloud_hosted_names_fail(self) -> None:
+        found = self.check(
+            {
+                "core/client/src/bad.rs": (
+                    "use crate::features::session_ports::cloud_hosted::CloudHostedSessionPort;\n"
+                    "struct X(HubPool, HostedHistory, CloudAgentSessionPort);\n"
+                ),
+                "desktop/app/src/bad.rs": "pub struct HostedChats;\n",
+                "core/client/src/good.rs": "pub struct CloudComputerSessionPort;\n",
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/client/src/bad.rs:1: retired name cloud_hosted",
+                "core/client/src/bad.rs:1: retired name CloudHostedSessionPort",
+                "core/client/src/bad.rs:2: retired name CloudAgentSessionPort",
+                "core/client/src/bad.rs:2: retired name HostedHistory",
+                "core/client/src/bad.rs:2: retired name HubPool",
+                "desktop/app/src/bad.rs:1: retired name HostedChats",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

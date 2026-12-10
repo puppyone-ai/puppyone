@@ -12,12 +12,9 @@
 //!   controller every chat view drives.
 //! - `features::session_ports` and `features::session_transport`: where a
 //!   chat runs, one port each.
-//!   - `cloud_hosted`: the Cloud's own Agent. Its per-computer `Hub`, the
-//!     app's warm Hubs (`HubPool`), and one computer's whole chat list
-//!     (`computer_chats`).
-//!   - `cloud_computer`: the person's cloud computer reached through its
-//!     PuppyOne Host (`ComputerAgents`, `CloudComputerSessionPort`, `reach`,
-//!     `wake`).
+//!   - `cloud_computer`: the person's cloud computer (built-in PuppyOne Agent
+//!     and pinned CLIs) reached through its PuppyOne Host (`ComputerAgents`,
+//!     `CloudComputerSessionPort`, `reach`, `wake`).
 //!   - `local`: this computer; the Agent engine runs in this process.
 //!   - `remote_host`: another computer, over SSH.
 //!   - `memory`: in memory; the reference the conformance suite checks
@@ -37,7 +34,7 @@
 //! CI job keep GPUI and the desktop out of this crate's tree.
 //!
 //! The folders keep the module paths the app has always used
-//! (`crate::features::chat_session::domain`, `…::session_ports::cloud_hosted`),
+//! (`crate::features::chat_session::domain`, `…::session_ports::cloud_computer`),
 //! so each module path still names one file.
 
 /// `crate::features::…` (`src/features`).
@@ -93,13 +90,11 @@ pub mod features {
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_computer;
-        pub mod cloud_hosted;
         pub mod local;
         pub mod memory;
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
-        pub use cloud_hosted::project_cloud_agent_runs_with_context;
         pub use local::UiRuntime;
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,

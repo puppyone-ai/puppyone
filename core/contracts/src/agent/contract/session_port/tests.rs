@@ -43,10 +43,16 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
     assert!(remote.supports_durable_cursor);
     assert!(remote.attachments.images);
 
-    let cloud = MachineCapabilities::cloud_hosted();
+    let cloud = MachineCapabilities::cloud_computer(vec![ProviderCapability {
+        id: "puppyone-agent".into(),
+        display_name: "PuppyOne Agent".into(),
+        icon_key: Some("puppyone-agent".into()),
+        billing: ProviderBillingMode::ManagedBilled,
+        ..Default::default()
+    }]);
     assert_eq!(cloud.machine_kind, MachineKind::Cloud);
     assert!(!cloud.supports_provider_picker());
-    assert_eq!(cloud.providers[0].id, "cloud-pi");
+    assert_eq!(cloud.providers[0].id, "puppyone-agent");
     assert!(cloud.attachments.images);
     assert!(!cloud.attachments.files);
     assert!(cloud.collaboration.team_visibility);
@@ -56,7 +62,7 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
 
 #[test]
 fn submit_turn_validates_multimodal_attachments_against_capabilities() {
-    let cloud = MachineCapabilities::cloud_hosted();
+    let cloud = MachineCapabilities::cloud_computer(vec![]);
     let local = MachineCapabilities::local(vec![], true, false);
 
     // Cloud accepts text + workspace mention + up to 4 valid PNG/JPEG/GIF/WebP images.
@@ -813,7 +819,7 @@ fn project_durable_runs_handles_team_attribution_approvals_and_terminal_states()
 #[test]
 fn submit_turn_rejects_team_visibility_on_local_and_accepts_on_cloud() {
     let local_caps = MachineCapabilities::local(vec![], true, true);
-    let cloud_caps = MachineCapabilities::cloud_hosted();
+    let cloud_caps = MachineCapabilities::cloud_computer(vec![]);
     let shared_turn = SubmitTurn {
         request_id: "req-vis".into(),
         visibility: Some(SessionVisibility::Project),

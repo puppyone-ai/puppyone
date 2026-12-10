@@ -312,56 +312,29 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        if let Some((agent, thread)) = crate::features::cloud::retained_computer_chat(
-            Some(target.payload.runtime_id.as_str()),
+        let agent = crate::features::cloud::agent_compute::cloud_computer_agent(
             target.payload.runtime_id.as_str(),
-            Some(target.id.as_str()),
-        ) {
-            match self.pool.computer_chat_for_project(
-                &project_id,
-                &root,
-                thread.as_deref(),
-                &agent,
-                None,
-                None,
-                window,
-                cx,
-            ) {
-                Ok(item) => {
-                    self.history.remove(&tab);
-                    self.remove_page(LauncherSlot::Tab(tab));
-                    workbench.update(cx, |w, cx| w.commit_creation(permit, Rc::new(item), cx));
-                }
-                Err(error) => {
-                    workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
-                    if let Some(browser) = self.history.get(&tab) {
-                        browser.update(cx, |browser, _| browser.opening = None);
-                    }
-                    self.set_launch_error(LauncherSlot::Tab(tab), error, cx);
-                }
-            }
-            cx.notify();
-            return;
-        }
-        let Some(session) = self.pool.session_for_project(&project_id, &target.id) else {
-            workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
-            // Cache absence is not proof of deletion, and never means "new chat".
-            self.history_restore_failed(
-                tab,
-                target,
-                OpenFailure {
-                    code: Some("HISTORY_READ_FAILED".into()),
-                    retryable: true,
-                },
-                cx,
-            );
-            return;
+        )
+        .unwrap_or_else(crate::features::cloud::agent_compute::built_in_agent);
+        let thread = if target.payload.runtime_id == "cloud-pi" {
+            None
+        } else {
+            Some(target.id.as_str())
         };
-        match self.hosted_chat_for(&project_id, &root, tab, Some(session), window, cx) {
+        match self.pool.computer_chat_for_project(
+            &project_id,
+            &root,
+            thread,
+            &agent,
+            None,
+            None,
+            window,
+            cx,
+        ) {
             Ok(item) => {
                 self.history.remove(&tab);
                 self.remove_page(LauncherSlot::Tab(tab));
-                workbench.update(cx, |w, cx| w.commit_creation(permit, item, cx));
+                workbench.update(cx, |w, cx| w.commit_creation(permit, Rc::new(item), cx));
             }
             Err(error) => {
                 workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));

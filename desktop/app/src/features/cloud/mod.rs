@@ -20,11 +20,9 @@ mod workspace_agents;
 mod workspace_presence;
 
 #[cfg(test)]
-pub use crate::features::session_ports::HOSTED_AGENT_LABEL;
+pub use agent::CLOUD_AGENT_LABEL as HOSTED_AGENT_LABEL;
 #[allow(unused_imports)]
-pub use crate::features::session_ports::{CloudHostedSessionPort, Hub};
-#[allow(unused_imports)]
-pub use agent::{HostedChats, hosted_installation};
+pub use agent::{CloudComputerChats, hosted_installation};
 #[allow(unused_imports)]
 pub use agent_compute::{
     OpenSignIn, StatusRow, cloud_active_installation, cloud_session_menu, cloud_status_row_model,

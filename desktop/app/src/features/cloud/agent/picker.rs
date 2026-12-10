@@ -1,19 +1,18 @@
-//! Attaches a Cloud Computer's own picker (the hosted PuppyOne Agent or one
-//! of the computer's CLIs), the draft runtime preview, and the pre-submit
-//! switch to a CLI chat onto a shared [`UnifiedChatConversation`], keeping
+//! Attaches a Cloud Computer's own picker (the built-in PuppyOne Agent or one
+//! of the computer's pinned CLIs), the draft runtime preview, and the
+//! pre-submit port switch onto a shared [`UnifiedChatConversation`], keeping
 //! `features/chat_session` 100% Cloud-free.
-use crate::features::chat_session::{AgentSessionControlId, session_menu::session_trigger};
+use super::chats::{CLOUD_AGENT_ICON_KEY, CLOUD_AGENT_LABEL};
 use crate::features::chat_session::{
-    BeforeSubmitOutcome, UnifiedChatConversation, UnifiedSessionController,
+    AgentSessionControlId, BeforeSubmitOutcome, UnifiedChatConversation, UnifiedSessionController,
+    session_menu::session_trigger,
 };
 use crate::features::cloud::agent_compute::{
-    CloudComputerSessionPort, ComputerAgentStore, Readiness, agent_icon_key, agent_label,
-    cloud_computer_name, cloud_pinned_session_menu, cloud_pinned_trigger_summary,
-    cloud_session_menu, cloud_trigger_summary, global_computer_agents, status_row_for,
-    try_selected_agent,
+    AgentChoice, CloudComputerSessionPort, ComputerAgentStore, Readiness, agent_icon_key,
+    agent_label, built_in_agent, cloud_computer_name, cloud_pinned_session_menu,
+    cloud_pinned_trigger_summary, cloud_session_menu, cloud_trigger_summary,
+    global_computer_agents, is_built_in_agent, status_row_for, try_selected_agent,
 };
-use crate::features::session_ports::HOSTED_AGENT_LABEL as LABEL;
-use crate::features::session_ports::HOSTED_ICON_KEY;
 use crate::ui::components::{Menu, PopoverMenu};
 use gpui::{prelude::*, *};
 use std::cell::Cell;
@@ -40,17 +39,23 @@ fn start_sign_in_notice(
         })
 }
 
-/// Wires Cloud's own picker and pre-submit switch onto `conv` (whether it
-/// starts as a hosted chat or a restored chat of one of the computer's CLIs,
-/// `initial`).
+/// Wires Cloud's own picker and pre-submit switch onto `conv`.
+///
+/// Every Cloud Computer conversation runs over a [`CloudComputerSessionPort`].
+/// When `pinned` is `false` (an unstarted built-in Agent draft), the picker
+/// lets the user switch between the built-in Agent and any pinned CLI before
+/// the first message is sent; once started (or restored), the picker stays
+/// pinned to that chat's Agent.
 pub(super) fn attach_cloud_picker(
     conv: &mut UnifiedChatConversation,
     project_id: String,
-    initial: Option<Arc<CloudComputerSessionPort>>,
+    initial: Arc<CloudComputerSessionPort>,
+    pinned: bool,
     window: &mut Window,
     cx: &mut Context<UnifiedChatConversation>,
 ) {
-    let slot: Arc<Mutex<Option<Arc<CloudComputerSessionPort>>>> = Arc::new(Mutex::new(initial));
+    let slot: Arc<Mutex<Arc<CloudComputerSessionPort>>> = Arc::new(Mutex::new(initial));
+    let pinned_flag = Rc::new(Cell::new(pinned));
     let picker_open = Rc::new(Cell::new(false));
     let store = global_computer_agents(cx);
     cx.observe_in(&store, window, |s, _, window, cx| {
@@ -58,70 +63,85 @@ pub(super) fn attach_cloud_picker(
     })
     .detach();
 
-    // 1. Draft runtime preview for an unstarted hosted draft whose computer
-    //    has a CLI chosen.
+    // 1. Draft runtime preview for an unstarted draft whose computer has a CLI
+    //    chosen in the picker.
     {
         let pid = project_id.clone();
-        let slot = slot.clone();
+        let pinned_flag = pinned_flag.clone();
         conv.set_draft_runtime_override(Some(Rc::new(move |snap, cx| {
-            if slot.lock().unwrap().is_some()
-                || snap.session_id.is_some()
-                || !snap.is_empty_conversation()
-            {
+            if pinned_flag.get() || snap.session_id.is_some() || !snap.is_empty_conversation() {
                 return None;
             }
             let agent = try_selected_agent(cx, &pid)?;
             Some((
                 agent_label(&agent),
                 agent_icon_key(&agent),
-                true, // no hosted compute pre-warm while typing for a CLI
+                true, // no extra compute pre-warm while typing for a CLI
             ))
         })));
     }
 
     // 2. Pre-submit hook: a CLI not signed in there opens its sign-in; an
-    //    unstarted hosted draft switches to a chat of the chosen CLI.
+    //    unstarted draft switches port if the user picked another Agent before
+    //    sending.
     {
         let pid = project_id.clone();
         let slot = slot.clone();
+        let pinned_flag = pinned_flag.clone();
         let open_flag = picker_open.clone();
         conv.set_before_submit_hook(Some(Rc::new(move |snap, _window, cx| {
             let store = global_computer_agents(cx);
-            if let Some(port) = slot.lock().unwrap().clone() {
+            let is_pinned =
+                pinned_flag.get() || snap.session_id.is_some() || !snap.is_empty_conversation();
+            if is_pinned {
+                let port = slot.lock().unwrap().clone();
                 let agent = port.agent();
-                if store.read(cx).readiness(&pid, &agent) == Readiness::NeedsSignIn {
+                if !is_built_in_agent(&agent)
+                    && store.read(cx).readiness(&pid, &agent) == Readiness::NeedsSignIn
+                {
                     return BeforeSubmitOutcome::Block(Some(start_sign_in_notice(
                         &store, &pid, &agent, cx,
                     )));
                 }
                 return BeforeSubmitOutcome::Proceed;
             }
-            // Only unstarted hosted drafts switch to a CLI.
-            if snap.session_id.is_some() || !snap.is_empty_conversation() {
-                return BeforeSubmitOutcome::Proceed;
-            }
-            let Some(choice) = store.read(cx).active_selection(&pid) else {
-                return BeforeSubmitOutcome::Proceed;
-            };
-            if store.read(cx).readiness(&pid, &choice.agent) == Readiness::NeedsSignIn {
-                let notice = start_sign_in_notice(&store, &pid, &choice.agent, cx);
+            let desired = store
+                .read(cx)
+                .project(&pid)
+                .map(|p| p.effective_choice())
+                .unwrap_or_else(|| AgentChoice {
+                    agent: built_in_agent(),
+                    model: None,
+                    effort: None,
+                });
+            if !is_built_in_agent(&desired.agent)
+                && store.read(cx).readiness(&pid, &desired.agent) == Readiness::NeedsSignIn
+            {
+                let notice = start_sign_in_notice(&store, &pid, &desired.agent, cx);
                 return BeforeSubmitOutcome::Block(Some(notice));
             }
-            match crate::features::cloud::agent_compute::store::computer_port(
-                &store, &pid, choice, cx,
-            ) {
-                Ok(port) => {
-                    *slot.lock().unwrap() = Some(port.clone());
-                    open_flag.set(false);
-                    BeforeSubmitOutcome::SwitchPort(port)
+            let current = slot.lock().unwrap().choice();
+            if current.agent != desired.agent {
+                match crate::features::cloud::agent_compute::store::computer_port(
+                    &store, &pid, desired, cx,
+                ) {
+                    Ok(port) => {
+                        *slot.lock().unwrap() = port.clone();
+                        pinned_flag.set(true);
+                        open_flag.set(false);
+                        return BeforeSubmitOutcome::SwitchPort(port);
+                    }
+                    Err(err) => return BeforeSubmitOutcome::Block(Some(err)),
                 }
-                Err(err) => BeforeSubmitOutcome::Block(Some(err)),
             }
+            slot.lock().unwrap().choose(desired.model, desired.effort);
+            pinned_flag.set(true);
+            BeforeSubmitOutcome::Proceed
         })));
     }
 
-    // 3. The composer's picker: the hosted Agent / CLI switcher, or a started
-    //    CLI chat's own model choice.
+    // 3. The composer's picker: the built-in Agent / CLI switcher for unstarted
+    //    drafts, or a started chat's own pinned Agent & model choice.
     let conv_weak = cx.weak_entity();
     let ctrl: UnifiedSessionController = conv.controller().clone();
     conv.set_custom_picker(
@@ -130,27 +150,33 @@ pub(super) fn attach_cloud_picker(
             let port = slot.lock().unwrap().clone();
             let open = picker_open.get();
             let disabled = snap.is_teammate_readonly() || snap.running() || snap.submitting;
-            let hosted_started = port.is_none() && snap.session_id.is_some();
+            let is_pinned =
+                pinned_flag.get() || snap.session_id.is_some() || !snap.is_empty_conversation();
+            let choice = port.choice();
 
-            if hosted_started {
-                let selector = SharedString::from(format!("cloud-chat-agent-picker:{LABEL}"));
-                return session_trigger(
-                    "cloud-chat-agent-picker-trigger",
-                    selector,
-                    Some(HOSTED_ICON_KEY),
-                    (LABEL.to_owned(), None),
-                    false,
-                    true,
-                    cx,
-                )
-                .into_any_element();
+            if is_pinned && is_built_in_agent(&choice.agent) {
+                let has_models = store.read(cx).project(&project_id).is_some_and(|p| {
+                    !p.controls_for(&choice.agent, choice.model.as_deref())
+                        .is_empty()
+                });
+                if !has_models {
+                    let selector =
+                        SharedString::from(format!("cloud-chat-agent-picker:{CLOUD_AGENT_LABEL}"));
+                    return session_trigger(
+                        "cloud-chat-agent-picker-trigger",
+                        selector,
+                        Some(CLOUD_AGENT_ICON_KEY),
+                        (CLOUD_AGENT_LABEL.to_owned(), None),
+                        false,
+                        true,
+                        cx,
+                    )
+                    .into_any_element();
+                }
             }
 
-            let pinned = port.as_ref().map(|p| {
-                let choice = p.choice();
-                (choice.agent, choice.model)
-            });
-            let (icon_key, label, effort) = match &pinned {
+            let pinned_choice = is_pinned.then_some((choice.agent, choice.model));
+            let (icon_key, label, effort) = match &pinned_choice {
                 Some((agent, model)) => cloud_pinned_trigger_summary(
                     store.read(cx),
                     &project_id,
@@ -194,7 +220,7 @@ pub(super) fn attach_cloud_picker(
                 .content(move |dismiss, _, cx| {
                     let menu = Menu::new("cloud-chat-agent-menu")
                         .on_dismiss(move |window, cx| dismiss(window, cx));
-                    let spec = if let Some((agent, model)) = pinned.clone() {
+                    let spec = if let Some((agent, model)) = pinned_choice.clone() {
                         let ctrl_cb = ctrl_menu.clone();
                         let port_cb = port_menu.clone();
                         cloud_pinned_session_menu(
@@ -206,9 +232,7 @@ pub(super) fn attach_cloud_picker(
                             disabled,
                             Rc::new(move |id, value, _window, _cx| match id {
                                 AgentSessionControlId::Model => {
-                                    if let Some(port) = &port_cb {
-                                        port.choose(Some(value.clone()), port.choice().effort);
-                                    }
+                                    port_cb.choose(Some(value.clone()), port_cb.choice().effort);
                                     ctrl_cb.set_controls(Some(value), None, None)
                                 }
                                 AgentSessionControlId::Effort => {

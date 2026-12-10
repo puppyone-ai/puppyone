@@ -265,47 +265,15 @@ fn a_pending_history_preparation_blocks_terminal_launch_in_the_same_tab(cx: &mut
     });
 }
 
-fn empty_hosted_history(dir: &Path) -> std::sync::Arc<crate::features::cloud::Hub> {
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
-    struct NoRequests;
-    impl Transport for NoRequests {
-        fn request(
-            &self,
-            _: crate::cloud::auth::model::ApiRequest,
-        ) -> Result<serde_json::Value, Error> {
-            panic!("history admission must not allocate or query a hosted conversation")
-        }
-        fn events(
-            &self,
-            _: &str,
-            _: u64,
-            _: &crate::cloud::auth::Cancellation,
-        ) -> Result<Vec<Event>, Error> {
-            panic!("history admission must not observe a hosted conversation")
-        }
-    }
-    crate::features::cloud::Hub::new(
-        Client::new(
-            std::sync::Arc::new(NoRequests),
-            "project-a".into(),
-            "workbench-a".into(),
-        ),
-        "admission-fixture".into(),
-        dir.to_path_buf(),
-        Box::new(|| {}),
-    )
-}
-
 #[gpui::test]
-fn missing_hosted_history_stays_on_the_launcher_instead_of_creating_a_new_chat(
+fn unauthenticated_cloud_history_stays_on_the_launcher_instead_of_creating_a_new_chat(
     cx: &mut TestAppContext,
 ) {
     let (workbench, launcher, cx) = compose(cx);
     let root = tempfile::tempdir().unwrap();
-    let receipts = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| {
         l.show_local(root.path().to_path_buf(), cx);
-        l.open_hub_for_test(empty_hosted_history(receipts.path()));
+        l.open_cloud_project_for_test("project-a");
     });
     let tab = workbench
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
@@ -315,7 +283,7 @@ fn missing_hosted_history_stays_on_the_launcher_instead_of_creating_a_new_chat(
         title: "Saved".into(),
         icon_key: None,
         payload: AgentChatHistoryPayload {
-            runtime_id: "cloud-pi".into(),
+            runtime_id: "puppyone-agent".into(),
             session_id: "removed-session".into(),
         },
     };
@@ -325,25 +293,22 @@ fn missing_hosted_history_stays_on_the_launcher_instead_of_creating_a_new_chat(
     workbench.read_with(cx, |w, _| {
         assert!(
             w.is_launcher(root.path(), tab),
-            "a missing locator must never become a new conversation"
+            "an unreachable cloud computer must stay on the launcher"
         );
-        assert_eq!(w.creation_failure_tab(), Some(tab));
         assert!(
             w.can_create(ItemKind::Chat),
             "failure releases the preparation"
         );
     });
-    assert_eq!(receipts.path().read_dir().unwrap().count(), 0);
 }
 
 #[gpui::test]
 fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestAppContext) {
     let (workbench, launcher, cx) = compose(cx);
     let root = tempfile::tempdir().unwrap();
-    let receipts = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| {
         l.show_local(root.path().to_path_buf(), cx);
-        l.open_hub_for_test(empty_hosted_history(receipts.path()));
+        l.open_cloud_project_for_test("project-a");
     });
     let tab = workbench.update(cx, |w, cx| {
         for n in 0..8 {
@@ -368,7 +333,7 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
         title: "Saved".into(),
         icon_key: None,
         payload: AgentChatHistoryPayload {
-            runtime_id: "cloud-pi".into(),
+            runtime_id: "puppyone-agent".into(),
             session_id: "saved-session".into(),
         },
     };
@@ -380,7 +345,6 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
         assert_eq!(w.creation_failure_tab(), None);
         assert_eq!(w.tab_count(), 9);
     });
-    assert_eq!(receipts.path().read_dir().unwrap().count(), 0);
 }
 
 /// `delays compact feedback outside the Agent list, adds results
@@ -624,34 +588,9 @@ fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
 /// discovery to scan or to wait on.
 #[gpui::test]
 fn a_hosted_launcher_offers_its_agent_without_a_shell_or_local_discovery(cx: &mut TestAppContext) {
-    use crate::cloud::auth::{Cancellation, model::ApiRequest};
-    use crate::features::cloud::Hub;
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
-    struct Offline;
-    impl Transport for Offline {
-        fn request(&self, _: ApiRequest) -> Result<serde_json::Value, Error> {
-            Err(Error {
-                status: None,
-                code: None,
-                request_id: None,
-                unknown: false,
-                message: "offline".into(),
-            })
-        }
-        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
-            Ok(vec![])
-        }
-    }
     let (workbench, launcher, cx) = compose(cx);
-    let dir = tempfile::tempdir().unwrap();
-    let hub = Hub::new(
-        Client::new(Arc::new(Offline), "project-a".into(), "wb-1".into()),
-        "puppyone-cloud://test/hosted-launcher".into(),
-        dir.path().to_path_buf(),
-        Box::new(|| {}),
-    );
     launcher.update(cx, |l, cx| {
-        l.open_hub_for_test(hub);
+        l.open_cloud_project_for_test("project-a");
         l.show(PathBuf::from("hosted-launcher"), cx);
         l.discovery_override = true;
         l.scanning = true;
@@ -680,8 +619,7 @@ fn a_hosted_launcher_offers_its_agent_without_a_shell_or_local_discovery(cx: &mu
     assert_eq!(launcher.read_with(cx, |l, _| l.discovery_label()), None);
 }
 
-/// A Cloud Project's launcher with a fixture computer: an offline hosted
-/// `Hub` for `project`, shown in a new tab.
+/// A Cloud Project's launcher with a fixture computer, shown in a new tab.
 fn cloud_launcher<'a>(
     cx: &'a mut TestAppContext,
     project: &str,
@@ -691,37 +629,9 @@ fn cloud_launcher<'a>(
     Id,
     &'a mut VisualTestContext,
 ) {
-    use crate::cloud::auth::{Cancellation, model::ApiRequest};
-    use crate::features::cloud::Hub;
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
-    use serde_json::Value;
-
-    struct Offline;
-    impl Transport for Offline {
-        fn request(&self, _: ApiRequest) -> Result<Value, Error> {
-            Err(Error {
-                status: None,
-                code: None,
-                request_id: None,
-                unknown: false,
-                message: "offline".into(),
-            })
-        }
-        fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
-            Ok(vec![])
-        }
-    }
-
     let (workbench, launcher, cx) = compose(cx);
-    let dir = std::env::temp_dir().join(format!("puppyone-test-{project}"));
-    let hub = Hub::new(
-        Client::new(Arc::new(Offline), project.into(), "wb-1".into()),
-        format!("puppyone-cloud://test/{project}"),
-        dir,
-        Box::new(|| {}),
-    );
     launcher.update(cx, |l, cx| {
-        l.open_hub_for_test(hub);
+        l.open_cloud_project_for_test(project);
         l.show(PathBuf::from(project), cx);
     });
     let tab = workbench
@@ -2672,78 +2582,25 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
 fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwards_to_cloud_run(
     cx: &mut TestAppContext,
 ) {
+    use crate::features::cloud::agent_compute::{built_in_agent, testing};
     use crate::ui::form_input::PastedFiles;
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
-    use base64::Engine as _;
     use gpui::{Image, ImageFormat};
-    use std::sync::{Arc, Mutex};
-
-    struct RecordingCloudTransport {
-        submitted_bodies: Arc<Mutex<Vec<serde_json::Value>>>,
-    }
-    impl Transport for RecordingCloudTransport {
-        fn request(
-            &self,
-            req: crate::cloud::auth::model::ApiRequest,
-        ) -> Result<serde_json::Value, Error> {
-            if req.path.ends_with("/agents/runs") && req.method == "POST" {
-                let body = req.body.clone().unwrap_or_else(|| serde_json::json!({}));
-                self.submitted_bodies.lock().unwrap().push(body.clone());
-                let prompt = body
-                    .get("prompt")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_owned();
-                return Ok(serde_json::json!({
-                    "data": {
-                        "id": "run-cloud-img-1",
-                        "project_id": "project-a",
-                        "session_id": "sess-cloud-img-1",
-                        "status": "completed",
-                        "prompt": prompt,
-                        "output": "Analyzed image"
-                    }
-                }));
-            }
-            if req.path.contains("/agents/sessions") {
-                return Ok(serde_json::json!({ "data": [] }));
-            }
-            Ok(serde_json::json!({ "data": {} }))
-        }
-        fn events(
-            &self,
-            _: &str,
-            _: u64,
-            _: &crate::cloud::auth::Cancellation,
-        ) -> Result<Vec<Event>, Error> {
-            Ok(Vec::new())
-        }
-    }
 
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
     cx.update(|window, _| window.activate_window());
 
-    let submitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
-    let receipts = tempfile::tempdir().unwrap();
-    let hub = crate::features::cloud::Hub::new(
-        Client::new(
-            Arc::new(RecordingCloudTransport {
-                submitted_bodies: submitted.clone(),
-            }),
-            "project-a".into(),
-            "workbench-a".into(),
-        ),
-        "cloud-launcher-multimodal".into(),
-        receipts.path().to_path_buf(),
-        Box::new(|| {}),
-    );
+    let computer = testing::computer(true, &[]);
+    cx.update(|_, cx| {
+        let store = crate::features::cloud::global_computer_agents(cx);
+        testing::install(&store, &computer, cx);
+    });
 
     let cloud_root = MachineId::cloud_tab_root("project-a");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
-        l.open_hub_for_test(hub);
+        l.open_cloud_project_for_test("project-a");
         l.discovery_override = true;
         l.scanning = false;
         cx.notify();
@@ -2840,94 +2697,42 @@ fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwa
         l.submit_hero(slot, 0, Some(tab), w, cx);
     });
 
-    // Wait for background Cloud submit thread to hit our RecordingCloudTransport.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while submitted.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+    // Wait for background Cloud Computer Host submit to reach the Host.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while computer.host.turns.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let bodies = submitted.lock().unwrap();
-    assert_eq!(bodies.len(), 1, "expected 1 POST /agents/runs submission");
-    assert_eq!(bodies[0]["prompt"], "Explain this chart");
-    let attachments = bodies[0]["attachments"]
-        .as_array()
-        .expect("attachments array sent to Cloud");
-    assert_eq!(attachments.len(), 1);
-    assert_eq!(attachments[0]["kind"], "image");
-    assert_eq!(attachments[0]["mime_type"], "image/png");
+    let turns = computer.host.turns.lock().unwrap();
     assert_eq!(
-        attachments[0]["data_base64"],
-        base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+        *turns,
+        vec![(built_in_agent(), "Explain this chart".to_owned())],
+        "expected built-in Agent turn on Cloud Computer Host"
     );
+    assert_eq!(*computer.host.turn_images.lock().unwrap(), vec![1]);
 }
 
 #[gpui::test]
 fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppContext) {
+    use crate::features::cloud::agent_compute::{built_in_agent, testing};
     use crate::ui::form_input::PastedFiles;
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
     use gpui::{Image, ImageFormat};
-    use std::sync::{Arc, Mutex};
-
-    struct RecordingCloudTransport {
-        submitted_bodies: Arc<Mutex<Vec<serde_json::Value>>>,
-    }
-    impl Transport for RecordingCloudTransport {
-        fn request(
-            &self,
-            req: crate::cloud::auth::model::ApiRequest,
-        ) -> Result<serde_json::Value, Error> {
-            if req.path.ends_with("/agents/runs") && req.method == "POST" {
-                let body = req.body.clone().unwrap_or_else(|| serde_json::json!({}));
-                self.submitted_bodies.lock().unwrap().push(body);
-                return Ok(serde_json::json!({
-                    "data": {
-                        "id": "run-cloud-img-only",
-                        "project_id": "project-b",
-                        "session_id": "sess-cloud-img-only",
-                        "status": "completed",
-                        "prompt": "",
-                        "output": "Got image"
-                    }
-                }));
-            }
-            if req.path.contains("/agents/sessions") {
-                return Ok(serde_json::json!({ "data": [] }));
-            }
-            Ok(serde_json::json!({ "data": {} }))
-        }
-        fn events(
-            &self,
-            _: &str,
-            _: u64,
-            _: &crate::cloud::auth::Cancellation,
-        ) -> Result<Vec<Event>, Error> {
-            Ok(Vec::new())
-        }
-    }
 
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
     cx.update(|window, _| window.activate_window());
 
-    let submitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
-    let receipts = tempfile::tempdir().unwrap();
-    let hub = crate::features::cloud::Hub::new(
-        Client::new(
-            Arc::new(RecordingCloudTransport {
-                submitted_bodies: submitted.clone(),
-            }),
-            "project-b".into(),
-            "workbench-b".into(),
-        ),
-        "cloud-launcher-image-only".into(),
-        receipts.path().to_path_buf(),
-        Box::new(|| {}),
-    );
+    let computer = testing::computer(true, &[]);
+    cx.update(|_, cx| {
+        let store = crate::features::cloud::global_computer_agents(cx);
+        testing::install(&store, &computer, cx);
+    });
 
     let cloud_root = MachineId::cloud_tab_root("project-b");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
-        l.open_hub_for_test(hub);
+        l.open_cloud_project_for_test("project-b");
         l.discovery_override = true;
         l.scanning = false;
         cx.notify();
@@ -2951,52 +2756,23 @@ fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppConte
         l.submit_hero(slot, 0, Some(tab), w, cx);
     });
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while submitted.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while computer.host.turns.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let bodies = submitted.lock().unwrap();
     assert_eq!(
-        bodies.len(),
-        1,
-        "image-only Cloud launcher submit must dispatch POST /agents/runs"
+        *computer.host.turns.lock().unwrap(),
+        vec![(built_in_agent(), String::new())]
     );
-    assert_eq!(bodies[0]["attachments"].as_array().unwrap().len(), 1);
+    assert_eq!(*computer.host.turn_images.lock().unwrap(), vec![1]);
 }
 
 #[gpui::test]
 fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &mut TestAppContext) {
     use crate::agent::connections::legacy_runtime_registry::Runtime;
     use crate::features::cloud::agent_compute::testing;
-    use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct ZeroCallTransport(AtomicUsize);
-    impl Transport for ZeroCallTransport {
-        fn request(
-            &self,
-            _: crate::cloud::auth::model::ApiRequest,
-        ) -> Result<serde_json::Value, Error> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Err(Error {
-                status: Some(404),
-                code: Some("not_found"),
-                request_id: None,
-                unknown: false,
-                message: "unexpected hosted call".into(),
-            })
-        }
-        fn events(
-            &self,
-            _: &str,
-            _: u64,
-            _: &crate::cloud::auth::Cancellation,
-        ) -> Result<Vec<Event>, Error> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(Vec::new())
-        }
-    }
+    use std::sync::atomic::Ordering;
 
     let (workbench, launcher, cx) = compose(cx);
     let computer = testing::computer(false, &["codex"]);
@@ -3004,18 +2780,10 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         let store = crate::features::cloud::global_computer_agents(cx);
         testing::install(&store, &computer, cx);
     });
-    let dir = tempfile::tempdir().unwrap();
-    let transport = Arc::new(ZeroCallTransport(AtomicUsize::new(0)));
-    let hub = crate::features::cloud::Hub::new(
-        Client::new_optional(transport.clone(), "proj-bondi".into(), None),
-        "cloud-computer-reopen-test".into(),
-        dir.path().to_path_buf(),
-        Box::new(|| {}),
-    );
     let cloud_root = MachineId::cloud_tab_root("proj-bondi");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
-        l.open_hub_for_test(hub);
+        l.open_cloud_project_for_test("proj-bondi");
         cx.notify();
     });
 
@@ -3044,8 +2812,7 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
     };
     assert_eq!(runtime_id.as_deref(), Some("codex"));
     assert_eq!(thread, None);
-    // Neither the hosted Control Plane nor the computer was touched.
-    assert_eq!(transport.0.load(Ordering::SeqCst), 0);
+    // The computer was not woken or touched.
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);
     assert_eq!(computer.cloud.reads.load(Ordering::SeqCst), 0);
 }

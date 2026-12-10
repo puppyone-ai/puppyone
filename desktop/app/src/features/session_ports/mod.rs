@@ -8,15 +8,13 @@
 //! - [`local`]: this computer's in-process `po-agent` engine (the window's
 //!   client of the Agent host, moved here from `desktop_agent`);
 //! - [`remote_host`]: another computer over SSH;
-//! - [`cloud_hosted`]: PuppyOne Cloud's hosted Agent (`cloud-pi`);
-//! - [`cloud_computer`]: the user's own CLI Agent on their cloud computer,
-//!   through the computer's PuppyOne Host;
+//! - [`cloud_computer`]: the person's cloud computer (built-in PuppyOne Agent
+//!   and pinned CLIs), through the computer's PuppyOne Host;
 //! - [`memory`]: an in-memory reference implementation for tests.
 //!
 //! The contract's `session_port::conformance` suite runs against `memory`,
-//! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`);
-//! the two Cloud ports join it next, over a scripted Cloud.
-// All five session ports live in po-client; desktop only keeps the two
+//! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`).
+// All four session ports live in po-client; desktop only keeps the two
 // GPUI adapters for the local host (the process-wide AgentHost global and
 // the window's UiRuntime executor).
 // The engine in this process: tests and development captures only; every
@@ -28,24 +26,13 @@ mod agent_host_global;
 mod window_runtime;
 #[allow(unused_imports)]
 pub use po_client::features::session_ports::cloud_computer;
-use po_client::features::session_ports::{cloud_hosted, local, memory, remote_host};
+use po_client::features::session_ports::{local, memory, remote_host};
 
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use agent_host_global::install_for_test;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use agent_host_global::{InProcessEngine, agent_host};
-pub(crate) use cloud_hosted::clear_transcript_memory;
-#[cfg(test)]
-pub(crate) use cloud_hosted::{
-    CloudAgentSessionPort, CloudAgentState, error_diagnostic_lines, error_label_key,
-};
-#[allow(unused_imports)]
-pub use cloud_hosted::{
-    CloudHostedSessionPort, HOSTED_ICON_KEY, HOSTED_RUNTIME_ID, HostedHistory, Hub, HubPool,
-    INSTALLATION_ID as HOSTED_INSTALLATION_ID, LABEL as HOSTED_AGENT_LABEL,
-    project_cloud_agent_runs_with_context, storage_dir as hosted_storage_dir,
-};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use local::{

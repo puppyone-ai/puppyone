@@ -960,7 +960,7 @@ impl UnifiedChatConversation {
         }
         impl AgentSessionPort for ChatSyncLabPort {
             fn capabilities(&self) -> MachineCapabilities {
-                MachineCapabilities::cloud_hosted()
+                MachineCapabilities::cloud_computer(Vec::new())
             }
             fn list_sessions(
                 &self,

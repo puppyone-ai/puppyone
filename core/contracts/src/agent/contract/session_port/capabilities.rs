@@ -222,19 +222,11 @@ impl MachineCapabilities {
         }
     }
 
-    /// Standard capability profile for PuppyOne Cloud hosted sandboxes (`cloud-pi`).
-    pub fn cloud_hosted() -> Self {
+    /// Standard capability profile for a Cloud Computer running PuppyOne Host.
+    pub fn cloud_computer(providers: Vec<ProviderCapability>) -> Self {
         Self {
             machine_kind: MachineKind::Cloud,
-            providers: vec![ProviderCapability {
-                id: "cloud-pi".into(),
-                display_name: "PuppyOne Agent".into(),
-                icon_key: Some("puppyone-agent".into()),
-                models: Vec::new(),
-                modes: Vec::new(),
-                billing: ProviderBillingMode::ManagedBilled,
-                supports_model_connections: false,
-            }],
+            providers,
             attachments: AttachmentCapabilities {
                 images: true,
                 files: false,
@@ -248,14 +240,14 @@ impl MachineCapabilities {
                 multi_sender: true,
             },
             supports_steer: false,
-            supports_questions: false,
+            supports_questions: true,
             supports_approvals: true,
             supports_durable_cursor: true,
             supports_compute_wake: true,
             supports_model_connections: false,
             supports_slash_commands: false,
             delayed_loading_reveal_ms: 150,
-            close_policy: SessionClosePolicy::BlockWhileUnconfirmed,
+            close_policy: SessionClosePolicy::AlwaysAllow,
             reports_session_state: false,
         }
     }

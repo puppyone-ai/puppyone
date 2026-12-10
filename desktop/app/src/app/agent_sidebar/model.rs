@@ -359,7 +359,10 @@ impl AgentSidebar {
                     runtime_id.as_deref(),
                     runtime.as_str(),
                     thread.as_deref(),
-                ).is_some()
+                )
+                .is_some_and(|(agent, _)| {
+                    !crate::features::cloud::agent_compute::is_built_in_agent(&agent)
+                })
             )
             && let (Some(pid), Some(sid)) = (session.cloud_project.as_deref(), session.thread_id())
         {

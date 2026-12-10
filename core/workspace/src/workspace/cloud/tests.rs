@@ -1726,39 +1726,6 @@ fn a_cloud_workspace_bounds_text_at_8_mib() {
     assert!(ws.read(p("big.md")).is_err());
     assert_eq!(ws.read(p("live.md")).unwrap().text, "live before Git\n");
 }
-#[test]
-fn a_bounded_event_read_ends_at_its_heartbeat_or_its_deadline_without_touching_the_run() {
-    use super::agent::{BrokerTransport, Transport};
-    let f = Fixture::new();
-    let transport = BrokerTransport {
-        broker: f.broker.clone(),
-        binding: f.binding.clone(),
-        cancel: Cancellation::default(),
-        wait: Duration::from_millis(300),
-    };
-    let cancel = Cancellation::default();
-    // Events, then a heartbeat: the batch ends over a connection left open.
-    let started = Instant::now();
-    let events = transport.events("run-1", 3, &cancel).unwrap();
-    assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), vec![4, 5]);
-    assert_eq!(events[1].data, json!({"n": 5}));
-    assert!(started.elapsed() < Duration::from_millis(250));
-    // Only heartbeats: an empty batch at the deadline, not an error.
-    let started = Instant::now();
-    assert!(transport.events("run-idle", 0, &cancel).unwrap().is_empty());
-    assert!(started.elapsed() >= Duration::from_millis(280));
-    // The caller's cancellation is not a deadline.
-    cancel.cancel();
-    assert!(transport.events("run-idle", 0, &cancel).is_err());
-    assert!(
-        f.state
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|(m, p)| m == "GET" || !p.contains("/stop"))
-    );
-}
 /// Matrix row 5: a document read under one lease saves under the next one
 /// for the same account, Project and workbench.
 #[test]

@@ -137,6 +137,7 @@ fn app_id(agent: &str) -> String {
 }
 
 type AccessProvider = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
+type SessionsListener = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct ListenerHandle {
     wake: Wake,
@@ -192,6 +193,7 @@ pub(crate) struct AgentsCore {
     agents: Mutex<ComputerAgents>,
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
+    sessions_listener: Mutex<Option<SessionsListener>>,
     /// The signed-in account's way to its computers' Hosts, and whose it is.
     hosts: Mutex<Option<(String, Arc<Hosts>)>>,
 }
@@ -202,12 +204,27 @@ impl AgentsCore {
             agents: Mutex::new(ComputerAgents::new(pace)),
             access: Mutex::new(None),
             listener: Mutex::new(None),
+            sessions_listener: Mutex::new(None),
             hosts: Mutex::new(None),
         })
     }
 
     pub(crate) fn set_access_provider(&self, provider: AccessProvider) {
         *self.access.lock().unwrap() = Some(provider);
+    }
+
+    pub(crate) fn set_sessions_listener(&self, listener: SessionsListener) {
+        *self.sessions_listener.lock().unwrap() = Some(listener);
+    }
+
+    pub(crate) fn probe_status(self: &Arc<Self>, computer_id: &str) {
+        let access = self.current_access();
+        let step = self
+            .agents
+            .lock()
+            .unwrap()
+            .probe_status(computer_id, access);
+        self.drive(computer_id, step);
     }
 
     fn attach_events(self: &Arc<Self>, events: Arc<dyn AgentsEvents>) -> Arc<ListenerHandle> {
@@ -234,6 +251,9 @@ impl AgentsCore {
     fn notify(&self, computer_id: &str) {
         if let Some(handle) = self.listener.lock().unwrap().clone() {
             handle.notify(computer_id);
+        }
+        if let Some(cb) = self.sessions_listener.lock().unwrap().clone() {
+            cb(computer_id);
         }
     }
 
@@ -726,7 +746,10 @@ mod unit_tests {
             &self,
             ctx: HostExecutionContext,
         ) -> Result<HostExecutionOutput, SessionPortError> {
-            if ctx.turn.provider_id.as_deref() != Some("codex") {
+            let provider = ctx.turn.provider_id.as_deref().unwrap_or_default();
+            if provider != "codex"
+                && !po_client::features::session_ports::cloud_computer::is_built_in_agent(provider)
+            {
                 return Err(SessionPortError::new(
                     SessionPortErrorCode::Unauthorized,
                     "not signed in",
@@ -734,7 +757,7 @@ mod unit_tests {
                 ));
             }
             Ok(HostExecutionOutput {
-                assistant_text: format!("codex ran {}", ctx.turn.prompt_text()),
+                assistant_text: format!("{provider} ran {}", ctx.turn.prompt_text()),
                 tools: Vec::new(),
                 state: DurableRunState::Succeeded,
                 error_code: None,
@@ -957,5 +980,54 @@ mod unit_tests {
         assert_eq!(status.tone, AgentStatusTone::Waiting);
         assert!(status.hint.is_some());
         needs.leave();
+    }
+
+    #[test]
+    fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
+        use po_client::features::session_ports::cloud_computer::built_in_agent;
+
+        let (agents, events, _root) = agents_on_a_computer();
+        let built_in = built_in_agent();
+        let port = agents
+            .core
+            .computer_port(
+                "proj-1",
+                AgentChoice {
+                    agent: built_in.clone(),
+                    model: None,
+                    effort: None,
+                },
+            )
+            .unwrap();
+        let run = port
+            .submit(SubmitTurn {
+                request_id: "built-in-turn-1".into(),
+                parts: vec![InputPart::Text {
+                    text: "check workspace".into(),
+                }],
+                ..SubmitTurn::default()
+            })
+            .expect("built-in Agent runs on the cloud computer Host");
+        assert_eq!(run.provider_id.as_deref(), Some(built_in.as_str()));
+        assert!(run.assistant_text.contains("check workspace"));
+
+        // Probe refreshes chats from Host and projects built-in + CLI chats alike.
+        agents.probe_status("proj-1".into());
+        assert!(events.wait_until(Duration::from_secs(20), || {
+            !agents.core.chats("proj-1").is_empty()
+        }));
+        let infos: Vec<_> = agents
+            .core
+            .chats("proj-1")
+            .iter()
+            .filter_map(|chat| crate::places::host_session_info("proj-1", chat))
+            .collect();
+        assert!(
+            infos
+                .iter()
+                .any(|s| s.id == run.session_id && s.agent_id == built_in),
+            "Host session list must expose built-in Agent chats on mobile: {infos:?}"
+        );
+        agents.leave();
     }
 }

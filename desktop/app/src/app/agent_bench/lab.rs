@@ -290,39 +290,16 @@ impl AgentBenchLauncher {
             .is_some_and(|root| self.chats.capture_idle(root, cx))
     }
     /// Dev captures (`cloud-computer:<state>`): a new chat on a fixture cloud
-    /// computer (an offline `Hub`) whose chosen CLI stands at `state` (see
+    /// computer whose chosen CLI stands at `state` (see
     /// `ComputerAgentStore::lab_state`); `menu` and `ready` open the session
     /// menu. Nothing reaches the network.
     pub(crate) fn capture_cloud_computer(&mut self, state: &str, cx: &mut Context<Self>) -> bool {
-        use crate::cloud::auth::{Cancellation, model::ApiRequest};
-        use crate::workspace::cloud::agent::{Client, Error, Event, Transport};
         const PROJECT: &str = "lab-cloud-computer";
-        struct Offline;
-        impl Transport for Offline {
-            fn request(&self, _: ApiRequest) -> Result<serde_json::Value, Error> {
-                Err(Error {
-                    status: None,
-                    code: None,
-                    request_id: None,
-                    unknown: false,
-                    message: "offline".into(),
-                })
-            }
-            fn events(&self, _: &str, _: u64, _: &Cancellation) -> Result<Vec<Event>, Error> {
-                Ok(vec![])
-            }
-        }
         let Some(workbench) = self.workbench.upgrade() else {
             return false;
         };
-        let hub = crate::features::cloud::Hub::new(
-            Client::new(Arc::new(Offline), PROJECT.into(), "wb-lab".into()),
-            "puppyone-cloud://lab/cloud-computer".into(),
-            std::env::temp_dir().join("puppyone-lab-cloud-computer"),
-            Box::new(|| {}),
-        );
         self.active_cloud_target = Some(PROJECT.to_owned());
-        self.pool.register_test_hub(hub, &self.wake);
+        self.pool.register_test_project(PROJECT);
         self.show(PathBuf::from(PROJECT), cx);
         let blank = workbench
             .read(cx)

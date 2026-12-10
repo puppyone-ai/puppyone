@@ -438,3 +438,61 @@ fn reading_the_computer_wakes_nothing() {
     );
     assert!(agents.probe_status("proj-1", Some(access)).jobs.is_empty());
 }
+
+/// The built-in PuppyOne Agent runs directly on the cloud computer's Host
+/// through `CloudComputerSessionPort`: no terminal sign-in is ever needed,
+/// its capabilities report `MachineKind::Cloud`, and Host lists its saved
+/// sessions for reopening.
+#[test]
+fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists_sessions() {
+    use crate::agent::contract::session_port::MachineKind;
+
+    let built_in = built_in_agent();
+    assert!(is_built_in_agent(&built_in));
+    assert!(is_built_in_agent("cloud-pi"));
+    assert_eq!(cloud_computer_agent(&built_in), Some(built_in.clone()));
+    assert_eq!(cloud_computer_agent("cloud-pi"), Some(built_in.clone()));
+
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let (access, _temp) = access_on(&cloud, &host);
+
+    // Built-in Agent never triggers CLI terminal sign-in and is Ready once reached.
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.request_sign_in("proj-1", &built_in, Some(access.clone()));
+    assert!(step.jobs.is_empty() && step.sign_in.is_none());
+    let step = agents.reach("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(agents.readiness("proj-1", &built_in), Readiness::Ready);
+    assert_eq!(
+        agents.project("proj-1").unwrap().effective_choice().agent,
+        built_in
+    );
+
+    let reach_fn: Reach = {
+        let Access { client, hosts } = access.clone();
+        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+    };
+    let port = CloudComputerSessionPort::new(
+        access.hosts.clone(),
+        reach_fn,
+        AgentChoice {
+            agent: built_in.clone(),
+            model: None,
+            effort: None,
+        },
+    );
+    assert_eq!(port.capabilities().machine_kind, MachineKind::Cloud);
+    let run = port.submit(say("summarize readme")).unwrap();
+    assert_eq!(run.state, DurableRunState::Succeeded);
+    assert!(
+        run.assistant_text.contains(&built_in),
+        "expected Host to execute built-in agent, got: {}",
+        run.assistant_text
+    );
+    let listed = port.list_sessions(20).unwrap();
+    assert!(
+        listed.iter().any(|s| s.id == run.session_id),
+        "Host must list the built-in Agent session: {listed:?}"
+    );
+}

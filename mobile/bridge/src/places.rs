@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use po_platform::platform;
 use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
+use po_client::features::session_ports::cloud_computer::{built_in_agent, cloud_computer_agent};
 use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::cloud::{agent, catalog, machines, services};
+use po_workspace::workspace::cloud::{catalog, machines, services};
 use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};
 
 use crate::{Change, Shared};
@@ -219,49 +219,39 @@ fn build_computers(
     computers
 }
 
-/// Reads the computer's chat list again through its Hub: core's
-/// `Hub::refresh_history`, the same read desktop's History makes (hosted
-/// chats; the own CLIs' chats come from the computer's Host whenever it is
-/// reached). The app hears `Change::Sessions` as it starts and lands.
+/// Probes whether the cloud computer is running (no wake) and, when it is,
+/// reads its Host's chat list (both the built-in PuppyOne Agent and pinned
+/// CLIs). The app hears `Change::Sessions` when the Host answers.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
-    let Some(binding) = binding(shared) else { return };
-    let Some(target) = agent::AgentTarget::control_plane(shared.broker.clone(), binding, computer_id) else {
+    if binding(shared).is_none() {
         return;
-    };
-    crate::chat::hub(shared, &target).refresh_history();
+    }
+    shared.agents.probe_status(&computer_id);
 }
 
-/// The computer's chat list, newest first: its hosted chats (core's
-/// `computer_chats`) and the chats its Host keeps for its own CLIs, as of the
-/// last time the computer was reached (reading them wakes nothing).
+/// The computer's chat list, newest first: every chat its Host keeps (built-in
+/// PuppyOne Agent and pinned CLIs), as of the last time the computer was
+/// reached (reading them wakes nothing).
 pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    let hosted = shared.hubs.lock().unwrap().hub_for(computer_id).map(|hub| {
-        computer_chats(&hub)
-            .iter()
-            .map(|ComputerChat::Hosted(r)| session_info(computer_id, r))
-            .collect::<Vec<_>>()
-    });
-    let mut rows = hosted.unwrap_or_default();
-    rows.extend(
-        shared
-            .agents
-            .chats(computer_id)
-            .iter()
-            .filter_map(|chat| cli_session_info(computer_id, chat)),
-    );
+    let mut rows: Vec<SessionInfo> = shared
+        .agents
+        .chats(computer_id)
+        .iter()
+        .filter_map(|chat| host_session_info(computer_id, chat))
+        .collect();
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rows
 }
 
-/// A chat of one of the computer's CLIs, as its Host lists it.
-pub(crate) fn cli_session_info(
+/// A chat kept by the cloud computer's Host (built-in PuppyOne Agent or CLI).
+pub(crate) fn host_session_info(
     computer_id: &str,
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {
-    let agent = chat
-        .provider_id
-        .as_deref()
-        .and_then(po_client::features::session_ports::cloud_computer::cloud_agent)?;
+    let agent = match chat.provider_id.as_deref() {
+        Some(id) => cloud_computer_agent(id)?,
+        None => built_in_agent(),
+    };
     let title = chat.title.clone().filter(|t| !t.trim().is_empty());
     Some(SessionInfo {
         shared: false,
@@ -272,16 +262,4 @@ pub(crate) fn cli_session_info(
         owner_name: None,
         updated_at: chat.updated_at.clone(),
     })
-}
-
-pub(crate) fn session_info(computer_id: &str, r: &agent::Session) -> SessionInfo {
-    SessionInfo {
-        shared: r.is_shared(),
-        id: r.id.clone(),
-        computer_id: computer_id.to_owned(),
-        title: r.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "New chat".into()),
-        agent_id: r.agent_id.clone(),
-        owner_name: r.owner_name.clone(),
-        updated_at: r.updated_at.clone(),
-    }
 }
