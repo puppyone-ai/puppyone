@@ -217,7 +217,7 @@ fn uses_the_first_party_acp_server_and_native_model_and_mode_selection() {
         );
         crate::agent::runtime::agent_runtime_port::assert_agent_runtime_inspection(
             &adapter,
-            &result["inspection"],
+            &crate::agent::runtime::adapter_commands::command(result["inspection"].clone()),
             "hermes",
         )
         .unwrap();

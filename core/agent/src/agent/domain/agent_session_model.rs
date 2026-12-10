@@ -18,7 +18,9 @@ use crate::agent::contract::runtime_schema::{
 use crate::agent::contract::types::AgentEventView;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::is_agent_event_envelope;
-use crate::agent::runtime::agent_runtime_port::{AdapterEventMessage, AgentRuntimeAdapter};
+use crate::agent::runtime::agent_runtime_port::{
+    AdapterEventMessage, AgentRuntimeAdapter, ProviderSessionRecord,
+};
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::SharedTask;
 use crate::clock;
@@ -498,24 +500,18 @@ pub fn persisted_record_from_session(session: &AgentSession) -> Value {
 }
 
 /// `applyProviderSession(session, providerSession)`.
-pub fn apply_provider_session(session: &AgentSession, provider_session: &Value) {
-    let text = |key: &str| {
-        provider_session
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    };
+pub fn apply_provider_session(
+    session: &AgentSession,
+    provider_session: &ProviderSessionRecord,
+) {
+    let text = |field: &Option<String>| field.clone().filter(|v| !v.is_empty());
     let display_name = session.runtime_display_name();
     let mut state = session.state_mut();
-    if let Some(revision) = text("modelBindingRevision") {
+    if let Some(revision) = text(&provider_session.model_binding_revision) {
         state.model_binding_revision = Some(revision);
     }
-    state.provider_session_id = provider_session
-        .get("providerSessionId")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    if let Some(title) = text("title") {
+    state.provider_session_id = provider_session.provider_session_id.clone();
+    if let Some(title) = text(&provider_session.title) {
         let is_placeholder = is_placeholder_session_title(&title, &display_name);
         if is_placeholder {
             if state.title_source == TitleSource::Placeholder {
@@ -527,19 +523,19 @@ pub fn apply_provider_session(session: &AgentSession, provider_session: &Value) 
             state.title_needs_refinement = false;
         }
     }
-    if let Some(model) = text("model") {
+    if let Some(model) = text(&provider_session.model) {
         state.selected_model = Some(model);
     }
-    if let Some(effort) = text("effort") {
+    if let Some(effort) = text(&provider_session.effort) {
         state.selected_effort = Some(effort);
     }
-    if let Some(mode) = text("mode") {
+    if let Some(mode) = text(&provider_session.mode) {
         state.selected_mode = Some(mode);
     }
-    if let Some(created) = text("createdAt") {
+    if let Some(created) = text(&provider_session.created_at) {
         state.created_at = created;
     }
-    state.updated_at = text("updatedAt").unwrap_or_else(clock::now_iso);
+    state.updated_at = text(&provider_session.updated_at).unwrap_or_else(clock::now_iso);
 }
 
 fn list(value: Option<&Value>) -> Vec<Value> {

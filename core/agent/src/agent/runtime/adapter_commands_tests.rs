@@ -109,3 +109,87 @@ fn steer_interrupt_and_resolutions_keep_their_shapes() {
         json!({"requestId": "r", "answers": [["Yes"]], "rejected": false, "turnId": "t"}),
     );
 }
+
+/// What an adapter answers reads back exactly: the typed result serializes
+/// to the JSON the adapter built, runtime-specific keys included.
+fn reads_back<T>(golden: Value) -> T
+where
+    T: AdapterCommand + std::fmt::Debug,
+{
+    let typed = T::from_value(&golden).unwrap();
+    assert_eq!(typed.to_value(), golden);
+    typed
+}
+
+#[test]
+fn an_inspection_reads_back_exactly_with_its_runtime_specific_keys() {
+    let inspection: AdapterInspection = reads_back(json!({
+        "runtime": {"id": "example-runtime", "displayName": "Example"},
+        "readiness": {"status": "ready", "code": "READY"},
+        "account": {"status": "authenticated", "label": "me@example.com"},
+        "providers": [{"id": "openai", "name": "OpenAI"}],
+        "models": [{"id": "gpt-5.4", "model": "gpt-5.4", "displayName": "GPT-5.4"}],
+        "modes": [{"id": "plan", "name": "Plan"}],
+        "commands": [{"name": "compact"}],
+        "capabilities": {"steerTurn": true},
+        "warnings": ["Using a cached model list."],
+        "sessionHistory": {"source": "native"},
+    }));
+    assert_eq!(inspection.models.as_deref().map(<[Value]>::len), Some(1));
+    assert_eq!(inspection.warnings.as_deref(), Some(&["Using a cached model list.".to_string()][..]));
+    assert_eq!(inspection.account.as_ref().unwrap()["status"], "authenticated");
+    assert_eq!(inspection.other["sessionHistory"], json!({"source": "native"}));
+}
+
+#[test]
+fn an_inspection_keeps_a_null_account_readiness_and_runtime() {
+    let inspection: AdapterInspection = reads_back(json!({
+        "runtime": null, "readiness": null, "account": null, "capabilities": null,
+    }));
+    assert_eq!(inspection.account, Some(Value::Null));
+    assert_eq!(AdapterInspection::from_value(&json!({})).unwrap().account, None);
+}
+
+/// The contract reads a missing list and a `null` one alike
+/// (`assert_agent_inspection`, `normalize_inspection`): a `null` list
+/// reads as absent.
+#[test]
+fn an_inspection_reads_a_null_list_as_absent() {
+    let inspection = AdapterInspection::from_value(&json!({"models": null, "warnings": null})).unwrap();
+    assert_eq!(inspection.models, None);
+    assert_eq!(inspection.to_value(), json!({}));
+    assert!(AdapterInspection::from_value(&json!(["not", "a", "record"])).is_err());
+}
+
+#[test]
+fn a_provider_session_reads_its_native_identity_and_selection() {
+    let record: ProviderSessionRecord = reads_back(json!({
+        "providerSessionId": "thread-1",
+        "title": "Fix the build",
+        "model": "gpt-5.4",
+        "effort": "high",
+        "mode": "default",
+        "createdAt": "2026-12-10T01:00:00.000Z",
+        "updatedAt": "2026-12-10T01:01:00.000Z",
+        "modelBindingRevision": "mc_1:rev",
+        "sourceScopeId": "local:abc",
+    }));
+    assert_eq!(record.provider_session_id.as_deref(), Some("thread-1"));
+    assert_eq!(record.model_binding_revision.as_deref(), Some("mc_1:rev"));
+    assert_eq!(record.other["sourceScopeId"], "local:abc");
+    let unnamed = ProviderSessionRecord::from_value(&json!({"providerSessionId": null})).unwrap();
+    assert_eq!(unnamed.provider_session_id, None);
+    assert_eq!(unnamed.to_value(), json!({}));
+    // A runtime's raw value the engine never read (a unix time, a number
+    // for an id) is still not an error: it reads as absent, as before.
+    let raw = ProviderSessionRecord::from_value(&json!({
+        "providerSessionId": 42,
+        "createdAt": 1_788_000_000,
+        "title": "Kept",
+    }))
+    .unwrap();
+    assert_eq!(raw.provider_session_id, None);
+    assert_eq!(raw.created_at, None);
+    assert_eq!(raw.title.as_deref(), Some("Kept"));
+    assert_eq!(ProviderSessionRecord::from_value(&Value::Null).unwrap(), ProviderSessionRecord::default());
+}

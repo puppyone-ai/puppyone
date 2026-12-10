@@ -1,4 +1,5 @@
 //! `tests/unit/agent/runtimes/acp/electron.cursor-acp-adapter.test.mjs`.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::cursor_acp_adapter::cursor_acp_adapter;
 use super::cursor_discovery::{CursorDiscoveryOptions, discover_cursor_backend};
 use super::cursor_identity::CURSOR_RUNTIME_DESCRIPTOR;
@@ -432,7 +433,7 @@ fn uses_agent_acp_with_cursor_login_permissions_questions_and_streaming() {
         let sink = events.clone();
         options.on_event = Rc::new(move |event| sink.borrow_mut().push(event));
         let adapter = cursor_acp_adapter(options).unwrap();
-        let inspection = adapter.inspect().await.unwrap();
+        let inspection = adapter.inspect().await.unwrap().to_value();
         assert_eq!(launches.borrow()[0].args, ["acp"]);
         assert!(
             connection
@@ -458,7 +459,7 @@ fn uses_agent_acp_with_cursor_login_permissions_questions_and_streaming() {
         assert_eq!(capabilities["revision"], "cursor-acp:1:image1:embedded0");
         crate::agent::runtime::agent_runtime_port::assert_agent_runtime_inspection(
             &adapter,
-            &inspection,
+            &crate::agent::runtime::adapter_commands::command(inspection.clone()),
             "cursor",
         )
         .unwrap();
@@ -839,7 +840,7 @@ fn standby_handover_reuses_inspected_cursor_session_exclusively_without_reauthen
 
         // 1. Metadata inspection parks the authenticated, session-ready Cursor ACP connection.
         let inspector = make_adapter("/workspace-a");
-        let inspection = inspector.inspect().await.unwrap();
+        let inspection = inspector.inspect().await.unwrap().to_value();
         assert_eq!(inspection["models"][0]["model"], "auto");
         assert_eq!(spawns.get(), 1);
         assert_eq!(pool.len(), 1);

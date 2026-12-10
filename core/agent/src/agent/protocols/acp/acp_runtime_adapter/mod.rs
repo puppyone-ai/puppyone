@@ -5,6 +5,7 @@ mod lifecycle;
 mod state;
 mod turns;
 
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
     TurnInterrupt, TurnStart, TurnStarted,
@@ -490,22 +491,31 @@ impl AcpRuntimeAdapter {
 }
 
 impl AgentRuntimeAdapter for AcpRuntimeAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        Box::pin(self.inspect_now())
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.inspect_now())
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
-        let selection = selection.to_value();
-        Box::pin(async move {
-            let request = Obj::from(&selection).set("kind", "create").build();
-            Ok(self.bootstrap(&request).await?["providerSession"].clone())
-        })
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            Box::pin(async move {
+                let request = Obj::from(&selection).set("kind", "create").build();
+                Ok(self.bootstrap(&request).await?["providerSession"].clone())
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        Box::pin(async move {
-            let request = Obj::from(&request).set("kind", "resume").build();
-            Ok(self.bootstrap(&request).await?["providerSession"].clone())
-        })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(async move {
+                let request = Obj::from(&request).set("kind", "resume").build();
+                Ok(self.bootstrap(&request).await?["providerSession"].clone())
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let request = request.to_value();

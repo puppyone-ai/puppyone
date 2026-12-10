@@ -1,6 +1,7 @@
 //! Explicit acceptance against installed CLIs. These use the production
 //! discovery and adapter factories, never fake transports. Inference requires
 //! `tools/verify-agent-runtimes.py --live` and the user's existing login.
+use crate::agent::runtime::adapter_commands::{AdapterCommand as _, command};
 use crate::agent::{
     application::tests_support::run_local,
     runtime::{
@@ -198,14 +199,14 @@ fn roundtrip(id: &str) {
         let session = dispose_after(first.as_ref(), async {
             let inspection = first.inspect().await.unwrap();
             assert_agent_runtime_inspection(first.as_ref(), &inspection, id).unwrap();
-            assert_eq!(inspection["capabilities"]["resume"], true);
+            assert_eq!(inspection.to_value()["capabilities"]["resume"], true);
             // An explicit per-session model lets acceptance use an available
             // authenticated provider without changing the user's CLI default.
             let model = std::env::var(format!("PUPPYONE_LIVE_{}_MODEL", id.to_ascii_uppercase())).ok();
             let params = model.as_ref().map_or_else(|| json!({}), |model| json!({"model": model}));
-            let session = first.create_session(params).await.unwrap();
+            let session = first.create_session(command(params)).await.unwrap();
             eprintln!("{id}: first session created (model: {})", model.as_deref().unwrap_or("runtime default"));
-            let turn = first.start_turn(json!({"prompt":format!("Remember this acceptance marker for the next message: {marker}. Reply with exactly that marker. Do not use tools or modify any files.")})).await.unwrap();
+            let turn = first.start_turn(command(json!({"prompt":format!("Remember this acceptance marker for the next message: {marker}. Reply with exactly that marker. Do not use tools or modify any files.")}))).await.unwrap().to_value();
             completed(&events, &turn).await;
             eprintln!("{id}: first turn completed");
             let all = events.borrow();
@@ -214,28 +215,29 @@ fn roundtrip(id: &str) {
             session
         }).await;
         assert!(
-            session["providerSessionId"]
-                .as_str()
+            session
+                .provider_session_id
+                .as_deref()
                 .is_some_and(|s| !s.is_empty())
         );
         let events: Events = Rc::default();
         let second = open(id, root, events.clone()).await;
         dispose_after(second.as_ref(), async {
-            let resumed = second.resume_session(json!({"threadId":session["providerSessionId"]})).await.unwrap();
-            assert_eq!(resumed["providerSessionId"], session["providerSessionId"]);
+            let resumed = second.resume_session(command(json!({"threadId":session.provider_session_id}))).await.unwrap();
+            assert_eq!(resumed.provider_session_id, session.provider_session_id);
             eprintln!("{id}: session resumed through a new adapter");
-            let recall = second.start_turn(json!({"prompt":"Reply with exactly the acceptance marker from my previous message. Do not use tools or modify any files."})).await.unwrap();
+            let recall = second.start_turn(command(json!({"prompt":"Reply with exactly the acceptance marker from my previous message. Do not use tools or modify any files."}))).await.unwrap().to_value();
             completed(&events, &recall).await;
             eprintln!("{id}: recalled turn completed");
             assert!(events.borrow().iter().any(|e| e["turnId"] == recall["turnId"] && e["type"] == "assistant.completed" && e["payload"]["text"].as_str().is_some_and(|s| s.contains(&marker))), "resumed runtime lost the previous conversation");
-            let turn = second.start_turn(json!({"prompt":"Without tools, write a long numbered explanation of the integers from 1 to 1000."})).await.unwrap();
+            let turn = second.start_turn(command(json!({"prompt":"Without tools, write a long numbered explanation of the integers from 1 to 1000."}))).await.unwrap().to_value();
             // Codex's RPC receipt can precede native execution. Its
             // turn.started notification is the authoritative stop boundary;
             // waiting for a first token would unnecessarily wait out thinking.
             // Other adapters may announce their local queue as turn.started,
             // so their native streaming activity is the execution boundary.
             ready_to_interrupt(id, &events, &turn).await;
-            second.interrupt_turn(json!({"turnId":turn["turnId"]})).await.unwrap();
+            second.interrupt_turn(command(json!({"turnId":turn["turnId"]}))).await.unwrap();
             assert_eq!(terminal(&events, &turn).await["type"], "turn.interrupted");
             let all = events.borrow();
             assert_eq!(all.iter().filter(|e| e["turnId"] == turn["turnId"] && matches!(e["type"].as_str(), Some("turn.completed" | "turn.failed" | "turn.interrupted"))).count(), 1);

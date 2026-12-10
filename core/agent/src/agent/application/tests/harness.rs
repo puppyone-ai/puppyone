@@ -1,5 +1,6 @@
 //! `tests/support/agent/agentServiceHarness.mjs`: an AgentService over the
 //! Codex manifest with a scripted adapter and in-memory persistence.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
     TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
@@ -176,38 +177,47 @@ fn now() -> String {
 }
 
 impl AgentRuntimeAdapter for FakeAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        let capabilities = self.capabilities.clone();
-        self.call("inspect", Value::Null, move || {
-            Ok(json!({
-                "account": { "account": { "type": "chatgpt", "email": "user@example.com", "planType": "plus" }, "requiresOpenaiAuth": true },
-                "models": [{ "id": "gpt-5", "model": "gpt-5", "displayName": "GPT-5", "isDefault": true }],
-                "capabilities": capabilities,
-                "warnings": [],
-            }))
-        })
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            let capabilities = self.capabilities.clone();
+            self.call("inspect", Value::Null, move || {
+                Ok(json!({
+                    "account": { "account": { "type": "chatgpt", "email": "user@example.com", "planType": "plus" }, "requiresOpenaiAuth": true },
+                    "models": [{ "id": "gpt-5", "model": "gpt-5", "displayName": "GPT-5", "isDefault": true }],
+                    "capabilities": capabilities,
+                    "warnings": [],
+                }))
+            })
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
-        let selection = selection.to_value();
-        self.call("createSession", selection, || {
-            Ok(json!({ "providerSessionId": "thread-1", "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
-        })
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            self.call("createSession", selection, || {
+                Ok(json!({ "providerSessionId": "thread-1", "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        let thread = request["threadId"].clone();
-        let error = self.resume_error.clone();
-        let events = self.resume_events.clone();
-        let emit = self.emitter();
-        self.call("resumeSession", request, move || {
-            if let Some(error) = error {
-                return Err(error);
-            }
-            for event in events {
-                emit(event);
-            }
-            Ok(json!({ "providerSessionId": thread, "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
-        })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            let thread = request["threadId"].clone();
+            let error = self.resume_error.clone();
+            let events = self.resume_events.clone();
+            let emit = self.emitter();
+            self.call("resumeSession", request, move || {
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                for event in events {
+                    emit(event);
+                }
+                Ok(json!({ "providerSessionId": thread, "title": "Test session", "model": "gpt-5", "createdAt": now(), "updatedAt": now() }))
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let request = request.to_value();

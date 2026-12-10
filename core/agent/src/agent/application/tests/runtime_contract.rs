@@ -1,6 +1,7 @@
 //! `electron.agent-runtime-contract.test.mjs`: a second runtime (the
 //! TypeScript fixture, copied as is) runs through the Agent service with no
 //! branch on its name.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
 };
@@ -41,27 +42,36 @@ impl RuntimeDiscovery for Ready {
 
 struct Adapter(AdapterOptions);
 impl AgentRuntimeAdapter for Adapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        let fixture = fixture();
-        let mut inspection = fixture["inspection"].clone();
-        inspection["capabilities"]["unknownCapability"] = json!(true);
-        inspection["runtime"] = fixture["descriptor"].clone();
-        inspection["warnings"] = json!([]);
-        Box::pin(async move { Ok(inspection) })
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            let fixture = fixture();
+            let mut inspection = fixture["inspection"].clone();
+            inspection["capabilities"]["unknownCapability"] = json!(true);
+            inspection["runtime"] = fixture["descriptor"].clone();
+            inspection["warnings"] = json!([]);
+            Box::pin(async move { Ok(inspection) })
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
-        Box::pin(async {
-            Ok(
-                json!({"providerSessionId": "native-fixture", "title": "Fixture",
-                "model": "fixture/model", "mode": "build"}),
-            )
-        })
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async {
+                Ok(
+                    json!({"providerSessionId": "native-fixture", "title": "Fixture",
+                    "model": "fixture/model", "mode": "build"}),
+                )
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        Box::pin(async move {
-            Ok(json!({"providerSessionId": request["threadId"], "title": "Fixture"}))
-        })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(async move {
+                Ok(json!({"providerSessionId": request["threadId"], "title": "Fixture"}))
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let request = request.to_value();

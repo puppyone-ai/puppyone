@@ -289,7 +289,8 @@ pub async fn inspect_remote_byo_local(
     let inspected = tokio::time::timeout(Duration::from_secs(20), adapter.inspect()).await;
     let _ = adapter.dispose().await;
     let inspection = inspected
-        .map_err(|_| AgentError::new(format!("Timed out inspecting live models for {cli:?}.")))??;
+        .map_err(|_| AgentError::new(format!("Timed out inspecting live models for {cli:?}.")))??
+        .to_value();
     let models = parse_remote_byo_inspection_models(&inspection);
     let (account, requires_auth) = parse_remote_byo_inspection_account(&inspection);
     Ok(RemoteByoInspection {
@@ -608,8 +609,8 @@ pub async fn run_remote_byo_turn_local(
         }
     };
     if let Some(sid) = session_info
-        .get("providerSessionId")
-        .and_then(Value::as_str)
+        .provider_session_id
+        .as_deref()
         .filter(|s| !s.is_empty())
     {
         *active_provider_session.borrow_mut() = Some(sid.to_owned());

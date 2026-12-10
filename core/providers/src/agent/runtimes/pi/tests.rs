@@ -1,6 +1,7 @@
 //! `tests/integration/agent/runtimes/pi/electron.pi-adapter.test.mjs` and
 //! `tests/unit/agent/runtimes/pi/electron.pi-discovery.test.mjs`.
 #[cfg(unix)]
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::pi_discovery::{PiDiscoveryOptions, discover_pi_executable};
 use super::pi_identity::PI_RUNTIME_DESCRIPTOR;
 use super::pi_rpc_adapter::pi_rpc_adapter;
@@ -342,7 +343,7 @@ fn reports_persistence_only_from_the_exact_native_session_artifact_and_includes_
 fn discovers_pi_owned_providers_models_reasoning_levels_and_commands() {
     run_local(async {
         let fixture = fixture();
-        let inspection = fixture.adapter.inspect().await.unwrap();
+        let inspection = fixture.adapter.inspect().await.unwrap().to_value();
         assert_eq!(fixture.client(0).options.args, ["--no-session"]);
         assert_eq!(inspection["runtime"]["id"], "pi");
         assert_eq!(
@@ -386,7 +387,7 @@ fn discovers_pi_owned_providers_models_reasoning_levels_and_commands() {
         );
         crate::agent::runtime::agent_runtime_port::assert_agent_runtime_inspection(
             &fixture.adapter,
-            &inspection,
+            &crate::agent::runtime::adapter_commands::command(inspection.clone()),
             "pi",
         )
         .unwrap();
@@ -410,7 +411,7 @@ fn maps_one_native_pi_session_and_its_authoritative_settled_boundary_into_shared
             .adapter
             .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "openai-codex/gpt-5.6-sol", "effort": "high" })))
             .await
-            .unwrap();
+            .unwrap().to_value();
         assert_eq!(session["providerSessionId"], "pi-session");
         assert_eq!(session["model"], "openai-codex/gpt-5.6-sol");
         assert_eq!(session["effort"], "high");

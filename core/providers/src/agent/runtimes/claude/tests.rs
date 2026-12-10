@@ -1,6 +1,7 @@
 //! `tests/unit/agent/runtimes/claude/electron.claude-adapter.test.mjs`,
 //! `electron.claude-events.test.mjs`, `electron.claude-spawn.test.mjs` and
 //! `tests/integration/agent/runtimes/claude/electron.claude-prompt-input.test.mjs`.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::claude_agent_sdk::{
     ClaudeQuery, ClaudeSdk, ForkSessionOptions, ListSessionsOptions, PermissionOptions,
     PromptSource, QueryOptions, SessionMessagesOptions, SpawnClaudeCodeProcess, SpawnOptions,
@@ -371,7 +372,7 @@ fn keeps_an_unexpected_sdk_stream_failure_distinct_from_a_native_terminal_result
         let controller = PersistentQuery::default();
         let sdk = persistent_sdk(vec![controller.clone()]);
         let fixture = create_adapter(sdk.clone(), default_environment(), None);
-        let created = fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap();
+        let created = fixture.adapter.create_session(crate::agent::runtime::adapter_commands::command(json!({}))).await.unwrap().to_value();
         let id = created["providerSessionId"].as_str().unwrap().to_string();
         assert!(regex::Regex::new(r"^[a-f0-9-]{36}$").unwrap().is_match(&id));
         fixture
@@ -480,7 +481,7 @@ fn inspects_the_native_account_model_catalog_with_user_only_settings_and_the_cla
         let query = inspection_query(api_key_account());
         let sdk = inspection_sdk(query.clone());
         let fixture = create_adapter(sdk.clone(), default_environment(), None);
-        let inspection = fixture.adapter.inspect().await.unwrap();
+        let inspection = fixture.adapter.inspect().await.unwrap().to_value();
         assert_eq!(
             inspection["account"]["account"],
             json!({ "type": "firstParty", "email": "user@example.test", "planType": "api" })
@@ -535,7 +536,7 @@ fn uses_claude_codes_reported_credential_without_requiring_an_api_key() {
                 json!({ "PATH": "/usr/bin", "HOME": "/home/test" }),
                 None,
             );
-            let inspection = fixture.adapter.inspect().await.unwrap();
+            let inspection = fixture.adapter.inspect().await.unwrap().to_value();
             assert!(
                 !sdk.options(0)
                     .env
@@ -581,7 +582,7 @@ fn requires_sign_in_when_there_is_no_native_credential_source() {
                 json!({ "PATH": "/usr/bin", "HOME": "/home/test" }),
                 None,
             );
-            let inspection = fixture.adapter.inspect().await.unwrap();
+            let inspection = fixture.adapter.inspect().await.unwrap().to_value();
             assert!(
                 !sdk.options(0)
                     .env

@@ -1,4 +1,5 @@
 //! Authoritative runtime resolution through the public AgentService boundary.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
 };
@@ -47,14 +48,17 @@ struct Adapter {
     disposed: Cell<usize>,
 }
 impl AgentRuntimeAdapter for Adapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        self.inspected.set(self.inspected.get() + 1);
-        Box::pin(async { Ok(inspection()) })
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            self.inspected.set(self.inspected.get() + 1);
+            Box::pin(async { Ok(inspection()) })
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
         panic!("bootstrap must own inspection and creation")
     }
-    fn resume_session(&self, _: SessionResume) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, _: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
         panic!("bootstrap must own inspection and resume")
     }
     fn bootstrap_session(&self, request: Value) -> AdapterFuture<'_, Value> {

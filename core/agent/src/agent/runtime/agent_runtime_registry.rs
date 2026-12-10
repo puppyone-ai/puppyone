@@ -1,5 +1,6 @@
 //! `runtime/agent-runtime-registry.mjs`: the registered runtimes, their
 //! discovery and the adapters they create.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     ApprovalResolution, QuestionResolution, SessionResume, SessionSelection, TurnInterrupt,
     TurnStart, TurnStarted, TurnSteer,
@@ -364,13 +365,13 @@ struct TrackedAdapter {
 }
 
 impl AgentRuntimeAdapter for TrackedAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
         self.inner.inspect()
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
         self.inner.create_session(selection)
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
         self.inner.resume_session(request)
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {

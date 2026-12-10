@@ -2,6 +2,7 @@
 //! harness route over the shared Pi RPC adapter. It never reads the user's
 //! Pi profile or binary; with a model-connection port, every session holds
 //! a lease on one connection.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
     TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
@@ -278,7 +279,7 @@ impl PuppyOneAgentAdapter {
                 .build();
             return Ok(json!({
                 "inspection": js::with(&inspection, "capabilities", capabilities),
-                "providerSession": Obj::from(&provider_session)
+                "providerSession": Obj::from(&provider_session.to_value())
                     .set("model", model)
                     .set("effort", Value::Null)
                     .build(),
@@ -324,12 +325,12 @@ impl PuppyOneAgentAdapter {
             Ok(result) => {
                 *inner.selected_connection_model.borrow_mut() = model;
                 Ok(if inner.binding.is_some() {
-                    Obj::from(&result)
+                    Obj::from(&result.to_value())
                         .set("effort", Value::Null)
                         .set("modelBindingRevision", self.model_binding_revision())
                         .build()
                 } else {
-                    result
+                    result.to_value()
                 })
             }
             Err(error) => {
@@ -461,14 +462,23 @@ impl PuppyOneAgentAdapter {
 }
 
 impl AgentRuntimeAdapter for PuppyOneAgentAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        Box::pin(self.inspect_now())
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.inspect_now())
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
-        Box::pin(self.create_session_inner(selection.to_value()))
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.create_session_inner(selection.to_value()))
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        Box::pin(self.resume_session_inner(request.to_value()))
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.resume_session_inner(request.to_value()))
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         Box::pin(async move {

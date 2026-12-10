@@ -1,5 +1,6 @@
 #![allow(dead_code, unused_imports)]
 //! Runtime registry acceptance from the pinned TypeScript discovery suites.
+use crate::agent::runtime::agent_runtime_port::{AdapterCommand as _, AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
 };
@@ -62,24 +63,32 @@ struct Adapter {
     inspection: RefCell<Option<Rc<InspectBehavior>>>,
 }
 impl AgentRuntimeAdapter for Adapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
         self.inspections.set(self.inspections.get() + 1);
-        if let Some(inspection) = self.inspection.borrow().as_ref() {
-            return inspection();
-        }
-        Box::pin(async {
-            Ok(
-                json!({ "account": { "account": null, "requiresOpenaiAuth": false }, "providers": [], "models": [], "modes": [], "commands": [], "capabilities": {}, "warnings": [] }),
-            )
-        })
+        let scripted = self.inspection.borrow().clone();
+        let raw: AdapterFuture<'_, Value> = match scripted {
+            Some(inspection) => inspection(),
+            None => Box::pin(async {
+                Ok(
+                    json!({ "account": { "account": null, "requiresOpenaiAuth": false }, "providers": [], "models": [], "modes": [], "commands": [], "capabilities": {}, "warnings": [] }),
+                )
+            }),
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
-        let selection = selection.to_value();
-        Box::pin(async move { Ok(selection) })
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            Box::pin(async move { Ok(selection) })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        Box::pin(async move { Ok(request) })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(async move { Ok(request) })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let request = request.to_value();

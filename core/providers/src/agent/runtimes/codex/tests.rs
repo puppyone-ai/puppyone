@@ -529,7 +529,7 @@ mod integration_tests {
         );
             connection.result("turn/start", json!({ "turn": { "id": "turn-1" } }));
             let adapter = adapter(&connection);
-            let inspection = adapter.inspect().await.unwrap();
+            let inspection = adapter.inspect().await.unwrap().to_value();
             assert_match(
                 &inspection["runtime"],
                 &json!({ "id": "codex", "displayName": "Codex", "iconKey": "codex" }),
@@ -1037,7 +1037,7 @@ mod integration_tests {
                 json!({ "data": [{ "id": "gpt-5", "model": "gpt-5" }] }),
             );
             let adapter = adapter(&connection);
-            let inspection = adapter.inspect().await.unwrap();
+            let inspection = adapter.inspect().await.unwrap().to_value();
             assert_match(
                 &inspection["account"],
                 &json!({ "account": null, "requiresOpenaiAuth": false }),
@@ -1578,7 +1578,7 @@ mod integration_tests {
                 fast_model_list_timeout_ms: Some(25),
             });
             let started = std::time::Instant::now();
-            let inspection = adapter.inspect().await.unwrap();
+            let inspection = adapter.inspect().await.unwrap().to_value();
             assert!(started.elapsed() < std::time::Duration::from_secs(2));
             assert_eq!(
                 inspection["account"]["account"]["email"],
@@ -1768,8 +1768,8 @@ mod e2e_live_tests {
             .unwrap();
             eprintln!(
                 "account type={} models={}",
-                inspection["account"]["account"]["type"],
-                inspection["models"].as_array().map_or(0, Vec::len)
+                inspection.account.as_ref().map_or(&Value::Null, |a| &a["account"]["type"]),
+                inspection.models.as_ref().map_or(0, Vec::len)
             );
             adapter.dispose().await.unwrap();
             assert_eq!(exits.borrow().len(), 1);

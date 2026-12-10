@@ -736,7 +736,9 @@ mod e2e_live_tests {
                 let inspection = adapter.inspect().await;
                 adapter.dispose().await.unwrap();
                 let inspection =
-                    inspection.unwrap_or_else(|error| panic!("{} sandboxed: {error}", channel.id));
+                    crate::agent::runtime::adapter_commands::AdapterCommand::to_value(
+                        &inspection.unwrap_or_else(|error| panic!("{} sandboxed: {error}", channel.id)),
+                    );
                 assert!(
                     inspection["models"]
                         .as_array()
@@ -776,8 +778,8 @@ mod e2e_live_tests {
             .unwrap();
             eprintln!(
                 "workbuddy-china account={:?} models={}",
-                inspection["account"]["status"],
-                inspection["models"].as_array().map_or(0, Vec::len)
+                inspection.account.as_ref().map(|a| &a["status"]),
+                inspection.models.as_ref().map_or(0, Vec::len)
             );
             adapter.dispose().await.unwrap();
         });

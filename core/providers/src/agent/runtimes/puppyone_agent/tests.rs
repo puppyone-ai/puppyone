@@ -1,6 +1,7 @@
 //! `tests/integration/agent/runtimes/puppyone-agent/electron.puppyone-pi-kernel.test.mjs`
 //! (Main-side cases; the bundled worker itself is not ported) and the
 //! model-connection binding surface.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::model_connection_binding::{
     ModelConnectionBinding, ModelConnectionPort, connection_models,
 };
@@ -468,7 +469,7 @@ fn lists_only_current_text_and_tool_models_from_model_connections() {
         assert_eq!(models[0]["model"], format!("{CONNECTION}/qwen3"));
         assert_eq!(models[0]["isDefault"], true);
         let (adapter, _, _) = adapter_with(Some(port.clone()));
-        let inspection = adapter.inspect().await.unwrap();
+        let inspection = adapter.inspect().await.unwrap().to_value();
         assert_eq!(inspection["account"]["requiresRuntimeSetup"], false);
         assert_eq!(inspection["providers"][0]["modelCount"], 1);
         assert_eq!(
@@ -524,7 +525,7 @@ fn binds_one_connection_per_session_and_rejects_a_different_connection_or_image_
         let created = adapter
             .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route })))
             .await
-            .unwrap();
+            .unwrap().to_value();
         assert_eq!(created["modelBindingRevision"], format!("{CONNECTION}:3"));
         assert_eq!(created["effort"], Value::Null);
         // The worker receives the lease configuration on its private pipe,

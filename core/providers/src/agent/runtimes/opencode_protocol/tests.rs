@@ -1,5 +1,6 @@
 //! `tests/unit/agent/runtimes/opencode/electron.opencode-adapter.test.mjs`
 //! and `electron.opencode-events.test.mjs`.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::opencode_acp_adapter::open_code_acp_adapter;
 use crate::agent::application::tests_support::run_local;
 use crate::agent::domain::agent_error::AgentResult;
@@ -403,7 +404,7 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
         options.on_event = Rc::new(move |event| sink.borrow_mut().push(event));
         let adapter = open_code_acp_adapter(options).unwrap();
 
-        let inspection = adapter.inspect().await.unwrap();
+        let inspection = adapter.inspect().await.unwrap().to_value();
         assert_eq!(inspection["account"]["requiresRuntimeSetup"], false);
         assert_eq!(
             inspection["providers"],
@@ -453,7 +454,7 @@ fn uses_one_native_acp_session_for_model_selection_streaming_approvals_and_follo
         let session = adapter
             .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": "openai/gpt-5", "effort": "low", "mode": "build" })))
             .await
-            .unwrap();
+            .unwrap().to_value();
         for (key, value) in [
             ("providerSessionId", "session-1"),
             ("model", "openai/gpt-5"),

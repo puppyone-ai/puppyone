@@ -3,10 +3,15 @@
 //! approval or a question. Each has exactly the JSON shape adapters read
 //! (golden tests pin it), so an adapter can still parse its native protocol
 //! from [`AdapterCommand::to_value`].
+//!
+//! And what an adapter answers: its inspection ([`AdapterInspection`]) and
+//! the native session it opened or reopened ([`ProviderSessionRecord`]).
+//! Adapters still build them as JSON and read them in with
+//! [`AdapterCommand::from_value`]; keys a runtime adds of its own are kept.
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 /// A command's JSON form.
 pub trait AdapterCommand: Serialize + DeserializeOwned {
@@ -123,6 +128,104 @@ pub struct QuestionResolution {
     pub turn_id: String,
 }
 impl AdapterCommand for QuestionResolution {}
+
+/// A key that is present, `null` included (`null` reads as `Some(Null)`; a
+/// missing key is `None`).
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+/// A text field; any other value reads as absent, as the engine always read
+/// these fields (`as_str`).
+fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    })
+}
+
+/// What a runtime reports when inspected (`adapter.inspect()`). The values
+/// are the contract's records, checked by `assert_agent_inspection` before
+/// the engine uses them. A `null` list reads as an absent one, as the
+/// contract reads them; `null` runtime, readiness, account and
+/// capabilities stay `null`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterInspection {
+    /// The runtime's own descriptor, when it reports one.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Value>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<Value>,
+    /// The signed-in account, or `null` when there is none.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub account: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub providers: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<Value>>,
+    /// The capability snapshot (`normalize_capability_snapshot` reads it).
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
+    /// Keys this runtime adds of its own, kept as given.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+impl AdapterCommand for AdapterInspection {
+    /// Anything but a record fails with the contract's own message.
+    fn from_value(value: &Value) -> AgentResult<Self> {
+        if !value.is_object() {
+            crate::agent::contract::runtime_schema::assert_agent_inspection(value)?;
+        }
+        Self::deserialize(value).map_err(|error| AgentError::new(error.to_string()))
+    }
+}
+
+/// The native session an adapter opened or reopened
+/// (`create_session` / `resume_session` / a bootstrap's `providerSession`).
+/// A `null` or non-text field reads as an absent one, as the engine reads
+/// them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSessionRecord {
+    /// The native conversation's id.
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub provider_session_id: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// The Built-in Agent's model binding this session opened with.
+    #[serde(default, deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub model_binding_revision: Option<String>,
+    /// Keys this runtime adds of its own, kept as given.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+impl AdapterCommand for ProviderSessionRecord {
+    /// A runtime that reports no session record (`null`) opened one without
+    /// details; the engine reads it as empty.
+    fn from_value(value: &Value) -> AgentResult<Self> {
+        if value.is_null() {
+            return Ok(Self::default());
+        }
+        Self::deserialize(value).map_err(|error| AgentError::new(error.to_string()))
+    }
+}
 
 /// A command from its JSON form, for tests that script adapters in JSON.
 #[cfg(any(test, feature = "test-support"))]

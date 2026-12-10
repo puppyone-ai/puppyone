@@ -1,5 +1,6 @@
 //! Exact-open acceptance over the actual durable catalog and process-local
 //! repository, with an isolated scripted native runtime.
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
 };
@@ -51,30 +52,39 @@ fn event(kind: &str, id: &str, payload: Value) -> Value {
     json!({"type":kind,"providerSessionId":id,"turnId":"turn-1","payload":payload})
 }
 impl AgentRuntimeAdapter for Adapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        Box::pin(async {
-            Ok(
-                json!({"account":{"account":{"type":"test"},"requiresOpenaiAuth":false},"models":[{"id":"model","model":"model","displayName":"Model","isDefault":true}],"capabilities":{}}),
-            )
-        })
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(async {
+                Ok(
+                    json!({"account":{"account":{"type":"test"},"requiresOpenaiAuth":false},"models":[{"id":"model","model":"model","displayName":"Model","isDefault":true}],"capabilities":{}}),
+                )
+            })
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, Value> {
-        self.creates.set(self.creates.get() + 1);
-        let hook = self.hooks.create.borrow().clone();
-        let options = self.options.clone();
-        Box::pin(async move {
-            if let Some(hook) = hook {
-                hook(options).await?;
-            }
-            Ok(metadata("native-1"))
-        })
+    fn create_session(&self, _: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            self.creates.set(self.creates.get() + 1);
+            let hook = self.hooks.create.borrow().clone();
+            let options = self.options.clone();
+            Box::pin(async move {
+                if let Some(hook) = hook {
+                    hook(options).await?;
+                }
+                Ok(metadata("native-1"))
+            })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        let id = request["threadId"].as_str().unwrap().to_string();
-        self.resumes.borrow_mut().push(id.clone());
-        *self.native_id.borrow_mut() = id.clone();
-        Box::pin(async move { Ok(metadata(&id)) })
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            let id = request["threadId"].as_str().unwrap().to_string();
+            self.resumes.borrow_mut().push(id.clone());
+            *self.native_id.borrow_mut() = id.clone();
+            Box::pin(async move { Ok(metadata(&id)) })
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, _: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let raw: AdapterFuture<'_, Value> = {

@@ -3,8 +3,9 @@
 //! names or wire envelopes; requests and results are the product's plain
 //! objects.
 pub use crate::agent::runtime::adapter_commands::{
-    AdapterCommand, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
-    TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
+    AdapterCommand, AdapterInspection, ApprovalResolution, ProviderSessionRecord,
+    QuestionResolution, SessionResume, SessionSelection, TurnInterrupt, TurnStart, TurnStarted,
+    TurnSteer,
 };
 use super::agent_session_history_port::{
     SessionHistoryPort, assert_agent_session_history_capabilities,
@@ -141,8 +142,8 @@ impl SessionBootstrapRequest {
 /// Typed result of [`AgentRuntimeAdapter::bootstrap_session_typed`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionBootstrapResult {
-    pub inspection: Value,
-    pub provider_session: Option<Value>,
+    pub inspection: AdapterInspection,
+    pub provider_session: Option<ProviderSessionRecord>,
 }
 
 /// Typed exit metadata delivered via `AdapterOptions::on_exit`.
@@ -291,11 +292,11 @@ fn unsupported<'a, T: 'a>(method: &str) -> AdapterFuture<'a, T> {
 /// [`Self::implements`] reports it.
 pub trait AgentRuntimeAdapter {
     /// The runtime's inspection (`assertAgentRuntimeInspection` checks it).
-    fn inspect(&self) -> AdapterFuture<'_, Value>;
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection>;
     /// Opens a native session; resolves with the provider session record.
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value>;
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord>;
     /// Reopens a native session; resolves with the provider session record.
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value>;
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord>;
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted>;
     fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()>;
     fn dispose(&self) -> AdapterFuture<'_, ()>;
@@ -322,8 +323,14 @@ pub trait AgentRuntimeAdapter {
         Box::pin(async move {
             let raw = self.bootstrap_session(request.to_value()).await?;
             Ok(SessionBootstrapResult {
-                inspection: raw.get("inspection").cloned().unwrap_or(Value::Null),
-                provider_session: raw.get("providerSession").filter(|p| !p.is_null()).cloned(),
+                inspection: AdapterInspection::from_value(
+                    raw.get("inspection").unwrap_or(&Value::Null),
+                )?,
+                provider_session: raw
+                    .get("providerSession")
+                    .filter(|p| !p.is_null())
+                    .map(ProviderSessionRecord::from_value)
+                    .transpose()?,
             })
         })
     }
@@ -388,9 +395,10 @@ pub fn is_agent_provider_session_unavailable_error(error: &AgentError) -> bool {
 /// `assertAgentRuntimeInspection(adapter, inspection, runtimeId)`.
 pub fn assert_agent_runtime_inspection(
     adapter: &dyn AgentRuntimeAdapter,
-    inspection: &Value,
+    inspection: &AdapterInspection,
     runtime_id: &str,
 ) -> AgentResult<Value> {
+    let inspection = &inspection.to_value();
     assert_agent_inspection(inspection)?;
     let capabilities = assert_agent_runtime_capabilities(
         |method| adapter.implements(method),

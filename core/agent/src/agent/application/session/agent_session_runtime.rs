@@ -2,6 +2,7 @@
 //! one live Harness adapter and projects its callbacks into the
 //! provider-neutral session model. It does not decide which persisted
 //! session to open or which user command to execute.
+use crate::agent::runtime::agent_runtime_port::{ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{SessionResume, SessionSelection};
 use super::super::agent_event_journal::AgentEventJournal;
 use super::super::agent_input_policy::{assert_authenticated, normalize_runtime_id};
@@ -61,7 +62,7 @@ const MAX_TITLE_SUMMARY_ATTEMPTS: u8 = 2;
 /// What `bootstrapNativeSession` reports.
 pub struct Bootstrapped {
     pub inspection: Value,
-    pub provider_session: Value,
+    pub provider_session: ProviderSessionRecord,
 }
 
 struct Inner {
@@ -383,12 +384,12 @@ impl AgentSessionRuntime {
                     .await?
             });
         }
-        let provider_session = provider_session.unwrap_or(Value::Null);
+        let provider_session = provider_session.unwrap_or_default();
         if !self.0.store.is_current(session) || session.closing() || session.sender.is_destroyed() {
             return Err(AgentError::new("Agent session closed during startup."));
         }
         if kind == "resume"
-            && provider_session["providerSessionId"].as_str() != thread_id.as_deref()
+            && provider_session.provider_session_id.as_deref() != thread_id.as_deref()
         {
             return Err(AgentError::new(
                 "Agent resumed a different native conversation.",

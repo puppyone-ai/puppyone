@@ -5,6 +5,7 @@ mod protocol;
 mod turns;
 
 pub use protocol::normalize_pi_models;
+use crate::agent::runtime::agent_runtime_port::{AdapterInspection, ProviderSessionRecord};
 use crate::agent::runtime::adapter_commands::{
     AdapterCommand as _, ApprovalResolution, QuestionResolution, SessionResume, SessionSelection,
     TurnInterrupt, TurnStart, TurnStarted, TurnSteer,
@@ -442,16 +443,25 @@ impl PiRpcRuntimeAdapter {
 }
 
 impl AgentRuntimeAdapter for PiRpcRuntimeAdapter {
-    fn inspect(&self) -> AdapterFuture<'_, Value> {
-        Box::pin(self.inspect_now())
+    fn inspect(&self) -> AdapterFuture<'_, AdapterInspection> {
+        let raw: AdapterFuture<'_, Value> = {
+            Box::pin(self.inspect_now())
+        };
+        Box::pin(async move { AdapterInspection::from_value(&raw.await?) })
     }
-    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, Value> {
-        let selection = selection.to_value();
-        Box::pin(self.create_session_inner(selection))
+    fn create_session(&self, selection: SessionSelection) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let selection = selection.to_value();
+            Box::pin(self.create_session_inner(selection))
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
-    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, Value> {
-        let request = request.to_value();
-        Box::pin(self.resume_session_inner(request))
+    fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord> {
+        let raw: AdapterFuture<'_, Value> = {
+            let request = request.to_value();
+            Box::pin(self.resume_session_inner(request))
+        };
+        Box::pin(async move { ProviderSessionRecord::from_value(&raw.await?) })
     }
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted> {
         let request = request.to_value();

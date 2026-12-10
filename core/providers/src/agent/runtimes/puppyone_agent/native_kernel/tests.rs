@@ -1,6 +1,7 @@
 //! The in-process kernel behind the product's Built-in Agent adapter: the
 //! model-connection binding, the shared Pi RPC client and its event
 //! normalizer, with a scripted model in place of the network.
+use crate::agent::runtime::adapter_commands::AdapterCommand as _;
 use super::super::model_client::Completion;
 use super::super::native_model_connections::{
     NativeModelConnectionPort, connection_catalog, product_connection_id,
@@ -187,13 +188,13 @@ mod integration_tests {
                 generation,
                 persisted.clone(),
             );
-            let inspection = adapter.inspect().await.unwrap();
+            let inspection = adapter.inspect().await.unwrap().to_value();
             assert_eq!(inspection["models"][0]["model"], route());
             assert_eq!(inspection["account"]["requiresRuntimeSetup"], false);
             let session = adapter
                 .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
-                .unwrap();
+                .unwrap().to_value();
             assert!(session["providerSessionId"].is_string());
             assert_eq!(session["model"], route());
             let turn = adapter
@@ -389,7 +390,7 @@ mod integration_tests {
             let session = first
                 .create_session(crate::agent::runtime::adapter_commands::command(json!({ "model": route() })))
                 .await
-                .unwrap();
+                .unwrap().to_value();
             first
                 .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "Hello", "model": route() })))
                 .await
@@ -404,7 +405,7 @@ mod integration_tests {
                     crate::agent::runtime::adapter_commands::command(json!({ "threadId": session["providerSessionId"], "model": route() })),
                 )
                 .await
-                .unwrap();
+                .unwrap().to_value();
             assert_eq!(resumed["providerSessionId"], session["providerSessionId"]);
             let history = second.read_history_result().await.unwrap();
             let events = history["events"].as_array().unwrap();
@@ -629,16 +630,17 @@ mod e2e_native_tests {
             let (first, events) =
                 adapter(&project, data.path(), complete.clone(), generation.clone());
             let session = first
-                .create_session(json!({"model":route()}))
+                .create_session(crate::agent::runtime::adapter_commands::command(json!({"model":route()})))
                 .await
-                .unwrap();
+                .unwrap().to_value();
             let turn = first
-                .start_turn(json!({"prompt":"Write notes","model":route()}))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({"prompt":"Write notes","model":route()})))
                 .await
-                .unwrap();
+                .unwrap()
+                .to_value();
             let approval = until(&events, "approval.requested").await;
             assert!(!project.join("notes.md").exists());
-            first.resolve_approval(json!({"requestId":approval["payload"]["requestId"],"decision":"accept","turnId":turn["turnId"]})).await.unwrap();
+            first.resolve_approval(crate::agent::runtime::adapter_commands::command(json!({"requestId":approval["payload"]["requestId"],"decision":"accept","turnId":turn["turnId"]}))).await.unwrap();
             until(&events, "turn.completed").await;
             assert_eq!(
                 std::fs::read_to_string(project.join("notes.md")).unwrap(),
@@ -649,9 +651,9 @@ mod e2e_native_tests {
 
             let (second, events) = adapter(&project, data.path(), complete, generation.clone());
             let resumed = second
-                .resume_session(json!({"threadId":session["providerSessionId"],"model":route()}))
+                .resume_session(crate::agent::runtime::adapter_commands::command(json!({"threadId":session["providerSessionId"],"model":route()})))
                 .await
-                .unwrap();
+                .unwrap().to_value();
             assert_eq!(resumed["providerSessionId"], session["providerSessionId"]);
             let history = second.read_history_result().await.unwrap();
             assert!(
@@ -663,16 +665,17 @@ mod e2e_native_tests {
                         && e["payload"]["text"] == "Saved over HTTP")
             );
             let turn = second
-                .start_turn(json!({"prompt":"Wait","model":route()}))
+                .start_turn(crate::agent::runtime::adapter_commands::command(json!({"prompt":"Wait","model":route()})))
                 .await
-                .unwrap();
+                .unwrap()
+                .to_value();
             let deadline = Instant::now() + Duration::from_secs(5);
             while requests.lock().unwrap().len() < 3 {
                 assert!(Instant::now() < deadline);
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             second
-                .interrupt_turn(json!({"turnId":turn["turnId"]}))
+                .interrupt_turn(crate::agent::runtime::adapter_commands::command(json!({"turnId":turn["turnId"]})))
                 .await
                 .unwrap();
             assert_eq!(
@@ -682,7 +685,7 @@ mod e2e_native_tests {
             *generation.borrow_mut() = "g2".into();
             assert!(
                 second
-                    .start_turn(json!({"prompt":"Must not dispatch","model":route()}))
+                    .start_turn(crate::agent::runtime::adapter_commands::command(json!({"prompt":"Must not dispatch","model":route()})))
                     .await
                     .is_err()
             );
