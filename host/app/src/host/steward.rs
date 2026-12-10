@@ -343,8 +343,8 @@ pub struct Npm;
 impl Runner for Npm {
     fn run(&self, command: &[String]) -> Result<String, String> {
         let (program, args) = command.split_first().ok_or("an empty command")?;
-        let output = std::process::Command::new(program)
-            .args(args)
+        let mut cmd = crate::platform::process::tool_command(program, args);
+        let output = cmd
             .env("npm_config_update_notifier", "false")
             .env("npm_config_fund", "false")
             .stdin(std::process::Stdio::null())

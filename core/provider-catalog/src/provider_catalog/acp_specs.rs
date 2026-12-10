@@ -6,7 +6,7 @@ use po_contracts::agent::contract::provider_catalog::{
 };
 use serde::Deserialize;
 use std::borrow::Cow;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 #[derive(Deserialize)]
 struct MinimalAcpEntry {
@@ -16,20 +16,20 @@ struct MinimalAcpEntry {
     icon: Option<String>,
 }
 
-fn relative_inside(raw: &str) -> Option<PathBuf> {
+fn relative_inside_posix(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
     }
-    let mut normalized = PathBuf::new();
+    let mut parts = Vec::new();
     for component in Path::new(trimmed).components() {
         match component {
             Component::CurDir => {}
-            Component::Normal(part) => normalized.push(part),
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    (!normalized.as_os_str().is_empty()).then_some(normalized)
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Builds [`ProviderSpec`] entries for all data-defined ACP agents bundled in
@@ -44,8 +44,8 @@ pub fn builtin_acp_specs() -> Vec<ProviderSpec> {
             let icon = entry
                 .icon
                 .as_deref()
-                .and_then(relative_inside)
-                .map(|rel| Path::new(&asset_dir).join(rel).to_string_lossy().into_owned())
+                .and_then(relative_inside_posix)
+                .map(|rel| format!("{asset_dir}/{rel}"))
                 .unwrap_or_default();
             Some(ProviderSpec {
                 id: ProviderId::new(agent.id),
@@ -66,4 +66,28 @@ pub fn builtin_acp_specs() -> Vec<ProviderSpec> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn builtin_acp_specs_use_forward_slash_asset_paths_that_resolve_on_every_os() {
+        let specs = builtin_acp_specs();
+        assert!(!specs.is_empty(), "expected at least one bundled ACP agent");
+        for spec in &specs {
+            let icon = spec.brand.light_asset.as_ref();
+            assert!(!icon.is_empty(), "missing icon for {}", spec.id);
+            assert!(
+                !icon.contains('\\'),
+                "bundled ACP asset path must use POSIX '/' separators, got {icon:?}"
+            );
+            assert!(
+                po_contracts::acp_agents::asset(icon).is_some(),
+                "bundled ACP icon {icon:?} must resolve in po_contracts::acp_agents::asset"
+            );
+        }
+    }
 }

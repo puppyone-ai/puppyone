@@ -467,8 +467,11 @@ pub fn execute(
 }
 
 fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .current_dir(root)
+    let mut cmd = Command::new(crate::platform::git::git_executable());
+    crate::platform::process::hide_console_std(&mut cmd);
+    let output = cmd
+        .current_dir(crate::platform::paths::process_cwd(root))
+        .env("GIT_TERMINAL_PROMPT", "0")
         .args(args)
         .output()
         .map_err(|err| format!("Failed to invoke git: {err}"))?;
