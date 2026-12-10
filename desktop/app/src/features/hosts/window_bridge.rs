@@ -297,6 +297,10 @@ pub fn start_window_agent_bridge(cx: &mut App) {
     if !crate::workspace::hosts::AVAILABLE || cfg!(test) {
         return;
     }
+    // The Host process answers Channel 1 from its own engine.
+    if super::host_engine::enabled() {
+        return;
+    }
     if cx.try_global::<BridgeGlobal>().is_some() {
         return;
     }

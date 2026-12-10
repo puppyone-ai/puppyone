@@ -30,15 +30,38 @@ use std::sync::Arc;
 /// arrive on the window's executor, and closing the window releases its
 /// sessions and staged attachments on the host.
 struct WindowAgent {
-    handle: AgentHostHandle,
+    link: WindowLink,
     window: u64,
     client: Rc<AgentHostClient>,
     runtime: Rc<dyn UiRuntime>,
 }
 
+/// Where this window's engine runs: in this process, or in the Host
+/// process behind the local Host socket (`PUPPYONE_HOST_ENGINE=1`), where
+/// its turns outlive the window.
+enum WindowLink {
+    InProcess(AgentHostHandle),
+    #[cfg(unix)]
+    Host(po_session::features::session_ports::local::HostConnection),
+}
+
+impl WindowAgent {
+    fn authorize_roots(&self, roots: Vec<String>) {
+        match &self.link {
+            WindowLink::InProcess(handle) => handle.authorize_roots(self.window, roots),
+            #[cfg(unix)]
+            WindowLink::Host(connection) => connection.authorize_roots(roots),
+        }
+    }
+}
+
 impl Drop for WindowAgent {
     fn drop(&mut self) {
-        self.handle.close_window(self.window);
+        match &self.link {
+            WindowLink::InProcess(handle) => handle.close_window(self.window),
+            #[cfg(unix)]
+            WindowLink::Host(connection) => connection.close(),
+        }
     }
 }
 
@@ -193,8 +216,9 @@ impl AgentChats {
             .roots
             .iter()
             .filter(|root| root.is_absolute() && seen.insert((*root).clone()))
-            .map(|root| root.to_string_lossy().into_owned());
-        agent.handle.authorize_roots(agent.window, roots);
+            .map(|root| root.to_string_lossy().into_owned())
+            .collect();
+        agent.authorize_roots(roots);
     }
 
     /// Hidden local Agents, routing and Payments reach every open chat.
@@ -269,11 +293,28 @@ impl AgentChats {
     /// This window's Agent bridge, connected on first use.
     fn agent_window(&mut self, cx: &mut App) -> Result<&WindowAgent, String> {
         if self.window.is_none() {
-            let handle = agent_host(cx)?;
             let runtime = WindowUiRuntime::create(cx);
-            let client = AgentHostClient::connect(handle.clone(), self.window_id, &runtime);
+            #[cfg(unix)]
+            let host = crate::features::hosts::host_engine::connect_window();
+            #[cfg(not(unix))]
+            let host: Option<std::convert::Infallible> = None;
+            let (link, client) = match host {
+                #[cfg(unix)]
+                Some(connection) => {
+                    let client =
+                        AgentHostClient::connect(connection.clone(), self.window_id, &runtime);
+                    (WindowLink::Host(connection), client)
+                }
+                #[cfg(not(unix))]
+                Some(never) => match never {},
+                None => {
+                    let handle = agent_host(cx)?;
+                    let client = AgentHostClient::connect(handle.clone(), self.window_id, &runtime);
+                    (WindowLink::InProcess(handle), client)
+                }
+            };
             self.window = Some(WindowAgent {
-                handle,
+                link,
                 window: self.window_id,
                 client,
                 runtime,

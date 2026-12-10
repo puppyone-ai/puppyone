@@ -5,6 +5,8 @@ use super::project_agent_client::create_project_agent_client_provider;
 use crate::agent::application::agent_requests::AgentRequests;
 use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
+#[cfg(unix)]
+pub use crate::agent::host::host_server::{HostServer, ServingHost};
 use crate::features::session_ports::local::engine::agent_client_port::AgentClientPort;
 use crate::features::session_ports::local::engine::agent_session_controller::AgentSessionController;
 use crate::features::session_ports::local::engine::ui_runtime::UiRuntime;
@@ -32,6 +34,24 @@ pub fn start_answering_host() -> AgentHostHandle {
         })
     }))
     .expect("host")
+}
+
+/// [`start_answering_host`] served on the local Host socket under
+/// `data_dir`, as the Host process serves its engine.
+#[cfg(unix)]
+pub fn serve_answering_host(data_dir: &std::path::Path) -> ServingHost {
+    HostServer::new(start_answering_host(), "0.6.0-test")
+        .listen(data_dir)
+        .expect("listen")
+}
+
+/// Runs one async test on a single-threaded runtime.
+pub fn run_local<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    tokio::task::LocalSet::new().block_on(&runtime, future)
 }
 
 /// An engine for `root` in `window` on `host`, run by `runtime`.

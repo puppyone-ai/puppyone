@@ -792,6 +792,12 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| error.to_string())
 }
 
+/// An operation's answer, or why it failed.
+pub type AgentReply = Result<AgentResponse, crate::agent::contract::dto::OperationFailure>;
+
+/// Delivers one window-bound event.
+pub type EventSink = Box<dyn Fn(AgentEvent) + Send>;
+
 /// What the Agent host sends a window unasked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {

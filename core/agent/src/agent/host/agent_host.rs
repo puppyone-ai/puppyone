@@ -8,7 +8,8 @@ use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspac
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
 use crate::agent::contract::dto::{OperationFailure, SessionFrame};
-use crate::agent::contract::protocol::{AgentEvent, AgentRequest, AgentResponse};
+use crate::agent::contract::host_protocol::failure_payload;
+use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest, AgentResponse};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::host::create_agent_runtime_host::{
     DefaultRuntimeHostOptions, create_default_agent_runtime_host,
@@ -30,11 +31,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
-/// Delivers one window-bound event.
-pub type EventSink = Box<dyn Fn(AgentEvent) + Send>;
+pub use crate::agent::contract::protocol::{AgentReply, EventSink};
 
-/// An operation's answer, or why it failed.
-pub type AgentReply = Result<AgentResponse, OperationFailure>;
+/// Delivers one session frame in its transport form (the Host protocol
+/// forwards it unchanged).
+pub type TransportSink = Box<dyn Fn(serde_json::Value) + Send>;
+
 
 /// The window roots the Agent bridge may authorize.
 pub type WindowRoots = Arc<Mutex<HashMap<u64, HashSet<String>>>>;
@@ -58,6 +60,16 @@ enum Command {
     OpenWindow {
         window: u64,
         sink: EventSink,
+    },
+    RequestTransport {
+        window: u64,
+        operation: AgentOperation,
+        payload: serde_json::Value,
+        reply: oneshot::Sender<serde_json::Value>,
+    },
+    OpenTransportWindow {
+        window: u64,
+        sink: TransportSink,
     },
     CloseWindow {
         window: u64,
@@ -170,8 +182,38 @@ impl AgentHostHandle {
                                     previous.destroy();
                                 }
                             }
+                            Command::RequestTransport {
+                                window,
+                                operation,
+                                payload,
+                                reply,
+                            } => {
+                                let sender = windows.borrow().get(&window).cloned();
+                                let services = services.clone();
+                                tokio::task::spawn_local(async move {
+                                    let answer = match sender {
+                                        Some(sender) => {
+                                            services
+                                                .requests
+                                                .handle_transport(&sender, operation, &payload)
+                                                .await
+                                        }
+                                        None => failure_payload(&stopped(
+                                            "This connection is not open on the Agent host.",
+                                        )),
+                                    };
+                                    let _ = reply.send(answer);
+                                });
+                            }
+                            Command::OpenTransportWindow { window, sink } => {
+                                let sender = Sender::new(window, Rc::new(move |frame| sink(frame)));
+                                if let Some(previous) = windows.borrow_mut().insert(window, sender) {
+                                    previous.destroy();
+                                }
+                            }
                             Command::CloseWindow { window } => {
                                 services.service.detach_window_subscriptions(window);
+                                services.service.unregister_remote_guest(window);
                                 let sender = windows.borrow_mut().remove(&window);
                                 if let Some(sender) = sender {
                                     sender.destroy();
@@ -258,6 +300,38 @@ impl AgentHostHandle {
     /// The window's event channel opens (`webContents` creation).
     pub fn open_window(&self, window: u64, sink: EventSink) {
         let _ = self.commands.send(Command::OpenWindow { window, sink });
+    }
+
+    /// A Host protocol connection opens: its session frames arrive in
+    /// their transport form.
+    pub fn open_transport_window(&self, window: u64, sink: TransportSink) {
+        let _ = self
+            .commands
+            .send(Command::OpenTransportWindow { window, sink });
+    }
+
+    /// Sends `window`'s request in its transport form (as it crossed the
+    /// Host protocol): the answer's transport form, or `{ agentFailure }`.
+    pub fn request_transport(
+        &self,
+        window: u64,
+        operation: AgentOperation,
+        payload: serde_json::Value,
+    ) -> impl std::future::Future<Output = serde_json::Value> + Send + 'static {
+        let (reply, response) = oneshot::channel();
+        let sent = self.commands.send(Command::RequestTransport {
+            window,
+            operation,
+            payload,
+            reply,
+        });
+        async move {
+            let stopped_payload = || failure_payload(&stopped("The Agent host has stopped."));
+            if sent.is_err() {
+                return stopped_payload();
+            }
+            response.await.unwrap_or_else(|_| stopped_payload())
+        }
     }
 
     /// The window may use `roots` (its open projects).

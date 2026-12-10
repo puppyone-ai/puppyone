@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// The protocol version this build speaks.
 pub const HOST_PROTOCOL_VERSION: u32 = 1;
@@ -300,6 +301,23 @@ pub fn failure_payload(failure: &OperationFailure) -> Value {
 /// The client's reading of a frame (the window's own reading).
 pub fn read_frame(frame: &Value) -> SessionFrame {
     SessionFrame::read(frame)
+}
+
+/// Where the local Host listens on this computer: a socket only this user
+/// can open, and the token a client presents in its greeting (both mode
+/// 0600, in the app's data directory).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalHostPaths {
+    pub socket: PathBuf,
+    pub token: PathBuf,
+}
+
+/// The local Host's socket and token under `data_dir`.
+pub fn local_host_paths(data_dir: &Path) -> LocalHostPaths {
+    LocalHostPaths {
+        socket: data_dir.join("agent-host.sock"),
+        token: data_dir.join("agent-host.token"),
+    }
 }
 
 #[cfg(test)]

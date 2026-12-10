@@ -466,3 +466,10 @@ fn the_handshake_refuses_with_a_structured_reason() {
     assert_eq!(refused["type"], json!("refused"));
     assert_eq!(refused["code"], json!("unauthorized"));
 }
+
+#[test]
+fn the_local_host_lives_in_the_data_directory_under_fixed_names() {
+    let paths = local_host_paths(std::path::Path::new("/data"));
+    assert_eq!(paths.socket, std::path::Path::new("/data/agent-host.sock"));
+    assert_eq!(paths.token, std::path::Path::new("/data/agent-host.token"));
+}

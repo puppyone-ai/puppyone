@@ -208,7 +208,7 @@ async fn call(
     operation: AgentOperation,
     request: Value,
 ) -> AgentResult<Value> {
-    let response = handlers.handle_value(sender, operation, &request).await;
+    let response = handlers.handle_transport(sender, operation, &request).await;
     match read_agent_operation_failure(&response).map_err(AgentError::from)? {
         Some(failure) => Err(AgentError::new(
             failure["message"]
@@ -301,7 +301,7 @@ fn structured_operation_failures_survive_transport_without_private_native_state(
             .await
             .unwrap_err();
         let transport = handlers
-            .handle_value(
+            .handle_transport(
                 &owner,
                 AgentOperation::CreateSession,
                 &json!({"rootPath": "/workspace", "runtimeId": "claude"}),

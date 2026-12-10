@@ -1,10 +1,15 @@
 //! The window's Agent client (`getElectronAgentClient` without the
-//! preload): typed requests to the [`AgentHostHandle`], whose answers and
-//! session frames come back on the window's executor.
+//! preload): typed requests to the Agent host, whose answers and session
+//! frames come back on the window's executor. The host is either the engine
+//! thread in this process ([`AgentHostHandle`]) or the computer's Host
+//! process over its socket (`HostConnection`): both are an
+//! [`AgentHostLink`].
 use crate::agent::agent_error::AgentError;
 use crate::agent::contract::dto::SessionFrame;
 use crate::agent::contract::protocol::StageFile;
-use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
+use crate::agent::contract::protocol::{
+    AgentEvent, AgentOperation, AgentReply, AgentRequest, EventSink,
+};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, Cleanup, ClientFuture,
@@ -21,9 +26,37 @@ const MAX_INLINE_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 
 type Listener = Rc<dyn Fn(SessionFrame)>;
 
+/// A request on its way to the Agent host.
+pub type PendingReply = std::pin::Pin<Box<dyn std::future::Future<Output = AgentReply> + Send>>;
+
+/// How a window reaches the Agent host: typed requests out, session frames
+/// back.
+pub trait AgentHostLink: Send + Sync + 'static {
+    /// The window's event channel opens.
+    fn open_window(&self, window: u64, sink: EventSink);
+    /// Sends `window`'s `request`: its answer, or why it failed.
+    fn request(&self, window: u64, request: AgentRequest) -> PendingReply;
+    /// The window closed.
+    fn close_window(&self, window: u64);
+}
+
+impl AgentHostLink for AgentHostHandle {
+    fn open_window(&self, window: u64, sink: EventSink) {
+        AgentHostHandle::open_window(self, window, sink);
+    }
+
+    fn request(&self, window: u64, request: AgentRequest) -> PendingReply {
+        Box::pin(AgentHostHandle::request(self, window, request))
+    }
+
+    fn close_window(&self, window: u64) {
+        AgentHostHandle::close_window(self, window);
+    }
+}
+
 /// One window's Agent client.
 pub struct AgentHostClient {
-    handle: AgentHostHandle,
+    handle: Arc<dyn AgentHostLink>,
     window: u64,
     frame_listeners: Rc<RefCell<Vec<(u64, Listener)>>>,
     next_listener: Cell<u64>,
@@ -34,7 +67,12 @@ pub struct AgentHostClient {
 impl AgentHostClient {
     /// Opens `window`'s event channel on the host and delivers its frames
     /// on `runtime` (the window's executor).
-    pub fn connect(handle: AgentHostHandle, window: u64, runtime: &Rc<dyn UiRuntime>) -> Rc<Self> {
+    pub fn connect(
+        handle: impl AgentHostLink,
+        window: u64,
+        runtime: &Rc<dyn UiRuntime>,
+    ) -> Rc<Self> {
+        let handle: Arc<dyn AgentHostLink> = Arc::new(handle);
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel::<AgentEvent>();
         handle.open_window(
             window,

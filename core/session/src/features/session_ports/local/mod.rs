@@ -57,7 +57,9 @@ pub use engine::ui_runtime::UiRuntime;
 pub use fixtures::{JsonAgent, JsonAnswer, JsonPort};
 #[cfg(any(test, feature = "test-support"))]
 pub use fixtures::{JsonEdit, edit_projection, typed};
-pub use infrastructure::host::agent_host_client::AgentHostClient;
+pub use infrastructure::host::agent_host_client::{AgentHostClient, AgentHostLink};
+#[cfg(unix)]
+pub use infrastructure::host::host_connection::{HostConnectError, HostConnection};
 pub use infrastructure::host::project_agent_client::create_project_agent_client_provider;
 #[cfg(any(test, feature = "test-support"))]
 pub use infrastructure::host::test_host;

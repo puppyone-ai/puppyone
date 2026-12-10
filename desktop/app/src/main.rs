@@ -93,6 +93,9 @@ fn main() {
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
         let data_dir = platform::data_dir();
         let version = platform::build_identity::current().version.clone();
+        if features::hosts::host_engine::enabled() {
+            std::process::exit(features::hosts::host_engine::run(&data_dir, &version));
+        }
         std::process::exit(workspace::hosts::process::run(&data_dir, &version));
     }
     let isolated = std::env::var_os("PUPPYONE_LAB").is_some()

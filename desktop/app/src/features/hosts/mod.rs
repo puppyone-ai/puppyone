@@ -6,6 +6,7 @@
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
 mod computer_access;
+pub mod host_engine;
 mod link;
 mod recents;
 mod status_feed;

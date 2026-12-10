@@ -22,7 +22,7 @@ pulldown-cmark = "0.13"
 regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "io-util", "net"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 

@@ -27,7 +27,7 @@
   "core/session/src/features/session_ports/local/engine/tests/support.rs": 1,
   "core/session/src/features/session_ports/local/fixtures.rs": 1,
   "core/session/src/features/session_ports/local/infrastructure/host/agent_host_client.rs": 2,
-  "core/session/src/features/session_ports/local/infrastructure/host/test_host.rs": 3,
+  "core/session/src/features/session_ports/local/infrastructure/host/test_host.rs": 4,
   "core/session/src/features/session_ports/local/infrastructure/host/tests.rs": 3,
   "core/session/src/features/session_ports/local/port.rs": 1,
   "core/session/src/features/session_ports/local/tests.rs": 2,
