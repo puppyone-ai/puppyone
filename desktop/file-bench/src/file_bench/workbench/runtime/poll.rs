@@ -53,6 +53,7 @@ impl Runtime {
                 if !self.rebind_host(&key, &ws, &rows, wake) {
                     let mut empty =
                         Documents::in_workspace_with_journal(ws, self.draft_journal.clone());
+                    empty.set_clock(self.clock.clone());
                     empty.task_scope = self.scratch.task_scope.clone();
                     self.hosts.insert(
                         key.clone(),
@@ -110,6 +111,7 @@ impl Runtime {
                                 ws.clone(),
                                 self.draft_journal.clone(),
                             );
+                            empty.set_clock(self.clock.clone());
                             empty.task_scope = self.scratch.task_scope.clone();
                             self.hosts.insert(
                                 key.clone(),

@@ -1,0 +1,24 @@
+# Shrink-only quarantine for temporarily flaky Rust tests.
+#
+# Policy:
+# - Every quarantined test MUST declare `name`, `package`, `owner`, `issue`,
+#   `reason`, and `added` (YYYY-MM-DD).
+# - Merge-blocking acceptance checks skip these tests; the non-blocking
+#   `flaky-quarantine` job in `.github/workflows/rust-tests.yml` runs them
+#   instead so failures remain visible without forcing full-suite reruns.
+# - Shrink-only ratchet: `policy.max_entries` must equal the current number
+#   of entries. When fixing a flaky test, delete its `[[tests]]` entry and
+#   decrease `max_entries` in the same change.
+schema_version = 1
+
+[policy]
+max_entries = 0
+
+# Example entry (keep empty when no tests are currently quarantined):
+# [[tests]]
+# name = "app::integration_tests::example::flaky_case"
+# package = "po-app"
+# owner = "@maintainer"
+# issue = "https://github.com/puppyone-ai/puppyone/issues/123"
+# reason = "Intermittent timing flake awaiting deterministic test clock"
+# added = "2026-12-11"

@@ -123,6 +123,7 @@ pub struct Runtime {
     pub close_refused: bool,
     storage: Option<crate::platform::editor_state_storage::Storage>,
     draft_journal: Option<crate::platform::draft_journal::DraftJournal>,
+    clock: Option<crate::documents::MonotonicClock>,
     pub conflict_copy_created: Option<PathBuf>,
     metadata_inflight: usize,
     pub metadata_suspended: bool,
@@ -334,6 +335,32 @@ impl Runtime {
             host.empty.set_draft_journal(journal.clone());
             for slot in host.slots.values_mut() {
                 slot.files.set_draft_journal(journal.clone());
+            }
+        }
+    }
+    /// Current monotonic instant from this runtime's clock (`Instant::now()` by default).
+    pub fn now(&self) -> std::time::Instant {
+        self.clock
+            .as_ref()
+            .map_or_else(std::time::Instant::now, |clock| clock())
+    }
+    /// Injects a monotonic clock across the runtime and every retained document copy.
+    pub fn set_clock(&mut self, clock: Option<crate::documents::MonotonicClock>) {
+        self.clock = clock.clone();
+        self.scratch.set_clock(clock.clone());
+        if let Some(preparing) = &mut self.preparing {
+            preparing.set_clock(clock.clone());
+        }
+        if let Some(recovering) = &mut self.recovering {
+            recovering.set_clock(clock.clone());
+        }
+        for (_, docs) in self.prewarming.values_mut() {
+            docs.set_clock(clock.clone());
+        }
+        for host in self.hosts.values_mut() {
+            host.empty.set_clock(clock.clone());
+            for slot in host.slots.values_mut() {
+                slot.files.set_clock(clock.clone());
             }
         }
     }

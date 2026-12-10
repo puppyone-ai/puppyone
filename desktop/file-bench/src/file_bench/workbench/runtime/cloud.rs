@@ -54,6 +54,7 @@ impl Runtime {
         }
         // 3. Cold Cloud preparation.
         let mut preparing = Documents::default();
+        preparing.set_clock(self.clock.clone());
         preparing.open_cloud(broker, binding, project.clone(), wake);
         self.preparing = Some(preparing);
         self.preparing_cloud = Some((project, authority));
@@ -120,6 +121,7 @@ impl Runtime {
             oldest.cancel_cloud();
         }
         let mut docs = Documents::default();
+        docs.set_clock(self.clock.clone());
         docs.prewarm_cloud(broker, binding, project.clone(), wake);
         self.prewarming.insert(project, (authority, docs));
     }
@@ -172,6 +174,7 @@ impl Runtime {
         self.revoke_preparing();
         self.preparing_device = Some(opened.folder.clone());
         let mut preparing = Documents::default();
+        preparing.set_clock(self.clock.clone());
         preparing.open_device(hosts, opened, wake);
         self.preparing = Some(preparing);
         self.generation += 1;
@@ -253,6 +256,7 @@ impl Runtime {
             return;
         }
         let mut recovering = Documents::default();
+        recovering.set_clock(self.clock.clone());
         recovering.open_cloud(broker, binding, project, wake);
         self.recovering = Some(recovering);
     }
@@ -280,6 +284,7 @@ impl Runtime {
             }
             let mut empty =
                 Documents::in_workspace_with_journal(ws.clone(), self.draft_journal.clone());
+            empty.set_clock(self.clock.clone());
             empty.task_scope = self.scratch.task_scope.clone();
             host.empty = empty;
             host.rows = rows.to_vec();

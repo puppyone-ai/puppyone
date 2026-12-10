@@ -27,3 +27,10 @@ class RuntimeScope(unittest.TestCase):
                 self.assertEqual(gate.select_checks([runtime], live=True), [runtime])
         with self.assertRaises(ValueError):
             gate.select_checks(['absent'], live=True)
+
+    def test_runtime_checks_target_po_providers_crate(self):
+        for name, (package, test_path, _) in gate.CHECKS.items():
+            if name == 'pty':
+                self.assertEqual(package, 'po-platform')
+            else:
+                self.assertEqual(package, 'po-providers', f'{name} ({test_path}) lives in po-providers')

@@ -59,6 +59,7 @@ impl Runtime {
                 }
                 self.revoke_preparing();
                 let mut preparing = Documents::default();
+                preparing.set_clock(self.clock.clone());
                 preparing.file_window = self.file_window;
                 self.preparing_root = Some(path.clone());
                 preparing.begin(intent, wake);
@@ -108,6 +109,7 @@ impl Runtime {
                 self.serial += 1;
                 let mut files =
                     Documents::in_workspace_with_journal(ws, self.draft_journal.clone());
+                files.set_clock(self.clock.clone());
                 files.task_scope = self.scratch.task_scope.clone();
                 files.file_window = self.file_window;
                 if let Some(hibernated) = hibernated {

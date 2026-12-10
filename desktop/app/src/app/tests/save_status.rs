@@ -299,7 +299,17 @@ fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut Tes
         std::fs::write(root.join(name), "original").unwrap();
     }
     let (view, cx) = setup(cx);
+    // Drive both WorkingCopy's saved_at timestamps and GPUI's repaint timer
+    // from the executor's test clock so wall-clock jitter on slow CI runners
+    // can never skew the two clocks apart.
+    let clock = cx.executor().clone();
+    view.update(cx, |s, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.set_clock(Some(Arc::new(move || clock.now()))));
+    });
     let editors = autosave::open_project_files(&view, cx, &root, &["first.txt", "second.txt"]);
+    let stagger = Duration::from_millis(500);
     for (index, name) in ["first.txt", "second.txt"].iter().enumerate() {
         view.update(cx, |s, cx| {
             s.session
@@ -313,8 +323,7 @@ fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut Tes
             view.read_with(cx, |s, cx| s.files(cx).save_status() == SaveStatus::Saved)
         });
         if index == 0 {
-            std::thread::sleep(Duration::from_millis(500));
-            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.executor().advance_clock(stagger);
             cx.run_until_parked();
         }
     }
@@ -331,13 +340,30 @@ fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut Tes
             .unwrap()
             .save_status_expiry()
             .unwrap();
-        assert!(first < second);
+        assert_eq!(second.duration_since(first), stagger);
         assert_eq!(s.editor.read(cx).saved_refresh.as_ref().unwrap().0, first);
         (first, second)
     });
-    let wait_first = first.saturating_duration_since(Instant::now()) + Duration::from_millis(20);
-    std::thread::sleep(wait_first);
-    cx.executor().advance_clock(wait_first);
+    let remaining_first = first.saturating_duration_since(cx.executor().now());
+    assert_eq!(
+        remaining_first,
+        crate::documents::SAVED_STATUS_DURATION - stagger
+    );
+    // Just before the first confirmation expires, both documents remain Saved.
+    cx.executor()
+        .advance_clock(remaining_first - Duration::from_millis(1));
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.files(cx).slot(editors[0].0).unwrap().save_status(),
+            SaveStatus::Saved
+        );
+        assert_eq!(s.editor.read(cx).saved_refresh.as_ref().unwrap().0, first);
+    });
+    // Crossing the first deadline clears only the first confirmation and
+    // schedules the second document's deadline automatically.
+    cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     draw(cx);
     view.read_with(cx, |s, cx| {
@@ -345,17 +371,36 @@ fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut Tes
             s.files(cx).slot(editors[0].0).unwrap().save_status(),
             SaveStatus::Clean
         );
-        let second = s
-            .files(cx)
-            .slot(editors[1].0)
-            .unwrap()
-            .save_status_expiry()
-            .unwrap();
+        assert_eq!(
+            s.files(cx).slot(editors[1].0).unwrap().save_status(),
+            SaveStatus::Saved
+        );
+        assert_eq!(
+            s.files(cx)
+                .slot(editors[1].0)
+                .unwrap()
+                .save_status_expiry()
+                .unwrap(),
+            second
+        );
         assert_eq!(s.editor.read(cx).saved_refresh.as_ref().unwrap().0, second);
     });
-    let wait_second = second.saturating_duration_since(Instant::now()) + Duration::from_millis(20);
-    std::thread::sleep(wait_second);
-    cx.executor().advance_clock(wait_second);
+    // Just before the second deadline expires, the second confirmation is still live.
+    let remaining_second = second.saturating_duration_since(cx.executor().now());
+    assert_eq!(remaining_second, stagger);
+    cx.executor()
+        .advance_clock(remaining_second - Duration::from_millis(1));
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.files(cx).slot(editors[1].0).unwrap().save_status(),
+            SaveStatus::Saved
+        );
+        assert_eq!(s.editor.read(cx).saved_refresh.as_ref().unwrap().0, second);
+    });
+    // Crossing the second deadline clears all remaining confirmations.
+    cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     draw(cx);
     view.read_with(cx, |s, cx| {

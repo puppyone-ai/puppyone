@@ -425,10 +425,21 @@ fn the_personal_spaces_agents_stand_with_its_heading(cx: &mut TestAppContext) {
 /// stay reachable.
 #[gpui::test]
 fn hiding_the_header_on_home_keeps_the_page_where_it_was(cx: &mut TestAppContext) {
+    // Compare settled layout geometry, not the account avatar's 220 ms real-clock
+    // slide-in animation (`header-account-enter`, left 3px -> 0px), which snaps in
+    // 0.5px device-pixel steps at 2x scale and can move between consecutive draws.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let temp = tempfile::tempdir().unwrap();
     let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.hidden_header = false, cx)
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("homepage-brand").is_some());
     let before = cx.debug_bounds("home-arc-head").expect("the Arc heading");
     let account_before = cx
         .debug_bounds("header-account")

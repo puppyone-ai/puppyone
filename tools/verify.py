@@ -25,7 +25,9 @@ import re
 import shutil
 import subprocess
 import time
+from flaky_tests import skip_args as flaky_skip_args
 from source_identity import source_hashes
+from test_runner import outcomes
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'artifacts/gpui-verification'
@@ -36,6 +38,7 @@ CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
 # checks measure time and wait until nothing else runs.
 CHECKS = [
     ('test-layout', ['python3', '-B', 'tools/check-test-layout.py'], 'light', ()),
+    ('flaky-config', ['python3', '-B', 'tools/flaky_tests.py', '--validate'], 'light', ()),
     ('boundaries', ['python3', '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
     ('core-dependencies', ['python3', '-B', 'tools/check-core-dependencies.py'], 'light', ()),
     ('provider-names', ['python3', '-B', 'tools/check-provider-names.py'], 'light', ()),
@@ -55,7 +58,7 @@ CHECKS = [
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.
 LAYER_CHECKS = {
     'architecture': [
-        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+        c for c in CHECKS if c[0] in ('test-layout', 'flaky-config', 'boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
     ],
     'unit': [
         ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),
@@ -65,6 +68,9 @@ LAYER_CHECKS = {
     ],
     'integration': [
         ('integration', [CARGO, 'test', '--locked', '--workspace', '--', 'integration_tests::'], 'cargo', ()),
+    ],
+    'flaky': [
+        ('flaky', ['python3', '-B', 'tools/flaky_tests.py', '--run'], 'cargo', ()),
     ],
     'e2e-native': [
         ('native-dependencies', ['python3', '-B', 'tools/verify-native-dependencies.py'], 'cargo', ()),
@@ -144,6 +150,8 @@ def duration(seconds):
 
 
 FAILURE_LINE = re.compile(r'FAILED|panicked|[Ee]rror|: exit \d|timed out|not discovered|exceeded')
+RUN_GATE_FAILURE = re.compile(r'^([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)+): (?!passed$).+$', re.M)
+EXPLICIT_FAILED_TEST = re.compile(r'^\s*FAILED test:\s*(\S+)\s*$', re.M)
 
 
 def excerpt(name, flagged=30, last=40):
@@ -155,6 +163,101 @@ def excerpt(name, flagged=30, last=40):
     failures = [line for line in text[:-last] if FAILURE_LINE.search(line)]
     shown = failures[:flagged] + ([f'… {len(failures) - flagged} more'] if len(failures) > flagged else [])
     return '\n'.join(shown + (['…'] if shown else []) + text[-last:])
+
+
+def _extract_failed_from_log(text):
+    seen = set()
+    found = []
+    for name, status in outcomes(text):
+        if status == 'FAILED' and name not in seen:
+            seen.add(name)
+            found.append(name)
+    for match in EXPLICIT_FAILED_TEST.finditer(text):
+        name = match.group(1)
+        if name not in seen:
+            seen.add(name)
+            found.append(name)
+    for match in RUN_GATE_FAILURE.finditer(text):
+        name = match.group(1)
+        if name not in seen:
+            seen.add(name)
+            found.append(name)
+    return found
+
+
+def collect_failed_tests(check_names=None, *, artifacts_dir=None, out_dir=None):
+    """Collect (source, test_name) pairs for failed tests across verification artifacts."""
+    out = out_dir or OUT
+    artifacts = artifacts_dir or out.parent
+    seen = set()
+    found = []
+
+    def add(source, test_name):
+        key = (source, test_name)
+        if key not in seen:
+            seen.add(key)
+            found.append(key)
+
+    scan_coverage = check_names is None or 'coverage' in check_names
+    cov_dir = artifacts / 'coverage'
+    if scan_coverage and cov_dir.is_dir():
+        receipt_path = cov_dir / 'result.json'
+        scanned_logs = set()
+        if receipt_path.is_file():
+            try:
+                receipt = json.loads(receipt_path.read_text(errors='replace'))
+            except json.JSONDecodeError:
+                receipt = {}
+            for entry in receipt.get('checks', []):
+                if entry.get('passed', True):
+                    continue
+                shard = entry.get('name', 'coverage')
+                if entry.get('package'):
+                    add(f'coverage/{entry["package"]}', shard)
+                    continue
+                if entry.get('failedTests'):
+                    for test_name in entry['failedTests']:
+                        add(f'coverage/{shard}', test_name)
+                shard_log = cov_dir / f'{shard}.log'
+                if shard_log.is_file():
+                    scanned_logs.add(shard_log.name)
+                    for test_name in _extract_failed_from_log(shard_log.read_text(errors='replace')):
+                        add(f'coverage/{shard}', test_name)
+        for log_path in sorted(cov_dir.glob('*.log')):
+            if log_path.name in scanned_logs:
+                continue
+            for test_name in _extract_failed_from_log(log_path.read_text(errors='replace')):
+                add(f'coverage/{log_path.stem}', test_name)
+
+    if check_names is None:
+        log_names = [p.stem for p in sorted(out.glob('*.log'))] if out.is_dir() else []
+    else:
+        log_names = list(check_names)
+    for name in log_names:
+        log_path = out / f'{name}.log'
+        if not log_path.is_file():
+            continue
+        for test_name in _extract_failed_from_log(log_path.read_text(errors='replace')):
+            if name == 'coverage' and any(src.startswith('coverage/') and t == test_name for src, t in found):
+                continue
+            add(name, test_name)
+    return found
+
+
+def write_step_summary(failed_checks, failed_tests, *, summary_path=None):
+    target = summary_path or os.environ.get('GITHUB_STEP_SUMMARY')
+    if not target or (not failed_checks and not failed_tests):
+        return
+    lines = ['### Rust verification failures\n']
+    if failed_checks:
+        lines.append('- Failed checks: ' + ', '.join(f'`{name}`' for name in failed_checks))
+    if failed_tests:
+        lines.append(f'\n#### Failed tests ({len(failed_tests)})\n')
+        for source, test_name in failed_tests:
+            lines.append(f'- `[{source}]` `{test_name}`')
+    lines.append('')
+    with Path(target).open('a', encoding='utf-8') as handle:
+        handle.write('\n'.join(lines) + '\n')
 
 
 def dependency_tree():
@@ -180,9 +283,29 @@ def main():
                         help='light checks that may run at once (default: up to 4)')
     parser.add_argument('--serial', action='store_true', help='one check at a time, in the listed order')
     parser.add_argument('--list', action='store_true', help='print the checks and their lanes')
+    parser.add_argument('--summarize-failures', action='store_true',
+                        help='print failed test names from existing verification artifacts')
     args = parser.parse_args()
 
-    active_pool = LAYER_CHECKS[args.layer] if args.layer else CHECKS
+    if args.summarize_failures:
+        failed_tests = collect_failed_tests()
+        if failed_tests:
+            print(f'Failed tests ({len(failed_tests)}):')
+            for source, test_name in failed_tests:
+                print(f'  - [{source}] {test_name}')
+            write_step_summary([], failed_tests)
+        else:
+            print('No individual failed Rust tests recorded in verification artifacts.')
+        return 0
+
+    active_pool = list(LAYER_CHECKS[args.layer]) if args.layer else CHECKS
+    if args.layer in ('unit', 'component', 'integration'):
+        skips = flaky_skip_args()
+        if skips:
+            active_pool = [
+                (name, [*cmd, *skips], lane, needs)
+                for name, cmd, lane, needs in active_pool
+            ]
     names = {name for name, _, _, _ in active_pool}
     if args.list:
         for name, _, lane, needs in ordered(active_pool):
@@ -241,12 +364,14 @@ def main():
             check['afterFailed'] = upstream
     problems = dependency_tree() if not is_partial else []
     unchanged = source_hashes() == verified_sources
+    failed_tests = collect_failed_tests([check['name'] for check in failed]) if failed else []
     summary = {
         'passed': not failed and not problems and unchanged,
         'complete': not is_partial,
         'layer': args.layer,
         'seconds': round(time.monotonic() - started, 1),
         'checks': checks, 'skipped': skipped, 'dependencyProblems': problems,
+        'failedTests': [{'check': src, 'test': test} for src, test in failed_tests],
         'sourceUnchangedDuringVerification': unchanged,
     }
     (OUT / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
@@ -260,6 +385,11 @@ def main():
         print('Failed: ' + ', '.join(check['name'] + (f' (after {", ".join(check["afterFailed"])} failed)'
                                                        if check.get('afterFailed') else '')
                                      for check in failed))
+        if failed_tests:
+            print(f'Failed tests ({len(failed_tests)}):')
+            for source, test_name in failed_tests:
+                print(f'  - [{source}] {test_name}')
+        write_step_summary([check['name'] for check in failed], failed_tests)
     for problem in problems:
         print(f'Dependency tree: {problem}')
     if not unchanged:
