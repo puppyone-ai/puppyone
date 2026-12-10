@@ -12,6 +12,7 @@ This file defines the default Git and delivery workflow for the entire PuppyOne 
 
 ## Canonical Branches
 
+- The branch model and release flow are defined in [`DEVELOPMENT.md`](DEVELOPMENT.md): `refactor/<name>` → `qubits` → `main`. It overrides anything in this file that conflicts, including the temporary release branch in step 4 of "Verification and Release Flow".
 - `main` is the protected stable and release branch. It must always represent a published or release-ready state.
 - `qubits` is the single integration branch for the next desktop release.
 - Do not develop directly on `main`. Changes reach `main` only through the release and promotion workflow.

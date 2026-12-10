@@ -13,6 +13,5 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    mod parity_tests;
     mod tests;
 }

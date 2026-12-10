@@ -429,7 +429,7 @@ impl LocalAgentInventory {
     }
 
     /// `inventory.dispose()`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn dispose(&self) {
         let inner = &self.0;
         inner.disposed.set(true);

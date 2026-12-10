@@ -6,6 +6,7 @@ pub mod app_link;
 pub mod app_preview;
 pub mod application_identity;
 pub mod build_identity;
+pub mod cancellation;
 pub mod capabilities;
 pub mod cli_control;
 pub mod clipboard;

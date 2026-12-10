@@ -67,7 +67,7 @@ pub(super) fn import_conversations_bytes(bytes: &[u8], home: &Path) -> Option<Ve
 /// each session keeps its folder (none when it worked in `home`). Archived ones
 /// stay out.
 pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     let mut found: Vec<(&str, Card)> = records
         .get("records")
         .and_then(|r| r.as_array())
@@ -127,7 +127,7 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::app::sessions::{arrangement::Arrangement, library::Place};
 
     fn session(title: &str) -> Session {

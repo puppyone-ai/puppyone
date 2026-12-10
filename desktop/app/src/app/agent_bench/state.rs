@@ -2,7 +2,7 @@
 //! authoritative Agent selection synchronized with `AgentRoutingPreferences`,
 //! deterministic resolution across incremental discovery, and cohesive
 //! per-tab UI state.
-use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
+use crate::agent::contract::local_installation::{self as agents, Installation};
 use crate::agent::contract::dto::{Model, RuntimeInspection};
 use crate::features::agent_bench::Id;
 use crate::features::chat_session::{
@@ -53,7 +53,7 @@ pub(super) fn installation_matches(installation: &Installation, target: &str) ->
 fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Option<Installation> {
     if runtime_id == agents::BUILT_IN_AGENT_ID {
         return Some(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
+            runtime: crate::agent::contract::runtime::Runtime::PUPPYONE,
             id: agents::BUILT_IN_AGENT_ID,
             label: agents::BUILT_IN_AGENT_LABEL.into(),
             executable: PathBuf::new(),
@@ -475,7 +475,7 @@ impl LauncherPageState {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
 
     fn inst(runtime: Runtime, id: &'static str, label: &str) -> Installation {
         Installation {

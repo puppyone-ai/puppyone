@@ -141,68 +141,6 @@ fn persists_only_bounded_routing_metadata_and_native_session_pointers_across_res
 }
 
 #[test]
-fn migrates_the_former_workbuddy_runtime_id_at_the_durable_catalog_boundary() {
-    run_local(async {
-        let Fixture {
-            _directory,
-            file_path,
-            ..
-        } = fixture();
-        let homedir = crate::platform::paths::home_dir();
-        let source_scope_id =
-            crate::agent::runtimes::workbuddy::workbuddy_history_source::work_buddy_history_source(
-                &crate::agent::runtimes::workbuddy::workbuddy_channels::WORKBUDDY_CHINA_CHANNEL,
-                &|key| std::env::var(key).ok(),
-                &homedir,
-            );
-        std::fs::write(
-            &file_path,
-            json!({
-                "version": 2,
-                "truncated": false,
-                "records": [{
-                    "sessionId": "legacy-workbuddy-session",
-                    "workspaceRoot": "/workspace",
-                    "runtimeId": "workbuddy",
-                    "runtime": { "id": "workbuddy", "displayName": "WorkBuddy", "kind": "native-cli" },
-                    "providerSessionId": "native-workbuddy-thread",
-                    "sourceScopeId": source_scope_id,
-                    "title": "Legacy WorkBuddy session",
-                    "createdAt": "2026-01-01T00:00:00.000Z",
-                    "updatedAt": "2026-01-01T00:00:01.000Z",
-                    "availability": "available",
-                }],
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let catalog = open(&file_path);
-        let china = catalog
-            .list(
-                Some("/workspace"),
-                &json!({ "runtimeId": "workbuddy-china" }),
-            )
-            .await
-            .unwrap();
-        assert_eq!(china.len(), 1);
-        assert_eq!(china[0]["sessionId"], "legacy-workbuddy-session");
-        assert_eq!(china[0]["runtimeId"], "workbuddy-china");
-        assert_eq!(china[0]["runtime"]["id"], "workbuddy-china");
-        assert_eq!(china[0]["runtime"]["displayName"], "WorkBuddy (China)");
-        assert!(
-            catalog
-                .list(
-                    Some("/workspace"),
-                    &json!({ "runtimeId": "workbuddy-international" })
-                )
-                .await
-                .unwrap()
-                .is_empty()
-        );
-    });
-}
-
-#[test]
 fn keeps_legacy_unverified_locators_internal_until_a_turn_or_native_scan_confirms_them() {
     run_local(async {
         let Fixture { catalog, .. } = fixture();

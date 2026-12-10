@@ -932,7 +932,11 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         });
         s.receive(w, cx);
     });
-    cx.run_until_parked();
+    // The folder is read on worker threads: Changes (below) does nothing
+    // until it is open.
+    settle_cloud(&view, cx, "workspace opened", &|s, cx| {
+        s.files(cx).workspace.is_some()
+    });
     draw(cx);
 
     // Embedded Preview editor sits under inspector-drawer-header, so it must
@@ -2617,39 +2621,44 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
 
 #[gpui::test]
 fn ade_cloud_sessions_unify_into_library_spaces_and_split_cards(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::SessionSummary;
     use crate::app::sessions::{Machine, Place};
+    use crate::features::cloud::agent_compute::{
+        global_computer_agents, testing as computer_testing,
+    };
     use crate::features::cloud::{CatalogState, account};
 
     let base = with_catalog(cloud_project_responder());
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/access/surfaces") {
-            return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
-        }
-        if request.path.ends_with("/agents/sessions") {
-            return Ok(serde_json::json!({"data": [
-                {
-                    "id": "cloud-team-1",
-                    "agent_id": "agent-a",
-                    "title": "Cloud Standup",
-                    "mode": "cloud_pi",
-                    "visibility": "project",
-                    "updated_at": "2026-12-03T02:00:00Z"
-                },
-                {
-                    "id": "cloud-priv-1",
-                    "agent_id": "agent-a",
-                    "title": "Cloud Investigation",
-                    "mode": "cloud_pi",
-                    "visibility": "private",
-                    "updated_at": "2026-12-03T01:00:00Z"
-                }
-            ]}));
-        }
-        base(request)
-    });
+    let responder: crate::cloud::auth::Responder =
+        std::sync::Arc::new(move |request| base(request));
+    let comp = computer_testing::computer(true, &[]);
+    comp.host.seed_session(
+        SessionSummary {
+            id: "cloud-team-1".into(),
+            title: Some("Cloud Standup".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-03T02:00:00Z".into(),
+            ..SessionSummary::default()
+        },
+        Vec::new(),
+    );
+    comp.host.seed_session(
+        SessionSummary {
+            id: "cloud-priv-1".into(),
+            title: Some("Cloud Investigation".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-03T01:00:00Z".into(),
+            ..SessionSummary::default()
+        },
+        Vec::new(),
+    );
 
     let (view, cx) = setup_agent_view(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        let store = global_computer_agents(cx);
+        computer_testing::install(&store, &comp, cx);
+    });
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -2709,8 +2718,8 @@ fn ade_cloud_sessions_unify_into_library_spaces_and_split_cards(cx: &mut TestApp
             .find(|c| c.sessions[0].thread_id() == Some("cloud-priv-1"))
             .expect("Private Cloud session reconciled")
             .clone();
-        assert!(team_card.sessions[0].shared);
-        assert!(!priv_card.sessions[0].shared);
+        assert_eq!(team_card.title(), Some("Cloud Standup"));
+        assert_eq!(priv_card.title(), Some("Cloud Investigation"));
         assert_eq!(
             s.agent
                 .sessions
@@ -2980,6 +2989,46 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
         .debug_bounds("agent-sidebar-cloud-new-project-a")
         .expect("Team Cloud `+` button");
     cx.simulate_click(team_plus.center(), Modifiers::none());
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sess, cx| {
+            sess.reconcile_cloud_sessions_for_test(
+                "project-a",
+                &[
+                    crate::workspace::cloud::agent::Session {
+                        id: "own-shared".into(),
+                        agent_id: "agent-a".into(),
+                        title: Some("My Team Task".into()),
+                        mode: "cloud_pi".into(),
+                        visibility: Some("project".into()),
+                        owner_user_id: Some("alice".into()),
+                        owner_name: Some("Alice".into()),
+                        updated_at: "2026-12-04T02:03:00Z".into(),
+                    },
+                    crate::workspace::cloud::agent::Session {
+                        id: "own-locked".into(),
+                        agent_id: "agent-a".into(),
+                        title: Some("My Private Draft".into()),
+                        mode: "cloud_pi".into(),
+                        visibility: Some("private".into()),
+                        owner_user_id: Some("alice".into()),
+                        owner_name: Some("Alice".into()),
+                        updated_at: "2026-12-04T02:02:00Z".into(),
+                    },
+                    crate::workspace::cloud::agent::Session {
+                        id: "teammate-task".into(),
+                        agent_id: "agent-a".into(),
+                        title: Some("Lin's Research".into()),
+                        mode: "cloud_pi".into(),
+                        visibility: Some("project".into()),
+                        owner_user_id: Some("user-lin".into()),
+                        owner_name: Some("Lin".into()),
+                        updated_at: "2026-12-04T02:01:00Z".into(),
+                    },
+                ],
+                cx,
+            );
+        });
+    });
     settle_cloud(
         &view,
         cx,
@@ -2996,48 +3045,23 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     draw(cx);
 
     assert!(
-        cx.debug_bounds("launcher-cloud-team-visible").is_some(),
-        "Team Cloud composer renders Team visible segment"
+        cx.debug_bounds("launcher-cloud-team-toggle").is_none(),
+        "Decision D: cloud computer composer does not render retired team visibility toggle"
     );
     assert!(
-        cx.debug_bounds("launcher-cloud-only-me").is_some(),
-        "Team Cloud composer renders Only me segment"
+        cx.debug_bounds("launcher-cloud-team-visible").is_none(),
+        "Decision D: Team visible toggle must be hidden"
+    );
+    assert!(
+        cx.debug_bounds("launcher-cloud-only-me").is_none(),
+        "Decision D: Only me toggle must be hidden"
+    );
+    assert!(
+        cx.debug_bounds("hosted-task-takeover").is_none(),
+        "Decision D: cloud computer chats must not render takeover button"
     );
 
-    // Verify "mark exceptions only" in the sidebar:
-    // - own-shared: no lock, no owner avatar
-    // - own-locked: lock icon after title, no owner avatar
-    // - teammate-task: owner avatar on right, no lock icon
-    let (own_shared_id, own_locked_id, teammate_id) = view.read_with(cx, |s, cx| {
-        let rows = s
-            .agent
-            .sessions
-            .read(cx)
-            .listed_rows(&Place::loose(Machine::cloud("project-a")));
-        let find = |tid: &str| {
-            rows.iter()
-                .find(|c| c.sessions[0].thread_id() == Some(tid))
-                .expect(tid)
-                .id
-                .clone()
-        };
-        (find("own-shared"), find("own-locked"), find("teammate-task"))
-    });
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_none());
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-owner-{own_shared_id}"))).is_none());
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_locked_id}"))).is_some(),
-        "own locked task shows lock icon after title"
-    );
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-owner-{own_locked_id}"))).is_none());
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-owner-{teammate_id}"))).is_some(),
-        "teammate task shows owner avatar on right"
-    );
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{teammate_id}"))).is_none());
-
-    // 2. Right-click own team-visible card -> click "Lock, only me" -> immediate PATCH (no dialog).
+    // 2. Right-click own task card -> neither "Lock, only me" nor "Share with team" appears.
     let shared_card_bounds = cx
         .debug_bounds("agent-sidebar-row-0")
         .expect("own-shared row rendered");
@@ -3045,66 +3069,21 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     cx.simulate_mouse_up(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    let lock_item = cx
-        .debug_bounds("agent-sidebar-card-lock")
-        .expect("Lock menu item shown on own team-visible task");
-    cx.simulate_click(lock_item.center(), Modifiers::none());
-    settle_cloud(&view, cx, "own-shared locked via PATCH", &|s, cx| {
-        s.agent
-            .sessions
-            .read(cx)
-            .library()
-            .card(&own_shared_id)
-            .is_some_and(|c| !c.sessions[0].shared)
-    });
-    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-card-lock").is_none(),
+        "Decision D: sidebar context menu must not offer Lock"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-card-unlock").is_none(),
+        "Decision D: sidebar context menu must not offer Share with team"
+    );
     assert!(
         cx.debug_bounds("agent-sidebar-unlock-dialog").is_none(),
-        "locking requires no confirmation dialog"
+        "Decision D: unlock confirmation dialog must never open"
     );
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_some(),
-        "locked task now displays lock icon after title"
-    );
+    assert!(patch_calls.lock().unwrap().is_empty());
 
-    // 3. Right-click own locked card -> click "Share with team" -> confirmation dialog -> confirm PATCH.
-    cx.simulate_mouse_down(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    let unlock_item = cx
-        .debug_bounds("agent-sidebar-card-unlock")
-        .expect("Share with team menu item shown on own locked task");
-    cx.simulate_click(unlock_item.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    assert!(
-        cx.debug_bounds("agent-sidebar-unlock-dialog").is_some(),
-        "unlocking opens confirmation dialog warning teammates will see prior history"
-    );
-    let confirm_btn = cx
-        .debug_bounds("agent-sidebar-unlock-confirm-btn")
-        .expect("unlock confirm button");
-    cx.simulate_click(confirm_btn.center(), Modifiers::none());
-    settle_cloud(&view, cx, "own-shared unlocked via PATCH", &|s, cx| {
-        s.agent
-            .sessions
-            .read(cx)
-            .library()
-            .card(&own_shared_id)
-            .is_some_and(|c| c.sessions[0].shared)
-    });
-    draw(cx);
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_none());
-    assert_eq!(
-        *patch_calls.lock().unwrap(),
-        vec![
-            ("/agents/sessions/own-shared/visibility".to_owned(), "private".to_owned()),
-            ("/agents/sessions/own-shared/visibility".to_owned(), "project".to_owned()),
-        ]
-    );
-
-    // 4. Switch to Personal Cloud Computer (`project-personal`): NO visibility toggle!
+    // 3. Switch to Personal Cloud Computer (`project-personal`): also no visibility toggle.
     let personal_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-personal")
         .expect("Personal Cloud Computer listed");
@@ -3290,31 +3269,34 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
 
 #[gpui::test]
 fn new_chat_row_lives_at_top_of_sidebar_and_targets_selected_machine(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::SessionSummary;
     use crate::app::sessions::{Machine, Place};
+    use crate::features::cloud::agent_compute::{
+        global_computer_agents, testing as computer_testing,
+    };
     use crate::features::cloud::{CatalogState, account};
 
     let base = with_catalog(cloud_project_responder());
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/access/surfaces") {
-            return Ok(serde_json::json!({"data": [{"id": "agent-a"}]}));
-        }
-        if request.path.ends_with("/agents/sessions") {
-            return Ok(serde_json::json!({"data": [
-                {
-                    "id": "cloud-team-1",
-                    "agent_id": "agent-a",
-                    "title": "Cloud Standup",
-                    "mode": "cloud_pi",
-                    "visibility": "project",
-                    "updated_at": "2026-12-03T02:00:00Z"
-                }
-            ]}));
-        }
-        base(request)
-    });
+    let responder: crate::cloud::auth::Responder =
+        std::sync::Arc::new(move |request| base(request));
+    let comp = computer_testing::computer(true, &[]);
+    comp.host.seed_session(
+        SessionSummary {
+            id: "cloud-team-1".into(),
+            title: Some("Cloud Standup".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-03T02:00:00Z".into(),
+            ..SessionSummary::default()
+        },
+        Vec::new(),
+    );
 
     let (view, cx) = setup_agent_view(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        let store = global_computer_agents(cx);
+        computer_testing::install(&store, &comp, cx);
+    });
     cx.simulate_resize(size(px(1200.), px(760.)));
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
@@ -4636,7 +4618,7 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
 /// dots, not words.
 #[gpui::test]
 fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::features::settings::Page;
 
     let (view, cx) = setup_agent_view(cx);

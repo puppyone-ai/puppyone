@@ -47,6 +47,8 @@ struct RootView: View {
                     case .chat(let id): ChatView(id: id)
                     case .computer(let cid): ComputerPage(cid: cid)
                     case .computerDetails(let cid): ComputerView(cid: cid, start: store.navigator.computerTab[cid] ?? .files)
+                    case .computerSettings(let cid): ComputerSettingsView(cid: cid)
+                    case .history(let cid): ComputerHistoryView(cid: cid)
                     case .folder(let cid, let path):
                         if store.capabilities.remoteFiles {
                             CoreFolderView(cid: cid, path: path)

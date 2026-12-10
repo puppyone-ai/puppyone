@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use po_session::features::cloud::wake_policy::{
+use po_client::features::cloud::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeReason, decide_wake,
 };
 use po_workspace::cloud::auth::Cancellation;

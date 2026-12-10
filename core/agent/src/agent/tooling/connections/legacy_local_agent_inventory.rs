@@ -1,75 +1,15 @@
 //! Local CLI inventory; availability is not a claim of Chat adapter support.
 //! Identities and labels mirror `local-agents/setup/localAgentCatalog.ts`
 //! and `electron/main/local-agent-installation/definitions/*`.
+pub use crate::agent::contract::local_installation::{
+    BUILT_IN_AGENT_ID, BUILT_IN_AGENT_LABEL, Installation, LocalAgent, Locator,
+    install_default_local_agent_loader, local_agents, runtime_for,
+};
 use crate::platform::local_agent_setup::{Observation, ObservationFailure, ObservationStatus};
 use crate::{
     agent::connections::legacy_runtime_registry::Runtime, platform::environment::search_dirs,
 };
 use std::path::{Path, PathBuf};
-#[derive(Clone, Debug)]
-pub struct Installation {
-    pub runtime: Runtime,
-    /// Local agent id (`claude`, `workbuddy-china`, …) or `puppyone-agent`.
-    pub id: &'static str,
-    pub label: String,
-    pub executable: PathBuf,
-    pub chat: bool,
-}
-impl Installation {
-    pub fn bundled(&self) -> bool {
-        self.runtime == Runtime::PUPPYONE
-    }
-}
-pub const BUILT_IN_AGENT_ID: &str = "puppyone-agent";
-/// `BUILT_IN_AGENT_CREATION_RECIPE.label`.
-pub const BUILT_IN_AGENT_LABEL: &str = "Built-in Agent";
-
-/// Where a product's CLI is found.
-#[derive(Clone, Copy, Debug)]
-pub enum Locator {
-    /// Executable names searched on the user's PATH and known install dirs.
-    Path(&'static [&'static str]),
-    /// macOS app bundles with an embedded CLI, plus an explicit override.
-    AppBundle {
-        app: &'static str,
-        cli: &'static [&'static str],
-        override_env: &'static str,
-    },
-}
-/// One user-installed chat product, declared in its own product folder and
-/// registered by the composition root.
-#[derive(Clone, Copy, Debug)]
-pub struct LocalAgent {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub runtime: Runtime,
-    pub locator: Locator,
-}
-
-static DEFAULT_LOADER: std::sync::OnceLock<fn() -> Vec<LocalAgent>> = std::sync::OnceLock::new();
-/// Installs the composition root's list of local chat products.
-pub fn install_default_local_agent_loader(loader: fn() -> Vec<LocalAgent>) {
-    let _ = DEFAULT_LOADER.set(loader);
-}
-/// User-installed chat products, sorted by English label
-/// (`LOCAL_AGENT_CHAT_RECIPES`). Fixed once the composition root has run.
-pub fn local_agents() -> &'static [LocalAgent] {
-    static AGENTS: std::sync::OnceLock<Vec<LocalAgent>> = std::sync::OnceLock::new();
-    AGENTS.get_or_init(|| {
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-        let mut agents = DEFAULT_LOADER.get().map(|load| load()).unwrap_or_default();
-        agents.sort_by_key(|agent| agent.label.to_lowercase());
-        agents
-    })
-}
-
-/// The runtime of a local Agent id (`claude`, `opencode`, …).
-pub fn runtime_for(id: &str) -> Option<Runtime> {
-    local_agents()
-        .iter()
-        .find(|a| a.id == id)
-        .map(|a| a.runtime)
-}
 fn locate(agent: &LocalAgent, dirs: &[PathBuf]) -> std::io::Result<Option<PathBuf>> {
     let mut failed = None;
     let mut probe = |path: &Path| match executable(path) {
@@ -145,7 +85,9 @@ pub fn discover_with_evidence() -> Inventory {
     let dirs = search_dirs();
     discover_from(|agent| locate(agent, &dirs))
 }
-fn discover_from(
+/// The inventory over the installed products, with `locate` probing each
+/// one (the products' tests probe fixtures instead of the real disk).
+pub fn discover_from(
     mut locate: impl FnMut(&LocalAgent) -> std::io::Result<Option<PathBuf>>,
 ) -> Inventory {
     let mut installations = Vec::new();
@@ -229,46 +171,6 @@ mod integration_tests {
         let found = discover_from(|_| Ok(None)).installations;
         assert_eq!(found.last().unwrap().id, BUILT_IN_AGENT_ID);
         assert_eq!(found.last().unwrap().label, "Built-in Agent");
-    }
-    #[test]
-    fn installation_inventory_keeps_failed_probes_distinct_from_absence() {
-        let result = discover_from(|agent| match agent.id {
-            "claude" => Ok(Some(PathBuf::from("/fixture/claude"))),
-            "codex" => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-            _ => Ok(None),
-        });
-        assert_eq!(
-            result
-                .installations
-                .iter()
-                .map(|a| a.id)
-                .collect::<Vec<_>>(),
-            vec!["claude", BUILT_IN_AGENT_ID]
-        );
-        assert_eq!(result.observations.len(), 8);
-        assert_eq!(
-            result.observations[0],
-            Observation::new("claude", ObservationStatus::Found)
-        );
-        assert_eq!(
-            result.observations[1],
-            Observation {
-                id: "codex".into(),
-                status: ObservationStatus::Failed,
-                failure: Some(ObservationFailure::Product)
-            }
-        );
-        assert!(
-            result.observations[2..]
-                .iter()
-                .all(|o| o.status == ObservationStatus::NotFound && o.failure.is_none())
-        );
-        assert!(
-            !result
-                .observations
-                .iter()
-                .any(|o| o.id == BUILT_IN_AGENT_ID)
-        );
     }
     #[cfg(unix)]
     #[test]

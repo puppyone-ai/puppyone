@@ -1,6 +1,6 @@
 mod create_entry_dialog;
 mod native_create_entry;
-use po_session::features::create_new::{create_entry_draft, create_entry_menu_registry};
+use po_client::features::create_new::{create_entry_draft, create_entry_menu_registry};
 
 pub use create_entry_dialog::{CreateEntryDialog, CreateEvent};
 pub use create_entry_menu_registry::{Entry, MenuSettings, Placement};

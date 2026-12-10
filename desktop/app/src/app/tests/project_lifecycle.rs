@@ -149,6 +149,9 @@ fn the_right_sidebar_waits_in_its_column_while_a_project_opens(cx: &mut TestAppC
         cloud_project_responder()(request)
     });
     let (view, cx) = setup(cx);
+    // The column's place, not its opening motion: a frame drawn a few
+    // milliseconds after the pane opened has not slid it in yet.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(with_catalog(responder));
     view.update(cx, |s, cx| {
         s.session

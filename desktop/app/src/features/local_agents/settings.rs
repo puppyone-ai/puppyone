@@ -2,8 +2,9 @@
 //! launcher visibility, rescan, chat-history discovery and the Hooks section
 //! (`LocalAgentHooksSettingsView.tsx`), whose checkboxes install or remove
 //! PuppyOne's Hook in each Agent's configuration.
-use crate::agent::connections::legacy_local_agent_inventory as local_agent_inventory;
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
+use crate::agent::contract::local_installation as local_agent_inventory;
+use crate::agent::contract::local_installation::Installation;
+use crate::agent::contract::runtime::Runtime;
 use crate::features::local_agents::setup::Presentation;
 use crate::features::local_agents::setup::SetupSection;
 use crate::features::settings::PreferencesStore;
@@ -207,7 +208,7 @@ impl AgentSettings {
         self.discovery_override = true;
         self.hooks_generation += 1;
         self.scanning = false;
-        let installations = local_agent_inventory::lab_installations();
+        let installations = po_provider_catalog::lab_installations();
         let ids = installations
             .iter()
             .filter(|i| !i.bundled())
@@ -272,7 +273,7 @@ impl AgentSettings {
         let prefs = self.preferences.read(cx).state.clone();
         // The providers' picker order (a product's channels keep their
         // discovery order); terminal launchers name the agent.
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_provider_catalog::install();
         let order = |agent: &Installation| {
             crate::agent::contract::provider_catalog::lookup_provider(agent.runtime.canonical_id())
                 .map_or(u16::MAX, |spec| spec.picker_order)
@@ -328,7 +329,7 @@ impl AgentSettings {
                 .child(icon)
                 .child(div().truncate().text_color(t.text).child(name))
         };
-        let agent_icon = |runtime: crate::agent::connections::legacy_runtime_registry::Runtime| {
+        let agent_icon = |runtime: Runtime| {
             launcher_icon(
                 LauncherIdentity::brand(&runtime.icon_key()),
                 false,
@@ -615,7 +616,7 @@ mod component_tests {
     /// launcher ids`; `shows Hook enrollment as the third settings group`.
     #[gpui::test]
     fn detected_agents_list_with_their_hooks_and_only_hidden_ids_persist(cx: &mut TestAppContext) {
-        use crate::agent::connections::legacy_local_agent_inventory::local_agents;
+        use crate::agent::contract::local_installation::local_agents;
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         crate::localization::set_current("en");
@@ -665,7 +666,7 @@ mod component_tests {
             })
             .collect();
         installations.push(Installation {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
+            runtime: Runtime::PUPPYONE,
             id: local_agent_inventory::BUILT_IN_AGENT_ID,
             label: local_agent_inventory::BUILT_IN_AGENT_LABEL.into(),
             executable: Default::default(),

@@ -7,8 +7,8 @@
 //!   Android) and its loopback PKCE sign-in; the app opens the URL it is given.
 //! - [`places`]: the account's computers (each Cloud Computer is a Cloud
 //!   Project, grouped by Space) and the Agent sessions on each.
-//! - [`chat`]: one open chat — desktop's session client over the Cloud's
-//!   hosted Agent — and its conversation, projected for a phone.
+//! - [`chat`]: one open chat — desktop's session client over the cloud
+//!   computer's PuppyOne Host — and its conversation, projected for a phone.
 //! - [`files`]: a computer's files, live from its Cloud Workspace, and its
 //!   saved versions from the Control Plane.
 //! - [`screen`]: a computer's live screen over core's RFB client, and the
@@ -25,13 +25,13 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_session::features::session_ports::cloud_byo::agent_compute::Pace;
+use po_client::features::session_ports::cloud_computer::Pace;
 use po_workspace::cloud::auth::{self, Broker};
 
 pub use account::{AccountState, AccountInfo};
 pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
-    CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_byo_demo_agents,
+    CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
@@ -88,11 +88,10 @@ pub(crate) struct Shared {
     pub broker: Arc<Broker>,
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
-    /// Core's warm Hubs: one per computer and sign-in, shared by its chats and its chat list.
-    pub hubs: Mutex<po_session::features::session_ports::cloud_hosted::HubPool>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
-    /// Personal BYO CLIs (Claude Code, Codex, Copilot, …) on each cloud computer.
+    /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
+    /// run by each computer's PuppyOne Host.
     pub agents: Arc<agents::AgentsCore>,
 }
 
@@ -118,6 +117,8 @@ impl Mobile {
         proxy: Option<String>,
         events: Arc<dyn MobileEvents>,
     ) -> Result<Arc<Self>, MobileError> {
+        // Offline product metadata (names, icons, cloud defaults) — zero engine linkage.
+        po_provider_catalog::install();
         // SAFETY: set once, before the core starts any thread that reads them.
         if let Some(dir) = data_dir.filter(|d| !d.is_empty()) {
             unsafe { std::env::set_var("PUPPYONE_RUST_DATA_DIR", dir) };
@@ -140,7 +141,6 @@ impl Mobile {
             broker,
             events,
             places: Mutex::new(places::State::default()),
-            hubs: Mutex::default(),
             files: Mutex::default(),
             agents: agents::AgentsCore::new(Pace::REAL),
         });
@@ -149,6 +149,16 @@ impl Mobile {
             let s = weak_shared.upgrade()?;
             agents::capture_access(&s)
         }));
+        let weak_events = Arc::downgrade(&shared);
+        shared
+            .agents
+            .set_sessions_listener(Arc::new(move |computer_id: &str| {
+                if let Some(s) = weak_events.upgrade() {
+                    s.events.changed(Change::Sessions {
+                        computer_id: computer_id.to_owned(),
+                    });
+                }
+            }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))
     }
@@ -183,6 +193,18 @@ impl Mobile {
     pub fn computers(&self) -> Vec<ComputerInfo> {
         self.shared.places.lock().unwrap().computers.clone()
     }
+    /// Makes a new Cloud Computer in the account's own Space and returns its
+    /// id. `operation` is one id per intent (a retry reuses it).
+    pub async fn create_computer(
+        &self,
+        name: String,
+        shape: String,
+        color: String,
+        operation: String,
+    ) -> Result<String, MobileError> {
+        let s = self.shared.clone();
+        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation)).await
+    }
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {
         places::load_sessions(&self.shared, computer_id);
@@ -191,10 +213,9 @@ impl Mobile {
         places::sessions(&self.shared, &computer_id)
     }
 
-    // MARK: personal BYO agents
+    // MARK: the cloud computers' own CLIs
 
-    /// Attaches the app's listener for Personal BYO CLI state changes, device
-    /// codes, and sign-in URLs.
+    /// Attaches the app's listener for the CLIs' state on each cloud computer.
     pub fn agents(&self, events: Arc<dyn AgentsEvents>) -> Arc<MobileAgents> {
         agents::open(&self.shared, events)
     }
@@ -203,8 +224,9 @@ impl Mobile {
 
     /// Opens a chat on a computer: the saved session `session_id`, or a new
     /// one when `None` (it exists once its first message is sent). When
-    /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), opens a
-    /// Personal BYO session over core's `CloudByoSessionPort`.
+    /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), the chat
+    /// is with that CLI on the computer's PuppyOne Host (core's
+    /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,
         computer_id: String,
@@ -226,7 +248,7 @@ impl Mobile {
         files::open(
             &self.shared,
             computer_id,
-            po_session::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
+            po_client::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }

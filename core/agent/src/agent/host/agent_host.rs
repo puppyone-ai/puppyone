@@ -8,11 +8,12 @@ use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspac
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
 use crate::agent::contract::dto::{OperationFailure, SessionFrame};
-use crate::agent::contract::protocol::{AgentEvent, AgentRequest, AgentResponse};
+use crate::agent::contract::operation_error::failure_payload;
+use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::host::create_agent_runtime_host::{
-    DefaultRuntimeHostOptions, create_default_agent_runtime_host,
-};
+use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
+use crate::agent::runtime::agent_runtime_registry::AgentRuntimeHost;
+use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use crate::agent::host::session_status::SessionStatusObservation;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
@@ -30,11 +31,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
-/// Delivers one window-bound event.
-pub type EventSink = Box<dyn Fn(AgentEvent) + Send>;
+pub use crate::agent::contract::protocol::{AgentReply, EventSink};
 
-/// An operation's answer, or why it failed.
-pub type AgentReply = Result<AgentResponse, OperationFailure>;
+/// Delivers one session frame in its transport form (the Host protocol
+/// forwards it unchanged).
+pub type TransportSink = Box<dyn Fn(serde_json::Value) + Send>;
+
 
 /// The window roots the Agent bridge may authorize.
 pub type WindowRoots = Arc<Mutex<HashMap<u64, HashSet<String>>>>;
@@ -45,6 +47,9 @@ pub struct AgentHostServices {
     pub service: AgentService,
     pub attachment_store: Option<AgentAttachmentStore>,
 }
+
+/// A task the composition runs on the host thread.
+type HostTask = Box<dyn FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send>;
 
 /// Builds the services on the host thread.
 pub type ServicesFactory = Box<dyn FnOnce(WindowRoots) -> AgentResult<AgentHostServices> + Send>;
@@ -58,6 +63,16 @@ enum Command {
     OpenWindow {
         window: u64,
         sink: EventSink,
+    },
+    RequestTransport {
+        window: u64,
+        operation: AgentOperation,
+        payload: serde_json::Value,
+        reply: oneshot::Sender<serde_json::Value>,
+    },
+    OpenTransportWindow {
+        window: u64,
+        sink: TransportSink,
     },
     CloseWindow {
         window: u64,
@@ -75,10 +90,8 @@ enum Command {
     InvalidateReadiness {
         runtime_id: Option<String>,
     },
-    WatchModelConnections {
-        updates: tokio::sync::watch::Receiver<
-            Arc<crate::agent::model_connections::ModelConnectionSnapshot>,
-        >,
+    Spawn {
+        task: HostTask,
     },
     Shutdown {
         reply: oneshot::Sender<()>,
@@ -90,19 +103,6 @@ enum Command {
 pub struct AgentHostHandle {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     roots: WindowRoots,
-}
-
-/// The production composition's paths and identity.
-#[derive(Clone, Default)]
-pub struct AgentHostOptions {
-    pub user_data_path: PathBuf,
-    /// Process-wide unified Model Connections & Managed Compute authority.
-    pub model_connections: Option<Arc<crate::agent::model_connections::ModelConnectionService>>,
-    /// The account PuppyOne compute bills (fallback when `model_connections` is `None`).
-    pub compute_account: Option<crate::agent::model_connections::ComputeAccountRef>,
-    pub app_version: String,
-    pub app_path: Option<String>,
-    pub executable_path: Option<String>,
 }
 
 impl AgentHostHandle {
@@ -170,8 +170,38 @@ impl AgentHostHandle {
                                     previous.destroy();
                                 }
                             }
+                            Command::RequestTransport {
+                                window,
+                                operation,
+                                payload,
+                                reply,
+                            } => {
+                                let sender = windows.borrow().get(&window).cloned();
+                                let services = services.clone();
+                                tokio::task::spawn_local(async move {
+                                    let answer = match sender {
+                                        Some(sender) => {
+                                            services
+                                                .requests
+                                                .handle_transport(&sender, operation, &payload)
+                                                .await
+                                        }
+                                        None => failure_payload(&stopped(
+                                            "This connection is not open on the Agent host.",
+                                        )),
+                                    };
+                                    let _ = reply.send(answer);
+                                });
+                            }
+                            Command::OpenTransportWindow { window, sink } => {
+                                let sender = Sender::new(window, Rc::new(move |frame| sink(frame)));
+                                if let Some(previous) = windows.borrow_mut().insert(window, sender) {
+                                    previous.destroy();
+                                }
+                            }
                             Command::CloseWindow { window } => {
                                 services.service.detach_window_subscriptions(window);
+                                services.service.unregister_remote_guest(window);
                                 let sender = windows.borrow_mut().remove(&window);
                                 if let Some(sender) = sender {
                                     sender.destroy();
@@ -201,15 +231,8 @@ impl AgentHostHandle {
                                     .service
                                     .invalidate_runtime_readiness(runtime_id.as_deref());
                             }
-                            Command::WatchModelConnections { mut updates } => {
-                                let services = services.clone();
-                                tokio::task::spawn_local(async move {
-                                    while updates.changed().await.is_ok() {
-                                        services.service.invalidate_runtime_readiness(Some(
-                                            crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID,
-                                        ));
-                                    }
-                                });
+                            Command::Spawn { task } => {
+                                tokio::task::spawn_local(task());
                             }
                             Command::Shutdown { reply } => {
                                 // Drain any already-queued CloseWindow cleanup tasks before closing stores.
@@ -235,16 +258,15 @@ impl AgentHostHandle {
         Ok(Self { commands, roots })
     }
 
-    /// Starts the production composition.
-    pub fn start_production(options: AgentHostOptions) -> AgentResult<Self> {
-        let model_connections = options.model_connections.clone();
-        let handle = Self::start(Box::new(move |roots| production_services(options, roots)))?;
-        if let Some(service) = model_connections {
-            let _ = handle.commands.send(Command::WatchModelConnections {
-                updates: service.subscribe(),
-            });
-        }
-        Ok(handle)
+    /// Runs `task` on the host thread (beside every Agent object), e.g. a
+    /// watcher the composition adds.
+    pub fn spawn_on_host(
+        &self,
+        task: impl FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send + 'static,
+    ) {
+        let _ = self.commands.send(Command::Spawn {
+            task: Box::new(task),
+        });
     }
 
     /// Invalidates cached runtime readiness inspections (e.g. when model
@@ -258,6 +280,38 @@ impl AgentHostHandle {
     /// The window's event channel opens (`webContents` creation).
     pub fn open_window(&self, window: u64, sink: EventSink) {
         let _ = self.commands.send(Command::OpenWindow { window, sink });
+    }
+
+    /// A Host protocol connection opens: its session frames arrive in
+    /// their transport form.
+    pub fn open_transport_window(&self, window: u64, sink: TransportSink) {
+        let _ = self
+            .commands
+            .send(Command::OpenTransportWindow { window, sink });
+    }
+
+    /// Sends `window`'s request in its transport form (as it crossed the
+    /// Host protocol): the answer's transport form, or `{ agentFailure }`.
+    pub fn request_transport(
+        &self,
+        window: u64,
+        operation: AgentOperation,
+        payload: serde_json::Value,
+    ) -> impl std::future::Future<Output = serde_json::Value> + Send + 'static {
+        let (reply, response) = oneshot::channel();
+        let sent = self.commands.send(Command::RequestTransport {
+            window,
+            operation,
+            payload,
+            reply,
+        });
+        async move {
+            let stopped_payload = || failure_payload(&stopped("The Agent host has stopped."));
+            if sent.is_err() {
+                return stopped_payload();
+            }
+            response.await.unwrap_or_else(|_| stopped_payload())
+        }
     }
 
     /// The window may use `roots` (its open projects).
@@ -399,80 +453,61 @@ pub fn window_root_authorizer(roots: WindowRoots) -> AuthorizeWorkspaceRoot {
     })
 }
 
-/// The product composition (`electron/main.mjs`'s Agent services).
-fn production_services(
-    options: AgentHostOptions,
+/// The engine's paths and identity.
+#[derive(Clone, Default)]
+pub struct EngineOptions {
+    pub user_data_path: PathBuf,
+    pub app_version: String,
+    pub records: RecordsLocation,
+}
+
+/// Where the engine keeps its chat records (ADR-026: a record lives where
+/// its Agent runs).
+#[derive(Clone, Default)]
+pub enum RecordsLocation {
+    /// This computer's `agent-runtime/chats.sqlite`.
+    #[default]
+    Local,
+    /// The Cloud's records, for a cloud computer.
+    Cloud(crate::agent::storage::remote_chat_records::RemoteRecordsEndpoint),
+}
+
+/// What the installed products add to the engine: the runtime registry and
+/// the title summarizer.
+pub struct EngineRuntimes {
+    pub registry: AgentRuntimeHost,
+    pub title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
+}
+
+/// The engine composition (`electron/main.mjs`'s Agent services) on the host
+/// thread: its stores, the Agent service and the local inventory, around the
+/// runtimes `runtimes` builds from the shared login-shell environment.
+pub fn engine_services(
+    options: EngineOptions,
+    runtimes: impl FnOnce(CachedCommandEnvironment) -> AgentResult<EngineRuntimes>,
     roots: WindowRoots,
 ) -> AgentResult<AgentHostServices> {
     let runtime_data = options.user_data_path.join("agent-runtime");
     crate::agent::tooling::discovery::executable_fingerprint_cache::configure_global_fingerprint_cache(
         runtime_data.join("executable-probe-cache.json"),
     );
-    let command_environment =
-        crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment::new(
-            None, None, None,
-        );
+    let command_environment = CachedCommandEnvironment::new(None, None, None);
     let event_cache = EphemeralAgentSessionCache::new(Some(&options.user_data_path), None, None);
     let catalog = AgentConversationCatalog::new(CatalogOptions {
         file_path: runtime_data.join("conversations.json"),
         ..Default::default()
     })?;
-    let chat_records = ChatRecordStore::open(runtime_data.join("chats.sqlite"));
-    let repository = AgentSessionRepository::new(event_cache, catalog.clone());
-    // The Built-in Agent runs its kernel in process: the native harness
-    // serves the bundled worker's protocol, and its leases come from this
-    // app's model connections.
-    use crate::agent::runtimes::puppyone_agent::{native_kernel, native_model_connections};
-    let user_data = options.user_data_path.to_string_lossy().into_owned();
-    let (model_connection_port, puppyone_agent_spawner, title_summarizer): (
-        Rc<dyn crate::agent::runtimes::puppyone_agent::model_connection_binding::ModelConnectionPort>,
-        crate::agent::transports::jsonl_rpc_connection::Spawner,
-        Rc<dyn crate::agent::application::session::title_summarizer::SessionTitleSummarizer>,
-    ) = if let Some(service) = options.model_connections.clone() {
-        (
-            Rc::new(native_model_connections::ServiceModelConnectionPort(
-                service.clone(),
-            )),
-            native_kernel::native_kernel_spawner(native_kernel::service_complete(service.clone())),
-            Rc::new(
-                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_service(
-                    service,
-                ),
-            ),
-        )
-    } else {
-        let compute = options
-            .compute_account
-            .clone()
-            .unwrap_or_else(|| {
-                std::sync::Arc::new(crate::agent::model_connections::NoComputeAccount)
-            });
-        (
-            Rc::new(native_model_connections::NativeModelConnectionPort::new(
-                native_model_connections::configured_connections(compute.clone()),
-            )),
-            native_kernel::native_kernel_spawner(native_kernel::configured_complete(compute.clone())),
-            Rc::new(
-                crate::agent::application::session::title_summarizer::ModelConnectionTitleSummarizer::from_account(
-                    compute,
-                ),
-            ),
-        )
+    let chat_records: Rc<dyn crate::agent::application::ports::ChatRecords> = match options.records {
+        RecordsLocation::Local => Rc::new(ChatRecordStore::open(runtime_data.join("chats.sqlite"))),
+        RecordsLocation::Cloud(endpoint) => Rc::new(
+            crate::agent::storage::remote_chat_records::RemoteChatRecords::new(endpoint),
+        ),
     };
-    let registry = create_default_agent_runtime_host(DefaultRuntimeHostOptions {
-        app_version: Some(options.app_version.clone()),
-        app_path: options.app_path.clone(),
-        user_data_path: Some(user_data.clone()),
-        executable_path: options.executable_path.clone(),
-        command_environment: Some(command_environment.clone()),
-        puppyone_agent: Some(Rc::new(native_kernel::create_native_kernel_discovery(
-            user_data,
-            options.executable_path.clone().unwrap_or_default(),
-        ))),
-        model_connection_port: Some(model_connection_port),
-        puppyone_agent_spawner: Some(puppyone_agent_spawner),
-        ..Default::default()
-    })?;
+    let repository = AgentSessionRepository::new(event_cache, catalog.clone());
+    let EngineRuntimes {
+        registry,
+        title_summarizer,
+    } = runtimes(command_environment.clone())?;
     {
         // Pre-warm the shared login-shell environment off the UI path right
         // after host start. No Agent is asked anything here: an Agent's
@@ -506,12 +541,12 @@ fn production_services(
             runtime_registry: registry,
             session_cache: Rc::new(repository),
             conversation_catalog: Some(Rc::new(catalog)),
-            chat_records: Some(Rc::new(chat_records)),
+            chat_records: Some(chat_records),
             logger: None,
             attachment_store: Some(Rc::new(attachment_store.clone())),
             process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),
         },
-        Some(title_summarizer),
+        title_summarizer,
         None,
     );
     let inventory = create_local_agent_inventory(LocalAgentInventoryOptions {

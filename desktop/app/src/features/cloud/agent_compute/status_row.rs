@@ -1,12 +1,12 @@
 //! Draws the one line under the cloud composer that says what the chosen CLI
-//! is waiting on (core's `CloudStatusRow`: getting ready, the sign-in code,
-//! or why it failed).
+//! is waiting on (core's `StatusRow`: the computer getting ready, its sign-in
+//! there, or why it failed).
 //!
 //! It is the only place this status appears (the session menu only offers the
-//! sign-in), it never locks the composer, and it disappears once the CLI is
-//! signed in on this computer.
+//! sign-in), it never locks the composer, and it disappears once the CLI runs
+//! on that computer.
 
-use super::store::global_personal_agent;
+use super::store::global_computer_agents;
 use super::{StatusAction, StatusTone, cloud_status_row_model};
 use crate::features::chat_session::AgentTheme;
 use crate::localization::{cjk_spaced, t};
@@ -63,12 +63,12 @@ pub fn render_cloud_status_row(
     auto_send: bool,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let store_entity = global_personal_agent(cx);
+    let store_entity = global_computer_agents(cx);
     let computer = cloud_computer_name(project_id, cx);
     let model = cloud_status_row_model(store_entity.read(cx), project_id, &computer, auto_send)?;
     let pal = cx.palette();
     let a = AgentTheme::new(&pal);
-    let cli = model.cli;
+    let agent = model.agent.clone();
 
     let leading = match model.tone {
         StatusTone::Busy => Some(
@@ -92,27 +92,10 @@ pub fn render_cloud_status_row(
         StatusTone::Waiting => None,
     };
 
-    let code_chip = model.code.clone().map(|code| {
-        div()
-            .debug_selector(|| "cloud-status-code".into())
-            .flex_shrink_0()
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(px(metric::CONTROL_RADIUS))
-            .bg(a.control_surface)
-            .border_1()
-            .border_color(a.border_subtle)
-            .font_family(theme::mono())
-            .text_size(px(13.))
-            .line_height(px(18.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(a.text)
-            .child(code)
-    });
-
     let buttons = model.actions.iter().map(|action| {
         let store = store_entity.clone();
         let pid = project_id.to_owned();
+        let agent = agent.clone();
         match action {
             StatusAction::SignIn { label } => row_button(
                 "cloud-status-sign-in".into(),
@@ -122,30 +105,17 @@ pub fn render_cloud_status_row(
                 &pal,
             )
             .on_click(move |_, _, cx| {
-                store.update(cx, |s, cx| s.request_sign_in(&pid, cli, cx));
+                store.update(cx, |s, cx| s.request_sign_in(&pid, &agent, cx));
             }),
-            StatusAction::Copy => {
-                let code = model.code.clone().unwrap_or_default();
-                row_button(
-                    "cloud-status-copy".into(),
-                    t("cloud.personalAgent.copyCode").into(),
-                    false,
-                    &a,
-                    &pal,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                })
-            }
-            StatusAction::Reopen => row_button(
-                "cloud-status-reopen".into(),
-                t("cloud.agentCompute.status.reopen").into(),
+            StatusAction::CheckAgain => row_button(
+                "cloud-status-check-again".into(),
+                t("cloud.computer.checkAgain").into(),
                 false,
                 &a,
                 &pal,
             )
             .on_click(move |_, _, cx| {
-                store.update(cx, |s, cx| s.reopen_sign_in_page(&pid, cx));
+                store.update(cx, |s, cx| s.sign_in_ended(&pid, &agent, cx));
             }),
             StatusAction::Retry => row_button(
                 "cloud-status-retry".into(),
@@ -155,7 +125,7 @@ pub fn render_cloud_status_row(
                 &pal,
             )
             .on_click(move |_, _, cx| {
-                store.update(cx, |s, cx| s.retry_setup(&pid, cli, cx));
+                store.update(cx, |s, cx| s.check_again(&pid, cx));
             }),
         }
     });
@@ -202,7 +172,6 @@ pub fn render_cloud_status_row(
                     .text_color(a.text_subtle)
                     .child(hint)
             }))
-            .children(code_chip)
             .children(buttons)
             .into_any_element(),
     )

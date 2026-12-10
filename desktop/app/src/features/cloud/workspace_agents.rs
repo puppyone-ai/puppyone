@@ -1,6 +1,6 @@
 //! GPUI shell for workspace Cloud Agents (`CloudAgents`), delegating all state
 //! transitions, invite flow, and job descriptions to
-//! `po_session::features::cloud::workspace_agents_store::CloudAgentsCore`.
+//! `po_client::features::cloud::workspace_agents_store::CloudAgentsCore`.
 #[cfg(test)]
 use crate::workspace::cloud::{agents, services::Error};
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui::*;
 #[allow(unused_imports)]
-pub use po_session::features::cloud::workspace_agents_store::{
+pub use po_client::features::cloud::workspace_agents_store::{
     AgentsEffects, AgentsScope, CONNECT_WAIT, COPIED_FLASH, CloudAgentsCore, CopyStatus,
     DONE_SHOWN, INVITE_WAIT, Invite, InvitePhase, Opener, REFRESH, WAITING_REFRESH, connected,
     scope_key,

@@ -679,7 +679,59 @@ fn open_cloud_link_in_ade_view_opens_the_session_card(cx: &mut TestAppContext) {
 /// local sessions never show any IM badges or controls.
 #[gpui::test]
 fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::{DurableRun, DurableRunState, SessionSummary};
+    use crate::features::cloud::agent_compute::{
+        global_computer_agents, testing as computer_testing,
+    };
+
     let (view, cx) = setup(cx);
+    let comp = computer_testing::computer(true, &[]);
+    comp.host.seed_session(
+        SessionSummary {
+            id: "sess-slack-1".into(),
+            title: Some("Update pricing".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-08T00:01:00Z".into(),
+            ..SessionSummary::default()
+        },
+        vec![DurableRun {
+            id: "run-slack-1".into(),
+            session_id: "sess-slack-1".into(),
+            request_id: "req-slack-1".into(),
+            state: DurableRunState::Succeeded,
+            sequence: 3,
+            prompt: "[Slack · #launch · Alex]\nUpdate pricing".into(),
+            assistant_text: "Updated pricing.md".into(),
+            created_at: "2026-12-08T00:00:00Z".into(),
+            updated_at: "2026-12-08T00:01:00Z".into(),
+            ..DurableRun::default()
+        }],
+    );
+    comp.host.seed_session(
+        SessionSummary {
+            id: "sess-plain-1".into(),
+            title: Some("Check README".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-08T00:03:00Z".into(),
+            ..SessionSummary::default()
+        },
+        vec![DurableRun {
+            id: "run-plain-1".into(),
+            session_id: "sess-plain-1".into(),
+            request_id: "req-plain-1".into(),
+            state: DurableRunState::Succeeded,
+            sequence: 3,
+            prompt: "Check README".into(),
+            assistant_text: "README looks fine.".into(),
+            created_at: "2026-12-08T00:02:00Z".into(),
+            updated_at: "2026-12-08T00:03:00Z".into(),
+            ..DurableRun::default()
+        }],
+    );
+    cx.update(|_, cx| {
+        let store = global_computer_agents(cx);
+        computer_testing::install(&store, &comp, cx);
+    });
     let base = cloud_project_responder();
     let sync_patches: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
     let patches_log = sync_patches.clone();
@@ -727,36 +779,6 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
                 "muted": false,
                 "active": true
             }));
-        }
-        if request.path == "/agents/sessions/sess-slack-1/runs" {
-            return Ok(json!({"data": [{
-                "id": "run-slack-1",
-                "project_id": "project-a",
-                "agent_id": "agent-1",
-                "session_id": "sess-slack-1",
-                "request_id": "req-slack-1",
-                "prompt": "[Slack · #launch · Alex]\nUpdate pricing",
-                "state": "succeeded",
-                "sequence": 3,
-                "snapshot": {"text": "Updated pricing.md"},
-                "created_at": "2026-12-08T00:00:00Z",
-                "updated_at": "2026-12-08T00:01:00Z"
-            }]}));
-        }
-        if request.path == "/agents/sessions/sess-plain-1/runs" {
-            return Ok(json!({"data": [{
-                "id": "run-plain-1",
-                "project_id": "project-a",
-                "agent_id": "agent-1",
-                "session_id": "sess-plain-1",
-                "request_id": "req-plain-1",
-                "prompt": "Check README",
-                "state": "succeeded",
-                "sequence": 3,
-                "snapshot": {"text": "README looks fine."},
-                "created_at": "2026-12-08T00:02:00Z",
-                "updated_at": "2026-12-08T00:03:00Z"
-            }]}));
         }
         base(request)
     }));
@@ -1333,7 +1355,91 @@ fn slack_install_failure_stops_waiting_and_shows_reason_and_buttons(cx: &mut Tes
 /// - Approval card renders the muted Slack hint ONLY when `can_approve_in_chat` is true.
 #[gpui::test]
 fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::{
+        DurableRun, DurableRunState, DurableToolCall, SessionSummary,
+    };
+    use crate::features::cloud::agent_compute::{
+        global_computer_agents, testing as computer_testing,
+    };
+
     let (view, cx) = setup(cx);
+    let comp = computer_testing::computer(true, &[]);
+    comp.host.seed_session(
+        SessionSummary {
+            id: "sess-kyoto-approve".into(),
+            title: Some("把第三天改成岚山".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-08T00:02:30Z".into(),
+            ..SessionSummary::default()
+        },
+        vec![
+            DurableRun {
+                id: "run-anon-1".into(),
+                session_id: "sess-kyoto-approve".into(),
+                request_id: "req-anon-1".into(),
+                state: DurableRunState::Succeeded,
+                sequence: 2,
+                prompt: "[Slack · #kyoto-trip · someone]\n把第三天改成岚山".into(),
+                assistant_text: "改好了。".into(),
+                created_at: "2026-12-08T00:00:00Z".into(),
+                updated_at: "2026-12-08T00:01:00Z".into(),
+                ..DurableRun::default()
+            },
+            DurableRun {
+                id: "run-approve-1".into(),
+                session_id: "sess-kyoto-approve".into(),
+                request_id: "req-approve-1".into(),
+                state: DurableRunState::WaitingApproval,
+                sequence: 4,
+                prompt: "[Slack · #kyoto-trip · 阿杰]\n删掉旧酒店.md".into(),
+                tools: vec![DurableToolCall {
+                    call_id: "call-1".into(),
+                    name: "bash".into(),
+                    input: json!({"command": "rm 旧酒店.md"}),
+                    state: "waiting".into(),
+                    output_text: String::new(),
+                    media: Vec::new(),
+                    is_error: false,
+                }],
+                created_at: "2026-12-08T00:02:00Z".into(),
+                updated_at: "2026-12-08T00:02:30Z".into(),
+                ..DurableRun::default()
+            },
+        ],
+    );
+    comp.host.seed_session(
+        SessionSummary {
+            id: "sess-slack-no-approve".into(),
+            title: Some("删掉草稿".into()),
+            provider_id: Some("puppyone-agent".into()),
+            updated_at: "2026-12-08T00:03:30Z".into(),
+            ..SessionSummary::default()
+        },
+        vec![DurableRun {
+            id: "run-no-approve-1".into(),
+            session_id: "sess-slack-no-approve".into(),
+            request_id: "req-no-approve-1".into(),
+            state: DurableRunState::WaitingApproval,
+            sequence: 2,
+            prompt: "[Slack · #design · 阿杰]\n删掉草稿".into(),
+            tools: vec![DurableToolCall {
+                call_id: "call-2".into(),
+                name: "bash".into(),
+                input: json!({"command": "rm draft.md"}),
+                state: "waiting".into(),
+                output_text: String::new(),
+                media: Vec::new(),
+                is_error: false,
+            }],
+            created_at: "2026-12-08T00:03:00Z".into(),
+            updated_at: "2026-12-08T00:03:30Z".into(),
+            ..DurableRun::default()
+        }],
+    );
+    cx.update(|_, cx| {
+        let store = global_computer_agents(cx);
+        computer_testing::install(&store, &comp, cx);
+    });
     let base = cloud_project_responder();
     let responder = with_catalog(Arc::new(move |request| {
         if request.path == "/projects/project-a/chat-apps/sessions" {
@@ -1410,65 +1516,6 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
                 "active": true,
                 "can_approve_in_chat": true
             }));
-        }
-        if request.path == "/agents/sessions/sess-kyoto-approve/runs" {
-            return Ok(json!({"data": [
-                {
-                    "id": "run-anon-1",
-                    "project_id": "project-a",
-                    "agent_id": "agent-1",
-                    "session_id": "sess-kyoto-approve",
-                    "request_id": "req-anon-1",
-                    "prompt": "[Slack · #kyoto-trip · someone]\n把第三天改成岚山",
-                    "state": "succeeded",
-                    "sequence": 2,
-                    "snapshot": {"text": "改好了。"},
-                    "created_at": "2026-12-08T00:00:00Z",
-                    "updated_at": "2026-12-08T00:01:00Z"
-                },
-                {
-                    "id": "run-approve-1",
-                    "project_id": "project-a",
-                    "agent_id": "agent-1",
-                    "session_id": "sess-kyoto-approve",
-                    "request_id": "req-approve-1",
-                    "prompt": "[Slack · #kyoto-trip · 阿杰]\n删掉旧酒店.md",
-                    "state": "waiting_approval",
-                    "sequence": 4,
-                    "snapshot": {"text": ""},
-                    "tools": [{
-                        "call_id": "call-1",
-                        "name": "bash",
-                        "input": {"command": "rm 旧酒店.md"},
-                        "state": "waiting"
-                    }],
-                    "created_at": "2026-12-08T00:02:00Z",
-                    "updated_at": "2026-12-08T00:02:30Z"
-                }
-            ]}));
-        }
-        if request.path == "/agents/sessions/sess-slack-no-approve/runs" {
-            return Ok(json!({"data": [
-                {
-                    "id": "run-no-approve-1",
-                    "project_id": "project-a",
-                    "agent_id": "agent-1",
-                    "session_id": "sess-slack-no-approve",
-                    "request_id": "req-no-approve-1",
-                    "prompt": "[Slack · #design · 阿杰]\n删掉草稿",
-                    "state": "waiting_approval",
-                    "sequence": 2,
-                    "snapshot": {"text": ""},
-                    "tools": [{
-                        "call_id": "call-2",
-                        "name": "bash",
-                        "input": {"command": "rm draft.md"},
-                        "state": "waiting"
-                    }],
-                    "created_at": "2026-12-08T00:03:00Z",
-                    "updated_at": "2026-12-08T00:03:30Z"
-                }
-            ]}));
         }
         base(request)
     }));

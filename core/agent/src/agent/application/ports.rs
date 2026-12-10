@@ -43,6 +43,10 @@ pub trait SessionCache {
     fn list(&self, workspace_root: String, options: Value) -> Pending<Vec<Value>>;
     /// `cache.archive(sessionId, archivedAt)`.
     fn archive(&self, session_id: String, archived_at: String) -> Pending<()>;
+    /// Clears archived state for `session_id`.
+    fn unarchive(&self, _session_id: String) -> Pending<()> {
+        Box::pin(async { Ok(()) })
+    }
     /// `cache.remove(sessionId)`.
     fn remove(&self, session_id: String) -> Pending<()>;
     /// `cache.bindNative(record)`: the bound record.

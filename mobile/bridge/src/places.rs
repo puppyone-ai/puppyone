@@ -8,12 +8,11 @@
 use std::sync::Arc;
 
 use po_platform::platform;
-use po_session::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_session::features::session_ports::cloud_byo::ByoSessionSummary;
-use po_session::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
+use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
+use po_client::features::session_ports::cloud_computer::{built_in_agent, cloud_computer_agent};
 use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::cloud::{agent, catalog, machines, services};
-use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};
+use po_workspace::workspace::cloud::{catalog, machines, services};
+use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
 
 use crate::{Change, Shared};
 
@@ -220,51 +219,173 @@ fn build_computers(
     computers
 }
 
-/// Reads the computer's chat list again through its Hub: core's
-/// `Hub::refresh_history`, the same read desktop's History makes (hosted
-/// chats, and the own CLIs' chats synced from the account). The app hears
-/// `Change::Sessions` as it starts and lands.
-pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
-    let Some(binding) = binding(shared) else { return };
-    let Some(target) = agent::AgentTarget::control_plane(shared.broker.clone(), binding, computer_id) else {
-        return;
+/// Makes a new Cloud Computer, as desktop's New cloud machine sheet does: one
+/// Cloud Project in the account's own Space (or the first Space that takes
+/// new ones) wearing `shape` (`imacg3`, …) and `color` (`#RRGGBB`).
+/// `operation` names the one intent, so a retried tap makes one computer.
+/// The computer joins [`State::computers`] at once; its compute starts the
+/// first time something opens it (a chat, its files, its screen).
+pub(crate) fn create_computer(
+    shared: &Arc<Shared>,
+    name: &str,
+    shape: &str,
+    color: &str,
+    operation: &str,
+) -> Result<String, crate::MobileError> {
+    let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
+    let Some(binding) = binding(shared) else {
+        return Err(failed("Sign in to make a cloud computer."));
     };
-    crate::chat::hub(shared, &target).refresh_history();
+    let space = {
+        let p = shared.places.lock().unwrap();
+        space_for_new(&p.spaces).map(|s| (s.id.clone(), s.name.clone()))
+    };
+    let Some((space_id, space_name)) = space else {
+        return Err(failed("No Space here can take a new cloud computer."));
+    };
+    let identity = ComputerIdentity {
+        name: None,
+        shape: ComputerShape::parse_id(shape).unwrap_or_default(),
+        color: services::parse_hex_color(color)
+            .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(operation).color),
+        banner_color: None,
+        banner: None,
+    };
+    let client = services::Client::new(Arc::new(services::BrokerTransport {
+        broker: shared.broker.clone(),
+        binding,
+        cancel: po_workspace::cloud::auth::Cancellation::default(),
+    }));
+    let project = client
+        .create_project_with_appearance(name, &space_id, operation, Some(&identity.to_cloud_appearance()))
+        .map_err(|e| failed(create_error(&e)))?;
+
+    let mut p = shared.places.lock().unwrap();
+    if !p.computers.iter().any(|c| c.id == project.id) {
+        p.computers.insert(
+            0,
+            ComputerInfo {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                kind: ComputerKind::Cloud,
+                shape: identity.shape.id().to_owned(),
+                color: services::format_hex_color(identity.color),
+                space_id: Some(space_id),
+                space_name: Some(space_name),
+                updated_ms: Some(now_ms()),
+                can_rename: true,
+                can_delete: true,
+            },
+        );
+    }
+    drop(p);
+    shared.events.changed(Change::Computers);
+    refresh(shared);
+    Ok(project.id)
 }
 
-/// The computer's chat list as core's `computer_chats` merges it: one row per
-/// chat, newest first.
-pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    let Some(hub) = shared.hubs.lock().unwrap().hub_for(computer_id) else { return Vec::new() };
-    computer_chats(&hub)
+/// Where a new computer goes: the account's own Space, else the first Space
+/// that takes new computers.
+fn space_for_new(spaces: &[SpaceInfo]) -> Option<&SpaceInfo> {
+    spaces
         .iter()
-        .map(|chat| match chat {
-            ComputerChat::Hosted(r) => session_info(computer_id, r),
-            ComputerChat::Byo(r) => byo_session_info(computer_id, r),
-        })
-        .collect()
+        .find(|s| s.is_default && s.can_create_projects)
+        .or_else(|| spaces.iter().find(|s| s.can_create_projects))
 }
 
-pub(crate) fn byo_session_info(computer_id: &str, r: &ByoSessionSummary) -> SessionInfo {
-    SessionInfo {
-        shared: false,
-        id: r.session_id.clone(),
-        computer_id: computer_id.to_owned(),
-        title: if r.title.trim().is_empty() { "New chat".into() } else { r.title.clone() },
-        agent_id: r.runtime_id.clone(),
-        owner_name: None,
-        updated_at: r.updated_at.clone(),
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// What went wrong, in the words desktop's sheet uses.
+fn create_error(error: &services::Error) -> &'static str {
+    match (error, error.status_code()) {
+        (services::Error::ProjectLimitReached, _) => "Your plan has no room for another cloud computer.",
+        (services::Error::Unavailable, _) => "Can't reach PuppyOne Cloud. Check your connection and try again.",
+        (_, Some(401)) => "Sign in again to make a cloud computer.",
+        (_, Some(403)) => "You can't make cloud computers in this Space.",
+        _ => "Couldn't make the cloud computer. Try again.",
     }
 }
 
-pub(crate) fn session_info(computer_id: &str, r: &agent::Session) -> SessionInfo {
-    SessionInfo {
-        shared: r.is_shared(),
-        id: r.id.clone(),
+/// Probes whether the cloud computer is running (no wake) and, when it is,
+/// reads its Host's chat list (both the built-in PuppyOne Agent and pinned
+/// CLIs). The app hears `Change::Sessions` when the Host answers.
+pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
+    if binding(shared).is_none() {
+        return;
+    }
+    shared.agents.probe_status(&computer_id);
+}
+
+/// The computer's chat list, newest first: every chat its Host keeps (built-in
+/// PuppyOne Agent and pinned CLIs), as of the last time the computer was
+/// reached (reading them wakes nothing).
+pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
+    let mut rows: Vec<SessionInfo> = shared
+        .agents
+        .chats(computer_id)
+        .iter()
+        .filter_map(|chat| host_session_info(computer_id, chat))
+        .collect();
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    rows
+}
+
+/// A chat kept by the cloud computer's Host (built-in PuppyOne Agent or CLI).
+pub(crate) fn host_session_info(
+    computer_id: &str,
+    chat: &po_contracts::agent::contract::session_port::SessionSummary,
+) -> Option<SessionInfo> {
+    let agent = match chat.provider_id.as_deref() {
+        Some(id) => cloud_computer_agent(id)?,
+        None => built_in_agent(),
+    };
+    let title = chat.title.clone().filter(|t| !t.trim().is_empty());
+    Some(SessionInfo {
+        shared: false,
+        id: chat.id.clone(),
         computer_id: computer_id.to_owned(),
-        title: r.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "New chat".into()),
-        agent_id: r.agent_id.clone(),
-        owner_name: r.owner_name.clone(),
-        updated_at: r.updated_at.clone(),
+        title: title.unwrap_or_else(|| "New chat".into()),
+        agent_id: agent,
+        owner_name: None,
+        updated_at: chat.updated_at.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {
+        SpaceInfo { id: id.into(), name: id.into(), is_default, can_create_projects }
+    }
+
+    #[test]
+    fn a_new_computer_goes_to_the_own_space_first() {
+        let spaces = [space("team", false, true), space("me", true, true)];
+        assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));
+    }
+
+    #[test]
+    fn without_room_in_the_own_space_it_goes_to_a_team_that_takes_it() {
+        let spaces = [space("me", true, false), space("viewer", false, false), space("team", false, true)];
+        assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("team"));
+        assert!(space_for_new(&[space("me", true, false)]).is_none());
+        assert!(space_for_new(&[]).is_none());
+    }
+
+    #[test]
+    fn creation_errors_read_like_desktops() {
+        assert_eq!(
+            create_error(&services::Error::ProjectLimitReached),
+            "Your plan has no room for another cloud computer."
+        );
+        assert_eq!(create_error(&services::Error::Status(401)), "Sign in again to make a cloud computer.");
+        assert_eq!(create_error(&services::Error::Status(403)), "You can't make cloud computers in this Space.");
+        assert_eq!(create_error(&services::Error::Status(500)), "Couldn't make the cloud computer. Try again.");
     }
 }

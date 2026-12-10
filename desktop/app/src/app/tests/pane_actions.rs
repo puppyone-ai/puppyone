@@ -38,6 +38,17 @@ fn begin(view: &Entity<Shell>, cx: &mut VisualTestContext, intent: Intent) {
     });
 }
 
+/// Opens `root` and waits until it is the folder shown. Waiting only for
+/// some workbench state is not enough once a folder is already open: the
+/// old one's state is there at once, a file opened next lands in it, and
+/// the new folder then replaces it with no tab open.
+fn open_folder(view: &Entity<Shell>, cx: &mut VisualTestContext, root: &Path) {
+    begin(view, cx, Intent::OpenFolder(root.into()));
+    settle(view, cx, &|s, cx| {
+        s.files(cx).state().is_some() && !s.files(cx).is_preparing()
+    });
+}
+
 /// `a.md` in the first pane and `b.md` split off in `direction`; returns
 /// the pane ids in layout order and the editor key each shows.
 fn two_panes(
@@ -46,8 +57,7 @@ fn two_panes(
     root: &Path,
     direction: Direction,
 ) -> Vec<(String, String)> {
-    begin(view, cx, Intent::OpenFolder(root.into()));
-    settle(view, cx, &|s, cx| s.files(cx).state().is_some());
+    open_folder(view, cx, root);
     begin(view, cx, Intent::OpenFile("a.md".into()));
     settle(view, cx, &|s, cx| s.files(cx).opened().is_some());
     view.update(cx, |s, cx| {
@@ -188,8 +198,7 @@ fn only_an_empty_pane_in_a_split_offers_to_close(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("a.md"), "# A\n").unwrap();
     let (view, cx) = setup(cx);
-    begin(&view, cx, Intent::OpenFolder(temp.path().into()));
-    settle(&view, cx, &|s, cx| s.files(cx).state().is_some());
+    open_folder(&view, cx, temp.path());
     // The last pane is the editor area itself: nothing to close.
     let only = panes(&view, cx)[0].0.clone();
     focus_pane(&view, cx, &only);
@@ -255,8 +264,7 @@ fn a_read_landing_after_its_pane_closed_cannot_fill_a_pane(cx: &mut TestAppConte
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("a.md"), "# A\n").unwrap();
         std::fs::write(temp.path().join("late.md"), "late closed content\n").unwrap();
-        begin(&view, cx, Intent::OpenFolder(temp.path().into()));
-        settle(&view, cx, &|s, cx| s.files(cx).state().is_some());
+        open_folder(&view, cx, temp.path());
         begin(&view, cx, Intent::OpenFile("a.md".into()));
         settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
         let first = view.read_with(cx, |s, cx| {
@@ -557,8 +565,7 @@ fn the_pane_handle_shows_in_the_top_third_and_one_menu_opens_at_a_time(cx: &mut 
     }
     let (view, cx) = setup(cx);
     cx.update(|w, _| w.activate_window());
-    begin(&view, cx, Intent::OpenFolder(temp.path().into()));
-    settle(&view, cx, &|s, cx| s.files(cx).state().is_some());
+    open_folder(&view, cx, temp.path());
     begin(&view, cx, Intent::OpenFile("a.md".into()));
     settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
     let (pane, key) = panes(&view, cx)[0].clone();

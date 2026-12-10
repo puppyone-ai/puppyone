@@ -52,12 +52,17 @@ struct ComputersView: View {
     }
 }
 
-/// A new cloud computer: how it looks, what it's called, how big, where.
+/// A new cloud computer: how it looks, what it's called (and, where the cloud lets you choose, how big and
+/// where). Create makes it, then opens its page.
 struct NewComputerView: View {
     @Environment(AppStore.self) private var store
     @State private var shape = ""
     @State private var color = ""
     @State private var name = ""
+    @State private var creating = false
+    @State private var failure: String?
+    /// One intent, however many times Create is tapped after a failure: the cloud makes one computer.
+    @State private var operation = UUID().uuidString
     @State private var size = "Small · 2 vCPU · 4 GB"
     @State private var region = "Singapore"
     static let sizes = ["Small · 2 vCPU · 4 GB", "Medium · 4 vCPU · 8 GB", "Large · 8 vCPU · 16 GB"]
@@ -71,30 +76,40 @@ struct NewComputerView: View {
                     .listRowInsets(EdgeInsets())
             }
             Section {
-                TextField("Name", text: $name)
+                TextField(defaultName, text: $name)
             } header: { Text("Name") }
-            Section {
-                Picker("Size", selection: $size) { ForEach(Self.sizes, id: \.self) { Text($0.components(separatedBy: " · ").first ?? $0).tag($0) } }
-                Picker("Region", selection: $region) { ForEach(Self.regions, id: \.self) { Text($0) } }
-            } footer: {
-                Text("\(size.components(separatedBy: " · ").dropFirst().joined(separator: " · ")). Uses your plan’s credits while it’s awake; asleep it costs nothing.")
+            if store.choosesSizeAndRegion {
+                Section {
+                    Picker("Size", selection: $size) { ForEach(Self.sizes, id: \.self) { Text($0.components(separatedBy: " · ").first ?? $0).tag($0) } }
+                    Picker("Region", selection: $region) { ForEach(Self.regions, id: \.self) { Text($0) } }
+                } footer: {
+                    Text("\(size.components(separatedBy: " · ").dropFirst().joined(separator: " · ")). Uses your plan’s credits while it’s awake; asleep it costs nothing.")
+                }
+            } else {
+                Section {} footer: {
+                    Text("It starts the first time you use it. Uses your plan’s credits while it’s awake; asleep it costs nothing.")
+                }
             }
         }
+        .disabled(creating)
         .navigationTitle("New Cloud Computer")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if store.capabilities.createComputer {
-                    Button("Create") {
-                        if let id = store.createComputer(name: name.isEmpty ? defaultName : name, shape: shape, color: color, size: size, region: region) {
-                            store.navigator.path.removeAll { $0 == .newComputer || $0 == .computers }
-                            store.navigator.path.append(.computer(id))
-                        }
+                    if creating {
+                        ProgressView()
+                    } else {
+                        Button("Create", action: create)
+                            .buttonStyle(.glassProminent)
+                            .disabled(shape.isEmpty)
                     }
-                    .buttonStyle(.glassProminent)
                 }
             }
         }
+        .alert("Couldn’t Make the Computer", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(failure ?? "") }
         .onAppear {
             guard shape.isEmpty else { return }
             let used = Set(store.directory.computers.map(\.shape))
@@ -105,6 +120,29 @@ struct NewComputerView: View {
     }
 
     private var defaultName: String { store.shape(shape)?.nick ?? "Cloud computer" }
+
+    private func create() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        creating = true
+        Task {
+            defer { creating = false }
+            do {
+                let id = try await store.createComputer(name: trimmed.isEmpty ? defaultName : trimmed, shape: shape,
+                                                        color: color, size: size, region: region, operation: operation)
+                store.navigator.path.removeAll { $0 == .newComputer || $0 == .computers }
+                // Back on a computer's page (the pager's last place), turn to the new one; otherwise open it.
+                if case .computer = store.navigator.path.last {
+                    store.navigator.path[store.navigator.path.count - 1] = .computer(id)
+                } else {
+                    store.navigator.path.append(.computer(id))
+                }
+            } catch let error as MobileError {
+                failure = error.text
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
 }
 
 /// Your own Mac or PC: install PuppyOne there and sign in with the same account.

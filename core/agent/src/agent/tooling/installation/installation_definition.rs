@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 /// `platform === "win32" ? `${name}.exe` : name`.
-pub(crate) fn executable_name(name: &str, platform: &str) -> String {
+pub fn executable_name(name: &str, platform: &str) -> String {
     if platform == "win32" {
         format!("{name}.exe")
     } else {
@@ -18,7 +18,7 @@ pub(crate) fn executable_name(name: &str, platform: &str) -> String {
 }
 
 /// `path.join(...segments)` as text.
-pub(crate) fn join(base: impl AsRef<Path>, segments: &[&str]) -> String {
+pub fn join(base: impl AsRef<Path>, segments: &[&str]) -> String {
     let mut path = base.as_ref().to_path_buf();
     for segment in segments {
         path.push(segment);

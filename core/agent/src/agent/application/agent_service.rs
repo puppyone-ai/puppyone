@@ -139,8 +139,7 @@ impl AgentService {
         self.store.register_remote_guest(window_id, allowed_roots);
     }
 
-    /// Removes a remote proxy guest registration.
-    #[allow(dead_code)]
+    /// Removes a remote proxy guest registration (its connection closed).
     pub fn unregister_remote_guest(&self, window_id: u64) {
         self.store.unregister_remote_guest(window_id);
     }

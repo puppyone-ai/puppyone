@@ -245,6 +245,92 @@ impl RunSessions {
             .unwrap_or_default()
     }
 
+    /// Applies one pushed Channel 1 [`RunEvent`] into `session_id` and updates
+    /// its display feed immediately (used by push-driven Channel 1 v2 clients).
+    pub fn apply_pushed_event(&self, session_id: &str, event: &RunEvent) -> bool {
+        let mut sessions = self.sessions.lock().unwrap();
+        let Some(session) = sessions.get_mut(session_id) else {
+            return false;
+        };
+        let Some(run) = session.runs.iter_mut().find(|r| r.id == event.run_id) else {
+            return false;
+        };
+        if apply_run_event(run, event) {
+            self.publish(session);
+            return true;
+        }
+        false
+    }
+
+    /// Returns `true` if `session_id` has already been listed from the host or
+    /// already tracks at least one run locally (e.g. from `submit`).
+    pub fn is_known_or_listed(&self, session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|s| s.listed || !s.runs.is_empty())
+    }
+
+    /// Ensures `session_id`'s historical runs have been fetched from `port` at
+    /// least once, publishing them to the display feed.
+    pub fn ensure_listed(
+        &self,
+        port: &dyn RunSource,
+        session_id: &str,
+    ) -> Result<Vec<DurableRun>, SessionPortError> {
+        if session_id.is_empty() {
+            return Ok(Vec::new());
+        }
+        let listed = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|s| s.listed);
+        if !listed {
+            let runs = port.get_runs(session_id)?;
+            let mut sessions = self.sessions.lock().unwrap();
+            let session = sessions.entry(session_id.to_owned()).or_default();
+            session.listed = true;
+            for run in &runs {
+                session.upsert(run);
+            }
+            self.publish(session);
+        }
+        Ok(self.runs(session_id))
+    }
+
+    /// Reads the already-published display feed for `session_id` without
+    /// blocking on a long-poll RPC.
+    pub fn read_cached_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> DisplayRead {
+        let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
+            return DisplayRead::Unchanged;
+        };
+        let sessions = self.sessions.lock().unwrap();
+        sessions
+            .get(session_id)
+            .map(|s| s.feed.read(after_revision))
+            .unwrap_or(DisplayRead::Unchanged)
+    }
+
+    /// Returns the latest cached [`AgentProjection`] for `session_id`.
+    pub fn current_projection(&self, session_id: Option<&str>) -> AgentProjection {
+        let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
+            return AgentProjection::default();
+        };
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|s| s.feed.current())
+            .unwrap_or_default()
+    }
+
     /// Reads what changed in `session_id` from `port` (its runs the first
     /// time, then the events of the run still going; that read may wait
     /// for them) and answers the display's changes after `after_revision`.

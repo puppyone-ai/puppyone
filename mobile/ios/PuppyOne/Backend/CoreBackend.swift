@@ -62,7 +62,8 @@ private final class CoreAgentsListener: AgentsEvents, Sendable {
 
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
-final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents {
+final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents,
+                         ComputerProvisioning {
     let initialState: BackendInitialState
     let syncsRemoteHistory = true
     /// `LiveChat.send` takes text only.
@@ -75,7 +76,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     var screen: (any ScreenService)? { self }
     var agents: (any PersonalAgents)? { self }
     var admin: (any ComputerAdmin)? { nil }
-    var provisioning: (any ComputerProvisioning)? { nil }
+    var provisioning: (any ComputerProvisioning)? { core == nil ? nil : self }
     var chatEditing: (any ChatEditing)? { nil }
     var terminal: (any TerminalService)? { nil }
     var localContent: (any LocalContent)? { nil }
@@ -154,7 +155,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             quietColors: catalog.quietColors
         )
         computerNames[cid] = demoComp.name
-        personalAgentsClient = debugByoDemoAgents(
+        personalAgentsClient = debugDemoAgents(
             mode: byoDemoMode,
             computerId: cid,
             events: CoreAgentsListener(openUrls: false) { [weak self] cid, copiedCode in
@@ -276,6 +277,24 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         core.openFiles(computerId: computerId, again: again)
         return core.filesState(computerId: computerId)
     }
+
+    // MARK: ComputerProvisioning
+
+    /// The cloud picks a new computer's size and region.
+    var choosesSizeAndRegion: Bool { false }
+
+    /// One Cloud Project in the account's own Space, wearing the chosen look, as desktop makes them. It shows
+    /// up in the computers at once; its compute starts the first time something opens it.
+    func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        operation: String) async throws -> String {
+        guard let core else { throw MobileError.Configuration }
+        let id = try await core.createComputer(name: name, shape: shape, color: color, operation: operation)
+        // The core already lists it; read that now so the page about to open finds it.
+        handle(.computers)
+        return id
+    }
+
+    func createProgress(computerId: String) -> Double? { nil }
 
     func listFiles(computerId: String, path: String) async throws -> [FileEntry] {
         guard let core else { return [] }

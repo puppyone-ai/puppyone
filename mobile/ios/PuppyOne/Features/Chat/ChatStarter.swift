@@ -156,34 +156,30 @@ struct ChatStarter: View {
         return agent.name
     }
 
+    /// One rounded row, like the chat's: the Agent on the left (tap to change it), what you type, send.
+    /// Where it runs sits above the row when this composer is not already on that computer's page.
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField(placeholder ?? String(localized: "Ask \(agent.name)…"), text: $text, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($typing)
-                .padding(.horizontal, 6)
-            HStack(spacing: 8) {
-                if showPlace, let p = place, let c = store.directory.computer(p.cid) {
-                    HStack(spacing: 6) {
-                        ComputerMark(c, size: 16)
-                        Text(p.folder ?? c.name).lineLimit(1)
-                    }
-                    .font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            if showPlace, let p = place, let c = store.directory.computer(p.cid) {
+                HStack(spacing: 6) {
+                    ComputerMark(c, size: 16)
+                    Text(p.folder ?? c.name).lineLimit(1)
                 }
-                Spacer()
+                .font(.footnote).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).padding(.top, 4)
+            }
+            HStack(alignment: .bottom, spacing: 6) {
                 agentMenu
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.body.weight(.semibold))
-                        .foregroundStyle(canSend ? Color(.systemBackground) : Color.secondary)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(canSend ? Color.primary : Color(.secondarySystemFill)))
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
+                TextField(placeholder ?? String(localized: "Ask \(agent.name)…"), text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($typing)
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 8)
+                SendCircle(enabled: canSend, action: send)
             }
         }
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .padding(5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 23))
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
@@ -232,13 +228,13 @@ struct ChatStarter: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                AgentMark(kind: agent, size: 16)
-                Text(pickerLabel).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            }
-            .font(.subheadline).foregroundStyle(.primary)
+            AgentMark(kind: agent, size: 22)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
         }
+        .accessibilityLabel(pickerLabel)
+        .accessibilityHint("Change the Agent")
+        .accessibilityIdentifier("agent-menu")
     }
 
     @ViewBuilder

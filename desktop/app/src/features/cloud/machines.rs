@@ -1,12 +1,12 @@
 //! GPUI shell for Cloud Machines (`Personal Machine` and `Team Machine`),
 //! delegating all state transitions and `cloud-spaces.v1.json` caching to
-//! `po_session::features::cloud::machines_store::CloudMachinesCore`.
+//! `po_client::features::cloud::machines_store::CloudMachinesCore`.
 use crate::localization::t;
 use crate::ui::components::MachineMark;
 use crate::workspace::cloud::livery::LiveryFamily;
 use crate::workspace::cloud::machines::{self, CloudMachine};
 use gpui::*;
-pub use po_session::features::cloud::machines_store::{CloudMachinesCore, Status};
+pub use po_client::features::cloud::machines_store::{CloudMachinesCore, Status};
 use std::ops::{Deref, DerefMut};
 
 /// `MachineMark` for `machine`: a tinted rounded square with the Space's
@@ -111,7 +111,7 @@ mod integration_tests {
     use super::{CloudMachine, CloudMachines, CloudMachinesCore};
     use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
     use gpui::{AppContext as _, TestAppContext};
-    use po_session::features::cloud::machines_store::cache;
+    use po_client::features::cloud::machines_store::cache;
 
     fn fixture_machines() -> Vec<CloudMachine> {
         vec![

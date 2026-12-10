@@ -1,9 +1,9 @@
 //! GPUI shell for Projects Home SWR cache (`HomeDetailsCache`), delegating all
 //! freshness policy, disk persistence, and state transitions to
-//! `po_session::features::cloud::home_details_store::HomeDetailsCore`.
+//! `po_client::features::cloud::home_details_store::HomeDetailsCore`.
 use gpui::*;
 #[allow(unused_imports)]
-pub use po_session::features::cloud::home_details_store::{
+pub use po_client::features::cloud::home_details_store::{
     AGENTS_FOCUS_STALE_MS, AGENTS_STALE_MS, CachedCloudProjectDetails, CachedFilePreview,
     CachedProjectAgent, DETAILS_CONCURRENCY, ERROR_BACKOFF_MS, HomeDetailsCore,
     PREVIEW_FOCUS_STALE_MS, PREVIEW_STALE_MS, ProjectFetchPlan, clear_disk_cache, fetch_plan,

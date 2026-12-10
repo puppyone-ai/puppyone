@@ -5,19 +5,17 @@
 //! account. Opening another computer's folder needs no device key, so it
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
+mod agent_scope;
+mod bootstrap;
 mod computer_access;
+mod host_engine;
 mod link;
 mod recents;
 mod status_feed;
 mod status_reporter;
 mod tools;
-mod window_bridge;
-use po_session::features::hosts::agent_executor;
 #[allow(unused_imports)]
-pub use agent_executor::{
-    HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
-    build_runtime_host_agent_executor, build_window_host_agent_executor,
-};
+pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 #[allow(unused_imports)]
 pub use status_feed::{
     HostStatusFeed, global as host_status_feed, read as read_status_feed,
@@ -28,17 +26,23 @@ pub use status_reporter::{
     local_remote_sessions, remote_initiated_sessions, request_status_snapshot,
     sync_status_reporter_account,
 };
-#[allow(unused_imports)]
-pub use window_bridge::{SharedAgentScope, shared_agent_scope, start_window_agent_bridge};
+#[cfg(test)]
+pub(crate) use bootstrap::adapt_installation_host_factory;
+#[cfg(any(test, feature = "dev-capture"))]
+pub(crate) use bootstrap::downcast_model_service;
+pub use bootstrap::install as install_host_bootstrap;
+#[cfg(any(test, feature = "dev-capture"))]
+pub use host_engine::in_process as engine_in_process;
+pub use host_engine::{
+    LocalHostEndpoint, connect_window as connect_host_window, run as run_host_engine,
+    start as start_host,
+};
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]
 pub use link::HostStatus;
-pub use link::{
-    HostLink, SharedFolder, global as host_link, read as read_link, start_at_login,
-    suspend_leftover,
-};
+pub use link::{HostLink, SharedFolder, global as host_link, read as read_link, start_at_login};
 pub use recents::Recent;
-pub use tools::{HostTools, Target, Tool};
+pub use tools::{HostTools, Target, Tool, remote_terminal};
 
 /// `recordRecentHostFolder`: `recent` first, and its account's last open.
 pub fn remember(recent: Recent) {
@@ -61,6 +65,40 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// The way to the signed-in account's computers' Hosts for its cloud
+/// computers (ADR-025 decision A): every new cloud computer runs a Host, so
+/// its Agents are reached like any other computer's, whether or not Other
+/// computers is offered. One pool per account; another account's
+/// connections end when it changes.
+struct AccountHosts {
+    authority: String,
+    hosts: Arc<Hosts>,
+}
+impl Global for AccountHosts {}
+
+/// The signed-in account's Hosts pool, or `None` when signed out.
+pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
+    let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    let authority =
+        serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string();
+    if let Some(current) = cx.try_global::<AccountHosts>() {
+        if current.authority == authority {
+            return Some(current.hosts.clone());
+        }
+        current.hosts.close_all();
+    }
+    let hosts = Hosts::new(Arc::new(BrokerCloud {
+        broker,
+        binding,
+        cancel: Default::default(),
+    }));
+    cx.set_global(AccountHosts {
+        authority,
+        hosts: hosts.clone(),
+    });
+    Some(hosts)
+}
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);

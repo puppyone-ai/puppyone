@@ -1,9 +1,9 @@
 //! GPUI global shell for a space's billing read cache, delegating all cache,
 //! fetch, and settlement rules to
-//! `po_session::features::cloud::billing_store::BillingReads`.
+//! `po_client::features::cloud::billing_store::BillingReads`.
 use gpui::{App, Global};
 #[allow(unused_imports)]
-pub use po_session::features::cloud::billing_store::{
+pub use po_client::features::cloud::billing_store::{
     BillingReads, Cached, Loaded, PlanSnapshot, fetch, namespace,
 };
 use std::time::Instant;

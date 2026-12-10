@@ -7,7 +7,7 @@ use super::{
     Homepage, display::modification_time, folder::FolderAgentBadge, previews::ProjectAssetPreview,
 };
 use crate::{
-    agent::connections::legacy_local_agent_inventory::Installation,
+    agent::contract::local_installation::Installation,
     features::local_agents::{local_agent_chat_recipes, local_agent_id_for_agent_chat_runtime},
     platform::agent_activity::{host::Host, registration::Enrollment},
     workspace::cloud::catalog::Item,
@@ -633,7 +633,7 @@ impl Homepage {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use core::prelude::v1::test;
 
     fn inst(runtime: Runtime, id: &'static str, label: &str) -> Installation {
@@ -651,9 +651,9 @@ mod unit_tests {
         let installations = vec![
             Installation {
                 runtime: Runtime::PUPPYONE,
-                id: crate::agent::connections::legacy_local_agent_inventory::BUILT_IN_AGENT_ID,
+                id: crate::agent::contract::local_installation::BUILT_IN_AGENT_ID,
                 label:
-                    crate::agent::connections::legacy_local_agent_inventory::BUILT_IN_AGENT_LABEL
+                    crate::agent::contract::local_installation::BUILT_IN_AGENT_LABEL
                         .into(),
                 executable: PathBuf::new(),
                 chat: true,

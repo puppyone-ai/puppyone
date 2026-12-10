@@ -609,7 +609,7 @@ fn interactions_leave_no_rows_and_tools_around_them_rejoin() {
 // `pi-tool-history.test.tsx`: what provider activity becomes.
 
 fn projected(runtime: &str, events: Vec<Value>) -> crate::agent::contract::dto::AgentProjection {
-    use crate::agent::domain::agent_session_actor::{ActorOptions, EventInput, SessionActor};
+    use po_agent::agent::domain::agent_session_actor::{ActorOptions, EventInput, SessionActor};
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     for event in events {
         actor
@@ -801,7 +801,7 @@ fn reasoning_is_a_folded_branch_and_empty_reasoning_and_compaction_are_not_steps
 /// `keeps expandable tool results after a model failure (live / history)`.
 #[test]
 fn pi_tool_results_stay_expandable_after_a_model_failure() {
-    use crate::agent::protocols::pi_rpc::pi_event_normalizer::{
+    use po_agent::agent::protocols::pi_rpc::pi_event_normalizer::{
         PiEventState, normalize_pi_history, normalize_pi_rpc_event,
     };
     crate::localization::set_current("en");

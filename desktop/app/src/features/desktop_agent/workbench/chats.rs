@@ -1,24 +1,22 @@
 //! The Agent chat contribution's window state (`projectAgentControllers.ts`
-//! and `lazy.ts`'s preparation): this window's Agent bridge, each open
-//! project's controllers and History, and the routing every open chat
-//! follows. The hosted Agent's chats are the Cloud feature's.
+//! and `lazy.ts`'s preparation): this window's Channel 1 Host link, each open
+//! project's history source, and the routing every open chat follows. The
+//! hosted Agent's chats are the Cloud feature's.
 use crate::agent::contract::dto::RuntimeInspection;
-use crate::agent::contract::protocol::RuntimeQuery;
-use crate::agent::host::agent_host::AgentHostHandle;
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentSessionPort, SessionPortError, SessionPortErrorCode,
+};
 use crate::features::chat_session::{
     AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
     UnifiedChatItem, parse_agent_chat_history_target,
 };
-use crate::agent::contract::session_port::AgentControllerPhase;
+use crate::features::hosts::LocalHostEndpoint;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
-use crate::features::session_ports::{
-    AgentClient as _, AgentClientPort, AgentControllerRegistry, AgentHostClient,
-    AgentSessionController, ConversationHistoryController, LocalHostSessionPort, UiRuntime,
-    WindowUiRuntime, agent_host, create_project_agent_client_provider,
-};
-use crate::features::settings::AgentRoutingPreferences;
-use crate::features::settings::PreferencesStore;
+use crate::features::session_ports::{HostClient, HostHistorySource, inspection_from_capabilities};
+use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
+#[cfg(any(test, feature = "dev-capture"))]
+use crate::workspace::hosts::agent_session::HostAgentSessionService;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::collections::HashMap;
@@ -26,34 +24,58 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// This window's Agent bridge (the preload's `agent:*` API): its frames
-/// arrive on the window's executor, and closing the window releases its
-/// sessions and staged attachments on the host.
-struct WindowAgent {
-    handle: AgentHostHandle,
-    window: u64,
-    client: Rc<AgentHostClient>,
-    runtime: Rc<dyn UiRuntime>,
+/// Where this window's Channel 1 Host lives: in the PuppyOne Host process
+/// behind the local Channel 1 Unix socket (`channel1.sock`), shared by every
+/// window, where turns outlive the window; in this process only for tests and
+/// development captures.
+#[derive(Clone)]
+enum WindowLink {
+    #[cfg(any(test, feature = "dev-capture"))]
+    InProcess(Arc<HostAgentSessionService>),
+    Host(LocalHostEndpoint),
 }
 
-impl Drop for WindowAgent {
-    fn drop(&mut self) {
-        self.handle.close_window(self.window);
+impl WindowLink {
+    fn client_for_root(&self, root: &Path) -> HostClient {
+        let folder_id = root.to_string_lossy().into_owned();
+        match self {
+            #[cfg(any(test, feature = "dev-capture"))]
+            Self::InProcess(service) => {
+                let root_buf = root.to_path_buf();
+                HostClient::duplex_service(
+                    service.clone(),
+                    folder_id.clone(),
+                    Arc::new(move |_| Some(root_buf.clone())),
+                    crate::agent::contract::session_port::MachineKind::Local,
+                    Some(folder_id),
+                )
+            }
+            Self::Host(endpoint) => HostClient::local_socket(
+                endpoint.data_dir.clone(),
+                folder_id,
+                Some(endpoint.host_version.clone()),
+            ),
+        }
     }
 }
 
-/// `projectAgentControllers(project)`: one registry per open project, and
-/// its `agent-history` resource.
+/// This window's link to the local Host: the Channel 1 Unix socket (a window
+/// never starts an engine of its own), or this process's in-process Channel 1
+/// service in tests and captures.
+fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
+    #[cfg(any(test, feature = "dev-capture"))]
+    if crate::features::hosts::engine_in_process() {
+        let service = crate::features::session_ports::in_process_channel1_service(cx)?;
+        return Ok(WindowLink::InProcess(service));
+    }
+    let endpoint = crate::features::hosts::connect_host_window(cx)?;
+    Ok(WindowLink::Host(endpoint))
+}
+
+/// Project-scoped Channel 1 client and conversation history source.
 struct ProjectAgents {
-    registry: Rc<AgentControllerRegistry>,
-    history: ConversationHistoryController,
-}
-
-impl Drop for ProjectAgents {
-    fn drop(&mut self) {
-        self.registry.dispose();
-        self.history.dispose();
-    }
+    client: HostClient,
+    history: HostHistorySource,
 }
 
 /// A saved conversation being opened for a launcher tab
@@ -61,9 +83,7 @@ impl Drop for ProjectAgents {
 /// its session opened.
 pub struct SavedChat {
     root: PathBuf,
-    registry: Rc<AgentControllerRegistry>,
-    item: String,
-    controller: AgentSessionController,
+    client: HostClient,
     opening: Option<LocalBoxFuture<'static, Result<(), OpenFailure>>>,
 }
 
@@ -92,6 +112,25 @@ impl OpenFailure {
             _ => return None,
         })
     }
+
+    fn from_port_error(error: &SessionPortError) -> Self {
+        let (code, retryable) = match error.code {
+            SessionPortErrorCode::NotFound => (Some("SESSION_NOT_FOUND".into()), false),
+            SessionPortErrorCode::PermissionDenied | SessionPortErrorCode::Unauthorized => {
+                (Some("AUTH_REQUIRED".into()), false)
+            }
+            SessionPortErrorCode::Unsupported => (Some("RESUME_UNSUPPORTED".into()), false),
+            SessionPortErrorCode::OutcomeUnknown => (Some("RESUME_TIMED_OUT".into()), true),
+            SessionPortErrorCode::Unavailable | SessionPortErrorCode::AppNotRunning => {
+                (Some("RUNTIME_UNAVAILABLE".into()), true)
+            }
+            SessionPortErrorCode::InvalidInput
+            | SessionPortErrorCode::Conflict
+            | SessionPortErrorCode::PayloadTooLarge
+            | SessionPortErrorCode::Internal => (Some("HISTORY_READ_FAILED".into()), false),
+        };
+        Self { code, retryable }
+    }
 }
 
 impl SavedChat {
@@ -102,44 +141,37 @@ impl SavedChat {
             .unwrap_or_else(|| Box::pin(async { Err(OpenFailure::default()) }))
     }
 
-    /// The abandoned reservation releases its native session.
+    /// Releases the abandoned saved-chat client subscriptions.
     pub fn discard(self) -> LocalBoxFuture<'static, ()> {
-        Box::pin(async move { self.registry.discard(&self.item).await })
+        let client = self.client;
+        Box::pin(async move { client.close_session() })
     }
 }
 
 /// A new chat prepared ahead of its first prompt: the first screen's
-/// `useAgentSessionPreparation`. Its panel starts the Agent and prepares an
-/// empty native session while the person writes, so sending only starts the
-/// turn. It follows the routing like any open chat.
+/// `useAgentSessionPreparation`. Its panel connects over Channel 1 and
+/// prepares while the person writes, so sending starts the turn immediately.
 struct Reserve {
     root: PathBuf,
     runtime_id: String,
-    registry: Rc<AgentControllerRegistry>,
-    item: String,
+    client: HostClient,
     panel: Entity<UnifiedChatConversation>,
 }
 
-/// Builds the async tab-close hook releasing a local session in `registry`.
-fn local_commit_close(registry: Rc<AgentControllerRegistry>, item: String) -> CommitCloseFn {
+/// Builds the async tab-close hook releasing a local Channel 1 session port's
+/// live subscriptions.
+fn local_commit_close(client: HostClient) -> CommitCloseFn {
     Rc::new(move || {
-        let closing = registry.close(&item);
-        Box::pin(async move { closing.await.closed() })
+        client.close_session();
+        Box::pin(async { true })
     })
-}
-
-/// A prepared chat nobody took: its native session is rolled back.
-fn discard(registry: Rc<AgentControllerRegistry>, item: String, cx: &mut App) {
-    cx.foreground_executor()
-        .spawn(async move { registry.discard(&item).await })
-        .detach();
 }
 
 /// The Agent chat contribution of one window's AgentBench.
 pub struct AgentChats {
-    window_id: u64,
-    window: Option<WindowAgent>,
-    /// The open projects the window may use (`authorizeWorkspaceRoot`).
+    _window_id: u64,
+    link: Option<WindowLink>,
+    /// The open projects the window may use.
     roots: Vec<PathBuf>,
     projects: HashMap<PathBuf, ProjectAgents>,
     /// Local agent ids hidden in Settings → Local Agents.
@@ -157,8 +189,8 @@ pub struct AgentChats {
 impl AgentChats {
     pub fn new(window_id: u64) -> Self {
         Self {
-            window_id,
-            window: None,
+            _window_id: window_id,
+            link: None,
             roots: Vec::new(),
             projects: HashMap::new(),
             hidden_agents: Vec::new(),
@@ -174,27 +206,13 @@ impl AgentChats {
         self.preferences = Some(store);
     }
 
-    /// The window's open projects; the Agent host authorizes their roots.
+    /// The window's open projects.
     pub fn set_roots(&mut self, roots: Vec<PathBuf>) {
         self.roots = roots;
-        self.authorize_roots();
     }
 
     fn is_authorized_root(&self, root: &Path) -> bool {
         self.roots.iter().any(|open| open == root)
-    }
-
-    fn authorize_roots(&self) {
-        let Some(agent) = &self.window else {
-            return;
-        };
-        let mut seen = std::collections::HashSet::new();
-        let roots = self
-            .roots
-            .iter()
-            .filter(|root| root.is_absolute() && seen.insert((*root).clone()))
-            .map(|root| root.to_string_lossy().into_owned());
-        agent.handle.authorize_roots(agent.window, roots);
     }
 
     /// Hidden local Agents, routing and Payments reach every open chat.
@@ -237,10 +255,14 @@ impl AgentChats {
         }
     }
 
-    /// The window's projects closed: their controllers are released.
+    /// The window's projects closed: their clients are released.
     pub fn shutdown(&mut self) {
-        self.reserve = None;
-        self.projects.clear();
+        if let Some(reserve) = self.reserve.take() {
+            reserve.client.close_session();
+        }
+        for (_, project) in self.projects.drain() {
+            project.client.close_session();
+        }
         self.panels.clear();
     }
 
@@ -266,75 +288,55 @@ impl AgentChats {
             .collect()
     }
 
-    /// This window's Agent bridge, connected on first use.
-    fn agent_window(&mut self, cx: &mut App) -> Result<&WindowAgent, String> {
-        if self.window.is_none() {
-            let handle = agent_host(cx)?;
-            let runtime = WindowUiRuntime::create(cx);
-            let client = AgentHostClient::connect(handle.clone(), self.window_id, &runtime);
-            self.window = Some(WindowAgent {
-                handle,
-                window: self.window_id,
-                client,
-                runtime,
-            });
-            self.authorize_roots();
+    /// This window's Channel 1 link, connected on first use.
+    fn window_link(&mut self, cx: &mut App) -> Result<WindowLink, String> {
+        if let Some(link) = self.link.clone() {
+            return Ok(link);
         }
-        Ok(self.window.as_ref().expect("connected"))
+        let link = engine_link(cx)?;
+        self.link = Some(link.clone());
+        Ok(link)
     }
 
-    /// `projectAgentControllers(project)` for `root`.
+    /// Creates an isolated Channel 1 [`HostClient`] for a chat panel in `root`.
+    fn new_panel_client(&mut self, root: &Path, cx: &mut App) -> Result<HostClient, String> {
+        if !self.is_authorized_root(root) {
+            return Err("This project is closing.".into());
+        }
+        let link = self.window_link(cx)?;
+        Ok(link.client_for_root(root))
+    }
+
+    /// Project-scoped Channel 1 client and conversation history for `root`.
     fn project_agents(&mut self, root: &Path, cx: &mut App) -> Result<&ProjectAgents, String> {
         if !self.projects.contains_key(root) {
             if !self.is_authorized_root(root) {
                 return Err("This project is closing.".into());
             }
-            let agent = self.agent_window(cx)?;
-            let port: Rc<dyn AgentClientPort> = agent.client.clone();
-            let runtime = agent.runtime.clone();
+            let link = self.window_link(cx)?;
+            let client = link.client_for_root(root);
             let root_path = root.to_string_lossy().into_owned();
-            let history_port = port.clone();
-            let history = ConversationHistoryController::new(
-                &root_path,
-                create_project_agent_client_provider(Rc::new(move || Some(history_port.clone()))),
-                runtime.clone(),
-            );
-            let registry = Rc::new(AgentControllerRegistry::new(
-                &root_path,
-                Rc::new(move |_item| {
-                    let port = port.clone();
-                    create_project_agent_client_provider(Rc::new(move || Some(port.clone())))
-                }),
-                runtime,
-                false,
-            ));
+            let history = HostHistorySource::new(client.clone(), root_path);
             self.projects
-                .insert(root.to_path_buf(), ProjectAgents { registry, history });
+                .insert(root.to_path_buf(), ProjectAgents { client, history });
         }
         Ok(&self.projects[root])
     }
 
-    /// The chat over `controller`, wired to the routing. The chat reaches
-    /// the engine through this computer's session port
-    /// (`session_ports::local`), like a chat on any other machine.
+    /// The chat over a Channel 1 [`HostClient`], wired to the window's routing
+    /// identically to a remote Host or cloud computer chat.
     fn panel_for(
         &mut self,
         root: &Path,
-        controller: AgentSessionController,
+        client: HostClient,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<UnifiedChatConversation> {
         let hidden = hidden_agent_chat_runtime_ids(&self.hidden_agents);
         let (payments, routing) = (self.payments, self.panel_routing());
-        let runtime = self
-            .window
-            .as_ref()
-            .expect("the window's Agent bridge is connected before its chats")
-            .runtime
-            .clone();
+        let port: Arc<dyn AgentSessionPort> = Arc::new(client);
         let panel = cx.new(|cx| {
-            let port = LocalHostSessionPort::new(controller, runtime);
-            let mut panel = UnifiedChatConversation::over_port(Arc::new(port), window, cx);
+            let mut panel = UnifiedChatConversation::over_port(port, window, cx);
             panel.set_hidden_runtime_ids(hidden, cx);
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
@@ -350,7 +352,7 @@ impl AgentChats {
     }
 
     /// Inspects `runtime_id` for `root` (capabilities, models, effort variants,
-    /// and modes) without creating a session or starting a turn.
+    /// and modes) over Channel 1 without creating a session or starting a turn.
     pub fn inspect_runtime(
         &mut self,
         root: &Path,
@@ -358,18 +360,19 @@ impl AgentChats {
         refresh: bool,
         cx: &mut App,
     ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
-        let agent = self.agent_window(cx)?;
-        let client = agent.client.clone();
-        let request = RuntimeQuery {
-            root_path: Some(root.to_string_lossy().into_owned()),
-            runtime_id: Some(runtime_id.to_owned()),
-            refresh: Some(refresh),
-        };
+        let client = self.project_agents(root, cx)?.client.clone();
+        let runtime_id = runtime_id.to_owned();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+            let result = client
+                .discover(refresh)
+                .map(|caps| inspection_from_capabilities(&caps, Some(&runtime_id)))
+                .map_err(|error| error.message);
+            let _ = tx.send(result);
+        });
         Ok(Box::pin(async move {
-            client
-                .discover_runtimes(request)
-                .await
-                .map_err(|error| error.message)
+            rx.await
+                .unwrap_or_else(|_| Err("Runtime inspection task was cancelled.".into()))
         }))
     }
 
@@ -417,15 +420,14 @@ impl AgentChats {
             panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
             return Ok(item);
         }
-        let registry = self.project_agents(root, cx)?.registry.clone();
-        let item = uuid::Uuid::new_v4().to_string();
-        let controller = registry.get(&item).map_err(|error| error.message)?;
-        controller.begin_initialize_for_runtime(runtime_id);
-        let panel = self.panel_for(root, controller, window, cx);
+        let client = self.new_panel_client(root, cx)?;
+        client.select_provider(runtime_id);
+        let close_client = client.clone();
+        let panel = self.panel_for(root, client, window, cx);
         panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(registry, item))))
+            .with_commit_close(Some(local_commit_close(close_client))))
     }
 
     fn prepare_with_prompt(
@@ -454,14 +456,17 @@ impl AgentChats {
             }
             return Ok(item);
         }
-        let registry = self.project_agents(root, cx)?.registry.clone();
-        let item = uuid::Uuid::new_v4().to_string();
-        let controller = registry.get(&item).map_err(|error| error.message)?;
-        match session_id {
-            Some(session_id) => drop(controller.open_saved_session(&session_id, runtime_id)),
-            None => controller.begin_initialize_for_runtime(runtime_id),
+        let client = self.new_panel_client(root, cx)?;
+        client.select_provider(runtime_id);
+        if let Some(sid) = session_id {
+            let loader = client.clone();
+            let rid = runtime_id.to_owned();
+            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+                let _ = loader.open_saved_session(&sid, Some(&rid));
+            });
         }
-        let panel = self.panel_for(root, controller, window, cx);
+        let close_client = client.clone();
+        let panel = self.panel_for(root, client, window, cx);
         if let Some(prompt) = initial_prompt {
             panel.update(cx, |p, cx| {
                 p.set_seeded_submission(
@@ -476,7 +481,7 @@ impl AgentChats {
         }
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(registry, item))))
+            .with_commit_close(Some(local_commit_close(close_client))))
     }
 
     /// Keeps a new chat for `runtime_id` in `root` prepared ahead of its
@@ -489,21 +494,17 @@ impl AgentChats {
         {
             return;
         }
-        self.release_reserve(cx);
-        let Ok(registry) = self.project_agents(root, cx).map(|p| p.registry.clone()) else {
+        self.release_reserve();
+        let Ok(client) = self.new_panel_client(root, cx) else {
             return;
         };
-        let item = uuid::Uuid::new_v4().to_string();
-        let Ok(controller) = registry.get(&item) else {
-            return;
-        };
-        controller.begin_initialize_for_runtime(runtime_id);
-        let panel = self.panel_for(root, controller, window, cx);
+        client.select_provider(runtime_id);
+        let reserve_client = client.clone();
+        let panel = self.panel_for(root, client, window, cx);
         self.reserve = Some(Reserve {
             root: root.to_path_buf(),
             runtime_id: runtime_id.to_owned(),
-            registry,
-            item,
+            client: reserve_client,
             panel,
         });
     }
@@ -518,8 +519,7 @@ impl AgentChats {
     ) -> Option<(Entity<UnifiedChatConversation>, UnifiedChatItem)> {
         let Reserve {
             root,
-            registry,
-            item,
+            client,
             panel,
             ..
         } = self
@@ -530,19 +530,19 @@ impl AgentChats {
             phase,
             Some(AgentControllerPhase::Failed | AgentControllerPhase::RuntimeExited)
         ) {
-            discard(registry, item, cx);
+            client.close_session();
             return None;
         }
         let chat = UnifiedChatItem::new(panel.clone(), root)
             .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(registry, item)));
+            .with_commit_close(Some(local_commit_close(client)));
         Some((panel, chat))
     }
 
     /// The prepared chat is no longer wanted.
-    fn release_reserve(&mut self, cx: &mut App) {
-        if let Some(Reserve { registry, item, .. }) = self.reserve.take() {
-            discard(registry, item, cx);
+    fn release_reserve(&mut self) {
+        if let Some(Reserve { client, .. }) = self.reserve.take() {
+            client.close_session();
         }
     }
 
@@ -555,24 +555,23 @@ impl AgentChats {
     ) -> Result<SavedChat, String> {
         let payload = parse_agent_chat_history_target(target)
             .ok_or_else(|| String::from("Invalid Agent chat history target."))?;
-        let registry = self.project_agents(root, cx)?.registry.clone();
-        let item = uuid::Uuid::new_v4().to_string();
-        let controller = registry.get(&item).map_err(|error| error.message)?;
-        let opening = controller.open_saved_session(&payload.session_id, &payload.runtime_id);
+        let client = self.new_panel_client(root, cx)?;
+        client.select_provider(&payload.runtime_id);
+        let loader = client.clone();
+        let sid = payload.session_id;
+        let rid = payload.runtime_id;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+            let outcome = loader
+                .open_saved_session(&sid, Some(&rid))
+                .map_err(|error| OpenFailure::from_port_error(&error));
+            let _ = tx.send(outcome);
+        });
         Ok(SavedChat {
             root: root.to_path_buf(),
-            registry,
-            item,
-            controller,
+            client,
             opening: Some(Box::pin(async move {
-                match opening.await {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(OpenFailure::default()),
-                    Err(error) => Err(OpenFailure {
-                        code: error.code.clone(),
-                        retryable: error.retryable == Some(true),
-                    }),
-                }
+                rx.await.unwrap_or_else(|_| Err(OpenFailure::default()))
             })),
         })
     }
@@ -584,17 +583,12 @@ impl AgentChats {
         window: &mut Window,
         cx: &mut App,
     ) -> UnifiedChatItem {
-        let SavedChat {
-            root,
-            registry,
-            item,
-            controller,
-            ..
-        } = saved;
-        let panel = self.panel_for(&root, controller, window, cx);
+        let SavedChat { root, client, .. } = saved;
+        let close_client = client.clone();
+        let panel = self.panel_for(&root, client, window, cx);
         UnifiedChatItem::new(panel, root)
             .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(registry, item)))
+            .with_commit_close(Some(local_commit_close(close_client)))
     }
 
     /// The chat contribution's `history.renderBrowser`: the project's Agent
@@ -666,13 +660,16 @@ impl AgentChats {
     /// can.
     #[cfg(feature = "dev-capture")]
     pub fn capture_prompt(&self, root: &Path, text: &str, cx: &App) -> bool {
+        use crate::agent::contract::session_port::AgentSessionPreparation;
         let Some(panel) = self.capture_panel(root, cx) else {
             return false;
         };
         let Some(state) = panel.read(cx).agent_state() else {
             return false;
         };
-        if state.session.is_none() || state.running_turn_id().is_some() {
+        if (state.session.is_none() && state.session_preparation != AgentSessionPreparation::Ready)
+            || state.running_turn_id().is_some()
+        {
             return false;
         }
         panel.read(cx).send_prompt(text);
@@ -708,9 +705,9 @@ impl AgentChats {
 #[cfg(test)]
 mod integration_tests {
     use super::{AgentChats, OpenFailure};
-    use crate::agent::application::agent_requests::AgentRequests;
-    use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
-    use crate::agent::host::agent_host::{
+    use po_agent::agent::application::agent_requests::AgentRequests;
+    use po_agent::agent::application::tests::harness::{HarnessOptions, create_service_harness};
+    use po_agent::agent::host::agent_host::{
         AgentHostHandle, AgentHostServices, window_root_authorizer,
     };
     use crate::agent::contract::session_port::AgentSessionPreparation;

@@ -1,0 +1,346 @@
+//! [`CloudComputerSessionPort`]: a chat with one Agent CLI on the person's
+//! cloud computer, through the computer's PuppyOne Host.
+use super::catalog::{agent_icon_key, agent_label, is_built_in_agent};
+use super::history::{CloudHistoryFold, map_history_error, session_record_to_summary};
+use super::reach::Reach;
+use crate::agent::contract::provider_catalog::lookup_provider;
+use crate::agent::contract::session_port::{
+    AgentSessionPort, CollaborationCapabilities, DisplayRead, DurableRun, MachineCapabilities,
+    MachineKind, ProviderCapability, RunEvent, RunSessions, RunSource, SessionControlAction,
+    SessionPortError, SessionStatus, SessionSummary, SubmitTurn,
+};
+use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode};
+use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
+use crate::localization::tf;
+use crate::workspace::cloud::agent_compute_api::Client as CloudClient;
+use crate::workspace::hosts::remote::Hosts;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+struct CloudHistorySource {
+    client: CloudClient,
+    project_id: String,
+    device_id: Mutex<Option<String>>,
+    folds: Mutex<HashMap<String, CloudHistoryFold>>,
+}
+
+impl CloudHistorySource {
+    fn resolve_device_id(&self) -> Result<Option<String>, SessionPortError> {
+        if let Some(dev) = self.device_id.lock().unwrap().clone() {
+            return Ok(Some(dev));
+        }
+        let status = self
+            .client
+            .status(&self.project_id)
+            .map_err(map_history_error)?;
+        let dev = status.and_then(|wb| wb.host_device_id);
+        if let Some(ref id) = dev {
+            *self.device_id.lock().unwrap() = Some(id.clone());
+        }
+        Ok(dev)
+    }
+}
+
+/// Told which Agent the computer's Host said is not signed in there.
+pub type SignedOut = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The Agent a chat on a cloud computer runs, and how.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentChoice {
+    /// The product's id (`claude`, `codex`, `github-copilot`).
+    pub agent: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// How a run the Host refused for an Agent not signed in there says so
+/// (its [`SessionPortErrorCode`]).
+const UNAUTHORIZED: &str = "Unauthorized";
+
+/// One Agent on the person's cloud computer. Showing the chat wakes
+/// nothing: until its first turn (or its saved conversation is read) it
+/// offers the chosen Agent from the catalog; then it reaches the computer
+/// once and talks to its Host as another computer's chat.
+pub struct CloudComputerSessionPort {
+    hosts: Arc<Hosts>,
+    reach: Reach,
+    choice: Mutex<AgentChoice>,
+    host: Mutex<Option<Arc<LazyRemoteAgentSessionPort>>>,
+    /// What the Host said it offers, once asked off the UI thread.
+    offered: Mutex<Option<MachineCapabilities>>,
+    sessions: RunSessions,
+    signed_out: Option<SignedOut>,
+    cloud_history: Option<CloudHistorySource>,
+}
+
+impl CloudComputerSessionPort {
+    pub fn new(hosts: Arc<Hosts>, reach: Reach, choice: AgentChoice) -> Self {
+        Self {
+            hosts,
+            reach,
+            choice: Mutex::new(choice),
+            host: Mutex::default(),
+            offered: Mutex::default(),
+            sessions: RunSessions::new(None),
+            signed_out: None,
+            cloud_history: None,
+        }
+    }
+
+    /// Enables owner-only non-waking history listing & incremental transcript
+    /// reading via `/hosts/devices/{device_id}/chat-history/*` while the cloud
+    /// computer is asleep (step 17g).
+    pub fn with_cloud_history(
+        mut self,
+        client: CloudClient,
+        project_id: String,
+        cached_device_id: Option<String>,
+    ) -> Self {
+        self.cloud_history = Some(CloudHistorySource {
+            client,
+            project_id,
+            device_id: Mutex::new(cached_device_id),
+            folds: Mutex::default(),
+        });
+        self
+    }
+
+    /// Calls `signed_out` when a turn finds the Agent not signed in on the
+    /// computer, so the apps can offer its sign-in there.
+    pub fn on_signed_out(mut self, signed_out: SignedOut) -> Self {
+        self.signed_out = Some(signed_out);
+        self
+    }
+
+    /// The Agent this chat runs.
+    pub fn agent(&self) -> String {
+        self.choice.lock().unwrap().agent.clone()
+    }
+
+    /// The Agent, model and reasoning the chat runs with.
+    pub fn choice(&self) -> AgentChoice {
+        self.choice.lock().unwrap().clone()
+    }
+
+    /// The model and reasoning the next turns ask for.
+    pub fn choose(&self, model: Option<String>, effort: Option<String>) {
+        let mut choice = self.choice.lock().unwrap();
+        choice.model = model;
+        choice.effort = effort;
+    }
+
+    /// The computer's Host, reached on first use: this wakes the computer.
+    fn host(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, SessionPortError> {
+        if let Some(host) = self.host.lock().unwrap().clone() {
+            return Ok(host);
+        }
+        let found = (self.reach)()?;
+        let host = Arc::new(LazyRemoteAgentSessionPort::new(
+            self.hosts.clone(),
+            found.folder_id,
+            found.name,
+        ));
+        *self.host.lock().unwrap() = Some(host.clone());
+        let offered = host.capabilities();
+        if !offered.providers.is_empty() {
+            *self.offered.lock().unwrap() = Some(offered);
+        }
+        Ok(host)
+    }
+
+    /// The chosen Agent as the catalog describes it.
+    fn catalog_entry(&self) -> ProviderCapability {
+        let agent = self.agent();
+        match lookup_provider(&agent) {
+            Some(spec) => ProviderCapability::from_catalog(
+                spec.id.0.to_string(),
+                spec.display_name.to_string(),
+                Some(spec.icon_key.to_string()),
+                Vec::new(),
+                Vec::new(),
+            ),
+            None => ProviderCapability::from_catalog(
+                agent.clone(),
+                agent_label(&agent),
+                Some(agent_icon_key(&agent)),
+                vec![],
+                vec![],
+            ),
+        }
+    }
+}
+
+impl AgentSessionPort for CloudComputerSessionPort {
+    /// Only the chosen Agent: the chat runs that one.
+    fn capabilities(&self) -> MachineCapabilities {
+        let agent = self.agent();
+        let mut capabilities = self
+            .offered
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| MachineCapabilities::cloud_computer(Vec::new()));
+        capabilities.machine_kind = MachineKind::Cloud;
+        capabilities.supports_compute_wake = true;
+        capabilities.attachments.files = false;
+        // Decision D: cloud computer chats belong only to the device owner, so
+        // team visibility sharing, takeover, and multi-sender controls stay off.
+        capabilities.collaboration = CollaborationCapabilities {
+            team_visibility: false,
+            takeover: false,
+            multi_sender: false,
+        };
+        capabilities
+            .providers
+            .retain(|p| p.id == agent || (is_built_in_agent(&agent) && is_built_in_agent(&p.id)));
+        if capabilities.providers.is_empty() {
+            capabilities.providers.push(self.catalog_entry());
+        }
+        capabilities
+    }
+
+    fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+        if let Some(host) = self.host.lock().unwrap().clone() {
+            return host.list_sessions(limit);
+        }
+        if let Some(history) = &self.cloud_history {
+            let Some(device_id) = history.resolve_device_id()? else {
+                return Ok(Vec::new());
+            };
+            match history.client.list_host_chat_sessions(&device_id, limit) {
+                Ok(records) => {
+                    return Ok(records.iter().map(session_record_to_summary).collect());
+                }
+                Err(err) if CloudClient::is_route_missing(&err) => {}
+                Err(err) => return Err(map_history_error(err)),
+            }
+        }
+        self.host()?.list_sessions(limit)
+    }
+
+    fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        let choice = self.choice.lock().unwrap().clone();
+        let agent = choice.agent.clone();
+        turn.provider_id = Some(choice.agent);
+        turn.model_id = turn.model_id.or(choice.model);
+        turn.effort = turn.effort.or(choice.effort);
+        let run = self.host()?.submit(turn)?;
+        // The Host refuses a turn of a CLI nobody signed in there before it
+        // runs: it fails at once.
+        if run.state == DurableRunState::Failed
+            && run.error_code.as_deref() == Some(UNAUTHORIZED)
+            && !is_built_in_agent(&agent)
+        {
+            if let Some(signed_out) = &self.signed_out {
+                signed_out(&agent);
+            }
+            return Err(SessionPortError::new(
+                SessionPortErrorCode::Unauthorized,
+                tf(
+                    "cloud.computer.signInNeeded",
+                    &[("agent", super::catalog::agent_label(&agent).into())],
+                ),
+                false,
+            ));
+        }
+        self.sessions.track(&run);
+        Ok(run)
+    }
+
+    fn control(
+        &self,
+        run_id: &str,
+        action: SessionControlAction,
+    ) -> Result<DurableRun, SessionPortError> {
+        if let SessionControlAction::SetControls { model, effort, .. } = &action {
+            let mut choice = self.choice.lock().unwrap();
+            if model.is_some() {
+                choice.model = model.clone();
+            }
+            if effort.is_some() {
+                choice.effort = effort.clone();
+            }
+        }
+        let run = self.host()?.control(run_id, action)?;
+        self.sessions.track(&run);
+        Ok(run)
+    }
+
+    fn status(&self, session_id: Option<&str>) -> SessionStatus {
+        let mut status = self.sessions.status(session_id);
+        if status.controls.is_empty() {
+            let choice = self.choice.lock().unwrap().clone();
+            let caps = self.capabilities();
+            if let Some(provider) = caps.providers.first() {
+                status.controls = provider.session_controls(
+                    choice.model.as_deref(),
+                    choice.effort.as_deref(),
+                    None,
+                );
+            }
+        }
+        status
+    }
+
+    fn read_display(
+        &self,
+        session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        if self.host.lock().unwrap().is_none()
+            && let Some(history) = &self.cloud_history
+            && let Some(sid) = session_id.filter(|id| !id.is_empty())
+        {
+            // Serve cached display immediately if the caller is behind our
+            // already-loaded revision (no extra HTTP round-trip).
+            let cached = self.sessions.read_cached_display(Some(sid), after_revision);
+            if !matches!(cached, DisplayRead::Unchanged) {
+                return Ok(cached);
+            }
+            let (already_loaded, should_poll, after_seq) = {
+                let folds = history.folds.lock().unwrap();
+                match folds.get(sid) {
+                    Some(fold) if fold.loaded => (true, fold.has_active_turn(), fold.last_sequence),
+                    _ => (false, true, 0),
+                }
+            };
+            if already_loaded && !should_poll {
+                return Ok(DisplayRead::Unchanged);
+            }
+            let Some(device_id) = history.resolve_device_id()? else {
+                return Ok(DisplayRead::Unchanged);
+            };
+            match history
+                .client
+                .read_host_chat_events(&device_id, sid, after_seq)
+            {
+                Ok(page) => {
+                    let runs = {
+                        let mut folds = history.folds.lock().unwrap();
+                        let fold = folds.entry(sid.to_owned()).or_default();
+                        fold.apply_page(&page);
+                        fold.runs()
+                    };
+                    for run in &runs {
+                        self.sessions.track(run);
+                    }
+                    return Ok(self.sessions.read_cached_display(Some(sid), after_revision));
+                }
+                Err(err) if CloudClient::is_route_missing(&err) => {}
+                Err(err) => return Err(map_history_error(err)),
+            }
+        }
+        self.sessions.read_display(self, session_id, after_revision)
+    }
+}
+
+/// The Host reports the session's turns as runs.
+impl RunSource for CloudComputerSessionPort {
+    fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.host()?.get_runs(session_id)
+    }
+
+    fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
+        self.host()?.poll_events(run_id, after_seq)
+    }
+}

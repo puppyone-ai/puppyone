@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ('Cargo.toml', 'Cargo.lock', 'README.md', 'THIRD_PARTY.md', 'product-source.json')
-SOURCE_DIRS = ('core', 'desktop', 'tools', 'assets', 'fixtures', 'vendor')
+SOURCE_DIRS = ('core', 'desktop', 'host', 'tools', 'assets', 'fixtures', 'vendor')
 
 
 def source_hashes(root=ROOT):

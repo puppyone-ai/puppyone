@@ -1,7 +1,7 @@
 //! GPUI shell for Telegram, Slack and WeCom chat integrations (`CloudChats`)
 //! and the multi-project chat-session index (`ChatSessionIndex`), delegating
 //! all state transitions and job descriptions to
-//! `po_session::features::cloud::chat_apps_store`.
+//! `po_client::features::cloud::chat_apps_store`.
 #[cfg(test)]
 use crate::workspace::cloud::{chat_apps::Chat, services::Error};
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui::*;
 #[allow(unused_imports)]
-pub use po_session::features::cloud::chat_apps_store::{
+pub use po_client::features::cloud::chat_apps_store::{
     AddFlow, ChatSessionIndexCore, ChatsEffects, ChatsScope, CloudChatsCore, FlowError, NAME_MAX,
     PollEffect, REFRESH, SlackInstallFailure, Stage, WAIT, WAITING_REFRESH,
 };

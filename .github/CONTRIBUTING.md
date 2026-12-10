@@ -2,13 +2,18 @@
 
 Thanks for considering contributing to puppyone desktop.
 
+The branch model, merge rules, CI/CD and the full contributor flow are in
+[`DEVELOPMENT.md`](../DEVELOPMENT.md). It overrides this
+file where they conflict. In short: branch from `qubits`, open your pull
+request into `qubits`, never into `main`.
+
 ## Setup
 
 ```bash
 git clone https://github.com/puppyone-ai/puppyone.git
 cd puppyone
-npm install
-npm run dev
+git checkout qubits
+cargo run            # builds and opens the desktop app (desktop/app)
 ```
 
 ## Checks
@@ -16,31 +21,31 @@ npm run dev
 Run these before opening a pull request:
 
 ```bash
-npm run build
+python3 tools/verify.py --layer architecture     # architecture, test layout, fmt, clippy
+cargo test --locked --workspace -- unit_tests::  # also component_tests:: and integration_tests::
+python3 tools/verify.py                          # full suite; CI's macOS acceptance runs this script
 ```
 
-For macOS package smoke testing:
-
-```bash
-npm run dist:mac
-```
-
-Unsigned macOS packages are for internal testing only.
+See [`TESTING.md`](../TESTING.md) for the test layers and what each may use.
 
 ## Pull Requests
 
-- Branch from `qubits`, the integration branch for the next release.
-- Keep changes focused.
+- Fork the repo and branch from `qubits`. Name the branch as listed in
+  `DEVELOPMENT.md`, for example `fix/482-save-drops-text` or `feat/csv-sort`.
+- Open the pull request into `qubits`.
+- Open an issue first for large changes.
+- Keep changes focused: one pull request, one purpose.
+- Use conventional commit subjects such as `fix(editor): ...`.
 - Include a concise description and test plan.
-- Do not commit generated release artifacts from `dist/` or `release/`.
-- Do not commit real secrets, certificates, provisioning profiles, or `.env`
-  files.
+- CI does not run automatically on a first-time contributor's pull request. A
+  maintainer approves the run after a quick review.
+- Do not commit generated release artifacts, real secrets, certificates,
+  provisioning profiles, or `.env` files.
 
 ## Code Style
 
-- Follow the existing TypeScript, React, CSS, and Electron patterns.
-- Keep local filesystem and Git operations behind the Electron/local API
-  boundary.
+- Follow the existing Rust and GPUI patterns. `tools/verify.py` enforces the
+  crate, UI and editor boundaries.
 - Prefer small, reviewable changes.
 
 ## License

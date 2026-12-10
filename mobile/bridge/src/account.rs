@@ -69,7 +69,6 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
                 crate::places::clear(&s);
                 crate::files::clear(&s);
                 s.agents.clear_all();
-                s.hubs.lock().unwrap().clear();
             }
             was_in = signed_in;
             if updates.changed().await.is_err() {

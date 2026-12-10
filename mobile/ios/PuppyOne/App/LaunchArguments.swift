@@ -20,7 +20,7 @@ extension RootView {
             case "screen":
                 store.navigator.openComputerDetails(kv[1], tab: .screen)
             case "settings":
-                store.navigator.openComputerDetails(kv[1], tab: .settings)
+                store.navigator.path.append(.computerSettings(kv[1]))
             case "new":
                 store.navigator.startNewChat(kv[1], folder: nil)
             default:

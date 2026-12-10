@@ -11,7 +11,8 @@ MOBILE="$ROOT/mobile"
 export PATH="$HOME/.cargo/bin:$PATH"
 ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 NDK="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
-TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 API=31
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 export CARGO_TARGET_DIR="$TARGET_DIR"
@@ -39,7 +40,7 @@ JNI="$MOBILE/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$JNI"
 cp "$SO" "$JNI/libpo_mobile.so"
 # The C++ runtime the core's native parts link against.
-cp "$NDK/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
+cp "$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
 cargo run -q -p po-mobile-bindgen --bin uniffi-bindgen -- generate \
   --library "$SO" --language kotlin --no-format \

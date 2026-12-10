@@ -286,7 +286,7 @@ impl SettingsWorkspaceSurface {
                     t,
                     cx,
                 ))
-                .child(SettingsNote::new(tr("settings.plan.finePrint")))
+                .child(SettingsNote::new(tr("native.plan.computerFinePrint")))
                 .into_any_element()
         };
         section.child(body).into_any_element()
@@ -318,7 +318,7 @@ impl SettingsWorkspaceSurface {
                         tr("settings.account.plan"),
                         placeholder("plan-loading-plan", 168., ui.label * 1.5),
                     ))
-                    .child(empty("plan-hours-meter", "settings.plan.hoursLabel"))
+                    .child(empty("plan-hours-meter", "native.plan.computerHours"))
                     .child(empty("plan-storage-meter", "settings.plan.storageLabel")),
             )
             .child(
@@ -485,7 +485,7 @@ impl SettingsWorkspaceSurface {
                 t,
                 cx,
             ))
-            .child(SettingsNote::new(tr("settings.plan.finePrint")))
+            .child(SettingsNote::new(tr("native.plan.computerFinePrint")))
             .into_any_element()
     }
 
@@ -507,6 +507,7 @@ impl SettingsWorkspaceSurface {
         let usage = self.plan_page.snapshot.usage.as_ref();
         let reading = pricing::resolve_allowance(usage, offer, holding, add_ons);
         let hours = pricing::resolve_agent_hours(usage);
+        let computers = pricing::resolve_computer_hours(usage);
         let status = f::status(holding);
         let mut facts_list = vec![];
         if matches!(status, f::Status::Attention | f::Status::Updating) {
@@ -592,7 +593,7 @@ impl SettingsWorkspaceSurface {
             hours_percent.map_or_else(|| "—".to_owned(), f::percent),
             cells(
                 "plan-hours-meter",
-                "settings.plan.hoursLabel",
+                "native.plan.computerHours",
                 hours_percent,
                 running,
                 t,
@@ -667,15 +668,19 @@ impl SettingsWorkspaceSurface {
                     ))
                     .children(notices)
                     .children(change)
-                    .child(row(tr("settings.plan.hoursLabel"), hours_meter))
+                    .child(row(tr("native.plan.computerHours"), hours_meter))
                     .child(row(tr("settings.plan.storageLabel"), storage_meter)),
             )
             .when(!hours_note.is_empty(), |d| {
                 d.child(SettingsNote::new(format!(
                     "{}: {}",
-                    tr("settings.plan.hoursLabel"),
+                    tr("native.plan.computerHours"),
                     hours_note.join(" · ")
                 )))
+            })
+            .children(computers.and_then(computer_hours_note))
+            .when(computers.is_some_and(|c| c.exhausted), |d| {
+                d.child(SettingsNote::new(tr("native.plan.hoursExhausted")).danger())
             })
             .children(storage_note)
             .into_any_element()
@@ -1158,9 +1163,15 @@ impl SettingsWorkspaceSurface {
             };
             let id = offer.id.clone();
             let entity = cx.entity();
-            let (fewer, more) = stepper_labels(tr(&format!("settings.plan.addOn.{kind}")));
+            // Hours packs buy computer time.
+            let label = if kind == "hours" {
+                tr("native.plan.addOnComputerHours")
+            } else {
+                tr(&format!("settings.plan.addOn.{kind}"))
+            };
+            let (fewer, more) = stepper_labels(label);
             let pack = row(
-                tr(&format!("settings.plan.addOn.{kind}")),
+                label,
                 h_flex()
                     .gap(px(8.))
                     .child(div().text_color(t.subtle).whitespace_nowrap().child(tf(
@@ -1309,6 +1320,20 @@ fn matches_target(quote: &Quote, plan: PlanId, seats: u64) -> bool {
     f::plan_key(&quote.target_plan_id) == plan.key() && quote.target_seats == seats
 }
 
+/// This month's computer time by kind, in one line; nothing before any
+/// computer has run.
+fn computer_hours_note(hours: pricing::ComputerHours) -> Option<SettingsNote> {
+    let parts: Vec<String> = [
+        ("native.plan.computerPersonal", hours.personal),
+        ("native.plan.computerProject", hours.project),
+    ]
+    .into_iter()
+    .filter(|(_, spent)| *spent > 0.)
+    .map(|(key, spent)| tf(key, &[("hours", f::hours(spent).into())]))
+    .collect();
+    (!parts.is_empty()).then(|| SettingsNote::new(parts.join(" · ")))
+}
+
 /// What a plan adds, in one line: Free and Team by their allowance,
 /// Enterprise as Team plus what differs from it.
 /// What a listed plan offers its reader.
@@ -1335,7 +1360,7 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
         PlanId::Free => vec![gains(plan)],
         PlanId::Team => vec![
             tf(
-                "settings.plan.hoursPerPerson",
+                "native.plan.computerHoursPerPerson",
                 &[("hours", f::hours(plan.agent_hours).into())],
             ),
             storage,

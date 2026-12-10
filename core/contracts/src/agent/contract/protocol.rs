@@ -83,6 +83,47 @@ impl AgentOperation {
         Self::ResolveQuestion,
     ];
 
+    /// Every operation: Main's, then the window's own.
+    pub const ALL: &'static [AgentOperation] = &[
+        Self::DiscoverRuntimes,
+        Self::DiscoverLocalConnections,
+        Self::ListModels,
+        Self::ReadAccount,
+        Self::CreateSession,
+        Self::ResumeSession,
+        Self::OpenSession,
+        Self::ReplaySession,
+        Self::AttachSession,
+        Self::AcknowledgeFeed,
+        Self::ReadFeedWatermark,
+        Self::DetachFeed,
+        Self::ListSessions,
+        Self::ForkSession,
+        Self::ArchiveSession,
+        Self::DeleteSession,
+        Self::CloseSession,
+        Self::StageReferences,
+        Self::RevokeReferences,
+        Self::ResolveWorkspaceReferences,
+        Self::PickWorkspaceReferences,
+        Self::StartTurn,
+        Self::SteerTurn,
+        Self::InterruptTurn,
+        Self::CompactSession,
+        Self::ResolveApproval,
+        Self::ResolveQuestion,
+        Self::ManageExecutions,
+        Self::TerminateExecution,
+    ];
+
+    /// The operation a channel names (the Host protocol carries channels).
+    pub fn from_channel(channel: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|operation| operation.channel() == channel)
+    }
+
     /// The product's channel: the contract names its request and response
     /// rules by it.
     pub fn channel(self) -> &'static str {
@@ -750,6 +791,12 @@ impl AgentResponse {
 fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|error| error.to_string())
 }
+
+/// An operation's answer, or why it failed.
+pub type AgentReply = Result<AgentResponse, crate::agent::contract::dto::OperationFailure>;
+
+/// Delivers one window-bound event.
+pub type EventSink = Box<dyn Fn(AgentEvent) + Send>;
 
 /// What the Agent host sends a window unasked.
 #[derive(Clone, Debug, PartialEq)]

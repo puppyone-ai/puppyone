@@ -1,12 +1,17 @@
 //! The pixel lab's History (`FixtureHistory` in
 //! `tools/reference-workbench-entry.tsx`): four runtimes, five sessions;
 //! Codex has another page, so "Load more" shows.
-use crate::features::chat_session::HistoryBrowser;
-use crate::features::session_ports::{
-    AgentClientPort, ConversationHistoryController, JsonAgent, JsonAnswer, JsonPort,
-    WindowUiRuntime,
+use crate::agent::contract::dto::{
+    CatalogCoverage, RuntimeCatalogEntry, SessionDiscovery, SessionMetadata,
 };
+use crate::features::chat_session::{
+    ConversationHistorySource, ConversationHistoryState, HistoryBrowser,
+};
+use po_client::features::chat_session::NativeScanContinuation;
+use crate::wake::Wake;
 use gpui::{App, AppContext as _, Entity, Window};
+use serde_json::json;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The History browser over the reference sessions (none unless
@@ -17,82 +22,80 @@ pub fn lab_history_browser(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<HistoryBrowser> {
-    let client: Rc<dyn AgentClientPort> = Rc::new(JsonPort(LabHistoryClient { populated }));
-    let controller = ConversationHistoryController::new(
-        "/reference/project",
-        Rc::new(move || Some(client.clone())),
-        WindowUiRuntime::create(cx),
-    );
-    cx.new(|cx| HistoryBrowser::new(std::rc::Rc::new(controller), enabled, window, cx))
+    let source: Rc<dyn ConversationHistorySource> = Rc::new(LabHistorySource::new(populated));
+    cx.new(|cx| HistoryBrowser::new(source, enabled, window, cx))
 }
 
-/// The reference entry's History: four runtimes and five saved chats.
-struct LabHistoryClient {
-    populated: bool,
+struct LabHistorySource {
+    state: RefCell<ConversationHistoryState>,
+    watchers: RefCell<Vec<Wake>>,
 }
 
-impl JsonAgent for LabHistoryClient {
-    fn supports(&self, operation: crate::agent::contract::protocol::AgentOperation) -> bool {
-        use crate::agent::contract::protocol::AgentOperation as O;
-        matches!(operation, O::DiscoverRuntimes | O::ListSessions)
-    }
-
-    fn answer(
-        &self,
-        operation: crate::agent::contract::protocol::AgentOperation,
-        request: serde_json::Value,
-    ) -> JsonAnswer {
-        use crate::agent::contract::protocol::AgentOperation as O;
-        use serde_json::json;
+impl LabHistorySource {
+    fn new(populated: bool) -> Self {
         const NOW: i64 = 1_800_000_000_000;
-        let runtimes = [
-            ("codex", "Codex"),
-            ("claude", "Claude Code"),
-            ("pi", "Pi"),
-            ("opencode-native", "OpenCode"),
+        let runtime_defs = [
+            ("codex", "Codex", "codex"),
+            ("claude", "Claude Code", "claude"),
+            ("pi", "Pi", "pi"),
+            ("opencode-native", "OpenCode", "opencode"),
         ];
-        let runtime = |id: &str| {
-            let (id, label) = runtimes
-                .iter()
-                .find(|(r, _)| *r == id)
-                .copied()
-                .unwrap_or((id, id));
-            let icon = if id == "opencode-native" {
-                "opencode"
-            } else {
-                id
-            };
-            json!({ "id": id, "displayName": label, "iconKey": icon, "ownership": { "session": "runtime" } })
-        };
-        let session = |id: usize, runtime_id: &str, title: &str, age: i64| {
+        let descriptor = |id: &str, label: &str, icon: &str| {
             json!({
-                "id": format!("history-{id}"), "title": title, "runtimeId": runtime_id,
-                "runtime": runtime(runtime_id),
-                "updatedAt": crate::clock::iso_string(NOW - age),
+                "id": id,
+                "displayName": label,
+                "iconKey": icon,
+                "ownership": { "session": "runtime" },
             })
         };
-        let sessions: Vec<serde_json::Value> = if self.populated {
+        let runtimes: Vec<RuntimeCatalogEntry> = runtime_defs
+            .iter()
+            .map(|(id, label, icon)| {
+                serde_json::from_value(json!({
+                    "descriptor": descriptor(id, label, icon),
+                    "readiness": { "runtimeId": id, "status": "ready", "code": "READY", "selectable": true },
+                }))
+                .expect("lab runtime")
+            })
+            .collect();
+        let make_session = |idx: usize, rid: &str, title: &str, age: i64| -> SessionMetadata {
+            let (_, label, icon) = runtime_defs
+                .iter()
+                .find(|(id, _, _)| *id == rid)
+                .copied()
+                .unwrap_or((rid, rid, rid));
+            serde_json::from_value(json!({
+                "id": format!("history-{idx}"),
+                "title": title,
+                "runtimeId": rid,
+                "runtime": descriptor(rid, label, icon),
+                "workspaceRoot": "/reference/project",
+                "updatedAt": crate::clock::iso_string(NOW - age),
+            }))
+            .expect("lab session")
+        };
+        let sessions = if populated {
             vec![
-                session(
+                make_session(
                     0,
                     "codex",
                     "Make the terminal colours follow the theme",
                     5 * 60_000,
                 ),
-                session(
+                make_session(
                     1,
                     "claude",
                     "Refactor the workbench split constraints",
                     2 * 3_600_000,
                 ),
-                session(2, "codex", "Port the approval dock to GPUI", 26 * 3_600_000),
-                session(
+                make_session(2, "codex", "Port the approval dock to GPUI", 26 * 3_600_000),
+                make_session(
                     3,
                     "pi",
                     "Investigate the flaky terminal resize test after the PTY host moved",
                     3 * 86_400_000,
                 ),
-                session(
+                make_session(
                     4,
                     "opencode-native",
                     "Audit markdown table rendering",
@@ -100,35 +103,70 @@ impl JsonAgent for LabHistoryClient {
                 ),
             ]
         } else {
-            vec![]
+            Vec::new()
         };
-        let result = match operation {
-            O::DiscoverRuntimes => json!({
-                "runtimes": runtimes.iter().map(|(id, _)| json!({
-                    "descriptor": runtime(id),
-                    "readiness": { "runtimeId": id, "status": "ready", "code": "READY", "selectable": true },
-                })).collect::<Vec<_>>(),
+        let sources: Vec<(String, SessionDiscovery)> = runtime_defs
+            .iter()
+            .map(|(id, _, _)| {
+                let more = *id == "codex";
+                let disc: SessionDiscovery = serde_json::from_value(json!({
+                    "runtimeId": id,
+                    "status": if more { "partial" } else { "complete" },
+                    "coverage": if more { "partial" } else { "complete" },
+                    "nextCursor": more.then_some("page-2"),
+                    "scanId": more.then_some("scan-1"),
+                }))
+                .expect("lab discovery");
+                ((*id).to_owned(), disc)
+            })
+            .collect();
+        let next_cursors = vec![(
+            "codex".to_owned(),
+            NativeScanContinuation {
+                cursor: "page-2".into(),
+                scan_id: "scan-1".into(),
+            },
+        )];
+        let catalog_coverage: CatalogCoverage =
+            serde_json::from_value(json!({ "truncated": false })).expect("coverage");
+        Self {
+            state: RefCell::new(ConversationHistoryState {
+                sessions,
+                runtimes,
+                loading: false,
+                loaded: true,
+                refreshing: false,
+                loading_more: false,
+                next_cursors,
+                catalog_next_cursor: None,
+                sources,
+                catalog_coverage: Some(catalog_coverage),
+                error: None,
             }),
-            _ if request["discoverNative"] == true => {
-                let runtime_id = request["runtimeId"].as_str().unwrap_or_default();
-                let more = runtime_id == "codex";
-                json!({
-                    "sessions": sessions.iter().filter(|s| s["runtimeId"] == runtime_id).collect::<Vec<_>>(),
-                    "discovery": {
-                        "runtimeId": runtime_id,
-                        "status": if more { "partial" } else { "complete" },
-                        "coverage": if more { "partial" } else { "complete" },
-                        "nextCursor": more.then_some("page-2"),
-                        "scanId": more.then_some("scan-1"),
-                    },
-                })
-            }
-            _ => json!({
-                "sessions": sessions,
-                "catalogCoverage": { "truncated": false },
-                "catalogNextCursor": null,
-            }),
-        };
-        Box::pin(async move { Ok(result) })
+            watchers: RefCell::default(),
+        }
+    }
+}
+
+impl ConversationHistorySource for LabHistorySource {
+    fn snapshot(&self) -> ConversationHistoryState {
+        self.state.borrow().clone()
+    }
+
+    fn activate(&self) {
+        for w in self.watchers.borrow().iter() {
+            w.notify();
+        }
+    }
+
+    fn refresh(&self) {
+        for w in self.watchers.borrow().iter() {
+            w.notify();
+        }
+    }
+
+    fn watch(&self, wake: Wake) -> Box<dyn FnOnce()> {
+        self.watchers.borrow_mut().push(wake);
+        Box::new(|| {})
     }
 }

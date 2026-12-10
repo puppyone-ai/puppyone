@@ -59,7 +59,7 @@ impl Tool {
 pub fn launchers() -> &'static [&'static str] {
     static LAUNCHERS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     LAUNCHERS.get_or_init(|| {
-        crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+        po_provider_catalog::install();
         crate::agent::contract::provider_catalog::remote_launcher_ids()
             .into_iter()
             .map(|id| &*Box::leak(id.into_boxed_str()))
@@ -192,7 +192,7 @@ impl HostTools {
             TerminalView::start(
                 move |wake| {
                     let (terminal, bridge) = Terminal::bridged(wake);
-                    runtime().spawn(run_terminal(target, launcher, bridge, shared));
+                    runtime().spawn(run_terminal(target, launcher.to_owned(), bridge, shared));
                     terminal
                 },
                 tool == Tool::Agent,
@@ -681,9 +681,34 @@ fn git_failure(error: &HostError, host: &str) -> String {
 
 /// One terminal or Agent on the other computer, bridged to its view until
 /// either side ends it (`remote-exec-client.mjs`).
+/// A terminal on the computer of `target`'s folder running `launcher` there
+/// (`shell`, an Agent CLI, or a CLI's sign-in such as `codex --sign-in`).
+/// Closing the view ends the session there.
+pub fn remote_terminal(
+    target: Target,
+    launcher: String,
+    agent: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TerminalView> {
+    cx.new(|cx| {
+        TerminalView::start(
+            move |wake| {
+                let (terminal, bridge) = Terminal::bridged(wake);
+                let state = Arc::new(Mutex::new(State::Starting));
+                runtime().spawn(run_terminal(target, launcher, bridge, state));
+                terminal
+            },
+            agent,
+            window,
+            cx,
+        )
+    })
+}
+
 async fn run_terminal(
     target: Target,
-    launcher: &'static str,
+    launcher: String,
     bridge: crate::platform::terminal::Bridge,
     state: Arc<Mutex<State>>,
 ) {
@@ -694,7 +719,7 @@ async fn run_terminal(
     };
     let opened = async {
         let access = target.hosts.access(&target.folder).await?;
-        access.session(launcher, 80, 24).await
+        access.session(&launcher, 80, 24).await
     };
     let mut session = match opened.await {
         Ok(channel) => channel,

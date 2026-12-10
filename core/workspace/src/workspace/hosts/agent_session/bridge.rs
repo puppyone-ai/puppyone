@@ -394,11 +394,7 @@ async fn serve_error_channel<S>(
         } else {
             (error.clone(), false)
         };
-        let reply = WireResponse {
-            id: frame.id,
-            result: None,
-            error: Some(reply_err),
-        };
+        let reply = WireResponse::err(frame.id, reply_err);
         let Ok(mut text) = serde_json::to_string(&reply) else {
             break;
         };

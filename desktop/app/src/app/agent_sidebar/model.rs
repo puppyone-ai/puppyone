@@ -344,20 +344,25 @@ impl AgentSidebar {
         let is_locked_own =
             is_team_cloud && !is_teammate && !draft && front.is_some_and(|c| !c.shared);
         let is_shared_team = is_team_cloud && !draft && front.is_some_and(|c| c.shared);
-        // Only built-in Cloud Agent sessions (never Local, never Cloud BYO Claude/Codex)
-        // can carry a chat app origin badge.
+        // Only built-in Cloud Agent sessions (never Local, never a cloud
+        // computer's own Claude Code / Codex) can carry a chat app origin badge.
         let chat_origin = if !draft
             && let Some(session) = front
             && !matches!(
                 session.saved.as_ref(),
                 Some(crate::features::agent_bench::RetainedItem::Chat {
+                    runtime,
                     runtime_id,
                     thread,
                     ..
-                }) if crate::features::cloud::is_byo_retained(
+                }) if crate::features::cloud::retained_computer_chat(
                     runtime_id.as_deref(),
+                    runtime.as_str(),
                     thread.as_deref(),
                 )
+                .is_some_and(|(agent, _)| {
+                    !crate::features::cloud::agent_compute::is_built_in_agent(&agent)
+                })
             )
             && let (Some(pid), Some(sid)) = (session.cloud_project.as_deref(), session.thread_id())
         {

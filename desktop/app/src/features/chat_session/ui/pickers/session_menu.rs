@@ -112,7 +112,7 @@ pub struct SessionMenu {
     pub loading: bool,
     pub on_control: ChooseControl,
     pub disabled: bool,
-    /// Optional status / OAuth / install notice for Cloud Personal BYO Agents.
+    /// Optional billing / sign-in notice for a cloud computer's own CLIs.
     pub notice: Option<SessionMenuNotice>,
 }
 
@@ -772,8 +772,8 @@ fn render_setup_card(
 }
 
 /// Quiet signed-in account summary and Sign-out action shown below Reasoning/Mode
-/// for Cloud Personal BYO Agents so users always see which isolated cloud account
-/// is active and can revoke/switch it cleanly.
+/// for a cloud computer's own CLIs so users always see where the CLI is
+/// signed in.
 fn render_account_footer(
     prefix: &'static str,
     notice: &SessionMenuNotice,

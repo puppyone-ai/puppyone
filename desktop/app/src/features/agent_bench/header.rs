@@ -4,7 +4,7 @@
 use super::drag::{self, DropIntent};
 use super::header_layout::{self as metrics, Mode};
 use super::*;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::runtime::Runtime;
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
