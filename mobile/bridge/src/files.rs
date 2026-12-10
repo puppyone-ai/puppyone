@@ -423,7 +423,7 @@ fn version_info(c: &history::Commit, labels: &HashMap<String, Vec<history::Label
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use std::path::PathBuf;
 

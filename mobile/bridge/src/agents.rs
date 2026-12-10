@@ -726,7 +726,7 @@ pub fn debug_demo_agents(
 }
 
 #[cfg(test)]
-mod unit_tests {
+mod integration_tests {
     use super::*;
     use po_contracts::agent::contract::session_port::{
         AgentSessionPort, DurableRunState, InputPart, ProviderCapability, SessionPortError,

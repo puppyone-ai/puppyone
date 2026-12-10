@@ -9,14 +9,13 @@ the runner (the pinned toolchain, the product baseline and the reviewed TS
 reference checkouts, the verification Python, the pinned native engines), then
 runs every release step that needs no signing or publishing credentials:
 
-  1. the release workflows' own tooling tests (policy, updater P0, packaging);
+  1. the release workflows' own tooling tests (policy, release infra, packaging);
   2. tools/verify.py, every check;
   3. the Electron-to-GPUI update drill;
   4. a dry run of the Internal package, which resolves its release identity.
 
 Every step runs even after an earlier one fails, and the summary lists all
-failures. cloud-reference is skipped as on the runners unless
-PUPPYONE_VERIFY_SKIP says otherwise.
+failures.
 """
 import argparse
 import json
@@ -145,18 +144,12 @@ class Environment:
                       'puppyone-parity-reference')
         self.repository()
         self.engines()
-        self.env.setdefault('PUPPYONE_VERIFY_SKIP', 'cloud-reference')
 
 
 def steps(jobs):
-    tests = ['tests/integration/terminal/startup/terminalPreviewLauncher.test.mjs',
-             'tests/integration/release/build-identity/desktopReleaseMetadata.test.mjs',
-             'tests/integration/release/packaging/packagedDesktopBuildVerifier.test.mjs',
-             'tests/architecture/release/build-identity/macosReleasePolicy.test.mjs']
     return [
         ('release workflow policy', ['node', 'scripts/check-macos-release-config.mjs'], REPO),
-        ('updater P0 tests', ['npm', 'run', 'test:updater-p0'], REPO),
-        ('release tooling tests', ['npm', 'test', '--', *tests], REPO),
+        ('release tooling tests', ['npm', 'run', 'test:release-infra'], REPO),
         ('verify.py', ['python3', 'tools/verify.py', '--jobs', str(jobs)], ROOT),
         ('Electron-to-GPUI update drill', ['python3', 'tools/release/verify-electron-to-gpui-ota.py'], ROOT),
         ('Internal package dry run', ['python3', 'tools/release/package-macos.py', '--channel', 'internal',

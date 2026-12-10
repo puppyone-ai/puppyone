@@ -157,4 +157,4 @@ impl HostAccessSource for DeviceOwner {
 
 #[cfg(test)]
 #[path = "model_access_tests.rs"]
-mod unit_tests;
+mod integration_tests;

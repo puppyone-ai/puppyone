@@ -357,7 +357,7 @@ pub(crate) fn host_session_info(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {

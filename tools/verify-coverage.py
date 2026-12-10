@@ -62,7 +62,7 @@ def verify(args, env):
     native = importlib.util.spec_from_file_location('native', ROOT / 'tools/verify-native-dependencies.py')
     module = importlib.util.module_from_spec(native)
     native.loader.exec_module(module)
-    required = [*module.CHECKS, ('po-agent', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
+    required = [*module.CHECKS, ('po-providers', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
     checks = []
     for name, command in commands:
         print(f'Coverage: {name}', flush=True)
