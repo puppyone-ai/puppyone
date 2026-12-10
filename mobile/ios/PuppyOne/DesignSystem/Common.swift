@@ -105,32 +105,6 @@ struct BlocksView: View {
     }
 }
 
-// MARK: files
-
-func fileSymbol(_ n: FileNode) -> String {
-    if n.isFolder { return "folder.fill" }
-    switch n.ext {
-    case "md": return "doc.text"
-    case "html": return "globe"
-    case "js", "py", "rs", "css", "toml", "json": return "curlybraces"
-    case "csv": return "tablecells"
-    case "png", "jpg": return "photo"
-    case "mov": return "film"
-    case "pdf": return "doc.richtext"
-    default: return "doc"
-    }
-}
-
-struct FileIcon: View {
-    var node: FileNode
-    var body: some View {
-        Image(systemName: fileSymbol(node))
-            .font(.system(size: node.isFolder ? 19 : 17))
-            .foregroundStyle(node.isFolder ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-            .frame(width: 26)
-    }
-}
-
 // MARK: status
 
 struct StatusDot: View {

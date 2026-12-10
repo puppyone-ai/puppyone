@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// A cloud computer's history in the sample: its commits on the timeline.
 struct HistoryTab: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -7,30 +8,16 @@ struct HistoryTab: View {
     var body: some View {
         let all = store.commits(c.id)
         if all.isEmpty {
-            Section { ContentUnavailableView("No versions yet", systemImage: "clock.arrow.circlepath", description: Text("Every time an Agent finishes, a version is saved here.")) }
-        }
-        ForEach(days(all), id: \.self) { day in
-            Section(day) {
-                ForEach(all.filter { $0.day == day }) { k in
-                    NavigationLink(value: Route.commit(c.id, k.id)) { CommitRow(k: k) }
-                }
-            }
-        }
-    }
-    private func days(_ ks: [Commit]) -> [String] { ks.map(\.day).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
-}
-
-private struct CommitRow: View {
-    var k: Commit
-    var body: some View {
-        HStack(spacing: 12) {
-            Author(a: k.a, size: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(k.msg).lineLimit(1)
-                Text("\(k.tm) · \(k.files.count) file\(k.files.count == 1 ? "" : "s")").font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 6)
-            Counts(add: k.files.map(\.add).reduce(0, +), del: k.files.map(\.del).reduce(0, +))
+            Notice(title: "No versions yet", text: "Every time an Agent finishes, a version is saved here.")
+        } else {
+            HistoryTimeline(entries: all.map { k in
+                let agent = AgentKind(rawValue: k.a)
+                let who = agent?.name ?? String(localized: "You")
+                let n = k.files.count
+                return TimelineEntry(id: k.id, day: k.day, agent: agent, who: agent == nil ? store.user.name : who,
+                                     message: k.msg, meta: "\(who) · \(k.tm) · \(n) file\(n == 1 ? "" : "s")",
+                                     route: .commit(c.id, k.id))
+            }) { EmptyView() }
         }
     }
 }

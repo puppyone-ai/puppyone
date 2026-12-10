@@ -4,11 +4,12 @@ import Foundation
 struct ShapeCatalog {
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
+    var pickerOrder: [String]
     var quietColors: [String]
 
     static func load() -> ShapeCatalog {
         let d = SampleData.load()
-        return ShapeCatalog(shapes: d.shapes, shapeOrder: d.shapeOrder, quietColors: d.quietColors)
+        return ShapeCatalog(shapes: d.shapes, shapeOrder: d.shapeOrder, pickerOrder: d.pickerOrder, quietColors: d.quietColors)
     }
 }
 

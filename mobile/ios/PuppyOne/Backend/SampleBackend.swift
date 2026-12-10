@@ -85,6 +85,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             foldedComputers: ["p44", "issues"],
             shapes: d.shapes,
             shapeOrder: d.shapeOrder,
+            pickerOrder: d.pickerOrder,
             quietColors: d.quietColors
         )
         for ch in models {
@@ -275,6 +276,14 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
                         operation: String) async throws -> String {
+        #if DEBUG
+        // Environment `PuppyOneCreateFails=<reason>`: the cloud says no (UI tests of the new-computer page; an
+        // environment value, as launch arguments arrive shell-escaped).
+        if let reason = ProcessInfo.processInfo.environment["PuppyOneCreateFails"], !reason.isEmpty {
+            try? await Task.sleep(for: .milliseconds(600))
+            throw MobileError.Failed(reason: reason)
+        }
+        #endif
         let id = nextId("m")
         computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
                                   size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))

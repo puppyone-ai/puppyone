@@ -42,7 +42,9 @@
     14.8,
     9.4
    ],
-   "led": null
+   "led": null,
+   "real": "MacBook",
+   "year": 2006
   },
   "apple2": {
    "nick": "Green screen",
@@ -52,7 +54,9 @@
     8.8,
     7.4
    ],
-   "led": null
+   "led": null,
+   "real": "Apple II",
+   "year": 1977
   },
   "lisa": {
    "nick": "Lisa",
@@ -62,7 +66,9 @@
     10.6,
     8.4
    ],
-   "led": null
+   "led": null,
+   "real": "Lisa",
+   "year": 1983
   },
   "mac1984": {
    "nick": "1984",
@@ -72,7 +78,9 @@
     11.2,
     9
    ],
-   "led": null
+   "led": null,
+   "real": "Macintosh",
+   "year": 1984
   },
   "nextcube": {
    "nick": "Cube",
@@ -80,7 +88,9 @@
    "led": [
     7,
     15.6
-   ]
+   ],
+   "real": "NeXT Cube",
+   "year": 1988
   },
   "imacg3": {
    "nick": "Bondi",
@@ -90,7 +100,9 @@
     14,
     9.6
    ],
-   "led": null
+   "led": null,
+   "real": "iMac G3",
+   "year": 1998
   },
   "imacg4": {
    "nick": "Lamp",
@@ -100,7 +112,9 @@
     14.2,
     8
    ],
-   "led": null
+   "led": null,
+   "real": "iMac G4",
+   "year": 2002
   },
   "macpro13": {
    "nick": "Trash can",
@@ -108,7 +122,9 @@
    "led": [
     12,
     17.6
-   ]
+   ],
+   "real": "Mac Pro",
+   "year": 2013
   },
   "thinkpad": {
    "nick": "Red dot",
@@ -118,7 +134,9 @@
     14.8,
     9.4
    ],
-   "led": null
+   "led": null,
+   "real": "ThinkPad",
+   "year": 1992
   },
   "spectrum": {
    "nick": "Rainbow",
@@ -126,7 +144,9 @@
    "led": [
     4.2,
     15.6
-   ]
+   ],
+   "real": "ZX Spectrum",
+   "year": 1982
   },
   "cray1": {
    "nick": "Love seat",
@@ -134,7 +154,9 @@
    "led": [
     12,
     9
-   ]
+   ],
+   "real": "Cray-1",
+   "year": 1976
   },
   "alto": {
    "nick": "Portrait",
@@ -144,7 +166,9 @@
     9.2,
     12.4
    ],
-   "led": null
+   "led": null,
+   "real": "Xerox Alto",
+   "year": 1973
   }
  },
  "shapeOrder": [
@@ -157,6 +181,19 @@
   "imacg4",
   "macpro13",
   "thinkpad",
+  "spectrum",
+  "cray1",
+  "alto"
+ ],
+ "pickerOrder": [
+  "imacg3",
+  "nextcube",
+  "imacg4",
+  "apple2",
+  "lisa",
+  "mac1984",
+  "thinkpad",
+  "macpro13",
   "spectrum",
   "cray1",
   "alto"

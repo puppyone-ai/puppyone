@@ -8,6 +8,8 @@ struct SampleData: Decodable {
     var agents: [String: AgentInfo]
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
+    /// The Hall of Fame a new cloud computer comes from (`ComputerShape::CLOUD_PICKER_ORDER`).
+    var pickerOrder: [String]
     var quietColors: [String]
     var computers: [Computer]
     var fs: [String: [FileNode]]

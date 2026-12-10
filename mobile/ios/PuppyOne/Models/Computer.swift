@@ -23,9 +23,13 @@ enum AgentKind: String, CaseIterable, Identifiable {
 }
 
 struct ShapeInfo: Decodable, Equatable {
+    /// The name a computer of this shape gets once it is yours ("Bondi").
     var nick: String
     var screen: [Double]?
     var led: [Double]?
+    /// The real computer it is drawn after, and its year (`ComputerShape::real_name`, `year`).
+    var real: String?
+    var year: Int?
 }
 
 enum ComputerStatus: String, Codable {

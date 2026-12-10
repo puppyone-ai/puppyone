@@ -9,7 +9,13 @@ final class ComputerPageNavigationUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        launch()
+    }
+
+    private func launch(failingCreateWith reason: String? = nil) {
+        app.terminate()
         app.launchArguments = ["-PuppyOneSampleData"]
+        app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
@@ -82,22 +88,38 @@ final class ComputerPageNavigationUITests: XCTestCase {
         assertStillOn("ThinkPad", after: "A sideways swipe, back from a chat")
     }
 
+    /// Past the last computer: one button, no choices. It makes the computer showing on the stand and turns
+    /// the pager to its page.
     func testPastTheLastComputerWaitsANewCloudComputer() {
-        openComputer("studio", named: "Studio")
+        let get = openNewComputerPage()
+        XCTAssertEqual(get.label, "Get a Cloud Computer")
 
-        drag(from: CGVector(dx: 0.85, dy: 0.55), to: CGVector(dx: 0.1, dy: 0.55))
-        let add = app.buttons["new-cloud-computer"]
-        XCTAssertTrue(add.waitForExistence(timeout: 3), "No place for a new cloud computer after the last one")
-        XCTAssertFalse(home.exists, "A swipe left from the last computer went back to Home")
+        get.tap()
+        attach("new computer, filling in", after: 0.7)
+        XCTAssertTrue(waitOnScreen(app.buttons.matching(identifier: "explore"), timeout: 10),
+                      "The new computer's page did not open")
+        XCTAssertFalse(app.navigationBars["New Cloud Computer"].exists, "Still on New Cloud Computer")
+        XCTAssertFalse(home.exists, "Getting a computer went back to Home")
+    }
 
-        add.tap()
-        let create = app.buttons["Create"]
-        XCTAssertTrue(create.waitForExistence(timeout: 5), "Tapping it did not open New Cloud Computer")
+    /// When the cloud says no, the page says why on its second line; Try Again tries the same computer.
+    /// With no room left on the plan, the button rests.
+    func testANewComputerTheCloudWontMakeSaysWhy() {
+        let unreachable = "Can't reach PuppyOne Cloud. Check your connection and try again."
+        launch(failingCreateWith: unreachable)
+        var get = openNewComputerPage()
+        get.tap()
+        XCTAssertTrue(app.staticTexts[unreachable].waitForExistence(timeout: 5), "The reason did not show")
+        XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 3), "No Try Again")
+        attach("new computer, failed")
 
-        create.tap()
-        XCTAssertTrue(app.buttons["explore"].waitForExistence(timeout: 5), "Create did not open the new computer's page")
-        XCTAssertFalse(create.exists, "Still on New Cloud Computer after Create")
-        XCTAssertFalse(home.exists, "Create went back to Home")
+        let noRoom = "Your plan has no room for another cloud computer."
+        launch(failingCreateWith: noRoom)
+        get = openNewComputerPage()
+        get.tap()
+        XCTAssertTrue(app.staticTexts[noRoom].waitForExistence(timeout: 5), "The reason did not show")
+        XCTAssertFalse(get.isEnabled, "With no room left the button should rest")
+        attach("new computer, no room")
     }
 
     /// One Explore button opens the computer: its files, its screen beside them, and its settings at the
@@ -126,6 +148,36 @@ final class ComputerPageNavigationUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Swipes past the last computer (Studio) to the new-computer page; returns its button.
+    private func openNewComputerPage() -> XCUIElement {
+        openComputer("studio", named: "Studio")
+        drag(from: CGVector(dx: 0.85, dy: 0.55), to: CGVector(dx: 0.1, dy: 0.55))
+        let get = app.buttons["new-cloud-computer"]
+        XCTAssertTrue(get.waitForExistence(timeout: 3), "No place for a new cloud computer after the last one")
+        XCTAssertFalse(home.exists, "A swipe left from the last computer went back to Home")
+        return get
+    }
+
+    /// Waits until one of `query` is wholly on screen (the pager keeps its neighbours' buttons alive too).
+    private func waitOnScreen(_ query: XCUIElementQuery, timeout: TimeInterval) -> Bool {
+        let screen = app.windows.firstMatch.frame
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if query.allElementsBoundByIndex.contains(where: { screen.contains($0.frame) }) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return false
+    }
+
+    /// Keeps a picture of the screen with the test's results.
+    private func attach(_ name: String, after delay: TimeInterval = 0) {
+        if delay > 0 { RunLoop.current.run(until: Date().addingTimeInterval(delay)) }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 
     private var home: XCUIElement { app.navigationBars["Computers"] }
 

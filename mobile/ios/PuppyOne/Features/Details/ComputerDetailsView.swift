@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Exploring one computer: its files and, on a cloud computer, its screen, as pages you swipe between under a
-/// floating glass tab bar whose lens follows your finger. Its settings open from the top right.
+/// floating glass switch. The computer is in the middle of the bar; its settings open from the gear on the right.
+/// The pages are PuppyOne's own (flat rows on the paper canvas); glass is only on the bar's buttons and the switch.
 struct ComputerView: View {
     @Environment(AppStore.self) private var store
     var cid: String
@@ -36,7 +37,7 @@ struct ComputerView: View {
             } action: { _, v in pos = v }
             .scrollIndicators(.hidden)
             .scrollDisabled(tabs.count < 2)
-            .background(Color(.systemGroupedBackground))
+            .background(PO.canvas)
             .safeAreaInset(edge: .bottom) {
                 if tabs.count > 1 {
                     PageTabs(tabs: tabs, pos: at, title: { $0.title(c) }) { t in withAnimation(.snappy) { tab = t } }
@@ -44,18 +45,15 @@ struct ComputerView: View {
             }
             .sensoryFeedback(.selection, trigger: tab)
             .onChange(of: tab) { _, t in if let t { store.navigator.computerTab[cid] = t } }
+            .navigationTitle(c.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        HStack(spacing: 6) {
-                            ComputerMark(c, size: 18, busy: store.directory.isBusy(cid))
-                            Text(c.name).font(.headline).lineLimit(1)
-                        }
-                        if tabs.count > 1 {
-                            Text(sel.title(c)).font(.caption).foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 8) {
+                        BigComputer(c, size: 22, face: .plain, badge: false)
+                        Text(c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
                     }
+                    .accessibilityElement(children: .combine)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { store.navigator.path.append(.computerSettings(cid)) } label: {
@@ -73,21 +71,13 @@ struct ComputerView: View {
     /// One page. The screen only opens its stream while its page is (partly) on screen.
     @ViewBuilder
     private func page(_ t: ComputerTab, _ c: Computer, near: Bool, tabBar: Bool) -> some View {
-        List {
+        Group {
             switch t {
-            case .files:
-                if store.capabilities.remoteFiles {
-                    CoreFilesTab(c: c)
-                } else {
-                    FilesTab(c: c)
-                }
-            case .screen:
-                if near { ScreenTab(c: c) } else { Section { Color.clear.frame(height: 200).listRowBackground(Color.clear) } }
+            case .files: ExploreFiles(c: c)
+            case .screen: ExploreScreen(c: c, near: near)
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(18)
-        // Room for the floating tab bar, so the last row can scroll clear of it.
+        // Room for the floating switch, so the last row can scroll clear of it.
         .contentMargins(.bottom, tabBar ? 76 : 0, for: .scrollContent)
     }
 }
@@ -109,52 +99,6 @@ extension ComputerTab {
     static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.files] }
 }
 
-/// A computer's settings, opened from the top right of exploring it: its name, look and sleep, its history,
-/// restart and delete.
-struct ComputerSettingsView: View {
-    @Environment(AppStore.self) private var store
-    var cid: String
-    @State private var renaming = false
-    @State private var newName = ""
-    @State private var lookPicker = false
-    @State private var confirmRestart = false
-    @State private var confirmDelete = false
-
-    var body: some View {
-        if let c = store.directory.computer(cid) {
-            List {
-                SettingsTab(c: c, rename: startRename, look: { lookPicker = true },
-                            restart: { confirmRestart = true }, delete: { confirmDelete = true })
-            }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(18)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .alert("Rename Computer", isPresented: $renaming) {
-                TextField("Name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { store.renameComputer(cid, to: newName) }
-            }
-            .sheet(isPresented: $lookPicker) { LookPicker(cid: cid).presentationDetents([.medium, .large]) }
-            .confirmationDialog("Restart \(c.name)?", isPresented: $confirmRestart, titleVisibility: .visible) {
-                Button("Restart") { store.restartComputer(cid) }
-            } message: { Text("Agents working on it stop. Files stay.") }
-            .confirmationDialog("Delete \(c.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button(c.isCloud ? "Delete Computer" : "Remove", role: .destructive) { store.deleteComputer(cid) }
-            } message: {
-                Text(c.isCloud ? "Its files and chats are deleted for good." : "PuppyOne stops showing it here. Nothing on the computer is deleted.")
-            }
-        } else {
-            ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
-        }
-    }
-
-    private func startRename() {
-        newName = store.directory.computer(cid)?.name ?? ""
-        renaming = true
-    }
-}
-
 /// A computer's history, opened from its Settings. Your own computer's history is what changed in git.
 struct ComputerHistoryView: View {
     @Environment(AppStore.self) private var store
@@ -162,17 +106,16 @@ struct ComputerHistoryView: View {
 
     var body: some View {
         if let c = store.directory.computer(cid) {
-            List {
+            Group {
                 if store.capabilities.remoteFiles {
                     CoreHistoryTab(c: c)
                 } else if c.isCloud {
                     HistoryTab(c: c)
                 } else {
-                    ChangesTab(c: c)
+                    List { ChangesTab(c: c) }.listStyle(.insetGrouped).scrollContentBackground(.hidden)
                 }
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(18)
+            .background(PO.canvas)
             .navigationTitle(c.isCloud ? "History" : "Changes")
             .navigationBarTitleDisplayMode(.inline)
         } else {
@@ -181,29 +124,31 @@ struct ComputerHistoryView: View {
     }
 }
 
-/// A computer's pages as a floating glass tab bar; the lens slides with the pager.
+/// A computer's pages as a floating glass switch: icon and name side by side, the one you're on in a light
+/// fill that slides with the pager.
 struct PageTabs: View {
     var tabs: [ComputerTab]
     var pos: CGFloat
     var title: (ComputerTab) -> String
     var select: (ComputerTab) -> Void
-    static let item: CGFloat = 78
+    static let item: CGFloat = 112
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Capsule().fill(Color(.tertiarySystemFill))
-                .frame(width: Self.item, height: 54)
+            Capsule().fill(PO.control)
+                .frame(width: Self.item, height: 40)
                 .offset(x: min(max(pos, 0), CGFloat(max(tabs.count - 1, 0))) * Self.item)
             HStack(spacing: 0) {
                 ForEach(Array(tabs.enumerated()), id: \.element) { i, t in
                     let on = abs(CGFloat(i) - pos) < 0.5
                     Button { select(t) } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: t.symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
-                            Text(title(t)).font(.system(size: 10, weight: .semibold))
+                        HStack(spacing: 7) {
+                            Image(systemName: t.symbol).font(.system(size: 16, weight: .medium))
+                            Text(title(t))
                         }
-                        .foregroundStyle(on ? Color.accentColor : Color.primary)
-                        .frame(width: Self.item, height: 54)
+                        .font(PO.label)
+                        .foregroundStyle(on ? PO.ink : PO.muted)
+                        .frame(width: Self.item, height: 40)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -213,7 +158,7 @@ struct PageTabs: View {
                 }
             }
         }
-        .padding(4)
+        .padding(5)
         .glassEffect(.regular.interactive(), in: .capsule)
         .padding(.bottom, 4)
     }

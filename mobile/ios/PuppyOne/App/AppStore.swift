@@ -41,6 +41,8 @@ final class AppStore: BackendSink {
     var plan: PlanInfo?
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
+    /// The Hall of Fame a new cloud computer comes from, in order.
+    var pickerOrder: [String]
     var quietColors: [String]
 
     var filesState: [String: FilesState] = [:]
@@ -66,6 +68,7 @@ final class AppStore: BackendSink {
         self.plan = initial.plan
         self.shapes = initial.shapes
         self.shapeOrder = initial.shapeOrder
+        self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
         recomputePresence()
         backend.attach(sink: self)

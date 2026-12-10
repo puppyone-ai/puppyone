@@ -32,7 +32,7 @@ struct ComputerPage: View {
                             .id(c.id)
                     }
                     if canAdd {
-                        NewComputerPage()
+                        NewComputerPage { id in await turn(to: id) }
                             .containerRelativeFrame(.horizontal)
                             .id(Self.newPage)
                     }
@@ -58,7 +58,7 @@ struct ComputerPage: View {
         }
         .sensoryFeedback(.selection, trigger: current)
         .scrollIndicators(.hidden)
-        .background(Color(.systemGroupedBackground))
+        .background(PO.canvas)
         .safeAreaInset(edge: .bottom) {
             if let here {
                 ChatStarter(place: Place(cid: here.id, folder: here.folders.first), showPlace: false) { id in
@@ -89,29 +89,17 @@ struct ComputerPage: View {
         }
     }
 
+    /// A new computer was just made on the last page: turn to it once it is in the row.
+    private func turn(to id: String) async {
+        for _ in 0..<40 where store.directory.computer(id) == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        withAnimation(.snappy) { current = id }
+    }
+
     private func index(of id: String) -> CGFloat {
         let list = store.directory.computers
         return CGFloat(id == Self.newPage ? list.count : list.firstIndex { $0.id == id } ?? 0)
-    }
-}
-
-/// The empty place after the last computer: tap it to get a new cloud computer.
-private struct NewComputerPage: View {
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        Button { store.navigator.path.append(.newComputer) } label: {
-            VStack(spacing: 8) {
-                NewComputerSlot(size: 132)
-                Text("New Cloud Computer").font(.headline).foregroundStyle(Color.accentColor)
-            }
-            .padding(24)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("new-cloud-computer")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 80)
     }
 }
 
@@ -130,32 +118,31 @@ private struct ComputerChats: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 if chats.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("No chats on \(c.name) yet").font(.headline)
-                        Text("Type below to start one. It runs on this computer.").font(.subheadline).foregroundStyle(.secondary)
+                    VStack(spacing: 2) {
+                        Text("No chats on \(c.name) yet").foregroundStyle(PO.ink)
+                        Text("Type below to start one.").foregroundStyle(PO.subtle)
                     }
+                    .font(PO.text)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 32).padding(.top, 56)
+                    .padding(.horizontal, 32).padding(.top, 64)
                 } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(chats.enumerated()), id: \.element.id) { i, ch in
+                    // Flat, as desktop's sidebar lists chats: no card, no lines between them.
+                    LazyVStack(spacing: 0) {
+                        ForEach(chats, id: \.id) { ch in
                             NavigationLink(value: Route.chat(ch.id)) {
                                 ComputerChatRow(chat: ch, dim: c.status == .offline)
                             }
-                            .buttonStyle(RowStyle())
+                            .buttonStyle(FlatRowStyle())
                             .accessibilityIdentifier("chat-\(ch.id)")
                             .contextMenu {
                                 if store.capabilities.chatEdits {
                                     Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
                                 }
                             }
-                            if i < chats.count - 1 { Divider().padding(.leading, 56) }
                         }
                     }
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
                 }
             }
             .padding(.bottom, 24)
@@ -166,27 +153,23 @@ private struct ComputerChats: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Button(action: explore) { BigComputer(c, size: 72) }
+            Button(action: explore) { BigComputer(c, size: 56) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Explore \(c.name)")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.name).font(.system(size: 22, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(c.name).font(PO.title).foregroundStyle(PO.ink).lineLimit(1).minimumScaleFactor(0.8)
                 // Only when something is going on; an idle computer is just its name.
                 if let p = store.directory.presence[c.id], !p.text.isEmpty {
-                    PresenceLine(p: p).font(.subheadline)
+                    PresenceLine(p: p).font(PO.text)
                 }
             }
-            .layoutPriority(1)
-            Spacer(minLength: 4)
-            // The system's glass button: a hand-made `.glassEffect(.interactive())` here, inside the pager, took
-            // taps meant for this computer's button to the computer beside it.
-            Button(action: explore) {
-                Text("Explore").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-            }
-            .buttonStyle(.glass)
-            .accessibilityIdentifier("explore")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Explore", action: explore)
+                .buttonStyle(QuietButtonStyle(height: 34))
+                .fixedSize()
+                .accessibilityIdentifier("explore")
         }
-        .padding(.leading, 18).padding(.trailing, 14).padding(.top, 6).padding(.bottom, 18)
+        .padding(.horizontal, 20).padding(.top, 14)
     }
 
     /// Into the computer: its files first (or the page you were on last time).
@@ -196,7 +179,7 @@ private struct ComputerChats: View {
 }
 
 /// A chat on a computer's page, on one line: who works on it, its title, and on the right when it last
-/// moved (or that it is working, or waiting for you).
+/// moved (or a ring while it works, an amber dot when it waits for you).
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -206,25 +189,19 @@ private struct ComputerChatRow: View {
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
         HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 26).opacity(dim ? 0.5 : 1)
-            Text(chat.t).font(.body).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
+            AgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
+            Text(chat.t).foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
             Spacer(minLength: 8)
             switch chat.st {
-            case .working: ProgressView()
-            case .approval: Circle().fill(Color.accentColor).frame(width: 10, height: 10)
-            case .queued: Text("Waiting").font(.subheadline).foregroundStyle(.secondary)
-            default: Text(chat.tm).font(.subheadline).foregroundStyle(.secondary)
+            case .working: Ring().frame(width: 16)
+            case .approval: WaitingDot().frame(width: 16)
+            case .queued: Text("Waiting").foregroundStyle(PO.subtle)
+            default: Text(chat.tm).foregroundStyle(PO.subtle).monospacedDigit()
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 52)
+        .font(PO.text)
+        .padding(.horizontal, 12)
+        .frame(height: 48)
         .contentShape(Rectangle())
-    }
-}
-
-/// Rows grey under the finger, like a list's.
-private struct RowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background(Color(.systemFill).opacity(configuration.isPressed ? 1 : 0))
     }
 }

@@ -30,7 +30,7 @@ private struct WhoMark: View {
     }
 }
 
-/// The History tab: every saved version, newest first, by day.
+/// A cloud computer's history through the core: every saved version, newest first, on the timeline.
 struct CoreHistoryTab: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -42,43 +42,34 @@ struct CoreHistoryTab: View {
         Group {
             if let list {
                 if list.versions.isEmpty {
-                    Section { ContentUnavailableView("No versions yet", systemImage: "clock.arrow.circlepath", description: Text("Every time an Agent finishes, a version is saved here.")) }
-                }
-                ForEach(days(list.versions), id: \.self) { day in
-                    Section(day) {
-                        ForEach(list.versions.filter { $0.day == day }, id: \.id) { v in
-                            NavigationLink(value: Route.commit(c.id, v.id)) { VersionRow(v: v) }
-                        }
-                    }
-                }
-                if list.hasMore {
-                    Section {
-                        Button { Task { await load(more: true) } } label: {
-                            HStack {
-                                Text("Show Older Versions")
-                                Spacer()
-                                if loadingMore { ProgressView() }
+                    Notice(title: "No versions yet", text: "Every time an Agent finishes, a version is saved here.")
+                } else {
+                    HistoryTimeline(entries: list.versions.map { v in
+                        TimelineEntry(id: v.id, day: v.day, agent: v.agent, who: v.who,
+                                      message: v.message.isEmpty ? String(localized: "Saved") : v.message,
+                                      meta: v.time.isEmpty ? v.who : "\(v.who) · \(v.time)", route: .commit(c.id, v.id))
+                    }) {
+                        if list.hasMore {
+                            Button { Task { await load(more: true) } } label: {
+                                HStack(spacing: 10) {
+                                    if loadingMore { Ring() }
+                                    Text("Show Older Versions")
+                                }
                             }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(loadingMore)
+                            .padding(.leading, 34)
                         }
-                        .disabled(loadingMore)
                     }
                 }
             } else if let error {
-                Section {
-                    ContentUnavailableView {
-                        Label("Couldn’t Read Versions", systemImage: "exclamationmark.triangle")
-                    } description: { Text(error) } actions: {
-                        Button("Try Again") { Task { await load(more: false) } }.buttonStyle(.glassProminent)
-                    }
-                }
+                Notice(title: "Couldn’t read versions", text: error, retry: { Task { await load(more: false) } })
             } else {
-                Section { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }
+                Ring().frame(maxWidth: .infinity).padding(.top, 160)
             }
         }
         .task(id: c.id) { await load(more: false) }
     }
-
-    private func days(_ vs: [VersionInfo]) -> [String] { vs.map(\.day).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
     private func load(more: Bool) async {
         guard store.capabilities.remoteFiles else { return }
@@ -89,25 +80,6 @@ struct CoreHistoryTab: View {
             error = nil
         } catch {
             if !more { self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription }
-        }
-    }
-}
-
-private struct VersionRow: View {
-    var v: VersionInfo
-    var body: some View {
-        HStack(spacing: 12) {
-            WhoMark(v: v, size: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(v.message.isEmpty ? String(localized: "Saved") : v.message).lineLimit(1)
-                Text(v.time.isEmpty ? v.who : "\(v.time) · \(v.who)").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            if v.current {
-                Text("Now").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(.quaternary))
-            }
         }
     }
 }

@@ -49,12 +49,7 @@ struct RootView: View {
                     case .computerDetails(let cid): ComputerView(cid: cid, start: store.navigator.computerTab[cid] ?? .files)
                     case .computerSettings(let cid): ComputerSettingsView(cid: cid)
                     case .history(let cid): ComputerHistoryView(cid: cid)
-                    case .folder(let cid, let path):
-                        if store.capabilities.remoteFiles {
-                            CoreFolderView(cid: cid, path: path)
-                        } else {
-                            FolderView(cid: cid, path: path)
-                        }
+                    case .folder(let cid, let path): FolderPage(cid: cid, path: path)
                     case .file(let cid, let path):
                         if store.capabilities.remoteFiles {
                             CoreFileView(cid: cid, path: path)

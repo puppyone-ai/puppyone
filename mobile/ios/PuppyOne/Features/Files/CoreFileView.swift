@@ -13,15 +13,18 @@ struct CoreFileView: View {
         let state = store.filesState[cid] ?? .closed
         Group {
             if state != .ready {
-                List { OpeningState(cid: cid) }
+                ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }
             } else if let content {
                 view(content)
             } else if let error {
-                ContentUnavailableView("Couldn’t Open This File", systemImage: "exclamationmark.triangle", description: Text(error))
+                ScrollView { Notice(title: "Couldn’t open this file", text: error, retry: { Task { await load() } }) }
             } else {
-                ProgressView()
+                Ring().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PO.canvas)
+        .safeAreaInset(edge: .bottom) { AskAboutBar(name: path.last ?? "", ask: askAbout) }
         .task(id: state) {
             switch state {
             case .ready: await load()
@@ -50,7 +53,12 @@ struct CoreFileView: View {
         case .text(let text, let kind, _):
             switch kind {
             case "markdown":
-                ScrollView { MarkdownView(blocks: parseMarkdown(text: text)).padding(20) }
+                // Reading width and air: desktop's document look.
+                ScrollView {
+                    MarkdownView(blocks: parseMarkdown(text: text))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                }
             case "html":
                 WebPage(html: text).ignoresSafeArea(edges: .bottom)
             default:
@@ -70,13 +78,7 @@ struct CoreFileView: View {
     }
 
     private func noPreview(_ kind: String) -> some View {
-        ContentUnavailableView {
-            Label(path.last ?? "File", systemImage: fileSymbol(kind: kind))
-        } description: {
-            Text("No preview on the phone. Ask an Agent about it.")
-        } actions: {
-            Button("Ask About This File", action: askAbout).buttonStyle(.glassProminent)
-        }
+        NoPreview(name: path.last ?? "", kind: kind)
     }
 
     private func load() async {
