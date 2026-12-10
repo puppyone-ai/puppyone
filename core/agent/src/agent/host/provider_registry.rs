@@ -46,6 +46,12 @@ static INSTALLED: OnceLock<BuiltinProviders> = OnceLock::new();
 /// registers them.
 pub fn install_builtin_providers(providers: BuiltinProviders) {
     let _ = INSTALLED.set(providers);
+    crate::agent::contract::runtime::register_default_runtime_ensure(
+        ensure_builtin_providers_registered,
+    );
+    crate::agent::contract::local_installation::register_default_local_agents_ensure(
+        ensure_builtin_providers_registered,
+    );
     ensure_builtin_providers_registered();
 }
 

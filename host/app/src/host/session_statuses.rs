@@ -9,10 +9,7 @@ use crate::workspace::hosts::service::HostService;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The control event each new status arrives in.
-pub const STATUS_EVENT: &str = "sessionStatus";
-/// The control method answering every session's current status.
-pub const STATUSES_METHOD: &str = "sessionStatuses";
+pub use crate::agent::contract::session_status::{STATUS_EVENT, STATUSES_METHOD};
 
 /// Tells connected Apps each status the engine observes, while `host` lives.
 pub fn forward(handle: &AgentHostHandle, host: &Arc<HostService>) {

@@ -958,3 +958,57 @@ pub fn resolve_from_service(
         &connections,
     )
 }
+
+impl po_workspace::workspace::model_connections::ModelConnectionsPort for ModelConnectionService {
+    fn as_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+        self
+    }
+    fn subscribe(&self) -> watch::Receiver<Arc<ModelConnectionSnapshot>> {
+        ModelConnectionService::subscribe(self)
+    }
+    fn host_changes(&self) -> watch::Receiver<u64> {
+        ModelConnectionService::host_changes(self)
+    }
+    fn snapshot(&self) -> Arc<ModelConnectionSnapshot> {
+        ModelConnectionService::snapshot(self)
+    }
+    fn set_payments(self: Arc<Self>, enabled: bool) {
+        ModelConnectionService::set_payments(&self, enabled);
+    }
+    fn refresh_managed(self: Arc<Self>, force: bool) {
+        ModelConnectionService::refresh_managed(&self, force);
+    }
+    fn reload_saved(&self) -> Result<Vec<ModelConnection>, String> {
+        ModelConnectionService::reload_saved(self)
+    }
+    fn save(
+        self: Arc<Self>,
+        connection: ModelConnection,
+        secret: Option<String>,
+    ) -> Result<Vec<ModelConnection>, String> {
+        ModelConnectionService::save(&self, connection, secret)
+    }
+    fn remove(&self, id: &str, generation: &str) -> Result<Vec<ModelConnection>, String> {
+        ModelConnectionService::remove(self, id, generation)
+    }
+    fn refresh_connection(
+        self: Arc<Self>,
+        id: String,
+    ) -> po_workspace::workspace::model_connections::BoxedResultFuture<Vec<CatalogModel>> {
+        Box::pin(async move { ModelConnectionService::refresh_connection(&self, &id).await })
+    }
+    fn verify_model(
+        self: Arc<Self>,
+        id: String,
+        model_id: String,
+    ) -> po_workspace::workspace::model_connections::BoxedResultFuture<()> {
+        Box::pin(async move { ModelConnectionService::verify_model(&self, &id, &model_id).await })
+    }
+    fn checkout(
+        self: Arc<Self>,
+        pack_id: String,
+        open_url: Box<dyn FnOnce(String) + Send + 'static>,
+    ) {
+        ModelConnectionService::checkout(&self, pack_id, open_url);
+    }
+}

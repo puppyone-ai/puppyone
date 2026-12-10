@@ -87,6 +87,10 @@ pub mod features {
         pub use create_entry_menu_registry::{Entry, MenuSettings, Placement};
     }
 
+    /// `crate::features::local_agents` (`src/features/local_agents`): engine-free
+    /// local installation discovery & terminal launch contracts.
+    pub mod local_agent_ports;
+
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_computer;

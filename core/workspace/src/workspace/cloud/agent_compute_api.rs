@@ -90,6 +90,32 @@ struct PersonalAgentEnvelope {
     personal_agent: Option<PersonalAgentWorkbench>,
 }
 
+/// One pinned CLI entry returned by `GET /projects/{project_id}/agent-compute/catalog`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct CatalogAgent {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub tier: u32,
+    #[serde(default)]
+    pub package: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub binary: Option<String>,
+    #[serde(default)]
+    pub auth_methods: Vec<String>,
+    #[serde(default)]
+    pub modes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+struct CatalogEnvelope {
+    #[serde(default)]
+    agents: Vec<CatalogAgent>,
+}
+
 /// Typed client for `/projects/{project_id}/workbench/personal-agent` status and wake.
 #[derive(Clone)]
 pub struct Client {
@@ -139,6 +165,37 @@ impl Client {
         let env: PersonalAgentEnvelope = services::decode(value, "personal agent open")?;
         env.personal_agent
             .ok_or(Error::Invalid("personal agent open"))
+    }
+
+    /// Reads the Cloud backend's pinned CLI catalog for `project_id`
+    /// (`GET /projects/{project_id}/agent-compute/catalog`) without waking the
+    /// cloud computer, normalizing aliases (e.g. `copilot` -> `github-copilot`)
+    /// through the registered `ProviderSpec` table when loaded.
+    pub fn catalog(&self, project_id: &str) -> Result<Vec<CatalogAgent>> {
+        let path = format!(
+            "/projects/{}/agent-compute/catalog",
+            services::segment(project_id)?
+        );
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path,
+            query: Vec::new(),
+            body: None,
+            idempotency_key: None,
+        })?;
+        let env: CatalogEnvelope = services::decode(value, "agent compute catalog")?;
+        Ok(env
+            .agents
+            .into_iter()
+            .map(|mut entry| {
+                entry.id =
+                    po_contracts::agent::contract::provider_catalog::resolve_provider_id_or_keep(
+                        &entry.id,
+                    )
+                    .to_string();
+                entry
+            })
+            .collect())
     }
 }
 
@@ -231,5 +288,28 @@ mod unit_tests {
         let client = Client::new(transport);
         assert!(matches!(client.status("../etc"), Err(Error::Invalid(_))));
         assert!(matches!(client.open("../etc"), Err(Error::Invalid(_))));
+        assert!(matches!(client.catalog("../etc"), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn catalog_reads_pinned_cli_entries_and_normalizes_aliases() {
+        let transport = MockTransport::new(vec![Ok(json!({
+            "schema_version": 1,
+            "agents": [
+                {"id": "codex", "name": "Codex", "tier": 1, "auth_methods": ["device_code"]},
+                {"id": "claude", "name": "Claude Code", "tier": 1},
+                {"id": "copilot", "name": "GitHub Copilot", "tier": 2}
+            ]
+        }))]);
+        let client = Client::new(transport.clone());
+        let agents = client.catalog("proj-1").unwrap();
+        assert_eq!(agents.len(), 3);
+        assert_eq!(agents[0].id, "codex");
+        assert_eq!(agents[0].name, "Codex");
+        assert_eq!(agents[0].auth_methods, vec!["device_code"]);
+        let reqs = transport.recorded.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].method, Method::GET);
+        assert_eq!(reqs[0].path, "/projects/proj-1/agent-compute/catalog");
     }
 }

@@ -3,8 +3,8 @@
 //! it launched shows as its mark (`TerminalWorkbenchContribution`,
 //! `TerminalSessionHeaderStatus`).
 use super::{SessionStatus, TerminalView, path_label};
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::local_installation::Installation;
+use crate::agent::contract::runtime::Runtime;
 use crate::features::agent_bench::{
     AgentBench, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
     RetainedItem,
@@ -51,7 +51,7 @@ fn launcher_name(runtime: Option<Runtime>) -> Option<String> {
     let Some(runtime) = runtime else {
         return Some("terminal.launcher.shell.name".into());
     };
-    po_providers::install();
+    po_provider_catalog::install();
     crate::agent::contract::provider_catalog::lookup_provider(runtime.canonical_id())?
         .terminal_launcher_name_key
         .map(std::borrow::Cow::into_owned)
@@ -383,7 +383,7 @@ mod integration_tests {
     #[test]
     fn terminal_launch_preserves_verified_prefix_and_discovery_environment_without_reordering_path()
     {
-        let launch = crate::agent::host::TerminalAgentLaunch {
+        let launch = po_client::features::local_agent_ports::TerminalAgentLaunch {
             executable_path: "/fixture/cursor".into(),
             display_name: "Cursor Agent".into(),
             args: vec!["agent".into(), "literal $(touch ignored)".into()],

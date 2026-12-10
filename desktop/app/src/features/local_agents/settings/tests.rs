@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::tooling::installation::{
+use po_agent::agent::tooling::installation::{
     executable_resolver::{Observation, ResolutionContext, ResolvedCandidate, SearchContext},
     installation_registry::DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY,
     installation_service::InstallationService,
@@ -39,7 +39,7 @@ fn native_settings_share_initial_work_and_reopened_windows_reuse_cache_while_ref
     let cancelled = Arc::new(AtomicBool::new(false));
     let observed_cancel = cancelled.clone();
     let (release, gates) = async_channel::unbounded::<()>();
-    let (host, events) = crate::agent::host::InstallationHost::with_factory(move || {
+    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
         let count = count.clone();
         InstallationService::new(
             DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
@@ -158,7 +158,7 @@ fn native_settings_show_fast_evidence_while_siblings_wait_and_view_closure_does_
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let (host, events) = crate::agent::host::InstallationHost::with_factory(move || {
+    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
         InstallationService::new(
             DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
             Rc::new(|signal| {
@@ -261,7 +261,7 @@ fn native_windows_settle_a_panicking_discovery_factory_without_inventing_absence
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let (release, wait) = std::sync::mpsc::channel();
-    let (host, events) = crate::agent::host::InstallationHost::with_factory(move || {
+    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
         wait.recv().unwrap();
         panic!("injected factory failure");
     });

@@ -10,8 +10,10 @@
 //! Also sends a full `complete: true` snapshot on startup, sharing-scope
 //! changes, Cloud sign-in/account refresh, and after any transient upload
 //! failure.
-use super::{agent_executor::HOST_VIRTUAL_WINDOW_ID, agent_scope::SharedAgentScope};
-use crate::agent::host::{HostSessionState, SessionStatusObservation};
+use super::agent_scope::SharedAgentScope;
+use crate::agent::contract::session_status::{
+    HOST_VIRTUAL_WINDOW_ID, HostSessionState, SessionStatusObservation,
+};
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
     process::state_dir,

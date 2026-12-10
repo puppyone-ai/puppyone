@@ -1,6 +1,6 @@
 //! The Agent Chat recipes of local Agents: derived strictly from registered
 //! [`crate::agent::contract::provider_catalog::ProviderSpec`] entries.
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
+use crate::agent::contract::local_installation::Installation;
 use crate::agent::contract::provider_catalog::{self, LocalChatRecipeEntry};
 
 /// One entry of the local Agent chat recipes list.
@@ -26,7 +26,7 @@ impl From<LocalChatRecipeEntry> for LocalAgentChatRecipe {
 /// All local Agent chat recipes in canonical alphabetical label order, derived
 /// from [`provider_catalog::local_chat_recipes`].
 pub fn local_agent_chat_recipes() -> Vec<LocalAgentChatRecipe> {
-    po_providers::install();
+    po_provider_catalog::install();
     provider_catalog::local_chat_recipes()
         .into_iter()
         .map(LocalAgentChatRecipe::from)
@@ -44,7 +44,7 @@ pub fn local_agent_id_for_agent_chat_runtime(runtime_id: &str) -> String {
 
 /// The Chat recipe (runtime id) of a detected installation.
 pub fn agent_chat_runtime_id(installation: &Installation) -> String {
-    po_providers::install();
+    po_provider_catalog::install();
     if installation.bundled() {
         return provider_catalog::all_providers()
             .into_iter()

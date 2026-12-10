@@ -76,8 +76,10 @@ impl TerminalView {
                 let agent = if launcher == "shell" {
                     None
                 } else {
-                    let mut launch = crate::agent::host::resolve_terminal_launch_now(launcher)
-                        .map_err(|error| error.message)?;
+                    #[cfg(test)]
+                    crate::features::hosts::install_host_bootstrap();
+                    let mut launch =
+                        po_client::features::local_agent_ports::resolve_terminal_launch_now(launcher)?;
                     launch.args.extend(args.iter().map(|arg| (*arg).to_owned()));
                     Some(launch.into_shell_agent())
                 };

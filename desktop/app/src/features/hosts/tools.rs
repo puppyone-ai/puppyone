@@ -59,7 +59,7 @@ impl Tool {
 pub fn launchers() -> &'static [&'static str] {
     static LAUNCHERS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     LAUNCHERS.get_or_init(|| {
-        po_providers::install();
+        po_provider_catalog::install();
         crate::agent::contract::provider_catalog::remote_launcher_ids()
             .into_iter()
             .map(|id| &*Box::leak(id.into_boxed_str()))

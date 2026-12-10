@@ -60,7 +60,7 @@ type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub struct HostStatuses {
     peer: Mutex<Option<Peer>>,
     subscribers: Mutex<
-        Vec<tokio::sync::mpsc::UnboundedSender<crate::agent::host::SessionStatusObservation>>,
+        Vec<tokio::sync::mpsc::UnboundedSender<crate::agent::contract::session_status::SessionStatusObservation>>,
     >,
 }
 impl HostStatuses {
@@ -76,14 +76,14 @@ impl HostStatuses {
 impl super::status_reporter::StatusSource for HostStatuses {
     fn subscribe(
         &self,
-    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::agent::host::SessionStatusObservation> {
+    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::agent::contract::session_status::SessionStatusObservation> {
         let (sender, received) = tokio::sync::mpsc::unbounded_channel();
         self.subscribers.lock().unwrap().push(sender);
         received
     }
     fn snapshot(
         &self,
-    ) -> futures_util::future::BoxFuture<'static, Vec<crate::agent::host::SessionStatusObservation>>
+    ) -> futures_util::future::BoxFuture<'static, Vec<crate::agent::contract::session_status::SessionStatusObservation>>
     {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
@@ -308,7 +308,7 @@ impl HostLink {
         let statuses = self.statuses.clone();
         let events: control::Events = Arc::new(move |event, data| {
             // Statuses go to the reporter, off the window's thread.
-            if event == puppyone_host::host::session_statuses::STATUS_EVENT {
+            if event == crate::agent::contract::session_status::STATUS_EVENT {
                 statuses.heard(data);
                 return;
             }

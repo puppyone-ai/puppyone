@@ -16,7 +16,10 @@
 //! CLI is signed in is what the Host says: it runs the ones that are, and a
 //! turn of one that is not comes back refused
 //! ([`ComputerAgents::signed_out`]).
-use super::catalog::{built_in_agent, cloud_agent, cloud_computer_agent, is_built_in_agent};
+use super::catalog::{
+    agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents, cloud_computer_agent,
+    is_built_in_agent,
+};
 use super::reach::{CloudComputerHost, is_no_host, reach_with};
 use super::wake::format_api_error;
 use super::{AgentChoice, Pace};
@@ -27,7 +30,7 @@ use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
-use crate::workspace::cloud::agent_compute_api::{Client, PersonalAgentWorkbench};
+use crate::workspace::cloud::agent_compute_api::{CatalogAgent, Client, PersonalAgentWorkbench};
 use crate::workspace::cloud::services::Error as ServiceError;
 use crate::workspace::hosts::protocol::sign_in_launcher;
 use crate::workspace::hosts::remote::Hosts;
@@ -116,7 +119,10 @@ struct Reached {
 }
 
 enum Outcome {
-    Probe(Result<Option<PersonalAgentWorkbench>, ServiceError>),
+    Probe {
+        status: Result<Option<PersonalAgentWorkbench>, ServiceError>,
+        catalog: Option<Vec<CatalogAgent>>,
+    },
     Reach(Result<Reached, SessionPortError>),
 }
 
@@ -136,7 +142,15 @@ impl Job {
     pub fn run(self) -> Done {
         let project = self.project;
         let outcome = match self.work {
-            Work::Probe { client } => Outcome::Probe(client.status(&project)),
+            Work::Probe { client } => {
+                let status = client.status(&project);
+                let catalog = if status.is_ok() {
+                    client.catalog(&project).ok().filter(|list| !list.is_empty())
+                } else {
+                    None
+                };
+                Outcome::Probe { status, catalog }
+            }
             Work::Reach {
                 access,
                 phase,
@@ -192,6 +206,9 @@ pub struct Computer {
     pub reach_started_at: Option<Instant>,
     /// What its Host runs, once reached.
     pub offered: Option<Vec<ProviderCapability>>,
+    /// The backend's pinned CLI catalog (`GET /projects/{id}/agent-compute/catalog`),
+    /// loaded without waking the cloud computer.
+    pub catalog: Option<Vec<CatalogAgent>>,
     /// The chats its Host keeps (the Agents' records live there), newest
     /// first, as of the last time it was reached.
     pub chats: Vec<SessionSummary>,
@@ -233,6 +250,45 @@ impl Computer {
             .as_ref()?
             .iter()
             .find(|p| p.id == agent || (is_built_in_agent(agent) && is_built_in_agent(&p.id)))
+    }
+
+    /// The third-party Agent CLIs on this cloud computer: prefers the backend's
+    /// pinned catalog (`GET /agent-compute/catalog`), falling back to the
+    /// offline pure-data provider catalog before the server has answered.
+    pub fn cloud_cli_ids(&self) -> Vec<String> {
+        if let Some(catalog) = self.catalog.as_ref().filter(|list| !list.is_empty()) {
+            return catalog.iter().map(|entry| entry.id.clone()).collect();
+        }
+        cloud_agents()
+    }
+
+    /// Display name for `agent`: prefers Host's `ProviderCapability`, then the
+    /// backend catalog name, then the offline pure-data provider catalog.
+    pub fn cli_label(&self, agent: &str) -> String {
+        if let Some(offered) = self.offered(agent)
+            && !offered.display_name.is_empty()
+        {
+            return offered.display_name.clone();
+        }
+        if let Some(entry) = self
+            .catalog
+            .as_ref()
+            .and_then(|list| list.iter().find(|c| c.id == agent && !c.name.is_empty()))
+        {
+            return entry.name.clone();
+        }
+        agent_label(agent)
+    }
+
+    /// Icon key for `agent`: prefers Host's `ProviderCapability`, then the
+    /// offline pure-data provider catalog.
+    pub fn cli_icon_key(&self, agent: &str) -> String {
+        if let Some(icon) = self.offered(agent).and_then(|p| p.icon_key.as_deref())
+            && !icon.is_empty()
+        {
+            return icon.to_owned();
+        }
+        agent_icon_key(agent)
     }
 
     pub fn readiness(&self, agent: &str) -> Readiness {
@@ -628,7 +684,7 @@ impl ComputerAgents {
     pub fn finish(&mut self, done: Done, access: Option<Access>) -> Step {
         let project = done.project;
         match done.outcome {
-            Outcome::Probe(result) => self.finish_probe(&project, result, access),
+            Outcome::Probe { status, catalog } => self.finish_probe(&project, status, catalog, access),
             Outcome::Reach(result) => self.finish_reach(&project, result),
         }
     }
@@ -637,9 +693,13 @@ impl ComputerAgents {
         &mut self,
         project: &str,
         result: Result<Option<PersonalAgentWorkbench>, ServiceError>,
+        catalog: Option<Vec<CatalogAgent>>,
         access: Option<Access>,
     ) -> Step {
         let entry = self.entry(project);
+        if let Some(catalog) = catalog {
+            entry.catalog = Some(catalog);
+        }
         if entry.state != ComputerState::Checking {
             return Step::default();
         }

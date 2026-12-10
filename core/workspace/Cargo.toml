@@ -34,6 +34,7 @@ sha2 = "0.10"
 tempfile = "3"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
+tokio-util = "0.7"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).

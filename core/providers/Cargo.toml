@@ -16,6 +16,7 @@ doctest = false
 po-agent = { path = "../agent" }
 po-contracts = { path = "../contracts" }
 po-platform = { path = "../platform" }
+po-provider-catalog = { path = "../provider-catalog" }
 po-workspace = { path = "../workspace" }
 base64 = "0.22"
 blake3 = "1.8"

@@ -6,6 +6,7 @@
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
 mod agent_scope;
+mod bootstrap;
 mod computer_access;
 mod host_engine;
 mod link;
@@ -13,12 +14,8 @@ mod recents;
 mod status_feed;
 mod status_reporter;
 mod tools;
-use puppyone_host::host::agent_executor;
 #[allow(unused_imports)]
-pub use agent_executor::{
-    HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
-    build_runtime_host_agent_executor, build_window_host_agent_executor,
-};
+pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 #[allow(unused_imports)]
 pub use status_feed::{
     HostStatusFeed, global as host_status_feed, read as read_status_feed,
@@ -29,6 +26,11 @@ pub use status_reporter::{
     local_remote_sessions, remote_initiated_sessions, request_status_snapshot,
     sync_status_reporter_account,
 };
+#[cfg(test)]
+pub(crate) use bootstrap::adapt_installation_host_factory;
+#[cfg(any(test, feature = "dev-capture"))]
+pub(crate) use bootstrap::downcast_model_service;
+pub use bootstrap::install as install_host_bootstrap;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use host_engine::in_process as engine_in_process;
 pub use host_engine::{

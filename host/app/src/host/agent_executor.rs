@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 /// Virtual window ID used by the Window process's Channel 1 remote proxy when
 /// operating on `po-agent`'s single `AgentHostHandle`.
-pub const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
+pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 
 /// Principal window ID used by the local computer's Channel 1 socket server so
 /// local desktop conversations are never classified as remote-initiated (and

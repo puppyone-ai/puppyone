@@ -17,7 +17,7 @@ mod test_support;
 
 // The layers below the window, under the names the sources use.
 use gpui::*;
-use po_providers::agent;
+use po_contracts::agent;
 use po_contracts::{clock, file_kind, formats, geometry, model, text, wake};
 use po_file_bench::{documents, file_bench, render_service, web_host};
 use po_platform::{localization, platform};
@@ -74,7 +74,7 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
-    po_providers::install();
+    features::hosts::install_host_bootstrap();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
     if std::env::args().nth(1).as_deref() == Some(platform::agent_activity::hook::FLAG) {

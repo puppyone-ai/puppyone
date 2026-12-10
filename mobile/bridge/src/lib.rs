@@ -117,8 +117,8 @@ impl Mobile {
         proxy: Option<String>,
         events: Arc<dyn MobileEvents>,
     ) -> Result<Arc<Self>, MobileError> {
-        // The composition root: the products before anything reads them.
-        po_providers::install();
+        // Offline product metadata (names, icons, cloud defaults) — zero engine linkage.
+        po_provider_catalog::install();
         // SAFETY: set once, before the core starts any thread that reads them.
         if let Some(dir) = data_dir.filter(|d| !d.is_empty()) {
             unsafe { std::env::set_var("PUPPYONE_RUST_DATA_DIR", dir) };

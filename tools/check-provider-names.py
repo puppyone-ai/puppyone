@@ -36,8 +36,9 @@ import rust_paths  # noqa: E402
 import source_view  # noqa: E402
 
 ALLOWED_PREFIXES = (
-    # The Provider layer.
+    # The Provider layer (adapters + engine wiring) and its pure-data catalog.
     "src/agent/runtimes/",
+    "src/provider_catalog/",
     # Protocols two or more products share (HANDOFF decision 4).
     "src/agent/protocols/acp/",
     "src/agent/protocols/pi_rpc/",

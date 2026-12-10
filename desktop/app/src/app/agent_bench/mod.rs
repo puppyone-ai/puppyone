@@ -35,7 +35,7 @@ pub(in crate::app) use state::LauncherSlot;
 #[cfg(test)]
 pub(crate) use view::HERO_COLUMN_MAX;
 
-use crate::agent::connections::legacy_local_agent_inventory::{self as agents, Installation};
+use crate::agent::contract::local_installation::{self as agents, Installation};
 use crate::agent::contract::dto::RuntimeInspection;
 use crate::features::agent_bench::{
     AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
@@ -2609,7 +2609,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let installation = self.active_installation().unwrap_or_else(|| Installation {
             runtime: Runtime::PUPPYONE,
             id: agents::BUILT_IN_AGENT_ID,

@@ -188,7 +188,7 @@ mod component_tests {
     #[gpui::test]
     fn claims_project_onto_their_window_and_file(cx: &mut TestAppContext) {
         // Provider names come from the registry the app fills at start.
-        po_providers::install();
+        po_provider_catalog::install();
         let store = cx.new(|_| AgentPresence::default());
         let file = Path::new("src/a.rs");
         store.update(cx, |s, cx| {

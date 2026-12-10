@@ -705,9 +705,9 @@ impl AgentChats {
 #[cfg(test)]
 mod integration_tests {
     use super::{AgentChats, OpenFailure};
-    use crate::agent::application::agent_requests::AgentRequests;
-    use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
-    use crate::agent::host::agent_host::{
+    use po_agent::agent::application::agent_requests::AgentRequests;
+    use po_agent::agent::application::tests::harness::{HarnessOptions, create_service_harness};
+    use po_agent::agent::host::agent_host::{
         AgentHostHandle, AgentHostServices, window_root_authorizer,
     };
     use crate::agent::contract::session_port::AgentSessionPreparation;

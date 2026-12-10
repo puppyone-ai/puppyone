@@ -753,7 +753,7 @@ fn finder_drops_insert_folders_as_paths_and_stage_files(cx: &mut TestAppContext)
 fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::model_connections::{
+    use po_providers::agent::model_connections::{
         ModelConnectionService,
         managed::{Answer, Failed, ManagedGateway, ManagedSession},
         wallet::Reason,

@@ -3,6 +3,7 @@
 //! expires, replaces one the Cloud refuses, reads its directory and the
 //! balance its token spends, and streams a turn on the token route.
 use super::*;
+use std::sync::{Arc, Mutex};
 use crate::agent::model_connections::fake_managed_cloud::{
     self, MODEL, REPLY, RESERVATION, SharedCloud,
 };
@@ -10,7 +11,7 @@ use crate::agent::model_connections::{
     ComputeAccount, ModelConnectionService, ServiceComputeAccount,
 };
 use crate::agent::runtimes::puppyone_agent::model_client;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const OWNER: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";

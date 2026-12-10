@@ -199,7 +199,7 @@ fn history_restore_respects_the_chat_limit_before_preparing_a_native_session(
             w.lab_retained(
                 RetainedItem::Chat {
                     runtime:
-                        crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                        crate::agent::contract::runtime::Runtime::from_static(
                             "codex",
                         )
                         .to_provider_id(),
@@ -315,7 +315,7 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
             w.lab_retained(
                 RetainedItem::Chat {
                     runtime:
-                        crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                        crate::agent::contract::runtime::Runtime::from_static(
                             "codex",
                         )
                         .to_provider_id(),
@@ -358,7 +358,7 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
 /// whenever no scan is running.
 #[gpui::test]
 fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::platform::local_agent_setup::{Observation, ObservationFailure, ObservationStatus};
     use std::time::Instant;
     let (workbench, launcher, cx) = compose(cx);
@@ -491,7 +491,7 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
 fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::agent::contract::dto::{RuntimeInspection, RuntimeReadiness};
 
     crate::localization::set_current("en");
@@ -920,7 +920,7 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
                     chat: true,
                 })
                 .chain([Installation {
-                    runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE,
+                    runtime: crate::agent::contract::runtime::Runtime::PUPPYONE,
                     id: agents::BUILT_IN_AGENT_ID,
                     label: agents::BUILT_IN_AGENT_LABEL.into(),
                     executable: PathBuf::new(),
@@ -1009,7 +1009,7 @@ fn every_agent_row_draws_its_brand_from_the_one_catalog() {
     assert_eq!(mark, "agents/chatgpt-mark.svg");
     assert!(assets.join(&mark).exists());
     let puppy_icon =
-        crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE.icon_key();
+        crate::agent::contract::runtime::Runtime::PUPPYONE.icon_key();
     let puppy_mark = AgentMark::from_icon_key(&puppy_icon).unwrap();
     assert_eq!(
         LauncherIdentity::brand(&puppy_icon),
@@ -1073,7 +1073,7 @@ fn the_history_browser_opens_only_when_asked_and_back_returns_to_the_launcher(
 /// Built-in Agent is never hidden.
 #[gpui::test]
 fn hidden_agents_have_no_row_even_when_detected(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     let (workbench, launcher, cx) = compose(cx);
     launcher.update(cx, |l, cx| l.show_local(PathBuf::from("/project"), cx));
     let tab = workbench
@@ -1150,7 +1150,7 @@ fn focused_label(cx: &mut VisualTestContext) -> Option<String> {
 /// one, else its heading — which is focusable but never a Tab stop.
 #[gpui::test]
 fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::platform::local_agent_setup::companion::Presence;
     use crate::platform::local_agent_setup::{Observation, ObservationStatus};
     let (workbench, launcher, cx) = compose(cx);
@@ -1289,7 +1289,7 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
 /// before it. A failed or empty scan announces nothing.
 #[gpui::test]
 fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::platform::local_agent_setup::{Observation, ObservationFailure, ObservationStatus};
     use gpui_kit::test::TestQueryExt as _;
     use std::time::{Duration, Instant};
@@ -1419,7 +1419,7 @@ fn discovery_keeps_a_focused_row_and_announces_when_the_scan_is_done(cx: &mut Te
 
 #[gpui::test]
 fn l1_composer_selects_agent_from_popover_and_focuses_prompt(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
     cx.update(|window, _| window.activate_window());
@@ -1577,7 +1577,7 @@ fn l1_composer_selects_agent_from_popover_and_focuses_prompt(cx: &mut TestAppCon
 fn switching_provider_persists_routing_syncs_placeholder_without_render_and_never_reverts_to_codex(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
     cx.update(|window, _| window.activate_window());
@@ -1787,7 +1787,7 @@ fn two_launcher_tabs_keep_independent_drafts_and_closing_destroys_state(cx: &mut
 fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspaces(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::features::chat_session::{SeededAttachment, SeededPromptSegment};
     use crate::ui::resource_drag::ResourceDrag;
 
@@ -1985,7 +1985,7 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
 
 #[gpui::test]
 fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::features::chat_session::SeededAttachment;
     use crate::ui::form_input::PastedFiles;
     use gpui::{ExternalPaths, FileDropEvent, Image, ImageFormat};
@@ -2102,7 +2102,7 @@ fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut T
 fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and_switches_cleanly(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::agent::contract::dto::{Capabilities, Mode, Model, RuntimeInspection};
 
     crate::localization::set_current("en");
@@ -2770,7 +2770,7 @@ fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppConte
 
 #[gpui::test]
 fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::features::cloud::agent_compute::testing;
     use std::sync::atomic::Ordering;
 

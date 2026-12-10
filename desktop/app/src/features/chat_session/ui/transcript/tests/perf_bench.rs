@@ -41,9 +41,9 @@ fn answer(i: usize) -> String {
 }
 
 fn projected(texts: &[String]) -> AgentProjection {
-    use crate::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
-    use crate::agent::domain::transcript::display_projection::ProjectionOptions;
-    use crate::agent::domain::transcript::transcript_reducer::{
+    use po_agent::agent::domain::agent_events::{EnvelopeInput, create_agent_event_envelope};
+    use po_agent::agent::domain::transcript::display_projection::ProjectionOptions;
+    use po_agent::agent::domain::transcript::transcript_reducer::{
         apply_agent_events, create_agent_projection,
     };
     let envelopes: Vec<_> = texts

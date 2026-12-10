@@ -4618,7 +4618,7 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
 /// dots, not words.
 #[gpui::test]
 fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppContext) {
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::features::settings::Page;
 
     let (view, cx) = setup_agent_view(cx);

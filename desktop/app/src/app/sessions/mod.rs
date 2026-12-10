@@ -1920,7 +1920,7 @@ impl Sessions {
     /// running, waiting or finished unseen. The saved sessions sleep;
     /// nothing is saved.
     pub(in crate::app) fn lab_fixture(&mut self, cx: &mut Context<Self>) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         self.loaded = false;
         let connect = self
             .library
@@ -2153,7 +2153,7 @@ impl Sessions {
         let mut session = Session::draft(folder);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+            runtime: crate::agent::contract::runtime::Runtime::from_static(
                 "codex",
             )
             .to_provider_id(),
@@ -2170,7 +2170,7 @@ impl Sessions {
     pub(in crate::app) fn set_runtime_for_test(
         &mut self,
         card_id: &str,
-        runtime: crate::agent::connections::legacy_runtime_registry::Runtime,
+        runtime: crate::agent::contract::runtime::Runtime,
     ) {
         if let Some(card) = self.library.card_mut(card_id) {
             for session in &mut card.sessions {
@@ -2265,7 +2265,7 @@ impl Sessions {
         let mut session = Session::cloud_draft(project_id);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::connections::legacy_runtime_registry::Runtime::PUPPYONE
+            runtime: crate::agent::contract::runtime::Runtime::PUPPYONE
                 .to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),

@@ -7,7 +7,7 @@ use super::{
     Readiness, account_name, agent_icon_key, agent_label, cloud_agent, cloud_agent_installation,
     cloud_agents, plan_name,
 };
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
+use crate::agent::contract::local_installation::Installation;
 use crate::features::chat_session::session_menu::{
     self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };

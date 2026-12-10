@@ -33,7 +33,7 @@ use super::presentation::{
     AgentChatTabPresentation, agent_state, build_task_bar, chat_view, tab_presentation,
 };
 use super::session::{UnifiedSessionController, UnifiedSessionState};
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::runtime::Runtime;
 use crate::agent::contract::session_port::{
     AgentControllerState, AgentSessionPort, SessionClosePolicy,
 };

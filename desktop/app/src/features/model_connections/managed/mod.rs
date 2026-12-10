@@ -23,7 +23,7 @@ pub use wallet::{
     parse_usage,
 };
 
-use crate::agent::model_connections::ManagedComputeSnapshot;
+use crate::workspace::model_connections::ManagedComputeSnapshot;
 use crate::cloud::auth::{Broker, model::ApiRequest};
 use futures_util::future::{Either, select};
 use gpui::*;
@@ -514,9 +514,12 @@ impl ManagedCompute {
     /// balance changes only when the service says so.
     pub fn checkout(&mut self, pack: String, cx: &mut Context<Self>) {
         if let Some(store) = &self.backing {
-            store.read(cx).service().checkout(pack, |url| {
-                let _ = crate::platform::desktop::open_url(&url);
-            });
+            store.read(cx).service().checkout(
+                pack,
+                Box::new(|url| {
+                    let _ = crate::platform::desktop::open_url(&url);
+                }),
+            );
             return;
         }
         let (Some(_), Some(gateway)) = (self.hooks.connect)(cx) else {

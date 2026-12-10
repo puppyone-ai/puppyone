@@ -709,3 +709,77 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
         Some("high")
     );
 }
+
+#[test]
+fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
+    ensure_test_catalog();
+
+    struct CatalogCloud {
+        opened: Mutex<usize>,
+    }
+    impl services::Transport for CatalogCloud {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            if request.path.ends_with("/personal-agent/open") {
+                *self.opened.lock().unwrap() += 1;
+                return Ok(json!({"personal_agent": {
+                    "id": "wb-1", "state": "running", "host_device_id": DEVICE,
+                }}));
+            }
+            if request.path.ends_with("/personal-agent") {
+                return Ok(json!({"personal_agent": {
+                    "id": "wb-1", "state": "paused", "host_device_id": DEVICE,
+                }}));
+            }
+            if request.path.ends_with("/agent-compute/catalog") {
+                return Ok(json!({
+                    "schema_version": 1,
+                    "agents": [
+                        {"id": "claude", "name": "Claude Code (Cloud)", "tier": 1},
+                        {"id": "copilot", "name": "GitHub Copilot", "tier": 2}
+                    ]
+                }));
+            }
+            Err(Error::Status(404))
+        }
+    }
+
+    let cloud = Arc::new(CatalogCloud {
+        opened: Mutex::new(0),
+    });
+    let host = Arc::new(CloudHost::default());
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let access = Access {
+        client: Client::new(cloud.clone()),
+        hosts: Hosts::new(fake_with_agent_executor(root, host)),
+    };
+    let mut agents = ComputerAgents::new(Pace::FAST);
+
+    // Sleeping computer: probe reads backend catalog without waking.
+    let step = agents.probe_status("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
+    let computer = agents.project("proj-1").unwrap();
+    assert_eq!(computer.state, ComputerState::Asleep);
+    assert_eq!(computer.cloud_cli_ids(), vec!["claude", "github-copilot"]);
+    assert_eq!(computer.cli_label("claude"), "Claude Code (Cloud)");
+
+    // Once Host reports capabilities, Host display_name / icon_key take precedence.
+    agents.seed_reached(
+        "proj-1",
+        CloudComputerHost {
+            device_id: DEVICE.into(),
+            folder_id: "folder-1".into(),
+            name: "Studio".into(),
+        },
+        vec![ProviderCapability {
+            id: "claude".into(),
+            display_name: "Claude From Host".into(),
+            icon_key: Some("claude-host-icon".into()),
+            ..ProviderCapability::default()
+        }],
+    );
+    let computer = agents.project("proj-1").unwrap();
+    assert_eq!(computer.cli_label("claude"), "Claude From Host");
+    assert_eq!(computer.cli_icon_key("claude"), "claude-host-icon");
+}

@@ -39,18 +39,9 @@ pub fn configured_connections(
     })
 }
 
-/// `mc_<uuid>`: a saved connection's product identity.
-pub fn product_connection_id(id: &str) -> String {
-    format!("mc_{}", id.to_lowercase())
-}
-
-/// A connection's generation as the product's positive integer.
-pub fn config_generation(generation: &str) -> u64 {
-    let digest = blake3::hash(generation.as_bytes());
-    let mut bytes = [0u8; 8];
-    bytes[..6].copy_from_slice(&digest.as_bytes()[..6]);
-    u64::from_le_bytes(bytes) + 1
-}
+pub use crate::agent::model_connections::{
+    catalog_revision, config_generation, connection_catalog, product_connection_id,
+};
 
 fn model_entry(connection: &ModelConnection) -> Value {
     let images = match connection.images {
@@ -71,58 +62,6 @@ fn model_entry(connection: &ModelConnection) -> Value {
             "images": images,
         },
     })
-}
-
-/// The catalog's revision: it changes whenever a connection, model or
-/// generation does.
-pub fn catalog_revision(connections: &[ModelConnection]) -> String {
-    connection_catalog(connections)["revision"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// `modelConnections.catalog()`: connections and their ready catalogs.
-pub fn connection_catalog(connections: &[ModelConnection]) -> Value {
-    let mut order: Vec<String> = Vec::new();
-    let mut grouped: HashMap<String, Vec<&ModelConnection>> = HashMap::new();
-    for connection in connections {
-        let id = product_connection_id(&connection.id);
-        if !grouped.contains_key(&id) {
-            order.push(id.clone());
-        }
-        grouped.entry(id).or_default().push(connection);
-    }
-    let mut entries = Vec::new();
-    let mut catalogs = Vec::new();
-    for id in order {
-        let members = &grouped[&id];
-        let first = members[0];
-        let generation = config_generation(&first.generation);
-        entries.push(json!({
-            "id": id,
-            "name": first.name,
-            "configGeneration": generation,
-            "driver": if first.managed { "puppyone" } else { first.driver.key() },
-            "sourceKind": if first.managed { "managed" } else { first.source_kind.key() },
-            "defaultModelId": if first.managed { Some(&first.model) } else { first.default_model_id.as_ref() },
-            "serverToolsDisabled": first.server_tools_disabled,
-        }));
-        catalogs.push(json!({
-            "connectionId": id,
-            "status": "ready",
-            "configGeneration": generation,
-            "models": members.iter().map(|c| model_entry(c)).collect::<Vec<_>>(),
-        }));
-    }
-    let revision = blake3::hash(
-        serde_json::to_string(&json!([entries, catalogs]))
-            .unwrap_or_default()
-            .as_bytes(),
-    )
-    .to_hex()[..16]
-        .to_string();
-    json!({ "revision": revision, "connections": entries, "catalogs": catalogs })
 }
 
 /// The configuration a lease authorizes (`readModelConfiguration`'s

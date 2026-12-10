@@ -3,8 +3,8 @@
 //! Computer chat (both the built-in PuppyOne Agent and pinned CLIs) over the
 //! computer's PuppyOne Host (`CloudComputerSessionPort`).
 use super::picker::attach_cloud_picker;
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::local_installation::Installation;
+use crate::agent::contract::runtime::Runtime;
 use crate::agent::contract::dto::SessionMetadata;
 use crate::agent::contract::session_port::{
     AgentSessionPort, AttachmentKind, InlineAttachment, InputPart,

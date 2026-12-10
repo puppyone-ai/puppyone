@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
+po-provider-catalog = { path = "../../core/provider-catalog" }
 po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
 po-client = { path = "../../core/client" }
 po-agent = { path = "../../core/agent" }

@@ -56,6 +56,10 @@ REACH = {
 # The client crate. The Host program serves clients and never links one;
 # only its tests drive it through the real client.
 CLIENT_PACKAGES = {"po-client"}
+# The phone bridge crate: like the client, it never links the Agent engine or
+# the products crate directly or transitively.
+MOBILE_PACKAGES = {"po-mobile"}
+NO_ENGINE_PACKAGES = CLIENT_PACKAGES | MOBILE_PACKAGES
 # The Agent engine and the crate that adds the products to it: a client
 # reaches them only through the Host protocol (its tests may link them to
 # stand a Host up).
@@ -97,6 +101,28 @@ CONTRACT_MODULES = {"contract", "agent_error"}
 ENGINE_DIR = Path("core/agent")
 PROVIDERS_PACKAGE = "po-providers"
 PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
+
+# Desktop UI boundary (Step 19): only the desktop composition root / bootstrap
+# and Host-mode entry points may touch po-agent / po-providers / puppyone-host.
+DESKTOP_UI_DIR = Path("desktop/app/src")
+DESKTOP_ENGINE_ALLOWLIST = {
+    "desktop/app/src/main.rs",
+    "desktop/app/src/features/hosts/bootstrap.rs",
+    "desktop/app/src/features/hosts/host_engine.rs",
+    "desktop/app/src/features/hosts/host_engine_tests.rs",
+    "desktop/app/src/features/session_ports/local/infrastructure/host/agent_host_global.rs",
+}
+DESKTOP_UI_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("crate::agent::connections", re.compile(r"\bcrate::agent::connections\b")),
+    ("crate::agent::host", re.compile(r"\bcrate::agent::host\b")),
+    ("crate::agent::model_connections", re.compile(r"\bcrate::agent::model_connections\b")),
+    ("po_providers::install()", re.compile(r"\bpo_providers::install\s*\(")),
+)
+DESKTOP_UI_PROD_ONLY_FORBIDDEN: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("po_providers::", re.compile(r"\bpo_providers::")),
+    ("po_agent::", re.compile(r"\bpo_agent::")),
+    ("puppyone_host::", re.compile(r"\bpuppyone_host::")),
+)
 
 # Retired Cloud BYO (Step 14g) and Cloud Hosted (Step 15d) compatibility layer
 # names: must not reappear anywhere in the repository (outside target/ and the
@@ -209,20 +235,21 @@ def scan(root: Path = ROOT) -> list[str]:
                         f"{where}: the Host program may not depend on the client (only its tests may)"
                     )
                 if (
-                    package_name(manifest_path) in CLIENT_PACKAGES
+                    package_name(manifest_path) in NO_ENGINE_PACKAGES
                     and not table.endswith("dev-dependencies")
                     and package in ENGINE_PACKAGES
                 ):
                     enablers = features_enabling(load(manifest_path), key)
                     optional = isinstance(spec, dict) and spec.get("optional") is True
                     others = sorted(set(enablers) - TEST_TOOLING_FEATURES)
+                    who = "the phone bridge" if package_name(manifest_path) in MOBILE_PACKAGES else "the client"
                     if not optional:
                         problems.append(
-                            f"{where}: the client may not link the Agent engine (only its tests may)"
+                            f"{where}: {who} may not link the Agent engine (only its tests may)"
                         )
                     elif others:
                         problems.append(
-                            f"{where}: the client may not link the Agent engine (only its tests may;"
+                            f"{where}: {who} may not link the Agent engine (only its tests may;"
                             f" feature {', '.join(others)} turns it on)"
                         )
                 if "path" in spec:
@@ -326,6 +353,119 @@ def retired_name_problems(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def transitive_engine_dependency_problems(root: Path = ROOT) -> list[str]:
+    """Neither `po-mobile` nor non-test `po-client` may reach `po-agent` or
+    `po-providers` directly or transitively through workspace dependencies."""
+    root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
+    inherited = root_manifest.get("workspace", {}).get("dependencies", {})
+    graph: dict[str, list[str]] = {}
+    for pattern in ("core/*/Cargo.toml", "mobile/*/Cargo.toml", "host/*/Cargo.toml", "desktop/*/Cargo.toml"):
+        for manifest_path in sorted(root.glob(pattern)):
+            manifest = load(manifest_path)
+            name = manifest.get("package", {}).get("name")
+            if not name:
+                continue
+            edges: list[str] = []
+            for table, key, spec in dependencies(manifest):
+                if table.endswith("dev-dependencies"):
+                    continue
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    shared = inherited.get(key, {})
+                    if isinstance(shared, str):
+                        shared = {"version": shared}
+                    spec = {**shared, **{k: v for k, v in spec.items() if k != "workspace"}}
+                if isinstance(spec, str):
+                    spec = {"version": spec}
+                if isinstance(spec, dict) and spec.get("optional") is True:
+                    enablers = set(features_enabling(manifest, key))
+                    if enablers and enablers.issubset(TEST_TOOLING_FEATURES):
+                        continue
+                package = spec.get("package", key)
+                if "path" in spec:
+                    base = root if (isinstance(manifest.get(table, {}).get(key), dict) and manifest.get(table, {}).get(key).get("workspace")) else manifest_path.parent
+                    resolved = package_name(base / spec["path"] / "Cargo.toml")
+                    if resolved:
+                        package = resolved
+                if package not in edges:
+                    edges.append(package)
+            graph[name] = edges
+
+    problems: list[str] = []
+    for start in sorted(NO_ENGINE_PACKAGES):
+        if start not in graph:
+            continue
+        queue: list[list[str]] = [[start]]
+        visited = {start}
+        found_paths: list[str] = []
+        while queue:
+            path = queue.pop(0)
+            node = path[-1]
+            for dep in graph.get(node, ()):
+                next_path = [*path, dep]
+                if dep in ENGINE_PACKAGES:
+                    found_paths.append(" -> ".join(next_path))
+                elif dep not in visited and dep in graph:
+                    visited.add(dep)
+                    queue.append(next_path)
+        for chain in sorted(set(found_paths)):
+            problems.append(
+                f"{start}: reaches Agent engine transitively ({chain}); clients and mobile must not link po-agent/po-providers"
+            )
+    return problems
+
+
+def _is_test_only_desktop_path(rel: str) -> bool:
+    parts = Path(rel).parts
+    name = Path(rel).name
+    return (
+        "tests" in parts
+        or name in {"tests.rs", "fixture.rs", "fixtures.rs", "testing.rs", "lab.rs"}
+        or name.endswith("_tests.rs")
+    )
+
+
+def desktop_ui_boundary_problems(root: Path = ROOT) -> list[str]:
+    """Desktop UI modules outside the composition root / Host entry points may
+    not reach the Agent engine internals or call `po_providers::install()`."""
+    base = root / DESKTOP_UI_DIR
+    if not base.is_dir():
+        return []
+    problems: list[str] = []
+    for path in sorted(base.rglob("*.rs")):
+        rel = path.relative_to(root).as_posix()
+        if rel in DESKTOP_ENGINE_ALLOWLIST:
+            continue
+        is_test_file = _is_test_only_desktop_path(rel)
+        patterns = (
+            DESKTOP_UI_FORBIDDEN_PATTERNS
+            if is_test_file
+            else DESKTOP_UI_FORBIDDEN_PATTERNS + DESKTOP_UI_PROD_ONLY_FORBIDDEN
+        )
+        in_cfg_test = False
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines):
+            number = idx + 1
+            code = line.split("//", 1)[0]
+            if not is_test_file and re.search(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", code):
+                # Only treat an inline `#[cfg(test)] mod ... {` block as the
+                # test tail of a production file, never top-of-file
+                # `#[cfg(test)] mod fixtures;` declarations or single-line items.
+                lookahead = " ".join(
+                    lines[j].split("//", 1)[0].strip()
+                    for j in range(idx, min(idx + 3, len(lines)))
+                )
+                if re.search(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", lookahead):
+                    in_cfg_test = True
+            active_patterns = DESKTOP_UI_FORBIDDEN_PATTERNS if in_cfg_test else patterns
+            for label, pattern in active_patterns:
+                if pattern.search(code):
+                    problems.append(
+                        f"{rel}:{number}: forbidden desktop UI engine reference `{label}` (use po-client / po-contracts instead)"
+                    )
+                    break
+    return problems
+
+
 def main() -> int:
     if "--write-baseline" in sys.argv[1:]:
         counts = engine_references(ROOT)
@@ -336,6 +476,18 @@ def main() -> int:
     if problems:
         print("core / mobile must not depend on GPUI or the desktop:")
         for problem in problems:
+            print(f"  {problem}")
+        return 1
+    transitive = transitive_engine_dependency_problems(ROOT)
+    if transitive:
+        print("mobile / client must not depend on po-agent or po-providers:")
+        for problem in transitive:
+            print(f"  {problem}")
+        return 1
+    desktop_ui = desktop_ui_boundary_problems(ROOT)
+    if desktop_ui:
+        print("desktop UI modules must not reach Agent engine internals:")
+        for problem in desktop_ui:
             print(f"  {problem}")
         return 1
     products = engine_product_problems(ROOT)

@@ -370,5 +370,76 @@ class RetiredNameGuardTests(unittest.TestCase):
         )
 
 
+class Step19EngineBoundaryGuardTests(unittest.TestCase):
+    def write(self, files: dict[str, str]) -> tempfile.TemporaryDirectory:
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        for rel, text in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return tmp
+
+    def test_mobile_and_client_may_not_reach_engine_directly_or_transitively(self) -> None:
+        with self.write(
+            {
+                "Cargo.toml": ROOT_MANIFEST,
+                "core/agent/Cargo.toml": crate("po-agent"),
+                "core/providers/Cargo.toml": crate(
+                    "po-providers", '[dependencies]\npo-agent = { path = "../agent" }\n'
+                ),
+                "core/helper/Cargo.toml": crate(
+                    "po-helper", '[dependencies]\npo-agent = { path = "../agent" }\n'
+                ),
+                "core/client/Cargo.toml": crate(
+                    "po-client", '[dependencies]\npo-helper = { path = "../helper" }\n'
+                ),
+                "mobile/bridge/Cargo.toml": crate(
+                    "po-mobile",
+                    '[dependencies]\npo-providers = { path = "../../core/providers" }\n',
+                ),
+            }
+        ) as tmp:
+            root = Path(tmp)
+            direct = MOD.scan(root)
+            self.assertTrue(any("po-mobile" in p or "mobile/bridge/Cargo.toml" in p for p in direct), direct)
+            transitive = MOD.transitive_engine_dependency_problems(root)
+            self.assertEqual(
+                transitive,
+                [
+                    "po-client: reaches Agent engine transitively (po-client -> po-helper -> po-agent); "
+                    "clients and mobile must not link po-agent/po-providers",
+                    "po-mobile: reaches Agent engine transitively (po-mobile -> po-providers); "
+                    "clients and mobile must not link po-agent/po-providers",
+                ],
+            )
+
+    def test_desktop_ui_boundary_forbids_engine_internals_outside_bootstrap(self) -> None:
+        with self.write(
+            {
+                "desktop/app/src/main.rs": "fn main() { po_providers::install(); }\n",
+                "desktop/app/src/features/hosts/host_engine.rs": "fn f() { let _ = puppyone_host::run; }\n",
+                "desktop/app/src/features/hosts/bootstrap.rs": "use po_providers::install;\n",
+                "desktop/app/src/app/good.rs": "use crate::agent::contract::dto::SessionMetadata;\n",
+                "desktop/app/src/app/bad.rs": (
+                    "use crate::agent::connections::legacy_runtime_registry::Runtime;\n"
+                    "use crate::agent::host::InstallationHost;\n"
+                    "use crate::agent::model_connections::ModelConnectionService;\n"
+                    "fn f() { po_providers::install(); }\n"
+                ),
+            }
+        ) as tmp:
+            found = MOD.desktop_ui_boundary_problems(Path(tmp))
+            self.assertEqual(
+                found,
+                [
+                    "desktop/app/src/app/bad.rs:1: forbidden desktop UI engine reference `crate::agent::connections` (use po-client / po-contracts instead)",
+                    "desktop/app/src/app/bad.rs:2: forbidden desktop UI engine reference `crate::agent::host` (use po-client / po-contracts instead)",
+                    "desktop/app/src/app/bad.rs:3: forbidden desktop UI engine reference `crate::agent::model_connections` (use po-client / po-contracts instead)",
+                    "desktop/app/src/app/bad.rs:4: forbidden desktop UI engine reference `po_providers::install()` (use po-client / po-contracts instead)",
+                ],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

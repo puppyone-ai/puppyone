@@ -6,7 +6,9 @@ use super::controls::{
     SessionClosePolicy, SessionControlChoice, SessionControlKind, SessionControlSpec,
 };
 use crate::agent::contract::dto::Model as RuntimeModel;
-use crate::agent::contract::provider_catalog::{ProviderBillingMode, provider_billing_mode};
+use crate::agent::contract::provider_catalog::{
+    ProviderBillingMode, lookup_provider, provider_billing_mode,
+};
 use serde::{Deserialize, Serialize};
 
 /// Legacy Channel 1 wire protocol version (original 7 RPCs, polling only).
@@ -136,6 +138,14 @@ pub struct ProviderCapability {
     /// custom-route selection.
     #[serde(default)]
     pub supports_model_connections: bool,
+    /// Optional external account name advertised for cloud-CLI sign-in hints
+    /// (e.g. `"ChatGPT"`, `"Claude"`, `"GitHub"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_name: Option<String>,
+    /// Optional subscription / plan display name advertised for cloud-CLI
+    /// cards (e.g. `"ChatGPT"`, `"Claude"`, `"GitHub Copilot"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
 }
 
 impl ProviderCapability {
@@ -151,6 +161,7 @@ impl ProviderCapability {
     ) -> Self {
         let id = id.into();
         let billing = provider_billing_mode(&id);
+        let cloud = lookup_provider(&id).and_then(|spec| spec.cloud);
         Self {
             id,
             display_name: display_name.into(),
@@ -160,6 +171,8 @@ impl ProviderCapability {
             modes,
             billing,
             supports_model_connections: billing.is_billed(),
+            account_name: cloud.as_ref().map(|c| c.account_name.to_string()),
+            plan_name: cloud.as_ref().map(|c| c.plan_name.to_string()),
         }
     }
 

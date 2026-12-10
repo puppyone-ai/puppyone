@@ -1,0 +1,13 @@
+//! Pure-data Agent product catalog (`ProviderSpec` definitions).
+//!
+//! Clients (`po-mobile`, `po-client`, desktop UI) use this crate for offline
+//! display metadata (names, icons, aliases, billing mode, sign-in args) without
+//! linking `po-agent` or `po-providers` (engines and adapters live exclusively
+//! in `po-providers` / `puppyone-host`).
+
+pub mod provider_catalog;
+
+pub use provider_catalog::{
+    acp_specs, builtin_specs, claude, codex, copilot, cursor, hermes, install, lab_installations,
+    opencode_native, pi, puppyone_agent, workbuddy,
+};

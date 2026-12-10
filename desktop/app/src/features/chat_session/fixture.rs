@@ -13,13 +13,13 @@ use crate::agent::contract::session_port::{
     ReplicaStatus, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
     SessionStatus, SessionSummary, SnapshotDisplayFeed, SubmitTurn,
 };
-use crate::agent::domain::agent_control_view::project_agent_control_view;
-use crate::agent::domain::agent_session_control::{
+use po_agent::agent::domain::agent_control_view::project_agent_control_view;
+use po_agent::agent::domain::agent_session_control::{
     create_agent_session_control, reduce_agent_session_control,
 };
-use crate::agent::domain::transcript::display_control::project_agent_display_control;
-use crate::agent::domain::transcript::display_projection::ProjectionOptions;
-use crate::agent::domain::transcript::transcript_reducer::{
+use po_agent::agent::domain::transcript::display_control::project_agent_display_control;
+use po_agent::agent::domain::transcript::display_projection::ProjectionOptions;
+use po_agent::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
 use crate::features::chat_session::AgentSessionControlId;

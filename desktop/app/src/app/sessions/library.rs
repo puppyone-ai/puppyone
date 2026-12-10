@@ -611,7 +611,7 @@ impl Library {
         project_id: &str,
         sessions: &[crate::workspace::cloud::agent::Session],
     ) -> bool {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let machine = Machine::cloud(project_id);
         let mut changed = false;
         for remote in sessions {
@@ -705,7 +705,7 @@ impl Library {
         device_id: &str,
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
     ) -> (bool, Vec<String>) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
@@ -804,7 +804,7 @@ impl Library {
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         for info in sessions {
             if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
@@ -854,7 +854,7 @@ impl Library {
         project_id: &str,
         session_id: &str,
     ) -> (String, String, bool) {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         for card in &self.cards {
             if let Some(session) = card.sessions.iter().find(|s| {
                 s.cloud_project.as_deref() == Some(project_id) && s.thread_id() == Some(session_id)
@@ -887,7 +887,7 @@ impl Library {
         project_id: &str,
         chats: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         let machine = Machine::cloud(project_id);
         for chat in chats {
@@ -1396,7 +1396,7 @@ fn new_id() -> String {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::agent::connections::legacy_runtime_registry::Runtime;
+    use crate::agent::contract::runtime::Runtime;
     use crate::app::sessions::arrangement::Arrangement;
 
     fn session(title: &str) -> Session {
@@ -1882,9 +1882,9 @@ mod unit_tests {
 
     #[test]
     fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respects_dismissal() {
-        use crate::agent::connections::legacy_runtime_registry::Runtime;
+        use crate::agent::contract::runtime::Runtime;
         use crate::agent::contract::session_port::SessionSummary;
-        po_providers::install();
+        po_provider_catalog::install();
 
         let mut l = Library::default();
         let chats = vec![

@@ -16,7 +16,7 @@ fn asset(file: &str) -> String {
 /// each theme`.
 #[test]
 fn every_brand_has_one_id_a_name_a_scale_and_themed_assets() {
-    po_providers::install();
+    po_provider_catalog::install();
     let mut ids = std::collections::HashSet::new();
     for brand in all_brands() {
         assert!(ids.insert(brand.id.clone()), "{} twice", brand.id);
@@ -40,7 +40,7 @@ fn every_brand_has_one_id_a_name_a_scale_and_themed_assets() {
 /// a current-color monochrome vector`.
 #[test]
 fn monochrome_marks_are_vectors_drawn_in_the_surface_colour() {
-    po_providers::install();
+    po_provider_catalog::install();
     for id in ["chatgpt", "claude", "codex", "cursor", "pi"] {
         let brand = get(id).unwrap();
         let path = monochrome(&brand).unwrap_or_else(|| panic!("{id}"));

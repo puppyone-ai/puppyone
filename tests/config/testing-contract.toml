@@ -29,6 +29,7 @@ canonical = [
 
 # Longest-prefix-first mapping from repository-relative Rust paths to canonical domains.
 [domains.path_prefixes]
+"core/workspace/src/workspace/model_connections/" = "model-connections"
 "core/providers/src/agent/model_connections" = "model-connections"
 "core/providers/src/agent/" = "agent"
 "core/providers/src/" = "agent"
@@ -105,6 +106,7 @@ canonical = [
 "core/workspace/" = "workspace"
 "core/contracts/" = "workspace"
 "core/agent/" = "agent"
+"core/provider-catalog/" = "agent"
 "core/providers/" = "agent"
 "host/" = "agent"
 

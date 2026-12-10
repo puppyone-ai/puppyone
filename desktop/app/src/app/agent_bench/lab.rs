@@ -3,7 +3,7 @@
 //! `tools/reference-workbench-entry.tsx` exactly: the same detected agents,
 //! tab topology and Agent Chat content.
 use super::*;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::runtime::Runtime;
 use crate::features::agent_bench::LabTabs;
 use crate::features::chat_session::HistoryBrowserEvent;
 use crate::features::chat_session::UnifiedChatItem;
@@ -17,7 +17,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.installations = agents::lab_installations();
+        self.installations = po_provider_catalog::lab_installations();
         self.observations = crate::platform::local_agent_setup::completed_observations(
             &self.installations.iter().map(|i| i.id).collect::<Vec<_>>(),
         );

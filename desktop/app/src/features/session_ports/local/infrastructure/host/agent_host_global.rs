@@ -22,11 +22,14 @@ fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
     if let Some(global) = cx.try_global::<AgentHostGlobal>() {
         return Ok(global.channel1.clone());
     }
-    let model_connections = crate::features::model_connections::service(cx);
+    crate::features::hosts::install_host_bootstrap();
+    let model_connections = crate::features::hosts::downcast_model_service(
+        crate::features::model_connections::service(cx),
+    );
     let handle = start_production_host(AgentHostOptions {
         user_data_path: crate::platform::data_dir(),
         compute_account: None,
-        model_connections: Some(model_connections.clone()),
+        model_connections: model_connections.clone(),
         app_version: env!("CARGO_PKG_VERSION").into(),
         app_path: None,
         executable_path: std::env::current_exe()
@@ -37,7 +40,7 @@ fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
     .map_err(|error| error.to_string())?;
     let executor = puppyone_host::host::agent_executor::build_local_host_agent_executor_with_models(
         handle.clone(),
-        Some(model_connections),
+        model_connections,
     );
     let channel1 = Arc::new(HostAgentSessionService::new_local(executor));
     let drain = handle.clone();

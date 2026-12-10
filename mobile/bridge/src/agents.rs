@@ -379,7 +379,10 @@ impl AgentsCore {
             .map(|t| t.elapsed().as_secs());
         let selected = agents.selected_agent(computer_id);
 
-        let clis = cloud_agents()
+        let cli_ids = project
+            .map(|p| p.cloud_cli_ids())
+            .unwrap_or_else(cloud_agents);
+        let clis = cli_ids
             .into_iter()
             .map(|agent| {
                 let models: Vec<AgentModelInfo> = project
@@ -422,8 +425,12 @@ impl AgentsCore {
                 });
                 CliAgentInfo {
                     id: app_id(&agent),
-                    label: agent_label(&agent),
-                    icon_key: agent_icon_key(&agent),
+                    label: project
+                        .map(|p| p.cli_label(&agent))
+                        .unwrap_or_else(|| agent_label(&agent)),
+                    icon_key: project
+                        .map(|p| p.cli_icon_key(&agent))
+                        .unwrap_or_else(|| agent_icon_key(&agent)),
                     installed: true,
                     installable: true,
                     logged_in: agents.readiness(computer_id, &agent) == Readiness::Ready,
@@ -820,7 +827,7 @@ mod unit_tests {
     }
 
     fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile::TempDir) {
-        po_providers::install();
+        po_provider_catalog::install();
         let root_dir = tempfile::tempdir().unwrap();
         let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
         let access = Access {
@@ -959,7 +966,7 @@ mod unit_tests {
 
     #[test]
     fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
-        po_providers::install();
+        po_provider_catalog::install();
         let events = RecordingEvents::new();
         let menu = debug_demo_agents("menu".into(), "demo".into(), events.clone());
         let info = menu.computer_info("demo".into(), "Studio (Demo)".into());

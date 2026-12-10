@@ -32,8 +32,8 @@ pub use status_row::{cloud_computer_name, render_cloud_status_row};
 #[allow(unused_imports)]
 pub use store::{ComputerAgentStore, OpenSignIn, global_computer_agents, try_selected_agent};
 
-use crate::agent::connections::legacy_local_agent_inventory::Installation;
-use crate::agent::connections::legacy_runtime_registry::Runtime;
+use crate::agent::contract::local_installation::Installation;
+use crate::agent::contract::runtime::Runtime;
 use std::path::PathBuf;
 
 /// The picker's id for one of the computer's CLIs: its canonical provider

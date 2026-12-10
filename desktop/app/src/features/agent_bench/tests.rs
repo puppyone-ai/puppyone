@@ -256,7 +256,7 @@ fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
                 id,
                 Content::Retained(RetainedItem::Chat {
                     runtime:
-                        crate::agent::connections::legacy_runtime_registry::Runtime::from_static(
+                        crate::agent::contract::runtime::Runtime::from_static(
                             "codex",
                         )
                         .to_provider_id(),

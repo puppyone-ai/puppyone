@@ -2,8 +2,8 @@
 //! `desktop-agent.timeline-viewport.test.ts`.
 use crate::agent::contract::display_state::create_empty_agent_display;
 use crate::agent::contract::display_types::AgentDisplay;
-use crate::agent::domain::agent_session_control::create_agent_session_control;
-use crate::agent::domain::transcript::display_control::project_agent_display_control;
+use po_agent::agent::domain::agent_session_control::create_agent_session_control;
+use po_agent::agent::domain::transcript::display_control::project_agent_display_control;
 use crate::features::chat_session::domain::ui_state::AgentTimelineScrollAnchor;
 use crate::features::chat_session::ui::transcript::transcript_layout::{
     AGENT_TIMELINE_SPACING, MAX_MOUNTED_ROWS, build_agent_timeline_layout,

@@ -7152,6 +7152,7 @@ dependencies = [
  "po-contracts",
  "po-file-bench",
  "po-platform",
+ "po-provider-catalog",
  "po-providers",
  "po-ui",
  "po-workspace",
@@ -7272,7 +7273,7 @@ dependencies = [
  "po-client",
  "po-contracts",
  "po-platform",
- "po-providers",
+ "po-provider-catalog",
  "po-workspace",
  "serde_json",
  "tempfile",
@@ -7341,6 +7342,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-provider-catalog"
+version = "0.1.0"
+dependencies = [
+ "po-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "po-providers"
 version = "0.1.0"
 dependencies = [
@@ -7355,6 +7365,7 @@ dependencies = [
  "po-agent",
  "po-contracts",
  "po-platform",
+ "po-provider-catalog",
  "po-workspace",
  "regex",
  "serde",
@@ -7414,6 +7425,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "tokio-util",
  "url",
  "uuid",
  "webrtc",
