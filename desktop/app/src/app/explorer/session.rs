@@ -22,7 +22,9 @@ use std::{
     sync::Arc,
 };
 
+mod backlinks;
 mod workspace_files;
+pub use backlinks::BacklinkState;
 use workspace_files::{Listings, RELIST_DELAY};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +38,8 @@ pub enum FileClipboard {
 pub(in crate::app) enum SessionEvent {
     /// Background revalidation changed the metadata used by document links.
     ReferencesChanged,
+    /// A project's backlinks were built again (`backlinks.rs`).
+    BacklinksChanged,
     /// Read a folder's children; they come back through
     /// [`ExplorerSession::children_loaded`].
     LoadChildren(PathBuf),
@@ -163,6 +167,8 @@ pub(in crate::app) struct ExplorerSession {
     references: std::collections::BTreeMap<String, CachedReferences>,
     /// Each kept project's complete file listing (`workspace_files.rs`).
     listings: Listings,
+    /// Each kept project's backlinks, read from its listing (`backlinks.rs`).
+    backlinks: backlinks::Backlinks,
     /// What the file clipboard says (`FileOperationNotice`), its
     /// generation (a later one outlives an earlier timer), and the paste or
     /// duplicate it reports when it finishes.
@@ -226,6 +232,7 @@ impl ExplorerSession {
             refresh: Default::default(),
             references: Default::default(),
             listings: Default::default(),
+            backlinks: Default::default(),
             notice: None,
             notice_generation: 0,
             clipboard_op: None,
@@ -764,6 +771,11 @@ impl ExplorerSession {
                     s.refresh.remove(&folder);
                     if s.tree.revision != previous_revision {
                         cx.emit(SessionEvent::ReferencesChanged);
+                        // Files the tree shows (or no longer shows) change
+                        // what links resolve to: backlinks too.
+                        if let Some(workspace) = s.workspace.clone() {
+                            s.backlinks_follow_references(&workspace, cx);
+                        }
                         cx.notify();
                     }
                 });

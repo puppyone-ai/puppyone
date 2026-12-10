@@ -1053,6 +1053,10 @@ impl EditorArea {
                     if let Some(presence) = slot.and_then(|slot| self.file_presence(slot, cx)) {
                         view = view.child(presence);
                     }
+                    if let Some(backlinks) = slot.and_then(|slot| self.backlinks_control(slot, cx))
+                    {
+                        view = view.child(backlinks);
+                    }
                 } else if !pane_loading && split {
                     // Only a split has an empty pane to close; the last
                     // pane is the editor area itself (`showPaneHandle`).

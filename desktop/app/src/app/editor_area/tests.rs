@@ -329,3 +329,72 @@ use super::*;
         assert!(!folder.path().join("external_b.md").exists());
         assert_eq!(cx.read(|app| app.windows().len()), initial_windows + 1);
     }
+
+    /// The backlinks pill over a Markdown document lists the documents that
+    /// link to it; choosing one opens it with the caret at the link.
+    #[gpui::test]
+    fn choosing_a_backlink_opens_the_linking_document_at_the_link(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let source = "# B\n\nIntro.\n\nSee [[Spec]] here.\n";
+        std::fs::write(folder.path().join("Spec.md"), "# Spec\n").unwrap();
+        std::fs::create_dir(folder.path().join("notes")).unwrap();
+        std::fs::write(folder.path().join("notes/b.md"), source).unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("Spec.md".into())));
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("Spec.md"))
+        });
+        let slot = view.read_with(cx, |s, cx| s.session.docs.read(cx).active_slot());
+        let pill: &'static str = format!("editor-backlinks-{slot}").leak();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cx.debug_bounds(pill).is_none() {
+            assert!(std::time::Instant::now() < deadline, "no backlinks pill");
+            settle(&view, cx, |_, _| true);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let bounds = cx.debug_bounds(pill).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        settle(&view, cx, |_, _| true);
+        let row = cx
+            .debug_bounds("backlink:notes/b.md:L5")
+            .expect("the linking line is listed");
+        cx.simulate_click(row.center(), Modifiers::default());
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("notes/b.md"))
+        });
+        let link = source.find("[[Spec]]").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let selection = view.read_with(cx, |s, cx| {
+                s.editor
+                    .read(cx)
+                    .front
+                    .read(cx)
+                    .view_state(cx)
+                    .and_then(|v| v.selection)
+            });
+            if selection == Some((link, link)) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "caret at {selection:?}");
+            settle(&view, cx, |_, _| true);
+        }
+    }

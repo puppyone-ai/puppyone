@@ -2480,6 +2480,11 @@ impl Shell {
                 self.sync_cloud_home_previews(cx);
                 return cx.notify();
             }
+            // The editors' backlink counts read the index when they draw.
+            SessionEvent::BacklinksChanged => {
+                self.editor.update(cx, |_, cx| cx.notify());
+                return;
+            }
             SessionEvent::LoadChildren(path) => {
                 let path = path.clone();
                 self.session.docs.update(cx, |d, _| d.load_children(path))

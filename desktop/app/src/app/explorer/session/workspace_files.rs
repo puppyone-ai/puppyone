@@ -70,6 +70,14 @@ impl ExplorerSession {
             .clone()
     }
 
+    /// Whether `owner`'s listing is being read.
+    pub(super) fn listing_pending(&self, owner: &str) -> bool {
+        self.listings
+            .by_owner
+            .get(owner)
+            .is_some_and(|listing| listing.reading.is_some())
+    }
+
     /// Read the shown workspace's listing again, after `delay` of quiet
     /// (a newer request restarts the wait and stops an older walk).
     pub(super) fn relist(&mut self, delay: Option<Duration>, cx: &mut Context<Self>) {
@@ -77,14 +85,18 @@ impl ExplorerSession {
             return;
         };
         let owner = Self::workspace_key(&workspace);
-        // Projects the window no longer keeps drop their listing.
+        // Projects the window no longer keeps drop their listing (and the
+        // backlinks read from it).
         let retained = &self.retained;
         self.listings
             .by_owner
             .retain(|key, _| *key == owner || retained.contains_key(key));
+        self.retain_backlinks(&owner);
+        let indexed = workspace.clone();
         let visibility = self.tree.visibility.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
+        let this_reading = cancel.clone();
         let key = owner.clone();
         let task = cx.spawn(async move |this, cx| {
             if let Some(delay) = delay {
@@ -97,15 +109,25 @@ impl ExplorerSession {
                     || cancelled.load(Ordering::Relaxed),
                 )
             });
-            let Some(files) = walk.await else {
-                return;
-            };
+            let files = walk.await;
             let _ = this.update(cx, |s, cx| {
                 let Some(listing) = s.listings.by_owner.get_mut(&key) else {
                     return;
                 };
+                // This read is over, unless a newer one replaced it.
+                if listing
+                    .reading
+                    .as_ref()
+                    .is_some_and(|r| Arc::ptr_eq(&r.cancel, &this_reading))
+                {
+                    listing.reading = None;
+                }
+                let Some(files) = files else {
+                    return;
+                };
                 listing.files = Some(Arc::new(files));
                 cx.emit(SessionEvent::ReferencesChanged);
+                s.rebuild_backlinks(indexed, cx);
             });
         });
         self.listings.by_owner.entry(owner).or_default().reading = Some(Reading {

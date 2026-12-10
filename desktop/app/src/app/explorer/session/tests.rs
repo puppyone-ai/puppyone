@@ -477,3 +477,96 @@ fn links_resolve_against_the_whole_workspace_listing(cx: &mut TestAppContext) {
         Some("notes/deep/Roadmap.md")
     );
 }
+/// Backlinks are read from the listing in the background: a document
+/// linking from a folder the Explorer never opened counts; a save replaces
+/// its source's links at once; a moved target takes its backlinks along on
+/// the next listing; a project kept in the background keeps its own.
+#[gpui::test]
+fn backlinks_follow_the_listing_saves_and_moves(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        ("Spec.md", "# Spec\n"),
+        ("notes/deep/a.md", "# A\n\nSee [[Spec]].\n"),
+        ("data/t.csv", "Name,Link,Count\nx,[[Spec]],1\ny,plain,2\n"),
+        ("b.md", "nothing yet\n"),
+    ] {
+        let path = first.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let a = Workspace::open(first.path()).unwrap();
+    let b = Workspace::open(second.path()).unwrap();
+    let preferences = cx.new(|_| PreferencesStore::memory());
+    let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
+    let events = std::rc::Rc::new(std::cell::RefCell::new(0));
+    let sink = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&explorer, move |_, event: &SessionEvent, _| {
+            if matches!(event, SessionEvent::BacklinksChanged) {
+                *sink.borrow_mut() += 1;
+            }
+        })
+        .detach()
+    });
+    let backlinks = |explorer: &Entity<ExplorerSession>, cx: &mut TestAppContext, path: &str| {
+        explorer.update(cx, |e, _| {
+            let state = e.backlinks(&a).expect("a kept project");
+            let index = state.index.expect("an index");
+            index
+                .backlinks(path)
+                .iter()
+                .map(|b| (b.source.clone(), b.location.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(a.clone(), a.list(Path::new("")).unwrap(), cx);
+        let state = e.backlinks(&a).expect("listing under way");
+        assert!(state.index.is_none() && state.building);
+    });
+    cx.run_until_parked();
+    assert!(*events.borrow() >= 1, "a built index is announced");
+    use crate::file_bench::navigation::Location;
+    assert_eq!(
+        backlinks(&explorer, cx, "Spec.md"),
+        [
+            ("data/t.csv".into(), Location::Cell { row: 1, column: 2 }),
+            (
+                "notes/deep/a.md".into(),
+                Location::Text {
+                    line: 3,
+                    range: 9..17
+                }
+            ),
+        ]
+    );
+    explorer.update(cx, |e, _| assert!(!e.backlinks(&a).unwrap().building));
+
+    // A save hands over its text: no listing needed.
+    explorer.update(cx, |e, cx| {
+        e.backlink_source_saved(&a, Path::new("b.md"), "now [[Spec]]\n", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(backlinks(&explorer, cx, "Spec.md").len(), 3);
+
+    // The target moves (a file operation re-reads the listing): its
+    // backlinks follow.
+    std::fs::create_dir(first.path().join("archive")).unwrap();
+    std::fs::rename(first.path().join("Spec.md"), first.path().join("archive/Spec.md")).unwrap();
+    explorer.update(cx, |e, cx| {
+        e.refresh_loaded_folders(cx);
+        e.relist(None, cx)
+    });
+    cx.run_until_parked();
+    assert!(backlinks(&explorer, cx, "Spec.md").is_empty());
+    assert_eq!(backlinks(&explorer, cx, "archive/Spec.md").len(), 3);
+
+    // Another project shown: this one keeps its backlinks.
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(b.clone(), b.list(Path::new("")).unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(backlinks(&explorer, cx, "archive/Spec.md").len(), 3);
+}

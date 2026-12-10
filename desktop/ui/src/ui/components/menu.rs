@@ -145,6 +145,8 @@ pub struct MenuItem {
     icon: Option<Icon>,
     glyph: Option<AnyElement>,
     detail: Option<SharedString>,
+    /// A rich line under the name (an excerpt with emphasis).
+    below: Option<AnyElement>,
     shortcut: Option<SharedString>,
     trailing: Option<AnyElement>,
     hover_trailing: Option<AnyElement>,
@@ -181,6 +183,7 @@ impl MenuItem {
             icon: None,
             glyph: None,
             detail: None,
+            below: None,
             shortcut: None,
             trailing: None,
             hover_trailing: None,
@@ -228,6 +231,13 @@ impl MenuItem {
     /// rows of the place menu).
     pub fn detail_below(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self.stacked = true;
+        self
+    }
+    /// A rich second line under the name (styled text, say), in the
+    /// detail's smaller type and colour.
+    pub fn below(mut self, element: impl IntoElement) -> Self {
+        self.below = Some(element.into_any_element());
         self.stacked = true;
         self
     }
@@ -1013,6 +1023,15 @@ fn row(
                         .text_size(px(s.meta))
                         .text_color(t.subtle)
                         .child(detail)
+                }))
+                .children(item.below.map(|below| {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .line_height(px(16.))
+                        .text_size(px(s.meta))
+                        .text_color(t.subtle)
+                        .child(below)
                 })),
         )
         .children(item.shortcut.map(|text| {

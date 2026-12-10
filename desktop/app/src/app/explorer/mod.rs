@@ -47,7 +47,9 @@ pub(super) use menus::RowTrigger;
 pub(in crate::app) use rows::DragNodes;
 pub(in crate::app) use session::SwitchingTarget;
 use session::FileOp;
-pub(in crate::app) use session::{Activation, ExplorerSession, FileClipboard, SessionEvent};
+pub(in crate::app) use session::{
+    Activation, BacklinkState, ExplorerSession, FileClipboard, SessionEvent,
+};
 
 /// The project's Explorer: its session (the tree, selection, clipboard and
 /// pins, kept per project) and its view in the left column.

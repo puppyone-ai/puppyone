@@ -25,6 +25,7 @@ use std::{
     rc::Rc,
 };
 
+mod backlinks;
 mod notices;
 mod sync;
 #[cfg(test)]
@@ -120,6 +121,10 @@ pub(super) struct EditorArea {
     pub comparing_conflict: bool,
     /// Pending prompt for a Finder file dropped from outside this workspace (`WB-21`).
     pub pending_external_drop: Option<PendingExternalDrop>,
+    /// The slot whose backlinks menu is open (`backlinks.rs`).
+    pub(super) backlinks_open: Option<u64>,
+    /// Each slot's completed saves as last handed to the backlinks.
+    pub(super) saves_seen: HashMap<u64, u64>,
     /// Re-renders once a transient "Saved" status lapses.
     pub saved_refresh: Option<(std::time::Instant, Task<()>)>,
     /// Where each pane and split was painted, in window coordinates: what
@@ -226,6 +231,8 @@ impl EditorArea {
             dismissed_save_error: None,
             comparing_conflict: false,
             pending_external_drop: None,
+            backlinks_open: None,
+            saves_seen: HashMap::new(),
             saved_refresh: None,
             pane_bounds: Default::default(),
             split_bounds: Default::default(),

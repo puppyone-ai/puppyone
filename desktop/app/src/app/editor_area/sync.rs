@@ -207,6 +207,7 @@ impl EditorArea {
             editor.update(cx, |e, cx| e.set_pane_movable(movable, cx));
         }
         self.schedule_saved_refresh(cx);
+        self.note_saves(cx);
         if self.gate.home || (active == 0 && self.docs.read(cx).state().is_some()) {
             // The editor gives up the keyboard; a control on screen outside
             // it (a Homepage menu, the Explorer) keeps it.
