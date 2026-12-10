@@ -2389,19 +2389,10 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Effective initial visibility for a new task on `project_id`: Team Cloud
-    /// Computers default to team-visible unless locked; Personal Cloud
-    /// Computers always start private.
-    pub(super) fn effective_hosted_shared(&self, project_id: &str, cx: &App) -> bool {
-        self.is_team_cloud_project(project_id, cx) && !self.hosted_locked
-    }
-
-    /// Toggles whether new tasks on a Team Cloud Computer start locked ("Only me").
-    pub(super) fn set_hosted_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        if self.hosted_locked != locked {
-            self.hosted_locked = locked;
-            cx.notify();
-        }
+    /// Effective initial visibility for a new task on `project_id`.
+    /// Decision D: cloud computer chats belong only to the device owner.
+    pub(super) fn effective_hosted_shared(&self, _project_id: &str, _cx: &App) -> bool {
+        false
     }
 
     /// Prefills and focuses a blank launcher slot's composer input (used when

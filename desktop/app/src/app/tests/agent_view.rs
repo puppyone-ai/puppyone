@@ -3045,48 +3045,23 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     draw(cx);
 
     assert!(
-        cx.debug_bounds("launcher-cloud-team-visible").is_some(),
-        "Team Cloud composer renders Team visible segment"
+        cx.debug_bounds("launcher-cloud-team-toggle").is_none(),
+        "Decision D: cloud computer composer does not render retired team visibility toggle"
     );
     assert!(
-        cx.debug_bounds("launcher-cloud-only-me").is_some(),
-        "Team Cloud composer renders Only me segment"
+        cx.debug_bounds("launcher-cloud-team-visible").is_none(),
+        "Decision D: Team visible toggle must be hidden"
+    );
+    assert!(
+        cx.debug_bounds("launcher-cloud-only-me").is_none(),
+        "Decision D: Only me toggle must be hidden"
+    );
+    assert!(
+        cx.debug_bounds("hosted-task-takeover").is_none(),
+        "Decision D: cloud computer chats must not render takeover button"
     );
 
-    // Verify "mark exceptions only" in the sidebar:
-    // - own-shared: no lock, no owner avatar
-    // - own-locked: lock icon after title, no owner avatar
-    // - teammate-task: owner avatar on right, no lock icon
-    let (own_shared_id, own_locked_id, teammate_id) = view.read_with(cx, |s, cx| {
-        let rows = s
-            .agent
-            .sessions
-            .read(cx)
-            .listed_rows(&Place::loose(Machine::cloud("project-a")));
-        let find = |tid: &str| {
-            rows.iter()
-                .find(|c| c.sessions[0].thread_id() == Some(tid))
-                .expect(tid)
-                .id
-                .clone()
-        };
-        (find("own-shared"), find("own-locked"), find("teammate-task"))
-    });
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_none());
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-owner-{own_shared_id}"))).is_none());
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_locked_id}"))).is_some(),
-        "own locked task shows lock icon after title"
-    );
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-owner-{own_locked_id}"))).is_none());
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-owner-{teammate_id}"))).is_some(),
-        "teammate task shows owner avatar on right"
-    );
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{teammate_id}"))).is_none());
-
-    // 2. Right-click own team-visible card -> click "Lock, only me" -> immediate PATCH (no dialog).
+    // 2. Right-click own task card -> neither "Lock, only me" nor "Share with team" appears.
     let shared_card_bounds = cx
         .debug_bounds("agent-sidebar-row-0")
         .expect("own-shared row rendered");
@@ -3094,61 +3069,21 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     cx.simulate_mouse_up(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    let lock_item = cx
-        .debug_bounds("agent-sidebar-card-lock")
-        .expect("Lock menu item shown on own team-visible task");
-    cx.simulate_click(lock_item.center(), Modifiers::none());
-    settle_cloud(&view, cx, "own-shared locked via PATCH", &|s, cx| {
-        s.agent
-            .sessions
-            .read(cx)
-            .library()
-            .card(&own_shared_id)
-            .is_some_and(|c| !c.sessions[0].shared)
-    });
-    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-card-lock").is_none(),
+        "Decision D: sidebar context menu must not offer Lock"
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-card-unlock").is_none(),
+        "Decision D: sidebar context menu must not offer Share with team"
+    );
     assert!(
         cx.debug_bounds("agent-sidebar-unlock-dialog").is_none(),
-        "locking requires no confirmation dialog"
+        "Decision D: unlock confirmation dialog must never open"
     );
-    assert!(
-        cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_some(),
-        "locked task now displays lock icon after title"
-    );
-
-    // 3. Right-click own locked card -> click "Share with team" -> confirmation dialog -> confirm PATCH.
-    cx.simulate_mouse_down(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(shared_card_bounds.center(), MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    let unlock_item = cx
-        .debug_bounds("agent-sidebar-card-unlock")
-        .expect("Share with team menu item shown on own locked task");
-    cx.simulate_click(unlock_item.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    assert!(
-        cx.debug_bounds("agent-sidebar-unlock-dialog").is_some(),
-        "unlocking opens confirmation dialog warning teammates will see prior history"
-    );
-    let confirm_btn = cx
-        .debug_bounds("agent-sidebar-unlock-confirm-btn")
-        .expect("unlock confirm button");
-    cx.simulate_click(confirm_btn.center(), Modifiers::none());
-    settle_cloud(&view, cx, "own-shared unlocked via PATCH", &|s, cx| {
-        s.agent
-            .sessions
-            .read(cx)
-            .library()
-            .card(&own_shared_id)
-            .is_some_and(|c| c.sessions[0].shared)
-    });
-    draw(cx);
-    assert!(cx.debug_bounds(leak(format!("agent-sidebar-lock-{own_shared_id}"))).is_none());
-    // Legacy Cloud Pi `/agents/sessions/{id}/visibility` PATCH is retired in Step 15d.
     assert!(patch_calls.lock().unwrap().is_empty());
 
-    // 4. Switch to Personal Cloud Computer (`project-personal`): NO visibility toggle!
+    // 3. Switch to Personal Cloud Computer (`project-personal`): also no visibility toggle.
     let personal_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-personal")
         .expect("Personal Cloud Computer listed");

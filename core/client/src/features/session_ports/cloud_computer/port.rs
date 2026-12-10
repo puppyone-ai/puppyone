@@ -136,10 +136,12 @@ impl AgentSessionPort for CloudComputerSessionPort {
         capabilities.machine_kind = MachineKind::Cloud;
         capabilities.supports_compute_wake = true;
         capabilities.attachments.files = false;
+        // Decision D: cloud computer chats belong only to the device owner, so
+        // team visibility sharing, takeover, and multi-sender controls stay off.
         capabilities.collaboration = CollaborationCapabilities {
-            team_visibility: true,
-            takeover: true,
-            multi_sender: true,
+            team_visibility: false,
+            takeover: false,
+            multi_sender: false,
         };
         capabilities
             .providers

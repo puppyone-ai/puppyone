@@ -496,3 +496,17 @@ fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists
         "Host must list the built-in Agent session: {listed:?}"
     );
 }
+
+/// Decision D: cloud computer chats belong strictly to the device owner, so
+/// `CloudComputerSessionPort` advertises neither team visibility nor takeover
+/// nor multi-sender collaboration controls.
+#[test]
+fn cloud_computer_port_disables_team_visibility_takeover_and_multi_sender() {
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let (port, _temp) = port_on(&cloud, &host, &built_in_agent());
+    let collab = port.capabilities().collaboration;
+    assert!(!collab.team_visibility, "team_visibility must be false");
+    assert!(!collab.takeover, "takeover must be false");
+    assert!(!collab.multi_sender, "multi_sender must be false");
+}

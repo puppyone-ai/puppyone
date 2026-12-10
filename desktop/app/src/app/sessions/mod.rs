@@ -515,26 +515,6 @@ impl Sessions {
         self.launcher.read(cx).current_cloud_user(project_id)
     }
 
-    /// Locks (`shared = false`) or shares (`shared = true`) one of the signed-in
-    /// user's Cloud tasks on `project_id` in the local sidebar library.
-    /// (Legacy Cloud Pi per-session HTTP visibility mutation was retired in
-    /// Step 15; Host-backed team visibility sharing is pending product decision.)
-    pub fn set_cloud_session_visibility(
-        &mut self,
-        project_id: String,
-        thread_id: String,
-        shared: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .library
-            .set_cloud_session_shared(&project_id, &thread_id, shared)
-        {
-            self.persist();
-        }
-        cx.notify();
-    }
-
     /// Reconciles live Cloud Computer Host sessions into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
