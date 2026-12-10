@@ -114,6 +114,8 @@ pub(super) struct WindowChrome {
     /// each drawer close (while appearing immediately on cold window open).
     last_right_open: bool,
     right_collapse_gen: u64,
+    /// Whether the project's history goes back / forward (the arrows).
+    history: (bool, bool),
     weak: WeakEntity<Self>,
 }
 impl EventEmitter<ChromeEvent> for WindowChrome {}
@@ -151,6 +153,15 @@ impl WindowChrome {
         })
         .detach();
         cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
+        // The arrows follow the project's history as the editors move.
+        cx.observe(&owners.editor, |s, editor, cx| {
+            let history = editor.read(cx).history_available(cx);
+            if s.history != history {
+                s.history = history;
+                cx.notify();
+            }
+        })
+        .detach();
         let cloud_screen = owners.cloud.read(cx).screen.clone();
         cx.observe(&cloud_screen, |_, _, cx| cx.notify()).detach();
         let spaces = crate::features::cloud::global_machines(cx);
@@ -180,6 +191,7 @@ impl WindowChrome {
         .detach();
         let rail = owners.preferences.read(cx).state.project_switcher_rail;
         let last_right_open = owners.panes.read(cx).right().open;
+        let history = owners.editor.read(cx).history_available(cx);
         Self {
             session: SessionView::default(),
             owners,
@@ -193,6 +205,7 @@ impl WindowChrome {
             last_computer_badge: None,
             last_right_open,
             right_collapse_gen: 0,
+            history,
             weak: cx.weak_entity(),
         }
     }
@@ -309,6 +322,50 @@ impl WindowChrome {
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .on_click(self.listener(|s, _, _, cx| s.command(Command::ToggleExplorer, cx)))
             .into_any_element()
+    }
+
+    /// Back and Forward through the documents the project's panes showed
+    /// (`Command::NavigateBack` / `NavigateForward`), each dimmed while
+    /// there is nothing that way. Only over a project's documents.
+    pub(super) fn history_buttons(&self, cx: &App) -> Option<AnyElement> {
+        use crate::localization::t as tr;
+        use gpui_kit::base::Disableable as _;
+        let session = &self.session;
+        if !session.workspace
+            || session.opening
+            || session.file_mode
+            || session.home
+            || self.owners.cloud.read(cx).screen_shown(cx)
+        {
+            return None;
+        }
+        let conventions = crate::platform::conventions::Conventions::current();
+        let (back, forward) = self.history;
+        let back = IconButton::new("history-back", "chevron-left")
+            .debug_selector(|| "history-back".into())
+            .label(tr("editor.history.back"))
+            .tooltip_shortcut(conventions.navigate_back_label)
+            .disabled(!back)
+            .w(px(theme::control()))
+            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+            .on_click(self.listener(|s, _, _, cx| s.command(Command::NavigateBack, cx)));
+        let forward = IconButton::new("history-forward", "chevron-right")
+            .debug_selector(|| "history-forward".into())
+            .label(tr("editor.history.forward"))
+            .tooltip_shortcut(conventions.navigate_forward_label)
+            .disabled(!forward)
+            .w(px(theme::control()))
+            .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+            .on_click(self.listener(|s, _, _, cx| s.command(Command::NavigateForward, cx)));
+        Some(
+            gpui_kit::base::h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(2.))
+                .child(back)
+                .child(forward)
+                .into_any_element(),
+        )
     }
 
     /// Active computer identity badge shared by `AdeChrome`.
@@ -510,6 +567,9 @@ impl WindowChrome {
         }
         if self.shows_project() {
             bar = bar.leading(self.project_context(self.rail, false, cx));
+        }
+        if let Some(history) = self.history_buttons(cx) {
+            bar = bar.leading(history);
         }
         if let Some(tabs) = self.project_tabs(cx) {
             bar = bar.tabs(tabs);

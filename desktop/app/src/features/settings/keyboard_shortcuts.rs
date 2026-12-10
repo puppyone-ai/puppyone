@@ -138,6 +138,8 @@ pub const ENTRIES: &[Entry] = &[
     bound("application.closeDocument", Application, "settings.shortcuts.command.closeDocument", &["shell::CloseWindow"]),
     bound("application.nextDocument", Application, "settings.shortcuts.command.nextDocument", &["shell::NextEditor"]),
     bound("application.previousDocument", Application, "settings.shortcuts.command.previousDocument", &["shell::PreviousEditor"]),
+    bound("application.navigateBack", Application, "settings.shortcuts.command.navigateBack", &["shell::NavigateBack"]),
+    bound("application.navigateForward", Application, "settings.shortcuts.command.navigateForward", &["shell::NavigateForward"]),
     bound("application.newThread", Application, "puppytwo.sidebar.newThread", &["shell::NewThread"]),
     bound("application.searchThreads", Application, "settings.shortcuts.command.searchThreads", &["shell::SearchSessions"]),
     bound("application.toggleExplorer", Application, "settings.shortcuts.command.toggleLeftSidebar", &["shell::ToggleExplorer"]),
@@ -657,6 +659,50 @@ mod component_tests {
                 rows.iter().any(|r| r.entry.id == "application.hide"),
                 conventions.has_macos_app_visibility_shortcuts
             );
+            assert_eq!(
+                keys("application.navigateBack"),
+                [chord(conventions.navigate_back_key)]
+            );
+            assert_eq!(
+                keys("application.navigateForward"),
+                [chord(conventions.navigate_forward_key)]
+            );
+        });
+    }
+
+    /// Back / Forward's chords mean nothing else anywhere: not in a
+    /// document editor, a text field or a menu. The browsers' `Alt-Left` /
+    /// `Alt-Right` move by word in the document editors, which is why
+    /// Windows and Linux use `Ctrl-Alt-Left` / `Ctrl-Alt-Right`.
+    #[gpui::test]
+    fn history_chords_clash_with_no_other_binding(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::bind_all_keys(cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let conventions = Conventions::current();
+            let bound_to = |source: &str| -> Vec<&'static str> {
+                let wanted = Keystroke::parse(source).unwrap();
+                keymap
+                    .bindings()
+                    .filter(|b| {
+                        let [k] = b.keystrokes() else { return false };
+                        *k.modifiers() == wanted.modifiers && k.key() == wanted.key
+                    })
+                    .map(|b| b.action().name())
+                    .collect()
+            };
+            assert_eq!(
+                bound_to(conventions.navigate_back_key),
+                ["shell::NavigateBack"]
+            );
+            assert_eq!(
+                bound_to(conventions.navigate_forward_key),
+                ["shell::NavigateForward"]
+            );
+            assert!(bound_to("alt-left").contains(&"puppy_editor::MoveGroupLeft"));
+            assert!(bound_to("alt-right").contains(&"puppy_editor::MoveGroupRight"));
         });
     }
 }

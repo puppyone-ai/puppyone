@@ -168,6 +168,9 @@ pub struct CsvEditor {
     /// A link's `row=N&col=…` anchor to reveal once the table is parsed and
     /// laid out (`requestDocumentAnchorReveal`).
     pending_anchor: Option<super::anchor::CellAnchor>,
+    /// The cell a restored view state had active (`row`, `column`), to
+    /// activate once the table is parsed and laid out.
+    pending_cell: Option<(usize, usize)>,
     /// Set on the document's table view: its model outlives it.
     model_lease: Option<ModelLease>,
 }
@@ -255,6 +258,7 @@ impl CsvEditor {
             #[cfg(any(test, feature = "dev-capture"))]
             pending_active: None,
             pending_anchor: None,
+            pending_cell: None,
             model_lease: None,
         };
         if let Some(full_rc) = full_rc {
@@ -1141,6 +1145,18 @@ impl CsvEditor {
             cx.notify();
         }
     }
+    /// The active cell (`row`, `column`), if one is (`WB-10`).
+    pub fn active_cell_position(&self) -> Option<(usize, usize)> {
+        self.cell.as_ref().map(|c| (c.row, c.column))
+    }
+
+    /// Activate `cell` (`row`, `column`) once the table can show it, as a
+    /// restored view state had it (`WB-10`).
+    pub fn restore_active_cell(&mut self, cell: (usize, usize), cx: &mut Context<Self>) {
+        self.pending_cell = Some(cell);
+        cx.notify();
+    }
+
     /// Current `(scroll_x, scroll_y)` of the CSV grid (`WB-10`).
     pub fn view_scroll(&self) -> (f32, f32) {
         (self.port.scroll.x, self.port.scroll.y)
@@ -1933,6 +1949,29 @@ impl Render for CsvEditor {
         {
             cx.defer_in(window, move |this, window, cx| {
                 this.reveal_anchor_now(&anchor, window, cx)
+            });
+        }
+        // A restored view state's cell, once the table can show it. It
+        // takes the keyboard only from the table itself.
+        if self.live
+            && !self.loading
+            && self.port.size.width > 0.
+            && self.port.size.height > 0.
+            && let Some((row, column)) = self.pending_cell.take()
+        {
+            cx.defer_in(window, move |this, window, cx| {
+                if row >= this.rows()
+                    || column >= this.columns()
+                    || this.active_cell_position() == Some((row, column))
+                {
+                    return;
+                }
+                let focused = window.focused(cx);
+                let ours = this.focus.contains_focused(window, cx);
+                this.activate(row, column, None, window, cx);
+                if !ours && let Some(focused) = focused {
+                    focused.focus(window, cx);
+                }
             });
         }
         #[cfg(any(test, feature = "dev-capture"))]

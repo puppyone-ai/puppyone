@@ -120,8 +120,9 @@ impl ViewerSurface for CsvSurface {
         let ed = self.editor.read(cx);
         if ed.is_live() {
             let (scroll_x, scroll_y) = ed.view_scroll();
+            // The live table's selection is its active cell (row, column).
             Some(SurfaceViewState {
-                selection: None,
+                selection: ed.active_cell_position(),
                 scroll_y,
                 scroll_x,
                 mode: Some("live".into()),
@@ -153,6 +154,9 @@ impl ViewerSurface for CsvSurface {
             e.set_live(want_live, window, cx);
             if want_live {
                 e.set_view_scroll(state.scroll_x, state.scroll_y, cx);
+                if let Some(cell) = state.selection {
+                    e.restore_active_cell(cell, cx);
+                }
             } else if let Some(source) = e.source_editor_entity() {
                 source.update(cx, |src, cx| {
                     if let Some((anchor, head)) = state.clamped_selection(src.text()) {

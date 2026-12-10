@@ -108,6 +108,17 @@ pub struct Conventions {
     /// on macOS, `Ctrl-Shift-[` / `Ctrl-Shift-]` elsewhere.
     pub fold_code_key: &'static str,
     pub unfold_code_key: &'static str,
+    /// Back / Forward through the documents a project showed. macOS:
+    /// `Cmd-Option-Left` / `Cmd-Option-Right` (Obsidian's). Windows and
+    /// Linux: `Ctrl-Alt-Left` / `Ctrl-Alt-Right`, not the browsers' `Alt-Left`
+    /// / `Alt-Right`, which move the caret by word in every document editor
+    /// (`MoveGroupLeft` / `MoveGroupRight`) and would never reach the window
+    /// from a document.
+    pub navigate_back_key: &'static str,
+    pub navigate_forward_key: &'static str,
+    /// The same chords as tooltips show them.
+    pub navigate_back_label: &'static str,
+    pub navigate_forward_label: &'static str,
     /// Keycap label of the Control key (shortcut references).
     pub control_keycap: &'static str,
     /// Keycap label of the platform key (`Cmd` / `Win` / `Super`).
@@ -179,6 +190,10 @@ impl Conventions {
                 select_line_key: "ctrl-l",
                 fold_code_key: "secondary-alt-[",
                 unfold_code_key: "secondary-alt-]",
+                navigate_back_key: "secondary-alt-left",
+                navigate_forward_key: "secondary-alt-right",
+                navigate_back_label: "⌥⌘←",
+                navigate_forward_label: "⌥⌘→",
                 control_keycap: "Ctrl",
                 platform_keycap: "⌘",
                 delete_with_primary_backspace: true,
@@ -221,6 +236,10 @@ impl Conventions {
                 select_line_key: "alt-l",
                 fold_code_key: "ctrl-shift-[",
                 unfold_code_key: "ctrl-shift-]",
+                navigate_back_key: "ctrl-alt-left",
+                navigate_forward_key: "ctrl-alt-right",
+                navigate_back_label: "Ctrl+Alt+←",
+                navigate_forward_label: "Ctrl+Alt+→",
                 control_keycap: "Ctrl",
                 platform_keycap: "Win",
                 delete_with_primary_backspace: false,
@@ -263,6 +282,10 @@ impl Conventions {
                 select_line_key: "alt-l",
                 fold_code_key: "ctrl-shift-[",
                 unfold_code_key: "ctrl-shift-]",
+                navigate_back_key: "ctrl-alt-left",
+                navigate_forward_key: "ctrl-alt-right",
+                navigate_back_label: "Ctrl+Alt+←",
+                navigate_forward_label: "Ctrl+Alt+→",
                 control_keycap: "Ctrl",
                 platform_keycap: "Super",
                 delete_with_primary_backspace: false,
@@ -405,6 +428,18 @@ mod unit_tests {
         assert_eq!(win.select_line_key, "alt-l");
         assert_eq!(mac.fold_code_key, "secondary-alt-[");
         assert_eq!(linux.unfold_code_key, "ctrl-shift-]");
+        assert_eq!(
+            (mac.navigate_back_key, mac.navigate_forward_key),
+            ("secondary-alt-left", "secondary-alt-right")
+        );
+        for other in [win, linux] {
+            assert_eq!(
+                (other.navigate_back_key, other.navigate_forward_key),
+                ("ctrl-alt-left", "ctrl-alt-right")
+            );
+            assert_eq!(other.navigate_back_label, "Ctrl+Alt+←");
+        }
+        assert_eq!(mac.navigate_forward_label, "⌥⌘→");
 
         assert_eq!(mac.header_text_optical_y(), -1.5);
         assert_eq!(win.header_text_optical_y(), 0.);

@@ -360,6 +360,40 @@ impl EditorArea {
     pub fn host(&self, slot: u64) -> Option<&Entity<DocumentEditor>> {
         self.hosts.get(&slot)
     }
+    /// Back / Forward: the project's previous or next document opens where
+    /// it was left. Where the document shown now is left is sampled first,
+    /// so going the other way returns to it. Whether one was asked for.
+    pub fn navigate_history(
+        &mut self,
+        direction: crate::file_bench::workbench::history::Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.file_mode || self.gate.modal || self.gate.home {
+            return false;
+        }
+        self.sample_view_states(cx);
+        let before = self.history_available(cx);
+        let asked = self.docs.update(cx, |d, _| {
+            let wake = d.wake().clone();
+            d.go_history(direction, &wake)
+        });
+        if asked {
+            self.sync(window, cx);
+        } else if self.history_available(cx) != before {
+            cx.notify();
+        }
+        asked
+    }
+    /// Whether the active project has a document to go back / forward to.
+    pub fn history_available(&self, cx: &App) -> (bool, bool) {
+        use crate::file_bench::workbench::history::Direction;
+        let docs = self.docs.read(cx);
+        (
+            !self.file_mode && docs.can_go_history(Direction::Back),
+            !self.file_mode && docs.can_go_history(Direction::Forward),
+        )
+    }
 }
 
 impl Render for EditorArea {

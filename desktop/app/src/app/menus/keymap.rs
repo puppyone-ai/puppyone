@@ -1,8 +1,8 @@
 //! Global shell keybindings and application-scoped menu actions.
 use crate::app::command::{
-    CloseWindow, Escape, Minimize, NewThread, NewWindow, NextEditor, OpenSettings,
-    PasteTemplateLink, PreviousEditor, Quit, Save, SearchSessions, ToggleExplorer, ToggleFiles,
-    ToggleFullScreen, ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
+    CloseWindow, Escape, Minimize, NavigateBack, NavigateForward, NewThread, NewWindow, NextEditor,
+    OpenSettings, PasteTemplateLink, PreviousEditor, Quit, Save, SearchSessions, ToggleExplorer,
+    ToggleFiles, ToggleFullScreen, ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
 };
 use gpui::*;
 
@@ -52,6 +52,8 @@ pub fn bind_keys_for_conventions(
     cx.bind_keys([
         KeyBinding::new("ctrl-tab", NextEditor, None),
         KeyBinding::new("ctrl-shift-tab", PreviousEditor, None),
+        KeyBinding::new(conventions.navigate_back_key, NavigateBack, None),
+        KeyBinding::new(conventions.navigate_forward_key, NavigateForward, None),
     ]);
     if conventions.has_macos_app_visibility_shortcuts {
         cx.bind_keys([

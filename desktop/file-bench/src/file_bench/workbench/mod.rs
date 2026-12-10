@@ -4,6 +4,7 @@
 //! integration is implemented; this is not the completed Cloud/TS migration.
 pub mod catalog;
 pub mod find;
+pub mod history;
 pub mod layout;
 pub mod pane;
 pub mod pane_preview;

@@ -398,3 +398,144 @@ use super::*;
             settle(&view, cx, |_, _| true);
         }
     }
+
+    /// Back and Forward between two documents: open A, follow a link to B,
+    /// go back to A where its caret was, forward to B where it was left,
+    /// and back again once A's tab was closed. The Header's arrows are
+    /// dimmed (and do nothing) while there is nothing that way.
+    #[gpui::test]
+    fn back_and_forward_return_to_each_document_where_it_was_left(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let a: String = (0..80).map(|i| format!("Line {i} of A, see [[b]].\n\n")).collect();
+        let b: String = (0..40).map(|i| format!("Line {i} of B.\n\n")).collect();
+        std::fs::write(folder.path().join("a.md"), &a).unwrap();
+        std::fs::write(folder.path().join("b.md"), &b).unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+        let shows = |name: &'static str| {
+            move |s: &Shell, cx: &App| {
+                s.files(cx)
+                    .opened()
+                    .is_some_and(|(_, p)| p == std::path::Path::new(name))
+            }
+        };
+        let history = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |s, cx| s.editor.read(cx).history_available(cx))
+        };
+        let caret = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |s, cx| {
+                s.editor
+                    .read(cx)
+                    .front
+                    .read(cx)
+                    .view_state(cx)
+                    .and_then(|v| v.selection)
+            })
+        };
+        let click = |selector: &'static str, cx: &mut VisualTestContext| {
+            let bounds = cx.debug_bounds(selector).expect(selector);
+            cx.simulate_click(bounds.center(), Modifiers::default());
+        };
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("a.md".into())));
+        });
+        settle(&view, cx, shows("a.md"));
+        assert_eq!(history(&view, cx), (false, false));
+        // A disabled arrow does nothing.
+        click("history-back", cx);
+        settle(&view, cx, shows("a.md"));
+
+        // The caret at A's end, then a link to B followed from A.
+        cx.simulate_keystrokes("secondary-down");
+        let in_a = caret(&view, cx).filter(|s| s.0 > 0).expect("caret in A");
+        view.update(cx, |s, cx| {
+            let slot = s.session.docs.read(cx).active_slot();
+            s.session.docs.update(cx, |d, _| {
+                d.client_for(
+                    slot,
+                    crate::documents::ClientMessage::OpenPaths {
+                        paths: vec!["b.md".into()],
+                    },
+                )
+            });
+        });
+        settle(&view, cx, shows("b.md"));
+        settle(&view, cx, |s, cx| s.editor.read(cx).history_available(cx) == (true, false));
+        cx.simulate_keystrokes("secondary-down");
+        let in_b = caret(&view, cx).filter(|s| s.0 > 0).expect("caret in B");
+        assert_ne!(in_a, in_b);
+
+        // Back with the Header's arrow: A, where its caret was.
+        click("history-back", cx);
+        settle(&view, cx, shows("a.md"));
+        assert_eq!(caret(&view, cx), Some(in_a));
+        assert_eq!(history(&view, cx), (false, true));
+
+        // Forward with the platform's chord: B, where it was left.
+        let conventions = crate::platform::conventions::Conventions::current();
+        cx.simulate_keystrokes(conventions.navigate_forward_key);
+        settle(&view, cx, shows("b.md"));
+        settle(&view, cx, |s, cx| {
+            s.editor
+                .read(cx)
+                .front
+                .read(cx)
+                .view_state(cx)
+                .and_then(|v| v.selection)
+                == Some(in_b)
+        });
+        assert_eq!(history(&view, cx), (true, false));
+        // A disabled Forward does nothing.
+        click("history-forward", cx);
+        settle(&view, cx, shows("b.md"));
+
+        // A's tab closed: Back reopens it where it was left.
+        view.update(cx, |s, cx| {
+            s.session.docs.update(cx, |d, _| {
+                let key = d
+                    .state()
+                    .unwrap()
+                    .catalog
+                    .editors
+                    .iter()
+                    .find(|e| e.label == "a.md")
+                    .unwrap()
+                    .id
+                    .clone();
+                let wake = d.wake().clone();
+                d.close_editor_key(&key, &wake);
+            });
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .state()
+                .is_some_and(|st| st.catalog.editors.iter().all(|e| e.label != "a.md"))
+        });
+        assert_eq!(history(&view, cx), (true, false));
+        cx.simulate_keystrokes(conventions.navigate_back_key);
+        settle(&view, cx, shows("a.md"));
+        settle(&view, cx, |s, cx| {
+            s.editor
+                .read(cx)
+                .front
+                .read(cx)
+                .view_state(cx)
+                .and_then(|v| v.selection)
+                == Some(in_a)
+        });
+        // Going back recorded nothing: B is still ahead.
+        assert_eq!(history(&view, cx), (false, true));
+        view.update_in(cx, |s, w, cx| s.command(Command::NavigateForward, w, cx));
+        settle(&view, cx, shows("b.md"));
+    }

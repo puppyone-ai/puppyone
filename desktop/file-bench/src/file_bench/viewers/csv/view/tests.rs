@@ -1737,3 +1737,29 @@ fn copied_cell_links_name_their_cell_from_the_workspace_root(cx: &mut TestAppCon
         Some("[[data/prices.csv#row=2&col=Unit Price]]")
     );
 }
+
+/// Back / Forward returning to a table: the cell its view state was left
+/// on is active again once the table is laid out; a cell the table no
+/// longer has is ignored.
+#[gpui::test]
+fn a_restored_view_state_activates_its_cell(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx, "id,name\n1,a\n2,b\n3,c\n");
+    view.update(cx, |v, cx| {
+        assert_eq!(v.active_cell_position(), None);
+        v.restore_active_cell((2, 1), cx);
+    });
+    for _ in 0..2 {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(active(&view, cx), Some((2, 1, "b".into())));
+    view.read_with(cx, |v, _| assert_eq!(v.active_cell_position(), Some((2, 1))));
+    view.update(cx, |v, cx| v.restore_active_cell((99, 0), cx));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&view, cx), Some((2, 1, "b".into())));
+}

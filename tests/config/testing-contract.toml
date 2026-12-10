@@ -45,6 +45,7 @@ canonical = [
 "desktop/app/src/features/cloud/" = "cloud"
 "desktop/app/src/features/computer_mode/" = "computer-mode"
 "core/platform/src/platform/local_computers" = "computer-mode"
+"desktop/file-bench/src/file_bench/workbench/history" = "workbench"
 "desktop/file-bench/src/file_bench/" = "editor"
 "desktop/file-bench/src/documents/" = "editor"
 "desktop/file-bench/src/web_host/" = "editor"

@@ -119,10 +119,9 @@ impl EditorArea {
         })
     }
 
-    /// Delivers the runtime's messages to the hosts (making a host for a
-    /// new slot) and their answers back, drops the hosts of closed slots,
-    /// and holds the editors behind the gate.
-    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Hands the runtime each open editor's composition, page history and
+    /// view state (where its document is: caret, scroll, cell, page).
+    pub(super) fn sample_view_states(&mut self, cx: &mut Context<Self>) {
         let sampled: Vec<(
             u64,
             bool,
@@ -152,6 +151,15 @@ impl EditorArea {
             }
             d.persist_metadata(false);
         });
+    }
+    /// Delivers the runtime's messages to the hosts (making a host for a
+    /// new slot) and their answers back, drops the hosts of closed slots,
+    /// and holds the editors behind the gate.
+    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sample_view_states(cx);
+        // What the active pane shows now joins its project's history, with
+        // where the document shown until now was left (just sampled).
+        self.docs.update(cx, |d, _| d.track_history());
         let active = self.docs.read(cx).active_slot();
         let mut focus_native = self.hosts.get(&active).is_some_and(|e| e != &self.front);
         for _ in 0..4 {
@@ -204,6 +212,13 @@ impl EditorArea {
                         d.client_for(slot, reply);
                     }
                 });
+            }
+        }
+        // Back / Forward returned to a document whose view is live.
+        let restores = self.docs.update(cx, |d, _| d.take_live_view_restores());
+        for (slot, view) in restores {
+            if let Some(editor) = self.hosts.get(&slot) {
+                editor.update(cx, |s, cx| s.restore_view_state(&view, window, cx));
             }
         }
         let retained = self.docs.read(cx).retained_slots();

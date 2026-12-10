@@ -157,6 +157,13 @@ impl WindowChrome {
             .then(|| app_menu::render(cx))
             .flatten();
         let shows_project = self.shows_project();
+        // Back / Forward open the documents' bar: after the sidebar's toggle
+        // while the Explorer is closed, else right at the Explorer's edge.
+        let (leading_history, editor_history) = if leading {
+            (self.history_buttons(cx), None)
+        } else {
+            (None, self.history_buttons(cx))
+        };
         let drag = title_bar::drag_area("header-drag")
             .when(!with_tabs, |d| d.flex_1())
             .when(with_tabs, |d| {
@@ -179,6 +186,7 @@ impl WindowChrome {
                         .gap(px(2.))
                         .children(menu)
                         .child(self.expand_explorer())
+                        .children(leading_history)
                         .when(shows_project, |d| {
                             d.child(self.project_context(self.rail, true, cx))
                         })
@@ -188,6 +196,17 @@ impl WindowChrome {
                             })
                             .child(title)
                         }),
+                )
+            })
+            .when_some(editor_history, |d, history| {
+                d.child(
+                    div()
+                        .h_full()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .pl(px(metric::TITLEBAR_CONTENT_END))
+                        .child(history),
                 )
             })
             .when_some(editor_doc, |d, title| d.child(title))

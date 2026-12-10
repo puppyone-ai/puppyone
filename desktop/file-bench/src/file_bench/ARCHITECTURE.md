@@ -124,6 +124,15 @@ drains all retained copies; failed close thaws pending and completed barriers.
 Beyond the live-slot cap (`WB-01`) a clean hidden copy hibernates: its
 `Documents` and host go, its path, view state and document models stay.
 
+Back / Forward (`history.rs`, `runtime/history.rs`) is one history per
+project, not per pane: panes share the project's tabs and splits are a drag
+gesture, so one chronological trail (each entry noting its pane) serves best.
+`EditorArea::sync` samples every view state, then records what the active
+pane shows with where the previous document was left; going back or forward
+reopens an entry (open, hibernated or closed tab) at its view state and is
+not itself recorded. Consecutive duplicates collapse, 50 entries at most,
+file operations rename or drop entries, and deleted files are skipped.
+
 Undo history belongs to the open document, not to its view
 (`document_session/models.rs`, the product's `DocumentModelOwner`): the
 working copy owns it, the document's own view leaves its history (or CSV

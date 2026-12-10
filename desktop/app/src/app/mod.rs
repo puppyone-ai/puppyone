@@ -680,7 +680,7 @@ impl Render for Shell {
         if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
             cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
         }
-        let weak = cx.weak_entity();
+        let (weak, nav) = (cx.weak_entity(), cx.weak_entity());
         let mut root = on_shell_actions(
             div()
                 .id("gpui-shell")
@@ -697,7 +697,10 @@ impl Render for Shell {
             move |command, window, cx| {
                 let _ = weak.update(cx, |s, cx| s.command(command, window, cx));
             },
-        );
+        )
+        .child(command::mouse_navigation(move |c, w, cx| {
+            let _ = nav.update(cx, |s, cx| s.command(c, w, cx));
+        }));
         if file {
             root = root.child(
                 self.file
