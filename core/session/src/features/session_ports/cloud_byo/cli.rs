@@ -1,16 +1,14 @@
 //! The user's own CLIs on a cloud computer, as the picker and the chat name
 //! them: which ones there are, installation ids, labels, brand marks and the
-//! effort wire strings. Names come from po-agent's provider catalog, which
-//! registers itself on first use.
+//! effort wire strings. Names come from the provider catalog, which the
+//! program fills before it reads any (the products' `install`).
 use crate::agent::contract::provider_catalog;
-use po_providers::install as ensure_builtin_providers_registered;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, ReasoningEffort};
 
 /// The CLIs a member can bring to a cloud computer, in picker order: every
 /// registered cloud-capable provider. Each one is installed on the member's
 /// own computer the first time it is chosen there.
 pub fn default_cloud_byo_agents() -> Vec<CliAgentId> {
-    ensure_builtin_providers_registered();
     provider_catalog::cloud_providers()
         .iter()
         .filter_map(|spec| CliAgentId::parse(spec.id.as_str()))
@@ -37,13 +35,11 @@ pub const fn cloud_byo_installation_id(cli: CliAgentId) -> &'static str {
 /// alias) into a [`CliAgentId`]. Returns `None` for the Hosted `Puppyone Agent`
 /// installation id.
 pub fn cloud_byo_agent_from_installation_id(id: &str) -> Option<CliAgentId> {
-    ensure_builtin_providers_registered();
     CliAgentId::parse(id)
 }
 
 /// Human-facing label for a Personal BYO CLI, read from the provider catalog.
 pub fn cli_label(cli: CliAgentId) -> String {
-    ensure_builtin_providers_registered();
     provider_catalog::canonical_display_name(cli.as_str())
         .unwrap_or_else(|| cli.as_str().to_owned())
 }
@@ -51,7 +47,6 @@ pub fn cli_label(cli: CliAgentId) -> String {
 /// Brand mark icon key (the desktop's `ui::agent_brand_mark`), read from the
 /// provider catalog.
 pub fn cli_icon_key(cli: CliAgentId) -> String {
-    ensure_builtin_providers_registered();
     provider_catalog::canonical_icon_key(cli.as_str()).unwrap_or_else(|| cli.as_str().to_owned())
 }
 

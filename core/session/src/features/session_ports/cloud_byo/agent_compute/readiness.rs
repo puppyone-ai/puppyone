@@ -118,7 +118,6 @@ pub fn cloud_cli_readiness(project: &ProjectPersonalAgent, cli: CliAgentId) -> C
 
 /// The account the person signs in with (`登录 ChatGPT`), read from [`provider_catalog`].
 pub fn cli_account_name(cli: CliAgentId) -> String {
-    po_providers::install();
     crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
         .and_then(|spec| spec.cloud.map(|c| c.account_name.into_owned()))
         .unwrap_or_else(|| cli.as_str().to_owned())
@@ -126,7 +125,6 @@ pub fn cli_account_name(cli: CliAgentId) -> String {
 
 /// The subscription a turn is billed to (`用你的 ChatGPT 订阅`), read from [`provider_catalog`].
 pub fn cli_plan_name(cli: CliAgentId) -> String {
-    po_providers::install();
     crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
         .and_then(|spec| spec.cloud.map(|c| c.plan_name.into_owned()))
         .unwrap_or_else(|| cli.as_str().to_owned())
@@ -138,7 +136,6 @@ pub fn preferred_auth_method(
     cli: CliAgentId,
     discovered: Option<&DiscoveredCloudCliAgent>,
 ) -> CloudCliAuthMethod {
-    po_providers::install();
     let default_device_code =
         crate::agent::contract::provider_catalog::lookup_provider(cli.as_str())
             .and_then(|spec| spec.cloud)

@@ -1,7 +1,7 @@
 //! `session-transport/ManagedOperationScope.ts`: operations owned by one
 //! scope are released together, and a scoped wait ends with the scope.
 use crate::agent::agent_error::{AgentError, AgentResult};
-use crate::agent::tasks::{CancelSignal, Canceller};
+use crate::platform::cancellation::{CancelSignal, Canceller};
 use crate::features::session_ports::UiRuntime;
 use std::cell::RefCell;
 use std::future::Future;

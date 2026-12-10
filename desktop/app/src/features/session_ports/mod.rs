@@ -25,7 +25,7 @@ mod window_runtime;
 use po_session::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
 
 #[allow(unused_imports)]
-pub use agent_host_global::agent_host;
+pub use agent_host_global::{InProcessEngine, agent_host};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use agent_host_global::install_for_test;

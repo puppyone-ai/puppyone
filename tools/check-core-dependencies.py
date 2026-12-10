@@ -57,6 +57,26 @@ REACH = {
 # program serves clients and never links one; only its tests drive it
 # through the real client.
 CLIENT_PACKAGES = {"po-session", "po-client"}
+# The Agent engine and the crate that adds the products to it: a client
+# reaches them only through the Host protocol (its tests may link them to
+# stand a Host up).
+ENGINE_PACKAGES = {"po-agent", "po-providers"}
+# Features that only test and capture builds turn on: they may bring the
+# engine in (as an optional dependency) for fixtures that stand one up.
+TEST_TOOLING_FEATURES = {"test-support", "dev-capture"}
+
+
+def features_enabling(manifest: dict, key: str) -> list[str]:
+    """The features that turn the optional dependency `key` on: `dep:key`,
+    `key/feature`, `key?/feature`, or a bare `key`."""
+    names = []
+    for feature, entries in (manifest.get("features") or {}).items():
+        for entry in entries:
+            target = entry[4:] if entry.startswith("dep:") else entry.split("/", 1)[0].rstrip("?")
+            if target == key and not (entry.split("/", 1)[0].endswith("?")):
+                names.append(feature)
+                break
+    return names
 # The client crate's sources (po-session today, po-client after the rename).
 CLIENT_SOURCES = ("core/session/src", "core/client/src")
 ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
@@ -69,6 +89,9 @@ ENGINE_REFERENCE = re.compile(
 # The client crate's root re-exports the engine's module tree under `agent`
 # (po-providers' tree is po-agent's with the products added).
 ENGINE_ALIASES = {"pub(crate) use po_agent::agent;", "pub(crate) use po_providers::agent;"}
+# `crate::agent::<these>` are the Agent contract (po-contracts), which the
+# client's `agent` names in every build.
+CONTRACT_MODULES = {"contract", "agent_error"}
 
 
 # The engine crate and the crate that holds the products.
@@ -136,6 +159,23 @@ def scan(root: Path = ROOT) -> list[str]:
                     problems.append(
                         f"{where}: the Host program may not depend on the client (only its tests may)"
                     )
+                if (
+                    package_name(manifest_path) in CLIENT_PACKAGES
+                    and not table.endswith("dev-dependencies")
+                    and package in ENGINE_PACKAGES
+                ):
+                    enablers = features_enabling(load(manifest_path), key)
+                    optional = isinstance(spec, dict) and spec.get("optional") is True
+                    others = sorted(set(enablers) - TEST_TOOLING_FEATURES)
+                    if not optional:
+                        problems.append(
+                            f"{where}: the client may not link the Agent engine (only its tests may)"
+                        )
+                    elif others:
+                        problems.append(
+                            f"{where}: the client may not link the Agent engine (only its tests may;"
+                            f" feature {', '.join(others)} turns it on)"
+                        )
                 if "path" in spec:
                     target = base / spec["path"]
                     package = package_name(target / "Cargo.toml") or package
@@ -162,7 +202,7 @@ def engine_references(root: Path = ROOT) -> dict[str, int]:
                 if line.strip() in ENGINE_ALIASES:
                     continue
                 for match in ENGINE_REFERENCE.finditer(line):
-                    if match.group(1) != "contract":
+                    if match.group(1) not in CONTRACT_MODULES:
                         counts[rel] += 1
     return dict(sorted(counts.items()))
 

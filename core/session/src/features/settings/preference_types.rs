@@ -151,7 +151,6 @@ impl Default for SetupSuggestions {
 /// The local-agent IDs each channel of `canonical_id` stands for, when the
 /// product is only usable through its channels.
 fn channels(canonical_id: &str) -> Option<Vec<String>> {
-    po_providers::install();
     crate::agent::contract::provider_catalog::channel_variants(canonical_id).map(|variants| {
         variants
             .into_iter()
@@ -161,7 +160,6 @@ fn channels(canonical_id: &str) -> Option<Vec<String>> {
 }
 /// `LOCAL_AGENT_INSTALLATION_IDS`: the registered local installation IDs.
 pub fn is_local_agent_installation_id(id: &str) -> bool {
-    po_providers::install();
     crate::agent::contract::provider_catalog::is_known_installation_id(id)
 }
 impl SetupSuggestions {

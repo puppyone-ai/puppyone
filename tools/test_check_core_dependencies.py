@@ -143,6 +143,56 @@ class CheckCoreDependenciesTests(unittest.TestCase):
             ],
         )
 
+    def test_the_client_reaches_the_engine_only_through_the_host_protocol(self) -> None:
+        """The client speaks the Host protocol: it may not link the engine or the
+        products (its tests may, to stand a Host up)."""
+        found = self.scan(
+            {
+                "core/agent/Cargo.toml": crate("po-agent"),
+                "core/providers/Cargo.toml": crate("po-providers"),
+                "core/session/Cargo.toml": crate(
+                    "po-session",
+                    '[dependencies]\npo-agent = { path = "../agent" }\n'
+                    'providers = { package = "po-providers", path = "../providers" }\n'
+                    '[dev-dependencies]\npo-providers = { path = "../providers" }\n',
+                ),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/session/Cargo.toml [dependencies] po-agent: the client may not link the Agent engine"
+                " (only its tests may)",
+                "core/session/Cargo.toml [dependencies] providers: the client may not link the Agent engine"
+                " (only its tests may)",
+            ],
+        )
+
+    def test_test_tooling_may_bring_the_engine_into_the_client_as_an_optional_dependency(self) -> None:
+        """`test-support` / `dev-capture` builds expose fixtures that stand an engine
+        up; any other feature that turns the engine on links it into the client."""
+        found = self.scan(
+            {
+                "core/agent/Cargo.toml": crate("po-agent"),
+                "core/providers/Cargo.toml": crate("po-providers"),
+                "core/session/Cargo.toml": crate(
+                    "po-session",
+                    '[dependencies]\npo-agent = { path = "../agent", optional = true }\n'
+                    'po-providers = { path = "../providers", optional = true }\n'
+                    '[features]\ntest-support = ["dep:po-agent", "po-providers/test-support"]\n'
+                    'dev-capture = ["po-agent/dev-capture"]\n'
+                    'engine = ["dep:po-providers"]\n',
+                ),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/session/Cargo.toml [dependencies] po-providers: the client may not link the Agent engine"
+                " (only its tests may; feature engine turns it on)",
+            ],
+        )
+
     def test_core_may_not_reach_up_into_the_host_program(self) -> None:
         found = self.scan(
             {
@@ -223,7 +273,8 @@ class ClientEngineReferenceTests(unittest.TestCase):
         found = self.check(
             {
                 "core/session/src/lib.rs": "pub(crate) use po_agent::agent;\n",
-                "core/session/src/chat.rs": "use crate::agent::contract::protocol::AgentRequest;\n",
+                "core/session/src/chat.rs": "use crate::agent::contract::protocol::AgentRequest;\n"
+                "use crate::agent::agent_error::AgentError;\n",
             }
         )
         self.assertEqual(found, [])

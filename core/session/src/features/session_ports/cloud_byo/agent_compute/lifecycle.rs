@@ -10,10 +10,7 @@ use super::errors::{
     log_personal_agent_error, should_fallback_to_legacy_http, wb_phase_tag,
 };
 use crate::agent::agent_error::AgentError;
-use po_providers::remote_byo::{
-    RemoteByoInspection, RemoteExecConnector, RemoteExecTransport, RemoteProcessConfig,
-    ScreenSocketExecTransport, inspect_remote_byo_local,
-};
+use crate::workspace::cloud::remote_byo::{OpenSocket, RemoteByoInspection, driver};
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::{
@@ -252,7 +249,7 @@ fn inspect_live_models_via_execd(
     };
 
     let initial_slot = Rc::new(RefCell::new(Some(initial_socket)));
-    let connector: RemoteExecConnector = {
+    let open: OpenSocket = {
         let broker = broker.clone();
         let binding = binding.clone();
         let client = client.clone();
@@ -260,9 +257,7 @@ fn inspect_live_models_via_execd(
         let cancel = cancel.clone();
         Rc::new(move || {
             if let Some(socket) = initial_slot.borrow_mut().take() {
-                let transport: Rc<dyn RemoteExecTransport> =
-                    Rc::new(ScreenSocketExecTransport::new(socket));
-                return Box::pin(async move { Ok(transport) });
+                return Box::pin(async move { Ok(socket) });
             }
             let broker = broker.clone();
             let binding = binding.clone();
@@ -295,14 +290,14 @@ fn inspect_live_models_via_execd(
                     );
                     AgentError::new(t("cloud.agentCompute.error.localRuntimeFailed").to_owned())
                 })??;
-                Ok(Rc::new(ScreenSocketExecTransport::new(socket)) as Rc<dyn RemoteExecTransport>)
+                Ok(socket)
             })
         })
     };
 
     let local = tokio::task::LocalSet::new();
     match local.block_on(&rt, async move {
-        inspect_remote_byo_local(cli, connector, RemoteProcessConfig::default()).await
+        driver()?.inspect(cli, open).await
     }) {
         Ok(inspected) => LiveModelInspectOutcome::Inspected(inspected),
         Err(err) => LiveModelInspectOutcome::Failed(err.message),

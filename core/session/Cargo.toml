@@ -9,11 +9,14 @@ publish = false
 doctest = false
 
 [dependencies]
-po-agent = { path = "../agent" }
 po-contracts = { path = "../contracts" }
 po-platform = { path = "../platform" }
-po-providers = { path = "../providers" }
 po-workspace = { path = "../workspace" }
+# The client reaches the Agent engine only through the Host protocol. Test and
+# capture builds expose fixtures that stand an engine up, so those features
+# (and only those) bring it in.
+po-agent = { path = "../agent", optional = true }
+po-providers = { path = "../providers", optional = true }
 async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
@@ -37,5 +40,5 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [features]
-dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-providers/dev-capture", "po-workspace/dev-capture"]
-test-support = ["po-agent/test-support", "po-platform/test-support", "po-providers/test-support", "po-workspace/test-support"]
+dev-capture = ["dep:po-agent", "dep:po-providers", "po-agent/dev-capture", "po-platform/dev-capture", "po-providers/dev-capture", "po-workspace/dev-capture"]
+test-support = ["dep:po-agent", "dep:po-providers", "po-agent/test-support", "po-platform/test-support", "po-providers/test-support", "po-workspace/test-support"]

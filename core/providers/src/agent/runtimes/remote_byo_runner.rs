@@ -36,16 +36,9 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::spawn_local;
 
-/// Turn request executed by [`run_remote_byo_turn_local`].
-#[derive(Clone, Debug)]
-pub struct RemoteByoTurnRequest {
-    pub cli: CliAgentId,
-    pub prompt: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    /// Optional native provider session/thread id for multi-turn continuation.
-    pub provider_session_id: Option<String>,
-}
+// The turn and inspection shapes belong to the client's seam
+// (`workspace::cloud::remote_byo`), which this runner implements.
+pub use crate::workspace::cloud::remote_byo::{RemoteByoInspection, RemoteByoTurnRequest};
 
 // The update vocabulary is part of the Agent contract: the session port
 // that reads these updates (po-session) does not depend on po-agent.
@@ -215,14 +208,6 @@ pub fn parse_remote_byo_inspection_models(inspection: &Value) -> Vec<CloudCliMod
     models
 }
 
-/// Combined result of live CLI inspection over `execd`: real provider models,
-/// non-secret account metadata, and whether the CLI reported auth is required/expired.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RemoteByoInspection {
-    pub models: Vec<CloudCliModel>,
-    pub account: Option<CloudCliAccountSummary>,
-    pub requires_auth: bool,
-}
 
 /// Extracts non-secret account metadata and auth-required signal from the
 /// canonical `inspection["account"]` object emitted by native adapters (such as

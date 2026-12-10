@@ -17,5 +17,6 @@ pub mod workspace {
 }
 /// `crate::agent::contract` (`src/agent/contract`).
 pub mod agent {
+    pub mod agent_error;
     pub mod contract;
 }

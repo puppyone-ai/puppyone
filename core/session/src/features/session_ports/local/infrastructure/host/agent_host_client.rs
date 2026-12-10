@@ -1,8 +1,8 @@
 //! The window's Agent client (`getElectronAgentClient` without the
 //! preload): typed requests to the Agent host, whose answers and session
 //! frames come back on the window's executor. The host is either the engine
-//! thread in this process ([`AgentHostHandle`]) or the computer's Host
-//! process over its socket (`HostConnection`): both are an
+//! thread in the program's own process (the program's link to it) or the
+//! computer's Host process over its socket (`HostConnection`): both are an
 //! [`AgentHostLink`].
 use crate::agent::agent_error::AgentError;
 use crate::agent::contract::dto::SessionFrame;
@@ -10,6 +10,7 @@ use crate::agent::contract::protocol::StageFile;
 use crate::agent::contract::protocol::{
     AgentEvent, AgentOperation, AgentReply, AgentRequest, EventSink,
 };
+#[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::features::session_ports::local::engine::agent_client_port::{
     AgentClientPort, Cleanup, ClientFuture,
@@ -40,6 +41,9 @@ pub trait AgentHostLink: Send + Sync + 'static {
     fn close_window(&self, window: u64);
 }
 
+// The engine thread in a test's own process; a program links the engine and
+// gives the client its own link to it (the desktop's `InProcessEngine`).
+#[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 impl AgentHostLink for AgentHostHandle {
     fn open_window(&self, window: u64, sink: EventSink) {
         AgentHostHandle::open_window(self, window, sink);

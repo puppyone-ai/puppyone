@@ -1,7 +1,8 @@
 //! One turn of the person's own CLI on their cloud computer: an execd ticket
-//! (waking the computer if it slept), the execd stream, and po-agent's
-//! adapter for that CLI (Claude Code's SDK stream, Codex's app server,
-//! Copilot's ACP) speaking to the CLI over it; on a Cloud without the thin
+//! (waking the computer if it slept), the execd stream, and the installed
+//! Personal BYO driver (the engine's adapter for that CLI: Claude Code's SDK
+//! stream, Codex's app server, Copilot's ACP) speaking to the CLI over it;
+//! on a Cloud without the thin
 //! executor yet, the older HTTP runs instead. [`starter`] is what a
 //! [`ByoExecContext`](super::super::ByoExecContext) starts its turns with.
 
@@ -10,10 +11,8 @@ use super::super::turn::{ByoTurn, ByoTurnStarter, PersonalByoStreamHandle};
 use super::errors::{format_api_error, should_fallback_to_legacy_http};
 use super::lifecycle::{Pace, issue_exec_ticket_with_wake, run_personal_byo_turn};
 use crate::agent::agent_error::AgentError;
-use po_providers::remote_byo::{
-    RemoteByoTurnRequest, RemoteByoUpdate, RemoteExecConnector, RemoteExecTransport,
-    RemoteProcessConfig, ScreenSocketExecTransport, run_remote_byo_turn_local,
-};
+use crate::agent::contract::remote_byo::RemoteByoUpdate;
+use crate::workspace::cloud::remote_byo::{OpenSocket, RemoteByoTurnRequest, driver};
 use crate::cloud::auth::Cancellation;
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::{CliAgentId, PersonalAgentRunResult};
@@ -203,7 +202,7 @@ pub fn spawn_personal_byo_stream_turn(turn: ByoTurn) -> PersonalByoStreamHandle 
             };
 
             let initial_slot = Rc::new(RefCell::new(Some(initial_socket)));
-            let connector: RemoteExecConnector = {
+            let open: OpenSocket = {
                 let broker = broker.clone();
                 let binding = binding.clone();
                 let client = client.clone();
@@ -211,9 +210,7 @@ pub fn spawn_personal_byo_stream_turn(turn: ByoTurn) -> PersonalByoStreamHandle 
                 let cancel = cancel_bg.clone();
                 Rc::new(move || {
                     if let Some(socket) = initial_slot.borrow_mut().take() {
-                        let transport: Rc<dyn RemoteExecTransport> =
-                            Rc::new(ScreenSocketExecTransport::new(socket));
-                        return Box::pin(async move { Ok(transport) });
+                        return Box::pin(async move { Ok(socket) });
                     }
                     let broker = broker.clone();
                     let binding = binding.clone();
@@ -254,8 +251,7 @@ pub fn spawn_personal_byo_stream_turn(turn: ByoTurn) -> PersonalByoStreamHandle 
                                 t("cloud.agentCompute.error.localRuntimeFailed").to_owned(),
                             )
                         })??;
-                        Ok(Rc::new(ScreenSocketExecTransport::new(socket))
-                            as Rc<dyn RemoteExecTransport>)
+                        Ok(socket)
                     })
                 })
             };
@@ -272,16 +268,27 @@ pub fn spawn_personal_byo_stream_turn(turn: ByoTurn) -> PersonalByoStreamHandle 
             let local = tokio::task::LocalSet::new();
             let tx_events = tx.clone();
             local.block_on(&rt, async move {
-                let _ = run_remote_byo_turn_local(
-                    remote_request,
-                    connector,
-                    RemoteProcessConfig::default(),
-                    stop_rx,
-                    move |update| {
-                        let _ = tx_events.try_send(update);
-                    },
-                )
-                .await;
+                match driver() {
+                    Ok(driver) => {
+                        driver
+                            .run_turn(
+                                remote_request,
+                                open,
+                                stop_rx,
+                                Box::new(move |update| {
+                                    let _ = tx_events.try_send(update);
+                                }),
+                            )
+                            .await
+                    }
+                    Err(error) => {
+                        let _ = tx_events.try_send(RemoteByoUpdate::Failed {
+                            message: error.message,
+                            partial_text: String::new(),
+                            provider_session_id: None,
+                        });
+                    }
+                }
             });
         });
 

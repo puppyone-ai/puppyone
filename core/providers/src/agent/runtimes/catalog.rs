@@ -43,6 +43,8 @@ pub fn install() {
         default_runtime_id: DEFAULT_AGENT_RUNTIME_ID,
         legacy_hooks,
     });
+    // The client's Personal BYO path runs the CLIs through these products.
+    crate::workspace::cloud::remote_byo::install_driver(Box::new(crate::remote_byo::EngineDriver));
 }
 
 fn legacy_hooks() {

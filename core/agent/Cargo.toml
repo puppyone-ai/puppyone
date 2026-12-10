@@ -39,6 +39,6 @@ tokio = { version = "1", features = ["test-util"] }
 
 [features]
 dev-capture = ["po-platform/dev-capture", "po-workspace/dev-capture"]
-test-support = ["po-contracts/test-support", "po-workspace/test-support"]
+test-support = ["po-contracts/test-support", "po-workspace/test-support", "tokio/test-util"]
 native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes"]
 live-tests = ["test-support", "po-workspace/live-tests"]

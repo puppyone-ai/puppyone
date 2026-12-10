@@ -12,6 +12,30 @@ struct AgentHostGlobal(AgentHostHandle);
 
 impl Global for AgentHostGlobal {}
 
+/// The window's link to the engine thread in this process, for when no Host
+/// process serves this computer: the client reaches an engine only through
+/// a link, and only the app, which starts the engine, can make this one.
+#[derive(Clone)]
+pub struct InProcessEngine(pub AgentHostHandle);
+
+impl po_session::features::session_ports::local::AgentHostLink for InProcessEngine {
+    fn open_window(&self, window: u64, sink: crate::agent::contract::protocol::EventSink) {
+        self.0.open_window(window, sink);
+    }
+
+    fn request(
+        &self,
+        window: u64,
+        request: crate::agent::contract::protocol::AgentRequest,
+    ) -> po_session::features::session_ports::local::PendingReply {
+        Box::pin(self.0.request(window, request))
+    }
+
+    fn close_window(&self, window: u64) {
+        self.0.close_window(window);
+    }
+}
+
 /// The running Agent host, started on first use and wired to the single
 /// process-wide [`crate::agent::model_connections::ModelConnectionService`].
 pub fn agent_host(cx: &mut App) -> Result<AgentHostHandle, String> {

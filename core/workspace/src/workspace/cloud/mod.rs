@@ -28,6 +28,7 @@ pub mod presence;
 pub mod pricing;
 pub mod publish;
 pub mod recovery;
+pub mod remote_byo;
 pub mod repository;
 pub mod sandbox;
 pub mod screen;

@@ -124,7 +124,15 @@ pub mod features {
 }
 
 // The modules below this crate, under the names the sources use.
-// `agent` is po-agent's: its `contract` is po-contracts' own.
+// `agent` is the Agent contract: the client reaches the engine only through
+// the Host protocol. Its tests and test/capture fixtures stand an engine up,
+// so for them `agent` is the engine's tree with the products (whose
+// `contract` is the same one).
+#[cfg(not(any(test, feature = "test-support", feature = "dev-capture")))]
+pub(crate) mod agent {
+    pub use po_contracts::agent::{agent_error, contract};
+}
+#[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 pub(crate) use po_providers::agent;
 pub(crate) use po_contracts::{clock, file_kind, model, text, ui_preferences, wake};
 pub(crate) use po_platform::{localization, platform};

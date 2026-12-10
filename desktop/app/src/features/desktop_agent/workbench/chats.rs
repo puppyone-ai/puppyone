@@ -300,7 +300,11 @@ impl AgentChats {
                 }
                 None => {
                     let handle = agent_host(cx)?;
-                    let client = AgentHostClient::connect(handle.clone(), self.window_id, &runtime);
+                    let client = AgentHostClient::connect(
+                        crate::features::session_ports::InProcessEngine(handle.clone()),
+                        self.window_id,
+                        &runtime,
+                    );
                     (WindowLink::InProcess(handle), client)
                 }
             };
