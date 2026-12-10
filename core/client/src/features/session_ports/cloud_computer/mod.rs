@@ -23,6 +23,7 @@ mod integration_tests;
 mod port;
 mod reach;
 mod status;
+mod wake;
 
 pub use agents::{
     Access, Computer, ComputerAgents, ComputerState, Done, Job, Readiness, SignIn, Step,
@@ -33,5 +34,6 @@ pub use catalog::{
 pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
 pub use reach::{CloudComputerHost, HOST_PHASE, Reach, is_no_host, reach, reach_with};
 pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};
-// Waking the computer (moves here with the rest of its lifecycle).
-pub use super::cloud_byo::agent_compute::Pace;
+pub use wake::{
+    Pace, WakeError, format_api_error, format_wake_error, open_and_wait_until_running_detailed,
+};

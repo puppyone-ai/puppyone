@@ -1,8 +1,7 @@
 //! Waking the person's cloud computer and finding its PuppyOne Host.
 use super::Pace;
+use super::wake::{format_wake_error, open_and_wait_until_running_detailed};
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
-use crate::features::session_ports::cloud_byo::agent_compute::errors::format_wake_error;
-use crate::features::session_ports::cloud_byo::agent_compute::open_and_wait_until_running_detailed;
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::hosts::remote::{Device, Hosts, runtime};

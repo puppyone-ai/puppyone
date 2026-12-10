@@ -850,43 +850,20 @@ fn history_falls_back_to_project_sessions_when_project_agents_returns_empty() {
 }
 
 #[test]
-fn a_computers_chat_list_merges_hosted_and_own_cli_chats_once_newest_first() {
-    use crate::features::session_ports::cloud_byo::{ByoSessionSummary, merge_remote_summaries};
+fn a_computers_chat_list_sorts_hosted_chats_newest_first() {
     use crate::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
-    use crate::workspace::cloud::personal_agent::CliAgentId;
     let fake = Fake::new(|r| {
         if r.path == "/agents/sessions" {
             return Ok(json!([
                 {"id": "hosted-old", "agent_id": "agent-1", "mode": "cloud_pi", "title": "Old",
                  "visibility": "private", "updated_at": "2026-12-01T00:00:00Z"},
-                {"id": "both", "agent_id": "agent-1", "mode": "cloud_pi", "title": "Hosted copy",
+                {"id": "hosted-new", "agent_id": "agent-1", "mode": "cloud_pi", "title": "Hosted copy",
                  "visibility": "private", "updated_at": "2026-12-03T00:00:00Z"}
             ]));
         }
         Ok(json!([]))
     });
     let s = setup(fake);
-    let byo = |id: &str, updated_at: &str, ms: i64| ByoSessionSummary {
-        session_id: id.into(),
-        project_id: "project-a".into(),
-        cli: CliAgentId::Codex,
-        runtime_id: String::new(),
-        title: id.into(),
-        created_at: updated_at.into(),
-        updated_at: updated_at.into(),
-        updated_at_ms: ms,
-        provider_session_id: None,
-        terminal_state: String::new(),
-    };
-    merge_remote_summaries(
-        s.hub.dir(),
-        s.hub.storage(),
-        &[
-            byo("both", "2026-12-04T00:00:00Z", 4),
-            byo("codex-new", "2026-12-05T00:00:00Z", 5),
-        ],
-        &[],
-    );
     s.hub.refresh_history();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !s.hub.history().loaded {
@@ -896,16 +873,10 @@ fn a_computers_chat_list_merges_hosted_and_own_cli_chats_once_newest_first() {
 
     let rows = computer_chats(&s.hub);
     let ids: Vec<&str> = rows.iter().map(ComputerChat::id).collect();
-    assert_eq!(
-        ids,
-        ["codex-new", "both", "hosted-old"],
-        "one row per chat, newest first"
-    );
+    assert_eq!(ids, ["hosted-new", "hosted-old"], "newest first");
     assert!(
-        matches!(&rows[1], ComputerChat::Hosted(session) if session.title.as_deref() == Some("Hosted copy")),
-        "a chat the Cloud lists as hosted stays hosted"
+        matches!(&rows[0], ComputerChat::Hosted(session) if session.title.as_deref() == Some("Hosted copy")),
     );
-    assert!(matches!(&rows[0], ComputerChat::Byo(summary) if summary.cli == CliAgentId::Codex));
 }
 
 #[test]

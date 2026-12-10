@@ -15,9 +15,9 @@
 //!   - `cloud_hosted`: the Cloud's own Agent. Its per-computer `Hub`, the
 //!     app's warm Hubs (`HubPool`), and one computer's whole chat list
 //!     (`computer_chats`).
-//!   - `cloud_byo`: the user's own CLIs on a cloud computer. `PersonalAgents`
-//!     (sans-IO CLI lifecycle, device-code / loopback sign-in), the local
-//!     chat index, `restore_record`, and the turn starter.
+//!   - `cloud_computer`: the person's cloud computer reached through its
+//!     PuppyOne Host (`ComputerAgents`, `CloudComputerSessionPort`, `reach`,
+//!     `wake`).
 //!   - `local`: this computer; the Agent engine runs in this process.
 //!   - `remote_host`: another computer, over SSH.
 //!   - `memory`: in memory; the reference the conformance suite checks
@@ -92,7 +92,6 @@ pub mod features {
 
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
-        pub mod cloud_byo;
         pub mod cloud_computer;
         pub mod cloud_hosted;
         pub mod local;
@@ -100,7 +99,6 @@ pub mod features {
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
-        pub use cloud_byo::list as list_byo_sessions;
         pub use cloud_hosted::project_cloud_agent_runs_with_context;
         pub use local::UiRuntime;
         pub use memory::{

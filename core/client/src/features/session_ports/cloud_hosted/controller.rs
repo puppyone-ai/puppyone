@@ -74,7 +74,6 @@ pub struct CloudHistory {
 /// One target's shared state (`CloudAgentWorkbench` minus its layout).
 pub struct Hub {
     client: Client,
-    personal_agent: Mutex<Option<crate::workspace::cloud::agent_compute_api::Client>>,
     dir: PathBuf,
     storage: String,
     current_user: Option<String>,
@@ -111,7 +110,6 @@ impl Hub {
         let agents: BTreeSet<String> = read_json(&agents_path(&dir, &storage)).unwrap_or_default();
         Arc::new(Self {
             client,
-            personal_agent: Mutex::new(None),
             dir,
             storage,
             current_user,
@@ -128,21 +126,6 @@ impl Hub {
     /// Signed-in user's ID, when known.
     pub fn current_user(&self) -> Option<&str> {
         self.current_user.as_deref()
-    }
-    /// Attaches the Personal Agent Compute control-plane API client used to
-    /// sync Personal BYO sessions (`Codex`, `Claude Code`, `OpenCode`, `Pi`)
-    /// across devices without waking any VM.
-    pub fn set_personal_agent_client(
-        &self,
-        client: crate::workspace::cloud::agent_compute_api::Client,
-    ) {
-        *self.personal_agent.lock().unwrap() = Some(client);
-    }
-    /// Personal Agent Compute control-plane API client, when available.
-    pub fn personal_agent_client(
-        &self,
-    ) -> Option<crate::workspace::cloud::agent_compute_api::Client> {
-        self.personal_agent.lock().unwrap().clone()
     }
     /// Marks whether this Hub serves a shared Team Cloud Computer (as opposed
     /// to the user's own Personal Cloud Computer).
@@ -377,77 +360,6 @@ impl Hub {
             }
             let mut sessions: Vec<Session> = rows.into_values().collect();
             sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-            // Sync user-scoped Personal BYO sessions (`Codex`, `Claude Code`,
-            // `OpenCode`, `Pi`) via Control Plane (zero VM wake):
-            // 1. Pull remote summaries & soft-delete tombstones into local index.
-            // 2. Backfill-upload any local sessions missing from or newer than cloud.
-            if let Some(pa) = hub.personal_agent_client() {
-                match pa.list_sessions(hub.project(), 200) {
-                    Ok(remote) => {
-                        let deleted_set: HashSet<&str> = remote
-                            .deleted_session_ids
-                            .iter()
-                            .map(String::as_str)
-                            .collect();
-                        let remote_ms_by_id: HashMap<&str, i64> = remote
-                            .sessions
-                            .iter()
-                            .map(|s| (s.session_id.as_str(), s.updated_at_ms))
-                            .collect();
-                        let summaries: Vec<crate::features::session_ports::cloud_byo::ByoSessionSummary> = remote
-                            .sessions
-                            .iter()
-                            .cloned()
-                            .filter_map(crate::features::session_ports::cloud_byo::ByoSessionSummary::from_wire)
-                            .collect();
-                        crate::features::session_ports::cloud_byo::merge_remote_summaries(
-                            hub.dir(),
-                            hub.storage(),
-                            &summaries,
-                            &remote.deleted_session_ids,
-                        );
-                        // Backfill local BYO sessions created before cloud sync
-                        // or while offline (bounded to 20 per refresh).
-                        let mut uploaded = 0usize;
-                        for local in crate::features::session_ports::cloud_byo::list(hub.dir(), hub.storage()) {
-                            if uploaded >= 20 {
-                                break;
-                            }
-                            if deleted_set.contains(local.session_id.as_str()) {
-                                continue;
-                            }
-                            let needs_push = remote_ms_by_id
-                                .get(local.session_id.as_str())
-                                .is_none_or(|&remote_ms| local.updated_at_ms > remote_ms);
-                            if !needs_push {
-                                continue;
-                            }
-                            if let Some(record) =
-                                crate::features::session_ports::cloud_byo::load(hub.dir(), hub.storage(), &local.session_id)
-                                && !record.runs.is_empty()
-                            {
-                                let wire = record.to_wire();
-                                let _ = pa.upsert_session(hub.project(), &record.session_id, &wire);
-                                uploaded += 1;
-                            }
-                        }
-                    }
-                    Err(err)
-                        if !crate::workspace::cloud::agent_compute_api::Client::is_route_unsupported(
-                            &err,
-                        ) =>
-                    {
-                        crate::platform::diagnostics::warn(
-                            "[cloud-agent] personal_agent sessions sync failed",
-                            serde_json::json!({
-                                "project": hub.client.project,
-                                "status": err.status_code(),
-                            }),
-                        );
-                    }
-                    Err(_) => {}
-                }
-            }
             {
                 let mut history = hub.history.lock().unwrap();
                 if error.is_none() {
@@ -560,31 +472,6 @@ impl Hub {
             .filter(|(a, _)| **a != actor)
             .map(|(_, s)| s.clone())
             .collect()
-    }
-    /// Allocates an actor id for a Personal BYO tab and optionally claims
-    /// `session_id` in `hub.open` so duplicate-open and History guards stay accurate.
-    pub(crate) fn register_open_actor(&self, session_id: Option<&str>) -> Result<u64, String> {
-        let actor = self.next_actor.fetch_add(1, Ordering::SeqCst);
-        if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
-            if self.open_elsewhere(actor).contains(sid) {
-                return Err("This conversation is already open.".into());
-            }
-            self.open.lock().unwrap().insert(actor, sid.to_owned());
-        }
-        Ok(actor)
-    }
-    /// Updates the open session id recorded for `actor`.
-    pub(crate) fn set_open_session(&self, actor: u64, session_id: &str) {
-        if !session_id.trim().is_empty() {
-            self.open
-                .lock()
-                .unwrap()
-                .insert(actor, session_id.to_owned());
-        }
-    }
-    /// Releases `actor` from `hub.open` when its tab drops.
-    pub(crate) fn unregister_actor(&self, actor: u64) {
-        self.open.lock().unwrap().remove(&actor);
     }
 }
 fn agents_path(dir: &std::path::Path, storage: &str) -> PathBuf {

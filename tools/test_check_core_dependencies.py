@@ -314,5 +314,38 @@ class ClientEngineReferenceTests(unittest.TestCase):
         )
 
 
+class RetiredNameGuardTests(unittest.TestCase):
+    def check(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return MOD.retired_name_problems(root)
+
+    def test_retired_byo_names_fail_outside_target(self) -> None:
+        found = self.check(
+            {
+                "core/client/src/bad.rs": (
+                    "use crate::features::session_ports::cloud_byo::ByoSessionSummary;\n"
+                    "fn x(_: CliAgentId) {}\n"
+                ),
+                "core/workspace/src/bad.rs": "pub trait RemoteByoDriver {}\n",
+                "target/debug/ignored.rs": "cloud_byo remote_byo RemoteByoDriver\n",
+                "core/client/src/good.rs": "pub struct CloudComputerSessionPort;\n",
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "core/client/src/bad.rs:1: retired name cloud_byo",
+                "core/client/src/bad.rs:2: retired name CliAgentId",
+                "core/client/src/bad.rs:1: retired name ByoSessionSummary",
+                "core/workspace/src/bad.rs:1: retired name RemoteByoDriver",
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

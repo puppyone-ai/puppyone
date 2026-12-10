@@ -98,6 +98,49 @@ ENGINE_DIR = Path("core/agent")
 PROVIDERS_PACKAGE = "po-providers"
 PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
 
+# Retired Cloud BYO compatibility layer names (Step 14g): must not reappear anywhere
+# in the repository (outside target/ and the guard + its own unit tests).
+RETIRED_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("cloud_byo", re.compile(r"\bcloud_byo\b")),
+    ("RemoteByoDriver", re.compile(r"\bRemoteByoDriver\b")),
+    ("remote_byo", re.compile(r"\bremote_byo\b")),
+    ("CliAgentId", re.compile(r"\bCliAgentId\b")),
+    ("ByoSessionSummary", re.compile(r"\bByoSessionSummary\b")),
+    ("CloudByoSessionPort", re.compile(r"\bCloudByoSessionPort\b")),
+    ("agent_exec_stream", re.compile(r"\bagent_exec_stream\b")),
+    ("remote_process_spawner", re.compile(r"\bremote_process_spawner\b")),
+)
+RETIRED_NAME_SKIP_DIRS = {
+    ".git",
+    "target",
+    "node_modules",
+    "artifacts",
+    "__pycache__",
+    ".build",
+    "DerivedData",
+}
+RETIRED_NAME_SKIP_FILES = {
+    "tools/check-core-dependencies.py",
+    "tools/test_check_core_dependencies.py",
+}
+RETIRED_NAME_TEXT_SUFFIXES = {
+    ".rs",
+    ".py",
+    ".md",
+    ".toml",
+    ".json",
+    ".sh",
+    ".swift",
+    ".kt",
+    ".kts",
+    ".mjs",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".yml",
+    ".yaml",
+}
+
 
 def load(path: Path) -> dict:
     with path.open("rb") as fh:
@@ -255,6 +298,27 @@ def engine_problems(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def retired_name_problems(root: Path = ROOT) -> list[str]:
+    """Retired compatibility layer names must not reappear anywhere in the repo."""
+    problems = []
+    for path in sorted(root.rglob("*")):
+        rel_parts = path.relative_to(root).parts
+        if any(part in RETIRED_NAME_SKIP_DIRS for part in rel_parts):
+            continue
+        if not path.is_file() or path.suffix not in RETIRED_NAME_TEXT_SUFFIXES:
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel in RETIRED_NAME_SKIP_FILES:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for label, pattern in RETIRED_NAME_PATTERNS:
+            for number, line in enumerate(text.splitlines(), 1):
+                if pattern.search(line):
+                    problems.append(f"{rel}:{number}: retired name {label}")
+                    break
+    return problems
+
+
 def main() -> int:
     if "--write-baseline" in sys.argv[1:]:
         counts = engine_references(ROOT)
@@ -277,6 +341,12 @@ def main() -> int:
     if engine:
         print("the client must not reach further into the Agent engine:")
         for problem in engine:
+            print(f"  {problem}")
+        return 1
+    retired = retired_name_problems(ROOT)
+    if retired:
+        print("retired compatibility layer names must not appear:")
+        for problem in retired:
             print(f"  {problem}")
         return 1
     count = len(list(ROOT.glob("core/*/Cargo.toml"))) + len(list(ROOT.glob("mobile/*/Cargo.toml")))

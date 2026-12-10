@@ -349,9 +349,8 @@ pub fn create_claude_spawn(options: ClaudeSpawnOptions) -> ClaudeSpawn {
     ClaudeSpawn::new(options)
 }
 
-/// [`SpawnClaudeCodeProcess`] adapter that delegates directly to a remote
-/// [`Spawner`] (such as [`crate::agent::transports::remote_process::remote_process_spawner`])
-/// without probing local host executables or filesystem paths.
+/// [`SpawnClaudeCodeProcess`] adapter that delegates directly to a custom
+/// [`Spawner`] without probing local host executables or filesystem paths.
 #[derive(Clone)]
 pub struct RemoteClaudeSpawn {
     spawner: Spawner,

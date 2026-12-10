@@ -5,7 +5,6 @@
 //! hosted chats and the phone bridge each hold one pool.
 use super::controller::{Hub, storage_dir};
 use crate::workspace::cloud::agent::{AgentTarget, BATCH_WAIT, BrokerTransport, Client};
-use crate::workspace::cloud::{agent_compute_api, services};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -85,8 +84,7 @@ fn key(target: &AgentTarget) -> String {
     )
 }
 
-/// A Hub that reads and writes through the signed-in account, with the
-/// personal-Agent client that syncs the user's own CLIs' chats.
+/// A Hub that reads and writes through the signed-in account.
 fn build(target: &AgentTarget, published: Box<dyn Fn() + Send + Sync>) -> Arc<Hub> {
     let transport = Arc::new(BrokerTransport {
         broker: target.broker.clone(),
@@ -94,21 +92,13 @@ fn build(target: &AgentTarget, published: Box<dyn Fn() + Send + Sync>) -> Arc<Hu
         cancel: Default::default(),
         wait: BATCH_WAIT,
     });
-    let hub = Hub::new_with_user(
+    Hub::new_with_user(
         Client::new_optional(transport, target.project.clone(), target.workbench.clone()),
         target.storage.clone(),
         storage_dir(),
         Some(target.binding.user.clone()),
         published,
-    );
-    hub.set_personal_agent_client(agent_compute_api::Client::new(Arc::new(
-        services::BrokerTransport {
-            broker: target.broker.clone(),
-            binding: target.binding.clone(),
-            cancel: Default::default(),
-        },
-    )));
-    hub
+    )
 }
 
 #[cfg(test)]

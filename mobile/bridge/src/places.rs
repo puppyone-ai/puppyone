@@ -238,10 +238,7 @@ pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
     let hosted = shared.hubs.lock().unwrap().hub_for(computer_id).map(|hub| {
         computer_chats(&hub)
             .iter()
-            .filter_map(|chat| match chat {
-                ComputerChat::Hosted(r) => Some(session_info(computer_id, r)),
-                _ => None,
-            })
+            .map(|ComputerChat::Hosted(r)| session_info(computer_id, r))
             .collect::<Vec<_>>()
     });
     let mut rows = hosted.unwrap_or_default();

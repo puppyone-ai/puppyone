@@ -172,7 +172,7 @@ Layer 2: Unified Chat Presentation Layer + Symmetric Zero-UI Host Drivers
          │     · this computer:    session_ports/local/ (the po-agent engine)
          │     · another computer: session_ports/remote_host/ over
          │                         workspace/hosts/agent_session/ (+ hosts/agent_executor.rs there)
-         │     · Cloud:            session_ports/{cloud_hosted, cloud_byo}/
+         │     · Cloud:            session_ports/{cloud_hosted, cloud_computer}/
          │     + AgentBench (contribution-neutral) + MachinePool::ControlPlane
          │     + TranscriptCache (in-memory LRU + atomic on-disk SWR)
          └── ContextCore (Channel 2 — Workspace / ResourcePort)
@@ -219,7 +219,7 @@ Every Agent Provider is registered once in `po-contracts::agent::contract::provi
              ┌───────────▼───┐  ┌──────▼───────┐  ┌──▼───────────────┐
              │ session_ports │  │session_ports │  │ session_ports/   │
              │ /local        │  │/remote_host  │  │ cloud_hosted,    │
-             │ (po-agent     │  │(SSH Channel 1│  │ cloud_byo        │
+             │ (po-agent     │  │(SSH Channel 1│  │ cloud_computer   │
              │  engine)      │  │ client)      │  │                  │
              └───────┬───────┘  └──────┬───────┘  └────────┬─────────┘
                      └────────┬────────┘                   │
@@ -452,7 +452,7 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
 |                │     SessionBindingMode, tab lease, ModelConnections, Seeded)        |
 |                ├── RemoteAgentSessionPort (Other Computer over russh Channel 1)      |
 |                ├── CloudHostedSessionPort (cloud-pi: Hub + SWR + SSE + Team)         |
-|                └── CloudByoSessionPort    (Personal BYO VM: byo_store + remote_byo)  |
+|                └── CloudComputerSessionPort (Cloud Computer Host: Channel 1 relay)   |
 +========================+======================================+======================+
                          | Channel 1: Session / Run Lifecycle   | Channel 2: Workspace
           +--------------+-------------------+------------------+

@@ -43,7 +43,7 @@ Execution Host (Where)            Agent Provider (Who & Billing Mode)
 | --- | --- | --- |
 | **Local (`This Mac`)** | `ManagedBilled` — `compute_dock.rs` active (Wallet / ManagedCompute or user custom ModelConnections) | `BringOwn` — Unbilled; user's local CLI login |
 | **Remote Host (`russh`)** | `ManagedBilled` — Host-side `puppyone-agent` billed identically via `ProviderCapability` | `BringOwn` — Unbilled; remote machine's CLI login |
-| **Cloud (`Sandbox / VM`)** | `ManagedBilled` — Hosted `cloud-pi` sandbox billed via PuppyOne Cloud account | `BringOwn` — Unbilled Cloud Personal BYO (`CloudByoSessionPort`); user's own CLI login |
+| **Cloud (`Sandbox / VM`)** | `ManagedBilled` — Hosted `cloud-pi` sandbox billed via PuppyOne Cloud account | `BringOwn` — Unbilled CLI on the Cloud Computer's PuppyOne Host (`CloudComputerSessionPort`); user's own CLI login |
 
 Single canonical provider registry: `po-contracts::agent::contract::provider_catalog` (`CANONICAL_PROVIDERS`, `ProviderBillingMode`, `lookup_provider`, `provider_billing_mode`, `canonical_icon_key`, `canonical_display_name`).
 
@@ -110,8 +110,8 @@ Layer 5: Adapters (src/features/session_ports/) — the way there and back only
                  workspace/hosts/agent_session); runs → RunSessions
   cloud_hosted/  PuppyOne Cloud's hosted Agent (`cloud-pi`): Hub, controller,
                  transcript cache, History; Cloud runs → projection.rs → feed
-  cloud_byo/     a personal cloud computer running the user's own CLI Agent,
-                 with its BYO session store; same projection → feed
+  cloud_computer/ a personal cloud computer reached through its PuppyOne Host
+                 (Channel 1 relay via `LazyRemoteAgentSessionPort`)
   memory.rs      in-memory reference adapter (RunSource) for tests
 ================================================================================
                                       │
@@ -205,7 +205,7 @@ src/
     │   │                                    is not open there)
     │   ├── cloud_hosted/                 ← Hub + controller, port, projection, History,
     │   │                                    transcript cache
-    │   ├── cloud_byo/                    ← port, BYO session store
+    │   ├── cloud_computer/               ← Cloud Computer Host port, reach, wake
     │   └── memory.rs
     │
     ├── desktop_agent/workbench/          ← this computer's chat tabs (AgentChats)

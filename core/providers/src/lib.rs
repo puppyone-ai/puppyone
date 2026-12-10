@@ -15,7 +15,6 @@ pub mod agent {
     pub mod model_connections;
     pub mod runtimes;
 }
-pub mod remote_byo;
 
 // The modules below this crate, under the names the sources use.
 pub(crate) use po_contracts::{clock, text};

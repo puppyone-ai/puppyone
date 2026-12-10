@@ -51,10 +51,6 @@ ALLOWED_FILES = {
     "src/ui/agent_brands.rs",
     # Translations.
     "src/localization.rs",
-    # `CliAgentId`, the Cloud Computer CLI enum: phase 4 replaces it with the
-    # per-CLI Cloud catalog (`remote_byo_runner.rs`, which matches on it, only
-    # changes in phase 4).
-    "src/workspace/cloud/agent_compute_api.rs",
 }
 # Names that spell a product word without meaning the Agent product, by file
 # (`(path, lowercase name)`). Each entry says why; keep the list short.
@@ -80,8 +76,6 @@ NOT_A_PRODUCT = {
     # Models token and the OpenCode Zen gateway key, not the Agent products.
     ("src/agent/security/sandbox_environment.rs", "copilot"): "GitHub Models token variable",
     ("src/agent/security/sandbox_environment.rs", "opencode"): "OpenCode Zen model key",
-    # Mirror of the Cloud `execd` daemon's `SAFE_ENV_KEYS` (wire contract).
-    ("src/agent/transports/remote_process.rs", "claude"): "execd SAFE_ENV_KEYS mirror",
     # Sample document content a native probe writes.
     ("src/web_host/backend/windows_probe.rs", "codex"): "sample document",
 }

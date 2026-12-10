@@ -1,5 +1,4 @@
 {
-  "core/client/src/features/session_ports/cloud_byo/agent_compute/tests.rs": 1,
   "core/client/src/features/session_ports/local/engine/tests/controller.rs": 1,
   "core/client/src/features/session_ports/local/engine/tests/controller_registry.rs": 1,
   "core/client/src/features/session_ports/local/engine/tests/display_fixture.rs": 6,

@@ -18,7 +18,6 @@ mod transcript_cache;
 pub use controller::{Hub, INSTALLATION_ID, LABEL, storage_dir};
 pub use history::{ComputerChat, HostedHistory, computer_chats};
 pub use hub_pool::HubPool;
-pub(crate) use port::map_run;
 // Test doubles and probes the app's tests drive too.
 #[cfg(any(test, feature = "test-support"))]
 pub use controller::CloudAgentState;

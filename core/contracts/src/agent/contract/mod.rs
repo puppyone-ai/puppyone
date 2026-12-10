@@ -20,7 +20,6 @@ pub mod protocol;
 pub mod provider_catalog;
 pub mod reference_identity;
 pub mod reference_input;
-pub mod remote_byo;
 pub mod runtime_schema;
 pub mod schema;
 pub mod session_port;

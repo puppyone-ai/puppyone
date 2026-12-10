@@ -15,7 +15,6 @@ pub mod opencode_protocol;
 pub mod pi;
 pub mod production_host;
 pub mod puppyone_agent;
-pub mod remote_byo_runner;
 pub mod workbuddy;
 
 #[cfg(all(test, unix))]

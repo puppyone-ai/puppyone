@@ -260,33 +260,6 @@ impl MachineCapabilities {
         }
     }
 
-    /// Standard capability profile for a Cloud Personal BYO Agent running
-    /// inside the caller's own Personal Agent VM over `execd`.
-    pub fn cloud_byo(provider: ProviderCapability) -> Self {
-        Self {
-            machine_kind: MachineKind::Cloud,
-            providers: vec![provider],
-            attachments: AttachmentCapabilities {
-                images: true,
-                files: false,
-                max_images: DEFAULT_MAX_IMAGES_PER_TURN,
-                max_image_bytes: DEFAULT_MAX_IMAGE_BYTES,
-                staging: false,
-            },
-            collaboration: CollaborationCapabilities::default(),
-            supports_steer: false,
-            supports_questions: false,
-            supports_approvals: false,
-            supports_durable_cursor: false,
-            supports_compute_wake: false,
-            supports_model_connections: false,
-            supports_slash_commands: false,
-            delayed_loading_reveal_ms: 0,
-            close_policy: SessionClosePolicy::ConfirmWhileRunning,
-            reports_session_state: false,
-        }
-    }
-
     /// Whether this machine exposes more than one selectable Agent provider.
     pub fn supports_provider_picker(&self) -> bool {
         self.providers.len() > 1

@@ -18,6 +18,7 @@
 //! ([`ComputerAgents::signed_out`]).
 use super::catalog::cloud_agent;
 use super::reach::{CloudComputerHost, is_no_host, reach_with};
+use super::wake::format_api_error;
 use super::{AgentChoice, Pace};
 use crate::agent::contract::session_port::{
     AgentSessionPort, ProviderCapability, SessionPortError, SessionSummary,
@@ -25,7 +26,6 @@ use crate::agent::contract::session_port::{
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
-use crate::features::session_ports::cloud_byo::agent_compute::errors::format_api_error;
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use crate::workspace::cloud::agent_compute_api::{Client, PersonalAgentWorkbench};
 use crate::workspace::cloud::services::Error as ServiceError;

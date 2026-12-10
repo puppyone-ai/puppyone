@@ -46,7 +46,7 @@ pub fn jsonl_rpc_connection_factory() -> ConnectionFactory {
 }
 
 /// A [`ConnectionFactory`] that routes every spawned [`JsonlRpcConnection`]
-/// through a custom [`Spawner`] (for example [`super::remote_process::remote_process_spawner`]).
+/// through a custom [`Spawner`].
 pub fn jsonl_rpc_connection_factory_with_spawner(spawner: Spawner) -> ConnectionFactory {
     Rc::new(move |mut options| {
         options.spawner = Some(spawner.clone());
