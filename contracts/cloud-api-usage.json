@@ -232,7 +232,7 @@
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:803",
         "core/workspace/src/workspace/hosts/remote.rs:192",
-        "desktop/app/src/features/hosts/link.rs:700"
+        "desktop/app/src/features/hosts/link.rs:701"
       ]
     },
     {
@@ -359,7 +359,7 @@
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:716"
+        "desktop/app/src/features/hosts/link.rs:717"
       ]
     },
     {
