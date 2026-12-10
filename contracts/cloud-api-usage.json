@@ -1,0 +1,805 @@
+{
+  "schema_version": 1,
+  "client": "puppyone-desktop-and-mobile-rust",
+  "scan_roots": [
+    "core",
+    "desktop",
+    "mobile/bridge"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/api/v1/agent-links/connections/{param}/decision",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:277"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/balance",
+      "sources": [
+        "core/workspace/src/cloud/auth/service.rs:946",
+        "core/workspace/src/workspace/model_connections/configuration.rs:365",
+        "core/workspace/src/workspace/model_connections/managed.rs:448",
+        "desktop/app/src/features/model_connections/managed/mod.rs:374"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/catalog",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/configuration.rs:355",
+        "core/workspace/src/workspace/model_connections/managed.rs:437",
+        "desktop/app/src/features/model_connections/managed/mod.rs:365"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/chat/completions",
+      "sources": [
+        "core/workspace/src/cloud/auth/http.rs:685"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/checkouts",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/managed.rs:530",
+        "desktop/app/src/features/model_connections/managed/mod.rs:542"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/host/balance",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/host_access.rs:244"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/host/chat/completions",
+      "sources": [
+        "core/providers/src/agent/runtimes/puppyone_agent/model_client.rs:354"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/model-tokens",
+      "sources": [
+        "desktop/app/src/features/hosts/link.rs:201"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/purchases/{param}",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/managed.rs:568"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/trial",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/managed.rs:464",
+        "desktop/app/src/features/model_connections/managed/mod.rs:391"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/usage/{param}",
+      "sources": [
+        "core/workspace/src/workspace/model_connections/managed.rs:505",
+        "desktop/app/src/features/model_connections/managed/mod.rs:485"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/config",
+      "sources": [
+        "core/workspace/src/cloud/auth/http.rs:269"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/default-space",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:638"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/initialize",
+      "sources": [
+        "core/workspace/src/cloud/auth/http.rs:464"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/personal-space",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:642"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/billing/catalog",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:576"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:625"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/checkout",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:718"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/billing/organizations/{param}/operations",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:653"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/billing/organizations/{param}/operations/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:661"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/plan/change",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:748"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/plan/quote",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:669"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/portal",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:758"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/seats/change",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:748"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/billing/organizations/{param}/seats/quote",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:693"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/billing/organizations/{param}/summary",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:602"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/billing/organizations/{param}/usage",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:611"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/{param}/commit-detail",
+      "sources": [
+        "core/workspace/src/workspace/cloud/history.rs:142"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/{param}/commits",
+      "sources": [
+        "core/workspace/src/workspace/cloud/history.rs:131",
+        "desktop/app/src/features/cloud/catalog.rs:464"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/{param}/ls",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:616"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts",
+      "sources": [
+        "core/workspace/src/cloud/auth/service.rs:803",
+        "core/workspace/src/workspace/hosts/remote.rs:192",
+        "desktop/app/src/features/hosts/link.rs:700"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices",
+      "sources": [
+        "core/workspace/src/workspace/hosts/service.rs:518",
+        "core/workspace/src/workspace/hosts/status_client.rs:158"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/hosts/devices/{param}",
+      "sources": [
+        "core/workspace/src/workspace/hosts/remote.rs:237"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:276"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:301"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/provider-sessions/{param}/{param}",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:323"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:307"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:358"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:242"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:173"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:163"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/archive",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:338"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/delete",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:348"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:261"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
+      "sources": [
+        "core/agent/src/agent/storage/remote_chat_records.rs:216"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/device-challenge",
+      "sources": [
+        "core/workspace/src/workspace/hosts/connector.rs:690"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/folders",
+      "sources": [
+        "core/workspace/src/workspace/hosts/service.rs:587"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/hosts/devices/{param}/folders/{param}",
+      "sources": [
+        "core/workspace/src/workspace/hosts/service.rs:638"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/hosts/devices/{param}/folders/{param}",
+      "sources": [
+        "desktop/app/src/features/hosts/link.rs:716"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/hosts/devices/{param}/sessions/snapshot",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:308"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/sessions/status",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:283"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
+      "sources": [
+        "core/workspace/src/workspace/hosts/remote.rs:215"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:357"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:335"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/ssh-authority",
+      "sources": [
+        "core/workspace/src/workspace/hosts/connector.rs:721"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/statuses",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:374"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/hosts/statuses/stream",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:511"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/",
+      "sources": [
+        "core/workspace/src/cloud/publication/api.rs:323",
+        "core/workspace/src/workspace/cloud/billing.rs:645",
+        "core/workspace/src/workspace/cloud/services.rs:630"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:521"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/organizations/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:537",
+        "core/workspace/src/workspace/cloud/services.rs:549"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/{param}/access",
+      "sources": [
+        "core/workspace/src/workspace/cloud/billing.rs:590"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/{param}/invite",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:574"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/{param}/members",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:563"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/organizations/{param}/members/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:599"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/organizations/{param}/members/{param}/role",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:589"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/organizations/{param}/ownership/transfer",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:604"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/",
+      "sources": [
+        "core/workspace/src/workspace/cloud/catalog.rs:41"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/",
+      "sources": [
+        "core/workspace/src/cloud/publication/api.rs:208",
+        "core/workspace/src/workspace/cloud/services.rs:451",
+        "core/workspace/src/workspace/cloud/services.rs:460"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:512"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:415"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:490"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/projects/{param}/access/grants/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:270"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/access/sessions",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:261"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/agent-compute/catalog",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:242"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/agent-links",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:257"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/agent-links",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:239"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/chat-apps",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:439"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/chat-apps/connections",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:480"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/chat-apps/connections/{param}/channels",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:491"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/chat-apps/conversations",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:510"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:538"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:526"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/decision",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:520"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/owner",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:534"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/chat-apps/links",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:469"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/chat-apps/links/{param}",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:473"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/chat-apps/sessions",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:443"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/projects/{param}/chat-apps/sessions/{param}/sync",
+      "sources": [
+        "core/workspace/src/workspace/cloud/chat_apps.rs:452"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/git-credentials",
+      "sources": [
+        "core/workspace/src/cloud/publication/api.rs:226"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/{param}/git-credentials/{param}",
+      "sources": [
+        "core/workspace/src/cloud/publication/api.rs:280"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/initialization/abandon",
+      "sources": [
+        "core/workspace/src/cloud/publication/api.rs:299"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/members",
+      "sources": [
+        "core/workspace/src/workspace/cloud/services.rs:500"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/repository-context",
+      "sources": [
+        "core/workspace/src/workspace/cloud/mod.rs:146"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agents.rs:234",
+        "core/workspace/src/workspace/cloud/mod.rs:95",
+        "core/workspace/src/workspace/cloud/opening.rs:491",
+        "core/workspace/src/workspace/cloud/opening.rs:525",
+        "core/workspace/src/workspace/cloud/opening.rs:592",
+        "core/workspace/src/workspace/cloud/sandbox.rs:278"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/workbench",
+      "sources": [
+        "core/workspace/src/workspace/cloud/opening.rs:564"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench/events",
+      "sources": [
+        "core/workspace/src/workspace/cloud/events.rs:189"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench/file",
+      "sources": [
+        "core/workspace/src/workspace/cloud/client.rs:245"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{param}/workbench/file",
+      "sources": [
+        "core/workspace/src/workspace/cloud/client.rs:271"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench/files",
+      "sources": [
+        "core/workspace/src/workspace/cloud/client.rs:200",
+        "core/workspace/src/workspace/cloud/client.rs:234"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/workbench/files",
+      "sources": [
+        "core/workspace/src/workspace/cloud/client.rs:307"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench/personal-agent",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:204"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:221"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{param}/workbench/presence",
+      "sources": [
+        "core/workspace/src/workspace/cloud/presence.rs:102"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/workbench/presence",
+      "sources": [
+        "core/workspace/src/workspace/cloud/presence.rs:129"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{param}/workbench/sandbox",
+      "sources": [
+        "core/workspace/src/workspace/cloud/sandbox.rs:335",
+        "core/workspace/src/workspace/cloud/services.rs:482"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/{param}/workbench/screen/session",
+      "sources": [
+        "core/workspace/src/workspace/cloud/sandbox.rs:427",
+        "core/workspace/src/workspace/cloud/sandbox.rs:475"
+      ]
+    }
+  ],
+  "websockets": [
+    {
+      "path": "/api/v1/hosts/devices/{param}/connect",
+      "sources": [
+        "core/workspace/src/workspace/hosts/connector.rs:107",
+        "core/workspace/src/workspace/hosts/connector.rs:97"
+      ]
+    },
+    {
+      "path": "/api/v1/hosts/folders/{param}/tunnel",
+      "sources": [
+        "core/workspace/src/workspace/hosts/remote.rs:470"
+      ]
+    },
+    {
+      "path": "/api/v1/projects/{param}/workbench/screen/signal",
+      "sources": [
+        "core/workspace/src/cloud/auth/service.rs:912"
+      ]
+    },
+    {
+      "path": "/api/v1/projects/{param}/workbench/screen/stream",
+      "sources": [
+        "core/workspace/src/cloud/auth/service.rs:865"
+      ]
+    }
+  ]
+}

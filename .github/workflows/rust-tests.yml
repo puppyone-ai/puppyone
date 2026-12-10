@@ -51,6 +51,11 @@ jobs:
           python3 -B tools/check-core-dependencies.py
           python3 -B -m unittest discover -s tools -p 'test_*.py'
           python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+      - name: Check Cloud API contract against staging OpenAPI
+        run: |
+          python3 -B tools/check-cloud-api-contract.py \
+            --check-manifest \
+            --openapi https://qubits-api.puppyone.ai/openapi.json
       - name: Run shared release-infrastructure & workflow policy checks (zero Electron)
         run: |
           node scripts/check-macos-release-config.mjs

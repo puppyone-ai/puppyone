@@ -28,6 +28,16 @@ jobs:
       built_at: ${{ steps.identity.outputs.built_at }}
 
     steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Verify Cloud API contract against production OpenAPI
+        shell: bash
+        run: |
+          python3 -B tools/check-cloud-api-contract.py \
+            --check-manifest \
+            --openapi https://api.puppyone.ai/openapi.json
+
       - name: Resolve one cross-platform build timestamp
         id: identity
         shell: bash
