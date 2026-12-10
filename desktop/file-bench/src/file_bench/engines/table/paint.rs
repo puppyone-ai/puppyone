@@ -40,8 +40,22 @@ pub enum Draw {
         center: Option<f32>,
         clip: Bounds<f32>,
         ellipsis: bool,
-        underline: Option<Rgba>,
+        underline: Option<TextUnderline>,
     },
+}
+
+/// A text run's underline: solid, or dashed (`text-decoration-style`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextUnderline {
+    pub color: Rgba,
+    /// Dash and gap lengths in px; `None` is a solid line.
+    pub dash: Option<(f32, f32)>,
+}
+
+impl TextUnderline {
+    pub fn solid(color: Rgba) -> Self {
+        Self { color, dash: None }
+    }
 }
 
 /// Shape `text` as one run of `style`.
@@ -163,15 +177,21 @@ pub fn layer(draws: Vec<Draw>) -> impl IntoElement {
                             |window| {
                                 let _ =
                                     line.paint(at, px(a + d), TextAlign::Left, None, window, cx);
-                                if let Some(color) = underline {
+                                if let Some(underline) = underline {
                                     let y = origin.y + px(baseline + 2.);
-                                    window.paint_quad(fill(
-                                        Bounds {
-                                            origin: point(at.x, y),
-                                            size: size(line.width(), px(1.)),
-                                        },
-                                        *color,
-                                    ));
+                                    let width = f32::from(line.width());
+                                    let (dash, gap) = underline.dash.unwrap_or((width, 0.));
+                                    let mut from = 0.;
+                                    while from < width && dash > 0. {
+                                        window.paint_quad(fill(
+                                            Bounds {
+                                                origin: point(at.x + px(from), y),
+                                                size: size(px(dash.min(width - from)), px(1.)),
+                                            },
+                                            underline.color,
+                                        ));
+                                        from += dash + gap;
+                                    }
                                 }
                             },
                         );

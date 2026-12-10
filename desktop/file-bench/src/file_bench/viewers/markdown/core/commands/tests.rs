@@ -1,4 +1,9 @@
 use super::*;
+
+#[path = "insert_tests.rs"]
+mod insert_commands;
+#[path = "selection_tests.rs"]
+mod selection_commands;
 use crate::file_bench::{
     viewers::markdown::core::{plans, state::PreviewState, syntax::Syntax},
     engines::text::state::EditorState,

@@ -211,10 +211,7 @@ fn canonical_existing_file(
 }
 
 fn is_inside(root: &Path, target: &Path) -> bool {
-    let relative = paths::relative(root, target);
-    relative != ".."
-        && !relative.starts_with(&format!("..{MAIN_SEPARATOR_STR}"))
-        && !paths::is_absolute(&relative)
+    paths::is_same_or_inside(root, target)
 }
 
 fn ensure_canonical_parent(root: &Path, parent: &Path) -> AgentResult<()> {
@@ -250,8 +247,7 @@ fn resolve_workspace_path(root: &Path, raw_path: Option<&Value>) -> AgentResult<
 }
 
 fn assert_inside(root: &Path, target: &Path) -> AgentResult<()> {
-    let relative = paths::relative(root, target);
-    if relative.starts_with("..") || paths::is_absolute(&relative) {
+    if !is_inside(root, target) {
         return Err(AgentError::new(
             "ACP file access must stay inside the authorized workspace.",
         ));

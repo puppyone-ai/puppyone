@@ -5,9 +5,35 @@
 //! stays text. Workspace targets are resolved by the host.
 use crate::file_bench::viewers::markdown::{find_links, find_wiki_links};
 
+pub mod backlinks;
 mod index;
-pub use index::{Document, ReferenceContext, ReferenceIndex};
+mod listing;
+pub use backlinks::{Backlink, BacklinkIndex, ColumnAnchor, Location};
+pub use index::{Document, ReferenceContext, ReferenceIndex, target_fragment};
 pub(crate) use index::{markdown_target, percent_decode};
+pub use listing::{FileStamp, MAX_LISTED_ENTRIES, SKIPPED_FOLDERS, WorkspaceFiles};
+
+/// What link completion (`[[`, `](`) reads besides the [`ReferenceContext`]
+/// a document's links resolve against: other documents' headings and table
+/// columns, and how the host draws a file.
+#[derive(Clone, Debug, Default)]
+pub struct CompletionContext {
+    /// The workspace's backlink index (its sources' heading outlines and
+    /// header names), once built.
+    pub outlines: Option<std::sync::Arc<BacklinkIndex>>,
+    /// The file icon theme suggestion rows draw files with.
+    pub icon_theme: String,
+}
+
+impl PartialEq for CompletionContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.icon_theme == other.icon_theme
+            && match (&self.outlines, &other.outlines) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {
@@ -20,9 +46,11 @@ pub enum Syntax {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Resolved,
-    /// Not in the hydrated Explorer yet, with paths to try: the workbench
-    /// can load a path its metadata has not seen
-    /// (`resolveWorkspaceCandidatesOnOpen`).
+    /// Not in the host's metadata, with paths to try: the metadata does not
+    /// cover the whole workspace yet (its listing is still being read, or
+    /// was cut short), so the workbench opens the first path that exists
+    /// (`resolveWorkspaceCandidatesOnOpen`). Against a complete listing an
+    /// unknown target is [`Status::Missing`].
     Unresolved,
     Ambiguous,
     Missing,
@@ -48,10 +76,16 @@ pub enum Reference {
         syntax: Syntax,
         raw: String,
         label: String,
+        /// The normalized target the host resolved: a Markdown link's href
+        /// decoded without its query (`markdown_reference_target`), a wiki
+        /// target or workspace path as written.
         target: String,
         status: Status,
         path: Option<String>,
         candidates: Vec<String>,
+        /// What to reveal once the document opens (`Note#Intro`,
+        /// `data.csv#row=3`).
+        fragment: Option<String>,
     },
     Denied {
         syntax: Syntax,
@@ -274,7 +308,21 @@ pub fn resolve(raw: &str, resolver: Option<&Resolve>) -> Option<Reference> {
             label,
             target,
         } => {
-            let resolution = resolver.and_then(|r| r(&target)).unwrap_or_default();
+            // Markdown-link syntax normalizes the same way in every viewer
+            // (a CSV cell, a Markdown document): decoded, without its query.
+            let target = match syntax {
+                Syntax::MarkdownLink => index::markdown_reference_target(&target),
+                _ => Some(target),
+            };
+            let resolution = target
+                .as_deref()
+                .and_then(|target| resolver.and_then(|r| r(target)))
+                .unwrap_or_default();
+            let fragment = target
+                .as_deref()
+                .and_then(target_fragment)
+                .map(str::to_owned);
+            let target = target.unwrap_or_default();
             let mut candidates: Vec<String> = resolution
                 .path
                 .iter()
@@ -301,6 +349,7 @@ pub fn resolve(raw: &str, resolver: Option<&Resolve>) -> Option<Reference> {
                 status,
                 path: resolution.path,
                 candidates,
+                fragment,
             }
         }
     })
@@ -419,6 +468,60 @@ mod unit_tests {
             }
         ));
         assert!(can_open(&unresolved));
+    }
+
+    /// Markdown-link syntax normalizes the same way in every host viewer
+    /// (`%20` decoded, the query dropped), and every syntax carries the
+    /// fragment it names so the opened document can reveal it.
+    #[test]
+    fn workspace_targets_are_normalized_and_keep_their_fragment() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let resolver = move |target: &str| {
+            sink.borrow_mut().push(target.to_owned());
+            Some(Resolution {
+                exists: true,
+                ambiguous: false,
+                path: Some("notes/My Note.md".into()),
+                candidates: vec!["notes/My Note.md".into()],
+            })
+        };
+        let fragment = |raw: &str| match resolve(raw, Some(&resolver)) {
+            Some(Reference::Workspace {
+                target, fragment, ..
+            }) => (target, fragment),
+            other => panic!("{raw}: {other:?}"),
+        };
+        assert_eq!(
+            fragment("[t](My%20Note.md?x=1#Next%20Steps)"),
+            ("My Note.md#Next Steps".into(), Some("Next Steps".into()))
+        );
+        assert_eq!(
+            fragment("[[Spec#Heading]]"),
+            ("Spec#Heading".into(), Some("Heading".into()))
+        );
+        assert_eq!(
+            fragment("./a.md#H"),
+            ("./a.md#H".into(), Some("H".into()))
+        );
+        assert_eq!(
+            fragment("[cell](data.csv#row=12&col=Price)"),
+            ("data.csv#row=12&col=Price".into(), Some("row=12&col=Price".into()))
+        );
+        // A fragment-only link names this document.
+        assert_eq!(fragment("[x](#row=3)"), ("#row=3".into(), Some("row=3".into())));
+        assert_eq!(fragment("[[Plain]]"), ("Plain".into(), None));
+        assert_eq!(
+            *seen.borrow(),
+            [
+                "My Note.md#Next Steps",
+                "Spec#Heading",
+                "./a.md#H",
+                "data.csv#row=12&col=Price",
+                "#row=3",
+                "Plain"
+            ]
+        );
     }
 
     /// `documentNavigation.test.ts` with the product's inputs: only

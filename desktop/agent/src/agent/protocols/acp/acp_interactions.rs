@@ -1,6 +1,6 @@
 //! `protocols/acp/acp-interactions.mjs`: native request correlation and
 //! response serialization for the ACP adapter.
-use super::acp_native_values::{array, event, record, safe_id_value, text};
+use super::acp_native_values::{acp_tool_item_id, array, event, record, safe_id_value, text};
 use super::acp_runtime_adapter::Inner;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::{bound_renderer_value, redact_secret_text, redact_secrets};
@@ -125,7 +125,7 @@ pub fn acp_request_permission(
         .cloned()
         .collect();
     let tool_call = request.get("toolCall");
-    let tool_call_id = safe_id_value(tool_call.and_then(|t| t.get("toolCallId")));
+    let tool_call_id = acp_tool_item_id(tool_call.and_then(|t| t.get("toolCallId")));
     let request_id = format!(
         "{}:{}:{}",
         adapter.runtime_id(),
@@ -182,7 +182,7 @@ pub fn acp_handle_extension_request(
         return Some(Box::pin(async { Ok(json!({ "outcome": "cancelled" })) }));
     };
     let questions = normalize_questions(request.get("questions"));
-    let tool_call_id = safe_id_value(request.get("toolCallId"));
+    let tool_call_id = acp_tool_item_id(request.get("toolCallId"));
     let request_id = format!(
         "{}:question:{}:{}",
         adapter.runtime_id(),

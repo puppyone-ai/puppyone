@@ -20,7 +20,7 @@ impl Keychain {
     pub fn new() -> Self {
         // Separate native profile and service; never inspect Electron credentials.
         Self {
-            account: profile_account(std::env::var_os("PUPPYONE_RUST_DATA_DIR").as_deref()),
+            account: account_for(&crate::platform::paths::profile()),
             backend: credentials::system(),
         }
     }
@@ -28,6 +28,13 @@ impl Keychain {
     pub fn is_available(&self) -> bool {
         self.backend.availability().is_available()
     }
+}
+
+/// The keychain account of `profile`'s sign-in: the installed app's
+/// `session-v1/default`, or one of its own for an isolated profile
+/// (`PUPPYONE_RUST_DATA_DIR`, a source build's development profile).
+pub(super) fn account_for(profile: &crate::platform::paths::Profile) -> String {
+    profile_account(profile.isolated_root().map(std::path::Path::as_os_str))
 }
 
 pub(super) fn profile_account(profile: Option<&std::ffi::OsStr>) -> String {

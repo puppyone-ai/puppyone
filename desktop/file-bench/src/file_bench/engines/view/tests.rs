@@ -425,13 +425,14 @@ fn markdown_link_pointer_gesture_preserves_selection_and_cancels_drag(cx: &mut T
         button: MouseButton::Left,
         position,
         click_count: 1,
+        modifiers: Modifiers::secondary_key(),
         ..Default::default()
     };
     let up = |position| MouseUpEvent {
         button: MouseButton::Left,
         position,
         click_count: 1,
-        ..Default::default()
+        modifiers: Modifiers::secondary_key(),
     };
     view.update_in(cx, |v, w, cx| {
         let anchor = v.state.selection.anchor;
@@ -727,4 +728,180 @@ fn resizing_the_window_keeps_the_text_at_the_viewport_top(cx: &mut TestAppContex
             now - row
         );
     }
+}
+
+/// Links are followable beyond the live, editable case: a read-only
+/// document (a large file) follows on click; source text follows on
+/// ⌘/Ctrl-click (a plain click places the caret) and on ⌘/Ctrl-Enter at the
+/// caret; a followable link shows the pointing hand.
+#[gpui::test]
+fn links_follow_in_read_only_and_source_text_and_show_a_pointer(cx: &mut TestAppContext) {
+    use crate::file_bench::{
+        navigation::{Document, ReferenceContext, ReferenceIndex},
+        viewers::markdown::MarkdownExtension,
+    };
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+    let source = "# Title\n\n[[Target|label]] and text\n";
+    let (view, cx) = setup(cx, source);
+    let install = |live: bool, view: &Entity<EditorView>, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            let mut markdown = MarkdownExtension::new(true, crate::typography::Scale::Medium);
+            markdown.live = live;
+            markdown.references = Some(ReferenceContext {
+                source: "source.md".into(),
+                index: Arc::new(ReferenceIndex::complete(vec![Document {
+                    path: "Target.md".into(),
+                    name: "Target.md".into(),
+                }])),
+            });
+            v.replace_extension_for_tests(Box::new(markdown), cx);
+            v.set_selection(Selection::cursor(2), cx);
+        });
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+    };
+    install(true, &view, cx);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &editor::EditorEvent, _| {
+            if let editor::EditorEvent::OpenPaths(paths) = event {
+                sink.borrow_mut().push(paths.clone())
+            }
+        })
+        .detach();
+    });
+    let label = |view: &Entity<EditorView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let at = source.find("label").unwrap();
+            v.caches.layout.as_ref().unwrap().range_boxes(at..at + 5)[0].center()
+        })
+    };
+    let click = |view: &Entity<EditorView>, at, modifiers, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, w, cx| {
+            v.mouse_down(
+                &MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    click_count: 1,
+                    modifiers,
+                    ..Default::default()
+                },
+                w,
+                cx,
+            );
+            v.mouse_up(
+                &MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    click_count: 1,
+                    modifiers,
+                },
+                w,
+                cx,
+            );
+        });
+    };
+    // Editable live preview: plain click edits; ⌘/Ctrl hover shows the
+    // pointing hand (including on modifier press without moving), and
+    // ⌘/Ctrl-click follows.
+    let at = label(&view, cx);
+    let hover = |view: &Entity<EditorView>,
+                 position,
+                 modifiers,
+                 cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, w, cx| {
+            v.mouse_move(
+                &MouseMoveEvent {
+                    position,
+                    modifiers,
+                    ..Default::default()
+                },
+                w,
+                cx,
+            );
+            v.pointer.over_link
+        })
+    };
+    assert!(!hover(&view, at, Modifiers::default(), cx));
+    assert!(view.update_in(cx, |v, w, cx| {
+        v.modifiers_changed(
+            &ModifiersChangedEvent {
+                modifiers: Modifiers::secondary_key(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+        v.pointer.over_link
+    }));
+    assert!(!view.update_in(cx, |v, w, cx| {
+        v.modifiers_changed(
+            &ModifiersChangedEvent {
+                modifiers: Modifiers::default(),
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+        v.pointer.over_link
+    }));
+    assert!(hover(&view, at, Modifiers::secondary_key(), cx));
+    assert!(!hover(&view, point(px(1.), px(1.)), Modifiers::secondary_key(), cx));
+
+    // ⌘/Ctrl-click on a rendered link follows it without editing.
+    click(&view, at, Modifiers::secondary_key(), cx);
+    assert_eq!(events.borrow().len(), 1, "⌘/Ctrl-click follows in live preview");
+
+    // Plain click in editable live preview places the caret and reveals source.
+    click(&view, at, Modifiers::default(), cx);
+    assert_eq!(
+        events.borrow().len(),
+        1,
+        "a plain click in editable live preview places the caret to edit"
+    );
+    // Once revealed, ⌘/Ctrl-click on the label still follows it.
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    click(&view, label(&view, cx), Modifiers::secondary_key(), cx);
+    assert_eq!(
+        events.borrow().len(),
+        2,
+        "⌘/Ctrl-click follows a revealed link in live preview"
+    );
+
+    // Read-only live preview: plain hover shows pointing hand and plain click follows.
+    view.update(cx, |v, cx| v.set_read_only(true, cx));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    let at = label(&view, cx);
+    assert!(hover(&view, at, Modifiers::default(), cx));
+    click(&view, at, Modifiers::default(), cx);
+    assert_eq!(events.borrow().len(), 3, "read-only documents follow links");
+    view.update(cx, |v, cx| v.set_read_only(false, cx));
+
+    // Source text: a plain click places the caret, ⌘/Ctrl-click follows.
+    install(false, &view, cx);
+    let at = label(&view, cx);
+    click(&view, at, Modifiers::default(), cx);
+    assert_eq!(events.borrow().len(), 3, "a plain click in source text edits");
+    assert!(!hover(&view, at, Modifiers::default(), cx));
+    assert!(hover(&view, at, Modifiers::secondary_key(), cx));
+    click(&view, at, Modifiers::secondary_key(), cx);
+    assert_eq!(events.borrow().len(), 4);
+
+    // ⌘/Ctrl-Enter follows the link at the caret, and nothing elsewhere.
+    view.update(cx, |v, cx| {
+        v.set_selection(Selection::cursor(source.find("label").unwrap() + 2), cx);
+        assert!(v.follow_link_at_caret(cx));
+        v.set_selection(Selection::cursor(source.find("text").unwrap()), cx);
+        assert!(!v.follow_link_at_caret(cx));
+    });
+    assert_eq!(
+        *events.borrow(),
+        vec![vec!["Target.md".to_string()]; 5]
+    );
 }

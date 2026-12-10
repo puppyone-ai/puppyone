@@ -22,8 +22,36 @@ use crate::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use gpui::SharedString;
-use gpui::{AnyElement, App, FocusHandle, Subscription, Window};
-use std::rc::Rc;
+use gpui::{AnyElement, App, FocusHandle, Pixels, Point, Subscription, Window};
+use std::{ops::Range, rc::Rc};
+
+/// `DocumentDropTargetRegistration`: a document that takes a dropped image
+/// (window coordinates throughout). The pane routes the drag; the document
+/// owns where the image goes and the edit.
+pub trait DocumentDrop {
+    /// `containsPoint`: the editor viewport, empty space included, of an
+    /// editable document.
+    fn contains(&self, at: Point<Pixels>, cx: &App) -> bool;
+    /// `previewInsert`: shows where a release at `at` inserts; `false` where
+    /// no image can go (the drop is refused there).
+    fn preview_insert(&self, at: Point<Pixels>, cx: &mut App) -> bool;
+    fn clear_insert_preview(&self, cx: &mut App);
+    /// `prepareInsert`: the boundary a release at `at` inserts at (the one
+    /// last shown), clearing the preview.
+    fn capture_insert(&self, at: Point<Pixels>, cx: &mut App) -> Option<usize>;
+    /// Inserts the workspace image `image` into the document `document`
+    /// (both workspace-relative) at `position`, as a document-relative
+    /// reference with the dropped file's `name` as its alt text: one edit,
+    /// one undo step.
+    fn insert_image(
+        &self,
+        position: usize,
+        document: &str,
+        image: &str,
+        name: &str,
+        cx: &mut App,
+    ) -> bool;
+}
 
 /// A companion source view delegates undo/redo to its document's one history.
 pub type SurfaceHistory = Rc<dyn Fn(bool, &mut App)>;
@@ -47,6 +75,12 @@ pub enum SurfaceEvent {
     FindResult { current: usize, total: usize },
     /// Open workspace paths the document referenced.
     OpenPaths(Vec<String>),
+    /// Open a workspace document, then reveal `fragment` (a heading) in it
+    /// (product `openWorkspaceCandidateAt`).
+    OpenPathsAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
     /// Standalone HTML File Mode interactive tool event.
     HtmlTool(HtmlToolEvent),
 }
@@ -152,6 +186,14 @@ pub trait ViewerSurface {
         _cx: &mut App,
     ) {
     }
+    /// What link completion offers besides the reference context (other
+    /// documents' headings and columns), owned by the shell.
+    fn set_completion_context(
+        &self,
+        _context: Option<crate::file_bench::navigation::CompletionContext>,
+        _cx: &mut App,
+    ) {
+    }
     /// The element the pane shows.
     fn element(&self) -> AnyElement;
     /// Report changes; `None` for surfaces that never change.
@@ -243,6 +285,18 @@ pub trait ViewerSurface {
     }
     /// Restores cursor/scroll/mode/zoom/fold state, clamping to current bounds (`WB-10`, `WB-11`).
     fn restore_view_state(&self, _state: &SurfaceViewState, _window: &mut Window, _cx: &mut App) {}
+    /// Scrolls `fragment` (a heading or element id a link named) to the top
+    /// (`requestDocumentAnchorReveal`); `false` when the document has no
+    /// such target or the viewer cannot reveal positions.
+    fn reveal_fragment(&self, _fragment: &str, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
+    /// Scrolls the source byte `range` (a backlink's link) into view and
+    /// puts the caret at its start; `false` when the viewer has no text
+    /// positions.
+    fn reveal_text(&self, _range: Range<usize>, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
     /// Dispatches a typed host command (`RG-21`).
     fn command(&self, _command: HostCommand, _window: &mut Window, _cx: &mut App) {}
     /// Where keyboard focus goes when the document is focused.
@@ -272,6 +326,11 @@ pub trait ViewerSurface {
     }
     /// Optional companion source history delegation capability (`RG-20`).
     fn as_companion_history(&self) -> Option<&dyn CompanionHistory> {
+        None
+    }
+    /// Optional image drop target (`DocumentDropTarget`): a document that
+    /// inserts a dropped image file instead of the pane opening it.
+    fn document_drop(&self) -> Option<Rc<dyn DocumentDrop>> {
         None
     }
     /// Test / dev-capture inspection probe (`RG-20`).

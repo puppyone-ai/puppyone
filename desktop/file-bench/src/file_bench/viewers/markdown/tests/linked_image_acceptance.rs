@@ -99,8 +99,9 @@ impl EditorExtension for LinkObserver {
         state: &EditorState,
         offset: usize,
         release: bool,
+        command: bool,
     ) -> Option<crate::file_bench::engines::view::extension::LinkActivation> {
-        self.markdown.link_at(state, offset, release)
+        self.markdown.link_at(state, offset, release, command)
     }
 }
 

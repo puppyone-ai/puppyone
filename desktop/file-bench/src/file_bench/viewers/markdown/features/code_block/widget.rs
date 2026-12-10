@@ -44,6 +44,10 @@ impl CodeBlockWidget {
 }
 
 impl BlockWidget for CodeBlockWidget {
+    fn surface_inset(&self) -> f32 {
+        self.style.gap_before
+    }
+
     fn estimate_height(&self, _lines: Range<usize>, _width: f32) -> f32 {
         let s = &self.style;
         let p = s.padding;

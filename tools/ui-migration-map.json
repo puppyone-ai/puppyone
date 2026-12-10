@@ -1322,9 +1322,14 @@
         "test:markers_hide_and_reveal_with_the_caret",
         "test:lists_continue_and_tasks_toggle_with_history",
         "test:the_rails_and_menu_operations_rewrite_the_table",
-        "test:supported_languages_highlight_and_others_stay_plain"
+        "test:supported_languages_highlight_and_others_stay_plain",
+        "test:atx_and_setext_headings_strip_inline_markdown_to_visible_text",
+        "test:the_rail_shows_for_three_headings_in_a_scrolling_live_preview",
+        "test:hovering_opens_the_list_which_closes_140ms_after_the_pointer_leaves",
+        "test:the_focused_rail_moves_between_headings_with_the_keyboard",
+        "test:a_link_reveal_waits_for_its_document_and_outlasts_the_restored_view"
       ],
-      "remaining": "Native live preview and source mode: headings, emphasis, links and wiki links, lists, tasks, quotes, rules, highlighted code blocks, editable tables, front matter, callouts (with folding), footnotes, math (as Unicode text, not KaTeX), images in image lines, inline HTML of the inline-editable profile, HTML blocks with Markdown inside, and the block-drag experiment (PARITY_TODO §7). Not native: Mermaid, MDX, images beside text, media in inline HTML runs, AI edit review, document navigation, heading outline, table column resize. The window-level format keys (markdownFormatShortcutBridge: Cmd+B/I/U/D and Cmd+Shift+X, which Chromium would otherwise take) are GPUI key bindings in the editor's key context, so no main-process bridge is needed."
+      "remaining": "Native live preview and source mode: headings, emphasis, links and wiki links, lists, tasks, quotes, rules, highlighted code blocks, editable tables, front matter, callouts (with folding), footnotes, math (as Unicode text, not KaTeX), images in image lines, inline HTML of the inline-editable profile, HTML blocks with Markdown inside, the block-drag experiment (PARITY_TODO §7), the heading outline rail with its centred heading list (markdownHeadingOutline.ts: ticks, current heading, hover/focus list with the 140ms close grace, keyboard cursor, jump to a heading; the Experimental switch is on by default), and revealing a link's heading after a Markdown or HTML link opens another document (documentAnchorReveal.ts). Not native: Mermaid, MDX, images beside text, media in inline HTML runs, AI edit review, the rest of document navigation, table column resize; the heading list has no product scrollbar. The window-level format keys (markdownFormatShortcutBridge: Cmd+B/I/U/D and Cmd+Shift+X, which Chromium would otherwise take) are GPUI key bindings in the editor's key context, so no main-process bridge is needed."
     },
     {
       "name": "Text, JSON and code viewers and shared editor infrastructure",

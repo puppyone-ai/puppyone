@@ -2102,3 +2102,208 @@ fn host_gate_toggles_pause_and_resume_animated_image_surface(cx: &mut TestAppCon
         "unblocked host must resume animated surface playback"
     );
 }
+
+/// `requestDocumentAnchorReveal` (`5a1d2b7b2`): a link's heading waits for
+/// its document, wins over where that document was last left, and a
+/// document already shown reveals at once; another document's request
+/// leaves the shown one alone.
+#[gpui::test]
+fn a_link_reveal_waits_for_its_document_and_outlasts_the_restored_view(cx: &mut TestAppContext) {
+    use crate::file_bench::workbench::view_state::SurfaceViewState;
+    let (view, _, cx) = setup(cx, "a.md", "# A\n");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    draw(cx);
+    let text = format!(
+        "# Top\n\n{}## Next Steps\n\n{}",
+        "Body.\n\n".repeat(80),
+        "More.\n\n".repeat(80)
+    );
+    let reveal = |name: &str, fragment: &str| HostMessage::Reveal {
+        name: name.into(),
+        fragment: fragment.into(),
+    };
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&reveal("notes/b.md", "next-steps"), w, cx);
+    });
+    let editor = |view: &Entity<DocumentEditor>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.surface
+                .as_ref()
+                .and_then(|s| s.as_test_probe())
+                .and_then(|p| p.editor_view())
+                .unwrap()
+        })
+    };
+    assert_eq!(editor(&view, cx).read_with(cx, |e, _| e.scroll_top()), 0.);
+    view.update_in(cx, |v, w, cx| {
+        v.receive(
+            &HostMessage::Open {
+                id: "doc-2".into(),
+                name: "notes/b.md".into(),
+                text: text.clone(),
+                revision: 0,
+                external: false,
+            },
+            w,
+            cx,
+        );
+        // The fresh open restores where the document was last left.
+        v.restore_view_state(
+            &SurfaceViewState {
+                scroll_y: 0.,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let heading = text.find("Next Steps").unwrap();
+    let below_top = |cx: &mut VisualTestContext, offset: usize| {
+        editor(&view, cx).read_with(cx, |e, _| e.block_top_of(offset).unwrap() - e.scroll_top())
+    };
+    assert!(
+        (below_top(cx, heading) - 16.).abs() <= 1.,
+        "the heading sits {}px below the top",
+        below_top(cx, heading)
+    );
+
+    // Another document's request does not move this one; this one's own
+    // heading reveals at once.
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&reveal("notes/c.md", "top"), w, cx)
+    });
+    draw(cx);
+    assert!((below_top(cx, heading) - 16.).abs() <= 1.);
+    view.update_in(cx, |v, w, cx| {
+        v.receive(&reveal("/notes/b.md", "Top"), w, cx)
+    });
+    draw(cx);
+    assert!((below_top(cx, 2) - 16.).abs() <= 1.);
+}
+
+/// A link into a table (`[[data/t.csv#row=3&col=name]]`) reveals its cell
+/// once the table opens: the pending reveal reaches the CSV surface.
+#[gpui::test]
+fn a_link_reveal_opens_a_table_at_its_cell(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx, "a.md", "# A\n");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    draw(cx);
+    let mut text = String::from("id,name\n");
+    for i in 1..=100 {
+        text.push_str(&format!("{i},item {i}\n"));
+    }
+    view.update_in(cx, |v, w, cx| {
+        v.receive(
+            &HostMessage::Reveal {
+                name: "data/t.csv".into(),
+                fragment: "row=60&col=NAME".into(),
+            },
+            w,
+            cx,
+        );
+        v.receive(
+            &HostMessage::Open {
+                id: "doc-2".into(),
+                name: "data/t.csv".into(),
+                text: text.clone(),
+                revision: 0,
+                external: false,
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let csv = view.read_with(cx, |v, _| {
+        v.surface
+            .as_ref()
+            .and_then(|s| s.as_test_probe())
+            .and_then(|p| p.csv_editor())
+            .unwrap()
+    });
+    assert_eq!(
+        csv.read_with(cx, |c, cx| c.active_cell_for_tests(cx)),
+        Some((60, 1, "item 60".to_string()))
+    );
+}
+
+/// A backlink opens its Markdown source at the link: the source range waits
+/// for its document, then its block scrolls to the top and the caret sits
+/// at the link's start, over where the document was last left.
+#[gpui::test]
+fn a_backlink_reveal_opens_markdown_at_the_linking_text(cx: &mut TestAppContext) {
+    use crate::file_bench::workbench::view_state::SurfaceViewState;
+    let (view, _, cx) = setup(cx, "a.md", "# A\n");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    draw(cx);
+    let text = format!(
+        "# Top\n\n{}See [[Spec]] here.\n\n{}",
+        "Body.\n\n".repeat(80),
+        "More.\n\n".repeat(80)
+    );
+    let link = text.find("[[Spec]]").unwrap();
+    view.update_in(cx, |v, w, cx| {
+        v.receive(
+            &HostMessage::RevealText {
+                name: "notes/b.md".into(),
+                range: link..link + 8,
+            },
+            w,
+            cx,
+        );
+        v.receive(
+            &HostMessage::Open {
+                id: "doc-2".into(),
+                name: "notes/b.md".into(),
+                text: text.clone(),
+                revision: 0,
+                external: false,
+            },
+            w,
+            cx,
+        );
+        v.restore_view_state(
+            &SurfaceViewState {
+                scroll_y: 0.,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let editor = view.read_with(cx, |v, _| {
+        v.surface
+            .as_ref()
+            .and_then(|s| s.as_test_probe())
+            .and_then(|p| p.editor_view())
+            .unwrap()
+    });
+    let (caret, below_top) = editor.read_with(cx, |e, _| {
+        (
+            e.state().selection,
+            e.block_top_of(link).unwrap() - e.scroll_top(),
+        )
+    });
+    assert_eq!((caret.from(), caret.to()), (link, link));
+    assert!((below_top - 16.).abs() <= 1., "the link sits {below_top}px below the top");
+}

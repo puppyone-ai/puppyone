@@ -58,7 +58,7 @@ v0.4.4 收尾（`f677bd014`）：
 | 工作区与 Explorer `[~]` | 本地树/选择/滚动/剪贴板保活及重核；目录移动保留子树；同工作区单文件边缘拖放及目标生命周期隔离；目录订阅（FSEvents）；Finder 拖入（含 WebView 窗格）与拖到其他应用（EX-4） | 完整每 Pane 视图状态、跨 Root composition；拖放实机验证；键盘/可访问性与 OS/像素验收 |
 | Cloud 完整链路 `[~]` | 认证和 running Provider；显式 opening/polling 协议、项目/generation/期限/取消校验与根目录准入；首页/项目菜单进入、位置菜单、Agents、Share（2026-11-04）；同目标打开合并、草稿/未知结果（C-6.6）、viewer budget 准入；真实 qubits 上的 Cloud 项目链路验收（v0.4.4） | 生产后端验收；执行隔离（Cloud 项目不开放本地执行） |
 | 文件查看器 `[~]` | Markdown、CSV、图片；代码/JSON 原生语法编辑、行号/折叠/缩进/括号补全、括号匹配/同词高亮/行尾空格、多光标/撤销；同实例语言重绑；产品查找及 Unicode 规范化；HTML Interact/Edit/Source、PDF、SQLite/DuckDB、Office、音视频、Excalidraw、Context Map、App 预览 | 严格几何/字体与历史预算；PuppyFlow；各查看器的完整 TS 能力、失败态与像素验收 |
-| Markdown 高级功能 `[~]` | 原生基础格式、代码块及表格；真实工作区元数据解析；CSV 引用打开；Markdown/Wiki 点击与当前文档标题跳转；Front matter、Callout、脚注、图片行、行内 HTML、HTML 块（2026-11-04）；KaTeX、Mermaid、文字旁的行内图片、视频、网页嵌入、MDX Tabs、表格列宽、缺失 / 歧义链接样式（2026-11-15，RD、MD 组） | 其余 MDX 组件；backlinks/资源预览；跨文档 heading 与 HTML id、引用可访问性；多 Root URI 和不同系统 locale 排序 |
+| Markdown 高级功能 `[~]` | 原生基础格式、代码块及表格；真实工作区元数据解析；CSV 引用打开；Markdown/Wiki 点击与当前文档标题跳转；Front matter、Callout、脚注、图片行、行内 HTML、HTML 块（2026-11-04）；KaTeX、Mermaid、文字旁的行内图片、视频、网页嵌入、MDX Tabs、表格列宽、缺失 / 歧义链接样式（2026-11-15，RD、MD 组）；标题刻度轨与居中标题列表（Experimental 开关，默认开启）、Markdown / HTML 链接打开另一文档后定位到其标题（2026-12-09）；选区格式工具栏（块类型菜单、行内格式、五种高亮颜色，⌥F10 / Esc）、插入表格 / 代码块 / 数学块 / 分隔线 / 脚注 / 引用链接与清除格式快捷键、⌘0–6 标题、Mac ⌘⌥ 备用键、选中图片 / 公式按 Enter 显示源码、表格单元格 Tab / Shift-Tab / Enter / ⌘Enter / Esc、块拖拽手柄对齐组件可见顶部、重新加载的图片保持原尺寸（2026-12-09；插入表格直接用默认 3×2，未做行列对话框） | 其余 MDX 组件；backlinks/资源预览；HTML 文档内的 id 定位、引用可访问性；多 Root URI 和不同系统 locale 排序 |
 
 工作区引用续作：`tools/reference-navigation.mjs --check` 固定 TS HEAD 与实际输入哈希，Rust 对照 1,200 个解析结果、4 个标题索引及 18 个 URL 策略。Shell 测试覆盖 CSV→真实文件、目录重绑定后缓存更新和跨项目保活；GPUI 覆盖 Markdown 点击、4px 拖选取消、空白命中与标题跳转不改正文。完整链接图、资源预览及多 Root 未完成，不能将该切片记为整项通过。
 
@@ -188,6 +188,11 @@ v0.4.4 收尾（`f677bd014`）：
   - 菜单是 `createApplicationMenuTemplate`：应用、File（New Window / Manage Executions / Close Window）、Edit、View、Theme、Window、Help。产品自己的命令走本地化，Electron 角色项保留 Electron 的英文标签。About 改为系统的 About 面板。View 只保留 Toggle Full Screen，重新加载、开发者工具、页面缩放只对网页有意义。
   - `⌘W` 先关当前编辑器，没有编辑器时关窗口（对话框不拦）；单文件窗口里 `⌘W` 和关窗口一样，有未保存的编辑时先询问。`⌃Tab` / `⌃⇧Tab` 在标签间切换。`⌘/` 和 `⇧⌘M` 切换 Markdown 实时预览与源码。
   - 去掉产品没有的：`⌘B` / `⌘J` / `⌘O`、File → Open Folder / Reload from Disk / Close File、Format 菜单、View → Toggle Markdown Source、Help → Feedback、窗口内的 About 对话框。
+- [x] 快捷键参考与编辑快捷键（herbself `f320719fc`、`keyboardShortcuts.ts`）：
+  - Settings › App › Keyboard shortcuts：按区域分组、可搜索，按键是本平台的（macOS 用 `⌘⌥⇧`，其他平台 `Ctrl` / `Alt` / `Shift`），直接读运行中的 GPUI keymap（启动时 `bind_all_keys` 一次注册全部，含编辑器扩展的 keymap）。每个绑定的 action 要么有一行说明，要么列在 `UNLISTED`，`keyboard_shortcuts` 的组件测试在新绑定两者都不是时失败。没有产品的平台切换（只显示本机的按键）。
+  - 文档编辑器（CodeMirror `defaultKeymap`）：`⌥↑/↓` 移动行、`⌥⇧↑/↓` 复制行、`⇧⌘K` 删除行、`⌘Enter` 插入空行、`⌘]` / `⌘[` 缩进、`⇧⌘\` 跳到配对括号、选中整行（macOS `⌃L`，其他平台 `Alt+L`）；Windows / Linux 上 `Ctrl+Y` 也是重做。代码文件：折叠 / 展开（macOS `⌥⌘[` / `⌥⌘]`，其他平台 `Ctrl+Shift+[` / `]`）、全部折叠 / 展开（`⌃⌥[` / `⌃⌥]`）、`⌘/` 行注释（没有注释语法的语言留给窗口，Markdown 照旧切换源码）、`⌥⇧A` 块注释。
+  - CSV：`⌘Enter` 打开单元格里的链接；点链接用平台的主修饰键（Windows / Linux 是 Ctrl）。
+  - 未做：多光标（`⌘⌥↑/↓`）、`⌘I` 选中语法结构、选区撤销（`⌘U`）、`Ctrl+M` Tab 焦点、`⌘⌥\` 重新缩进；View 菜单缩放（WN-1）仍未做。
 - [x] `a_project_that_cannot_open_reports_why_and_retries` 不再在负载下偶发失败（重试后的状态读取和再次失败存在竞争）。
 
 ### 0.9 2026-11-08 组件拆分与层级结构（`04deab1b2`..）

@@ -57,6 +57,9 @@ pub(super) struct Builder<'a> {
     /// Plans starting on each line in `line_window` (`index = line - line_window.start`),
     /// plus any multi-line inline plan entering `line_window` from above.
     pub by_line: Vec<Vec<&'a Plan>>,
+    /// This document's fragment targets, read once when an in-document
+    /// link (`[x](#Intro)`) needs them.
+    pub anchors: std::cell::OnceCell<crate::file_bench::viewers::markdown::core::links::Headings>,
 }
 
 impl<'a> Builder<'a> {
@@ -114,6 +117,7 @@ impl<'a> Builder<'a> {
             spans: Vec::new(),
             contexts: vec![None; len],
             by_line,
+            anchors: std::cell::OnceCell::new(),
         }
     }
 

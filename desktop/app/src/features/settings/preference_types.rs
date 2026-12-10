@@ -267,6 +267,12 @@ pub struct Experimental {
     /// creating a project. Off by default.
     pub start_with_agent: bool,
     pub markdown_block_drag: bool,
+    /// `enableMarkdownHeadingOutline`: the heading rail in Markdown Live
+    /// Preview, on by default. Stored under its own key: the retired
+    /// `markdown_heading_outline` was a disabled placeholder whose stored
+    /// value (its `false` default) never was a choice, so it must not turn
+    /// the rail off.
+    pub markdown_heading_rail: bool,
     pub other_app_imports: bool,
     pub cloud_workspace: bool,
     pub cloud_computer_screen: bool,
@@ -296,6 +302,7 @@ impl Default for Experimental {
             hide_home_view_controls: true,
             start_with_agent: false,
             markdown_block_drag: false,
+            markdown_heading_rail: true,
             other_app_imports: false,
             cloud_workspace: false,
             cloud_computer_screen: false,
@@ -1079,6 +1086,7 @@ mod unit_tests {
         }))
         .unwrap();
         assert!(p.experimental.cloud_workspace);
+        assert!(p.experimental.markdown_heading_rail);
         let serialized = serde_json::to_value(&p.experimental).unwrap();
         for retired in [
             "git_auto_commit",
@@ -1093,5 +1101,26 @@ mod unit_tests {
                 "{retired} should be omitted"
             );
         }
+    }
+
+    #[test]
+    fn the_heading_rail_is_on_unless_switched_off_and_ignores_the_retired_placeholder() {
+        let fresh = Preferences::from_stored(serde_json::json!({ "version": 2 })).unwrap();
+        assert!(fresh.experimental.markdown_heading_rail);
+        // What the retired disabled switch stored is not a choice.
+        let retired = Preferences::from_stored(serde_json::json!({
+            "version": 2,
+            "experimental": { "markdown_heading_outline": false }
+        }))
+        .unwrap();
+        assert!(retired.experimental.markdown_heading_rail);
+        let off = Preferences::from_stored(serde_json::json!({
+            "version": 2,
+            "experimental": { "markdown_heading_rail": false }
+        }))
+        .unwrap();
+        assert!(!off.experimental.markdown_heading_rail);
+        let round_trip = Preferences::from_stored(serde_json::to_value(&off).unwrap()).unwrap();
+        assert!(!round_trip.experimental.markdown_heading_rail);
     }
 }

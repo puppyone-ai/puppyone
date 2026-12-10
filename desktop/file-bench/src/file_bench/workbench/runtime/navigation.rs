@@ -2,7 +2,10 @@
 //! and quit-barrier handling for `workbench::runtime::Runtime`.
 use super::{ClientMessage, Documents, HostMessage, Intent, Runtime, Slot, SlotId, resource_key};
 use crate::wake::Wake;
-use std::{ops::DerefMut, path::PathBuf};
+use std::{
+    ops::DerefMut,
+    path::{Path, PathBuf},
+};
 
 impl Runtime {
     pub fn begin(&mut self, mut intent: Intent, wake: &Wake) {
@@ -282,20 +285,113 @@ impl Runtime {
         }
         // Hidden slots may acknowledge snapshots and save, but cannot navigate;
         // a file window's lone file has no neighbours to open.
-        if let ClientMessage::OpenPaths { paths } = message {
-            if slot == self.active_slot()
-                && !self.file_window
-                && let Some(path) = paths.first()
-            {
-                self.begin(
-                    Intent::OpenFile(PathBuf::from(path.trim_start_matches('/'))),
-                    wake,
-                );
+        let (paths, fragment) = match message {
+            ClientMessage::OpenPaths { paths } => (paths, None),
+            ClientMessage::OpenPathsAt { paths, fragment } => (paths, Some(fragment)),
+            message => {
+                if let Some(files) = self.slot_mut(slot) {
+                    files.client(message, wake);
+                }
+                return;
             }
+        };
+        if slot != self.active_slot() || self.file_window {
             return;
         }
-        if let Some(files) = self.slot_mut(slot) {
-            files.client(message, wake);
+        self.reference_serial += 1;
+        match crate::documents::reference_paths(&paths).as_slice() {
+            [] => {}
+            [path] => self.open_reference(path.clone(), fragment, wake),
+            // `resolveWorkspaceCandidatesOnOpen`: a link the metadata could
+            // not place offers several paths (`./Roadmap`: `Roadmap`,
+            // `Roadmap.md`, …); the first that exists opens, probed off the
+            // UI thread. None existing opens nothing.
+            candidates => {
+                let Some(workspace) = self.workspace.clone() else {
+                    return;
+                };
+                let (serial, candidates) = (self.reference_serial, candidates.to_vec());
+                let (found, wake) = (self.found_reference.clone(), wake.clone());
+                crate::documents::io::submit_serialized(
+                    None,
+                    crate::documents::io::IoLane::InteractiveOpen,
+                    move || {
+                        let path = crate::documents::first_existing_file(&workspace, &candidates);
+                        *found.lock().unwrap() = Some((serial, path, fragment));
+                        wake.notify();
+                    },
+                );
+            }
+        }
+    }
+    fn open_reference(&mut self, path: PathBuf, fragment: Option<String>, wake: &Wake) {
+        self.begin(Intent::OpenFile(path.clone()), wake);
+        if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
+            self.reveal(&path, fragment);
+        }
+    }
+    /// The newest link's probe came back: its first existing candidate
+    /// opens, unless another link was followed since.
+    pub(super) fn open_found_reference(&mut self, wake: &Wake) {
+        let found = self.found_reference.lock().unwrap().take();
+        if let Some((serial, Some(path), fragment)) = found
+            && serial == self.reference_serial
+        {
+            self.open_reference(path, fragment, wake);
+        }
+    }
+    /// Open a backlink's source (`path`, workspace-relative) where it links:
+    /// a Markdown link's source range, a CSV cell's row anchor.
+    pub fn open_backlink(
+        &mut self,
+        path: PathBuf,
+        location: &crate::file_bench::navigation::Location,
+        wake: &Wake,
+    ) {
+        use crate::file_bench::navigation::Location;
+        if self.file_window {
+            return;
+        }
+        // A link followed earlier and still being probed no longer opens.
+        self.reference_serial += 1;
+        self.begin(Intent::OpenFile(path.clone()), wake);
+        let name = path.to_string_lossy().into_owned();
+        let message = match location {
+            Location::Text { range, .. } => HostMessage::RevealText {
+                name,
+                range: range.clone(),
+            },
+            Location::Cell { .. } => HostMessage::Reveal {
+                name,
+                fragment: location.anchor().unwrap_or_default(),
+            },
+        };
+        self.deliver_reveal(&path, message);
+    }
+    /// `requestDocumentAnchorReveal`: the slot showing `path` reveals
+    /// `fragment` once its document is shown (at once when it already is).
+    fn reveal(&mut self, path: &Path, fragment: String) {
+        let message = HostMessage::Reveal {
+            name: path.to_string_lossy().into_owned(),
+            fragment,
+        };
+        self.deliver_reveal(path, message);
+    }
+    /// A reveal goes to the slot showing `path`, or waits for the one that
+    /// will.
+    fn deliver_reveal(&mut self, path: &Path, message: HostMessage) {
+        let key = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.resource_id(path).ok())
+            .map(|id| resource_key(&id));
+        let slot = key.and_then(|key| {
+            let host = self.active.as_ref().and_then(|id| self.hosts.get_mut(id))?;
+            host.slots.values_mut().find(|s| s.key == key)
+        });
+        match slot {
+            Some(slot) => slot.files.outgoing.push(message),
+            None => self.scratch.outgoing.push(message),
         }
     }
     pub fn take_outgoing(&mut self) -> Vec<(SlotId, HostMessage)> {

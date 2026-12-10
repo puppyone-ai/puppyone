@@ -46,8 +46,19 @@ pub struct Identity {
 pub const FLAG: &str = "--puppyone-build-identity";
 
 impl Identity {
-    /// The identity as `build-info.json` names it, plus any compiled-in update feed.
+    /// The identity as `build-info.json` names it, plus any compiled-in update
+    /// feed and, for a dev package that has one, its local display name.
     pub fn json(&self) -> serde_json::Value {
+        let mut json = self.coordinates();
+        if let Some(name) = super::application_identity::resolve_local_display_name(
+            self.channel,
+            option_env!("PUPPYONE_BUILD_DISPLAY_NAME"),
+        ) {
+            json["localDisplayName"] = name.into();
+        }
+        json
+    }
+    fn coordinates(&self) -> serde_json::Value {
         serde_json::json!({
             "runtime": "gpui",
             "channel": self.channel.key(),
@@ -98,6 +109,20 @@ pub fn current() -> Identity {
         built_at: stamp(option_env!("PUPPYONE_BUILD_TIME")),
         source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
     }
+}
+
+/// Whether this is a source build run from its checkout (`cargo run`): no
+/// release stamp at all (every packaging path stamps `PUPPYONE_BUILD_CHANNEL`,
+/// `dev` included) and not inside an application bundle. Only such a build
+/// takes a development profile of its own ([`super::paths::profile`]).
+pub fn source_checkout() -> bool {
+    // Read on every data-directory lookup; the executable never moves.
+    static SOURCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SOURCE.get_or_init(|| unstamped(option_env!("PUPPYONE_BUILD_CHANNEL")) && !current().packaged)
+}
+
+fn unstamped(channel: Option<&str>) -> bool {
+    channel.is_none_or(str::is_empty)
 }
 
 fn bundled(exe: &std::path::Path) -> bool {
@@ -202,6 +227,21 @@ mod unit_tests {
         )));
         assert!(!bundled(Path::new("/x/Contents/MacOS/puppy-one-rust")));
         assert!(!bundled(Path::new("puppy-one-rust")));
+    }
+
+    /// Any release stamp, `dev` included, makes a build a package's: only an
+    /// unstamped build from a checkout is a source build.
+    #[test]
+    fn only_an_unstamped_build_is_a_source_checkout() {
+        assert!(unstamped(None));
+        assert!(unstamped(Some("")));
+        for channel in ["dev", "internal", "stable", "unknown"] {
+            assert!(!unstamped(Some(channel)), "{channel}");
+        }
+        assert_eq!(
+            source_checkout(),
+            option_env!("PUPPYONE_BUILD_CHANNEL").is_none_or(str::is_empty)
+        );
     }
 
     #[test]

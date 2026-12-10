@@ -250,6 +250,19 @@ pub fn unpack(color: u32) -> Rgba {
     gpui::rgba(color)
 }
 
+/// The selection toolbar's highlight colours (`HIGHLIGHT_COLORS` in the
+/// product's `selectionHighlight.ts`), by id. They are written into the
+/// document as `<mark style="background-color: …; color: HIGHLIGHT_TEXT">`.
+pub const HIGHLIGHT_COLORS: [(&str, &str); 5] = [
+    ("yellow", "#fff2a8"),
+    ("green", "#c9edc7"),
+    ("blue", "#cbe6ff"),
+    ("pink", "#ffd6e7"),
+    ("purple", "#e5d5ff"),
+];
+/// The text colour a coloured highlight is written with.
+pub const HIGHLIGHT_TEXT: &str = "#202124";
+
 /// Chromium's `Mark` / `MarkText` system colours, what `<mark>` shows.
 pub fn mark_colors() -> (Rgba, Rgba) {
     (gpui::rgb(0xffff00), gpui::rgb(0x000000))

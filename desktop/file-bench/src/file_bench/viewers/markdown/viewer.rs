@@ -8,16 +8,19 @@ pub use super::super::source_split::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE
 use crate::file_bench::registry::SurfaceTestProbe;
 use crate::{
     file_bench::{
-        viewers::markdown::{
-            FormatCommand, MarkdownExtension, SetAssets, SetDialect, SetLivePreview, SetReferences,
-            ToggleLivePreview, format_command,
+        engines::text::{
+            buffer::Buffer, history::minimal_diff_buffers_utf16, selection::Selection,
         },
-        registry::{
-            HostCommand, MarkdownCommand, PaneEntries, PaneItemId, PaneSegmentId, SurfaceEvent,
-            SurfaceEvents, SurfaceRequest, ViewerSurface,
-        },
-        engines::text::{buffer::Buffer, history::minimal_diff_buffers_utf16, selection::Selection},
         engines::view::{EditorView, editor::EditorEvent, extension::config_transaction},
+        navigation::{CompletionContext, ReferenceContext},
+        registry::{
+            DocumentDrop, HostCommand, MarkdownCommand, PaneEntries, PaneItemId, PaneSegmentId,
+            SurfaceEvent, SurfaceEvents, SurfaceRequest, ViewerSurface,
+        },
+        viewers::markdown::{
+            FormatCommand, MarkdownExtension, SetAssets, SetCompletion, SetDialect, SetLivePreview,
+            SetReferences, ToggleLivePreview, format_command,
+        },
         workbench::{
             find::FindEvent,
             pane::{Segment, Segmented, Switch},
@@ -275,14 +278,13 @@ impl ViewerSurface for TextSurface {
             source.rebind_name(name, cx);
         }
     }
-    fn set_reference_context(
-        &self,
-        context: Option<crate::file_bench::navigation::ReferenceContext>,
-        cx: &mut App,
-    ) {
-        self.editor.update(cx, |e, cx| {
-            e.dispatch(config_transaction(SetReferences(context)), cx);
-        });
+    fn set_reference_context(&self, context: Option<ReferenceContext>, cx: &mut App) {
+        let tr = config_transaction(SetReferences(context));
+        self.editor.update(cx, |e, cx| e.dispatch(tr, cx));
+    }
+    fn set_completion_context(&self, context: Option<CompletionContext>, cx: &mut App) {
+        let tr = config_transaction(SetCompletion(context));
+        self.editor.update(cx, |e, cx| e.dispatch(tr, cx));
     }
 
     fn element(&self) -> AnyElement {
@@ -310,6 +312,13 @@ impl ViewerSurface for TextSurface {
                     cx,
                 ),
                 EditorEvent::OpenPaths(paths) => events(SurfaceEvent::OpenPaths(paths.clone()), cx),
+                EditorEvent::OpenPathsAt { paths, fragment } => events(
+                    SurfaceEvent::OpenPathsAt {
+                        paths: paths.clone(),
+                        fragment: fragment.clone(),
+                    },
+                    cx,
+                ),
             },
         ))
     }
@@ -421,6 +430,36 @@ impl ViewerSurface for TextSurface {
         }
     }
 
+    /// A link opened this document at a heading (or an element id): scroll it
+    /// to the top as the heading outline jumps (`scrollMarkdownViewToHeading`).
+    fn reveal_fragment(&self, fragment: &str, _: &mut Window, cx: &mut App) -> bool {
+        self.editor.update(cx, |e, cx| {
+            let position = e
+                .extension::<MarkdownExtension>()
+                .and_then(|m| m.heading_position(e.state(), fragment));
+            let Some(position) = position else {
+                return false;
+            };
+            e.scroll_to_top_of(
+                position,
+                super::core::interaction::outline::rail::JUMP_MARGIN,
+                cx,
+            );
+            true
+        })
+    }
+
+    /// A backlink's link: its block scrolls to the top, the caret to its start.
+    fn reveal_text(&self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut App) -> bool {
+        use super::core::interaction::outline::rail::JUMP_MARGIN;
+        self.editor.update(cx, |e, cx| {
+            let start = e.state().doc.clamp(range.start);
+            e.set_selection(Selection::cursor(start), cx);
+            e.scroll_to_top_of(start, JUMP_MARGIN, cx);
+            true
+        })
+    }
+
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {
         match cmd {
             HostCommand::Source => {
@@ -522,6 +561,12 @@ impl ViewerSurface for TextSurface {
     #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
     fn as_test_probe(&self) -> Option<&dyn SurfaceTestProbe> {
         Some(self)
+    }
+
+    fn document_drop(&self) -> Option<Rc<dyn DocumentDrop>> {
+        Some(Rc::new(super::drop_target::ImageDropTarget {
+            editor: self.editor.clone(),
+        }))
     }
 
     /// The CodeMirror adapter: the view searches and marks.

@@ -1,13 +1,25 @@
 //! Global shell keybindings and application-scoped menu actions.
 use crate::app::command::{
-    CloseWindow, Escape, Minimize, NewThread, NewWindow, NextEditor, OpenSettings,
-    PasteTemplateLink, PreviousEditor, Quit, Save, SearchSessions, ToggleExplorer, ToggleFiles,
-    ToggleFullScreen, ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
+    CloseWindow, Escape, Minimize, NavigateBack, NavigateForward, NewThread, NewWindow, NextEditor,
+    OpenSettings, PasteTemplateLink, PreviousEditor, Quit, Save, SearchSessions, ToggleExplorer,
+    ToggleFiles, ToggleFullScreen, ToggleMarkdownSource, ToggleRightSidebar, ToggleWorkspaceView,
 };
 use gpui::*;
 
 // App-level visibility commands need no window.
 actions!(shell, [HideApp, HideOtherApps, ShowAllApps]);
+
+/// Registers every key binding of the application, in precedence order
+/// (bindings registered later win over earlier ones in the same context
+/// depth): text fields, the window, the Agent panel, then the documents.
+/// The keyboard shortcut reference reads the keymap this builds.
+pub fn bind_all_keys(cx: &mut App) {
+    crate::ui::input::bind_keys(cx);
+    crate::ui::form_input::bind_keys(cx);
+    bind_keys(cx);
+    crate::features::chat_session::bind_keys(cx);
+    crate::file_bench::actions::bind_keys(cx);
+}
 
 /// Registers all cross-platform global keybindings using GPUI's `secondary-`
 /// modifier (`Cmd` on macOS, `Ctrl` on Windows/Linux).
@@ -40,6 +52,8 @@ pub fn bind_keys_for_conventions(
     cx.bind_keys([
         KeyBinding::new("ctrl-tab", NextEditor, None),
         KeyBinding::new("ctrl-shift-tab", PreviousEditor, None),
+        KeyBinding::new(conventions.navigate_back_key, NavigateBack, None),
+        KeyBinding::new(conventions.navigate_forward_key, NavigateForward, None),
     ]);
     if conventions.has_macos_app_visibility_shortcuts {
         cx.bind_keys([

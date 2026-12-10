@@ -406,8 +406,15 @@ pub fn download(
 
 /// Per-OS update cache directory (`~/Library/Caches/PuppyOne GPUI.<name>` on
 /// macOS, so staging stays on the same volume as `/Applications` / `~/Applications`;
-/// `<cache_dir>/<name>` on Windows and Linux).
+/// `<cache_dir>/<name>` on Windows and Linux, and for a source build's
+/// development profile, which never stages beside the installed app's).
 pub fn cache_path(name: &str) -> PathBuf {
+    if matches!(
+        super::paths::profile(),
+        super::paths::Profile::Development { .. }
+    ) {
+        return super::paths::cache_dir().join(name);
+    }
     #[cfg(target_os = "macos")]
     {
         super::paths::home_dir()

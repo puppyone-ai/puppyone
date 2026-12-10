@@ -1,5 +1,6 @@
 //! Provider-independent pane tree. Mirrors editorPaneLayoutModel/splitTreeModel;
 //! leaf lifetime is not document lifetime. No content, storage or UI ownership.
+use po_contracts::geometry::Rect;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,74 @@ pub fn drop_edge(x: f32, y: f32, width: f32, height: f32) -> (Direction, Placeme
         1 => (Direction::Horizontal, Placement::Second),
         2 => (Direction::Vertical, Placement::First),
         _ => (Direction::Vertical, Placement::Second),
+    }
+}
+/// One of the four explicit split cards a single dragged file shows over a
+/// pane (`FILE_SPLIT_CARDS`, in their DOM and hit-test order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitCard {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+impl SplitCard {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+    /// The split a release on this card makes (`paneSplitDefinition`).
+    pub fn split(self) -> (Direction, Placement) {
+        match self {
+            Self::Left => (Direction::Horizontal, Placement::First),
+            Self::Right => (Direction::Horizontal, Placement::Second),
+            Self::Top => (Direction::Vertical, Placement::First),
+            Self::Bottom => (Direction::Vertical, Placement::Second),
+        }
+    }
+    /// Top and bottom cards lay their icon and label in a row.
+    pub fn row(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+    /// The card's frame in a `width` × `height` pane, in the pane's own
+    /// pixels (`.desktop-editor-file-split-card`): side cards are
+    /// `min(clamp(72px, 18%, 144px), 40%)` × `min(60%, 280px, 100% - 64px)`,
+    /// centred on the side `min(12px, 4%)` in; top and bottom cards are
+    /// `min(60%, 280px)` × `min(16%, 72px)`, centred `min(12px, 2%)` in. The
+    /// pane's centre stays free.
+    pub fn frame(self, width: f32, height: f32) -> Rect {
+        let (width, height) = (width.max(0.), height.max(0.));
+        if self.row() {
+            let (w, h) = ((0.6 * width).min(280.), (0.16 * height).min(72.));
+            let inset = (0.02 * height).min(12.);
+            let y = if self == Self::Top {
+                inset
+            } else {
+                height - inset - h
+            };
+            Rect::new((width - w) / 2., y, w, h)
+        } else {
+            let w = (0.18 * width).clamp(72., 144.).min(0.4 * width);
+            let h = (0.6 * height).min(280.).min(height - 64.).max(0.);
+            let inset = (0.04 * width).min(12.);
+            let x = if self == Self::Left {
+                inset
+            } else {
+                width - inset - w
+            };
+            Rect::new(x, (height - h) / 2., w, h)
+        }
+    }
+    /// The visible card under (`x`, `y`) in a `width` × `height` pane
+    /// (`fileSplitDropEdge`): only a card's own frame splits; anywhere else
+    /// the file opens in the pane itself.
+    pub fn at(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
+        Self::ALL.into_iter().find(|card| {
+            let frame = card.frame(width, height);
+            frame.w > 0.
+                && frame.h > 0.
+                && x >= frame.x
+                && x < frame.right()
+                && y >= frame.y
+                && y < frame.bottom()
+        })
     }
 }
 pub fn clamp_ratio(ratio: f64) -> f64 {
@@ -420,5 +489,62 @@ impl Layout {
         let mut layout = Self { root, active };
         layout.collapse_duplicates();
         layout
+    }
+}
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    /// `desktop-editor-split-view.css` at an 800 × 600 pane: side cards are
+    /// 144 × 280 and 12px in; top and bottom cards are 280 × 72 and 12px in.
+    #[test]
+    fn split_cards_follow_the_product_geometry() {
+        assert_eq!(
+            SplitCard::Left.frame(800., 600.),
+            Rect::new(12., 160., 144., 280.)
+        );
+        assert_eq!(
+            SplitCard::Right.frame(800., 600.),
+            Rect::new(644., 160., 144., 280.)
+        );
+        assert_eq!(
+            SplitCard::Top.frame(800., 600.),
+            Rect::new(260., 12., 280., 72.)
+        );
+        assert_eq!(
+            SplitCard::Bottom.frame(800., 600.),
+            Rect::new(260., 516., 280., 72.)
+        );
+        // A small nested pane: 72px side cards capped at 40%, 4% / 2% insets,
+        // and side cards no taller than the pane less 64px.
+        let left = SplitCard::Left.frame(150., 100.);
+        assert_eq!((left.x, left.w, left.h), (6., 60., 36.));
+        let top = SplitCard::Top.frame(150., 100.);
+        assert_eq!((top.y, top.w, top.h), (2., 90., 16.));
+        assert_eq!(SplitCard::Left.frame(150., 50.).h, 0.);
+    }
+
+    #[test]
+    fn only_a_visible_card_splits_and_the_centre_stays_free() {
+        let at = |x, y| SplitCard::at(x, y, 800., 600.);
+        assert_eq!(at(400., 300.), None, "the centre opens in the pane");
+        assert_eq!(at(4., 300.), None, "outside the card, even at the edge");
+        assert_eq!(at(12., 300.), Some(SplitCard::Left));
+        assert_eq!(at(787., 300.), Some(SplitCard::Right));
+        assert_eq!(at(788., 300.), None, "a card's far edge is outside it");
+        assert_eq!(at(400., 20.), Some(SplitCard::Top));
+        assert_eq!(at(400., 590.), None);
+        assert_eq!(at(400., 580.), Some(SplitCard::Bottom));
+        assert_eq!(at(100., 100.), None, "corners belong to no card");
+        // A pane too short for side cards keeps only the top and bottom ones.
+        assert_eq!(SplitCard::at(10., 25., 150., 50.), None);
+        assert_eq!(
+            SplitCard::Bottom.split(),
+            (Direction::Vertical, Placement::Second)
+        );
+        assert_eq!(
+            SplitCard::Left.split(),
+            (Direction::Horizontal, Placement::First)
+        );
     }
 }

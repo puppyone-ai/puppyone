@@ -195,6 +195,9 @@ pub struct DocumentEditor {
     /// every surface it shows keeps that room at rest.
     chrome_inset: f32,
     pub pane_drag: Option<crate::file_bench::workbench::pane::PaneDrag>,
+    /// The pane shares the editor area with others: its handle moves it
+    /// (`canMovePane`).
+    pane_movable: bool,
     session: Option<Session>,
     surface: Option<Box<dyn ViewerSurface>>,
     subscription: Option<Subscription>,
@@ -209,6 +212,7 @@ pub struct DocumentEditor {
     native_pointer_zone: Option<(u64, crate::web_host::RevealZoneRegistration, Task<()>)>,
     extensions: Option<ExtensionHost>,
     references: Option<crate::file_bench::navigation::ReferenceContext>,
+    completion: Option<crate::file_bench::navigation::CompletionContext>,
     workspace: Option<Arc<crate::workspace::Workspace>>,
     /// Per-instance document context delivered by `HostMessage::Context` (`RG-10`, `RG-11`).
     active_context: Option<(String, DocumentContext)>,
@@ -224,13 +228,43 @@ pub struct DocumentEditor {
     opening_failure: Option<SharedString>,
     /// The pane's file is being read.
     loading: bool,
+    /// A link's fragment (or a backlink's source range) waiting for its
+    /// document (`name`, what to reveal): revealed when that document opens
+    /// here.
+    pending_reveal: Option<(String, Reveal)>,
+    /// What the `Open` just received revealed: the fresh open's restored
+    /// view state must not scroll it away.
+    revealed_on_open: Option<Reveal>,
     #[cfg(test)]
     custom_factory: Option<SurfaceFactory>,
+}
+
+/// What a document opened from a link or a backlink shows first.
+#[derive(Clone, Debug, PartialEq)]
+enum Reveal {
+    /// A heading, an element id or a CSV row anchor.
+    Fragment(String),
+    /// A source byte range.
+    Text(std::ops::Range<usize>),
 }
 
 impl EventEmitter<ClientMessage> for DocumentEditor {}
 
 impl DocumentEditor {
+    /// Whether other panes share the editor area: only then does the pane
+    /// handle move the pane (`canMovePane`).
+    pub fn set_pane_movable(&mut self, movable: bool, cx: &mut Context<Self>) {
+        if self.pane_movable != movable {
+            self.pane_movable = movable;
+            cx.notify();
+        }
+    }
+
+    /// The open document as an image drop target, when its viewer is one.
+    pub fn document_drop(&self) -> Option<Rc<dyn crate::file_bench::registry::DocumentDrop>> {
+        self.surface.as_ref()?.document_drop()
+    }
+
     #[cfg(feature = "test-support")]
     pub fn csv_editor(&self) -> Option<Entity<crate::file_bench::viewers::csv::CsvEditor>> {
         self.surface.as_ref()?.as_test_probe()?.csv_editor()
@@ -258,6 +292,7 @@ impl DocumentEditor {
             chrome_inset: 0.,
             read_only: false,
             pane_drag: None,
+            pane_movable: false,
             session: None,
             surface: None,
             subscription: None,
@@ -275,12 +310,15 @@ impl DocumentEditor {
             native_pointer_zone: None,
             extensions: None,
             references: None,
+            completion: None,
             workspace: None,
             active_context: None,
             displayed: None,
             external_history: None,
             suppress_surface_change: false,
             html_events: Vec::new(),
+            pending_reveal: None,
+            revealed_on_open: None,
             #[cfg(test)]
             custom_factory: None,
         }
@@ -322,6 +360,29 @@ impl DocumentEditor {
         }
         if let Some(msg) = panicked {
             self.degrade_to_faulted("set_reference_context", msg, cx);
+        }
+    }
+
+    /// What link completion offers besides the reference context.
+    pub fn set_completion_context(
+        &mut self,
+        context: Option<crate::file_bench::navigation::CompletionContext>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.completion == context {
+            return;
+        }
+        self.completion = context.clone();
+        let mut panicked = None;
+        if let Some(surface) = &self.surface
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                surface.set_completion_context(context, cx)
+            }))
+        {
+            panicked = Some(panic_payload_summary(payload));
+        }
+        if let Some(msg) = panicked {
+            self.degrade_to_faulted("set_completion_context", msg, cx);
         }
     }
 
@@ -405,7 +466,53 @@ impl DocumentEditor {
         if let Some(msg) = panicked {
             self.degrade_to_faulted("restore_view_state", msg, cx);
             cx.notify();
+            return;
         }
+        // A link opened this document at a heading: the heading wins over
+        // where the document was last left.
+        if let Some(reveal) = self.revealed_on_open.take() {
+            self.reveal(&reveal, window, cx);
+        }
+    }
+
+    /// Reveal a link's fragment, or a source range, in the shown document.
+    fn reveal(&mut self, reveal: &Reveal, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_faulted() {
+            return false;
+        }
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        catch_unwind(AssertUnwindSafe(|| match reveal {
+            Reveal::Fragment(fragment) => surface.reveal_fragment(fragment, window, cx),
+            Reveal::Text(range) => surface.reveal_text(range.clone(), window, cx),
+        }))
+        .unwrap_or(false)
+    }
+
+    /// A reveal for `name`: at once when it is shown, else when it opens.
+    fn receive_reveal(
+        &mut self,
+        name: &str,
+        reveal: Reveal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shows(name) {
+            self.pending_reveal = None;
+            self.reveal(&reveal, window, cx);
+        } else {
+            self.pending_reveal = Some((name.to_owned(), reveal));
+        }
+    }
+
+    /// Whether the shown document is `name` (a workspace path).
+    fn shows(&self, name: &str) -> bool {
+        self.surface.is_some()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.raw_path.trim_start_matches('/') == name.trim_start_matches('/'))
     }
 
     fn context_for(&self, id: &str, name: &str) -> DocumentContext {
@@ -650,9 +757,11 @@ impl DocumentEditor {
 
     fn bind_surface(&mut self, surface: Box<dyn ViewerSurface>, id: &str, cx: &mut Context<Self>) {
         let refs = self.references.clone();
+        let completion = self.completion.clone();
         let inset = self.chrome_inset;
         let _ = catch_unwind(AssertUnwindSafe(|| {
             surface.set_reference_context(refs, cx);
+            surface.set_completion_context(completion, cx);
             surface.set_chrome_inset(inset, cx);
         }));
         let host = cx.weak_entity();
@@ -676,6 +785,9 @@ impl DocumentEditor {
                             }
                             SurfaceEvent::OpenPaths(paths) => {
                                 cx.emit(ClientMessage::OpenPaths { paths })
+                            }
+                            SurfaceEvent::OpenPathsAt { paths, fragment } => {
+                                cx.emit(ClientMessage::OpenPathsAt { paths, fragment })
                             }
                             SurfaceEvent::HtmlTool(ev) => {
                                 s.html_events.push(ev);
@@ -856,7 +968,14 @@ impl DocumentEditor {
         cx: &mut Context<Self>,
     ) -> Vec<ClientMessage> {
         let mut replies = Vec::new();
+        self.revealed_on_open = None;
         match message {
+            HostMessage::Reveal { name, fragment } => {
+                self.receive_reveal(name, Reveal::Fragment(fragment.clone()), window, cx)
+            }
+            HostMessage::RevealText { name, range } => {
+                self.receive_reveal(name, Reveal::Text(range.clone()), window, cx)
+            }
             HostMessage::Context { id, context } => {
                 self.active_context = Some((id.clone(), context.clone()));
             }
@@ -978,6 +1097,12 @@ impl DocumentEditor {
                 });
                 if let Some(msg) = factory_panic {
                     self.install_faulted_surface("open_surface", msg, cx);
+                }
+                if let Some((_, reveal)) = self.pending_reveal.take_if(|(target, _)| {
+                    target.trim_start_matches('/') == name.trim_start_matches('/')
+                }) && self.reveal(&reveal, window, cx)
+                {
+                    self.revealed_on_open = Some(reveal);
                 }
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }
@@ -1668,10 +1793,14 @@ impl Render for DocumentEditor {
         let cutout_native = crate::web_host::supports_cutouts();
         let label = self.session.as_ref().map(|s| s.name.clone());
         let chrome = label.as_ref().map(|name| {
-            let handle_label = crate::localization::tf(
-                "editor.panes.actionsFor",
-                &[("name", crate::localization::Arg::Text(name.clone()))],
-            );
+            let handle_label = if self.pane_movable {
+                crate::localization::t("editor.panes.dragToMove").to_owned()
+            } else {
+                crate::localization::tf(
+                    "editor.panes.actionsFor",
+                    &[("name", crate::localization::Arg::Text(name.clone()))],
+                )
+            };
             let toggle = cx.entity().downgrade();
             let current_bounds = self.bounds.get();
             let live_bounds = self.bounds.clone();
@@ -1684,11 +1813,14 @@ impl Render for DocumentEditor {
                 cutout_native,
                 name,
                 handle_label.into(),
-                self.pane_drag.clone().map(|mut drag| {
-                    drag.pane = current_bounds;
-                    drag.live_bounds = Some(live_bounds);
-                    drag
-                }),
+                self.pane_drag
+                    .clone()
+                    .filter(|_| self.pane_movable)
+                    .map(|mut drag| {
+                        drag.pane = current_bounds;
+                        drag.live_bounds = Some(live_bounds);
+                        drag
+                    }),
                 move |window, cx| {
                     let _ = toggle.update(cx, |this, cx| this.toggle_pane_menu(window, cx));
                 },
@@ -1804,11 +1936,6 @@ impl Render for DocumentEditor {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_action(
-                cx.listener(|s, a: &crate::file_bench::actions::EditorAction, w, cx| {
-                    s.command(HostCommand::parse(&a.name), w, cx)
-                }),
-            )
             .on_action(cx.listener(|s, _: &OpenFind, w, cx| s.open_find(w, cx)))
             .on_action(
                 cx.listener(|s, _: &gpui_kit::base::input::Search, w, cx| s.open_find(w, cx)),

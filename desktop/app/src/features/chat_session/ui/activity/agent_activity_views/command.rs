@@ -1,6 +1,7 @@
 //! `AgentCommandActivity`: shell commands always render as `Ran` / `Running`
-//! with a clean collapsed summary and no first-screen pass/fail badges; exit
-//! code, duration, and output live inside the borderless expanded detail block.
+//! with the command's recorded purpose (else a clean collapsed summary) and
+//! no first-screen pass/fail badges; the exact command, exit code, duration,
+//! and output live inside the borderless expanded detail block.
 use super::*;
 
 /// `AgentCommandActivity`.
@@ -11,12 +12,20 @@ pub(super) fn command_shell(activity: &Part) -> ActivityShell {
     let visible = visible_command_for_activity(activity);
     let full_command = if !visible.is_empty() {
         visible.clone()
-    } else if !raw_command.is_empty() {
-        raw_command
     } else {
-        activity.label.clone()
+        raw_command
     };
-    let collapsed_summary = summarize_shell_command(&full_command);
+    // The row says what the command is for when the Agent recorded it; the
+    // exact command stays in the detail.
+    let purpose = command_purpose_for_activity(activity);
+    let subject = if !purpose.is_empty() {
+        Some(StepSubject::text(&purpose))
+    } else if full_command.is_empty() {
+        Some(StepSubject::text(t("agent.activity.detailsNotProvided")))
+    } else {
+        let summary = summarize_shell_command(&full_command);
+        (!summary.is_empty()).then(|| StepSubject::text(&summary))
+    };
     let (exit_code_raw, duration_meta) = command_metadata(activity);
     let exit_code = exit_code_raw.map(|code| code.round() as i64);
     let duration_ms = duration_meta.or(activity.duration_ms);
@@ -26,7 +35,7 @@ pub(super) fn command_shell(activity: &Part) -> ActivityShell {
 
     ActivityShell {
         title: step_verb("command", &status),
-        subject: (!collapsed_summary.is_empty()).then(|| StepSubject::text(&collapsed_summary)),
+        subject,
         summary: None,
         metadata: None,
         icon: glyph("bash", &status),

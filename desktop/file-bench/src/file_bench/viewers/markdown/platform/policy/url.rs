@@ -54,10 +54,16 @@ pub fn safe_href(value: &str) -> Option<String> {
         return Some(value.into());
     }
     if !SCHEME.is_match(value) {
+        // A workspace path may have spaces (`My Note.md`, as Markdown's
+        // `<My Note.md>` destination writes it); whitespace before a colon
+        // in its first segment could hide a scheme (`java script:`), so it
+        // is refused there.
+        let first_segment = value.split(['/', '?', '#']).next().unwrap_or(value);
+        let hidden_scheme = first_segment.contains(':')
+            && first_segment.chars().any(char::is_whitespace);
         return (!SMUGGLING.is_match(value)
-            && !value
-                .chars()
-                .any(|c| c.is_whitespace() || "<>\"'`".contains(c)))
+            && !hidden_scheme
+            && !value.chars().any(|c| "<>\"'`".contains(c)))
         .then(|| value.into());
     }
     let url = url::Url::parse(value).ok()?;
@@ -123,6 +129,8 @@ mod unit_tests {
             "//evil.example/path",
             "https://example.com/%0aheader",
             "https://user:pass@example.com/path",
+            "java script:alert(1)",
+            "javascript :alert(1)",
         ] {
             assert_eq!(safe_href(refused), None, "{refused:?}");
         }
@@ -132,6 +140,9 @@ mod unit_tests {
             ("#section", "#section"),
             ("note.md", "note.md"),
             ("HTTPS://EXAMPLE.COM/a", "https://example.com/a"),
+            // Workspace paths with spaces open (they render as links too).
+            ("My Note.md", "My Note.md"),
+            ("notes/My Note.md#Next Steps", "notes/My Note.md#Next Steps"),
         ] {
             assert_eq!(safe_href(allowed).as_deref(), Some(opens), "{allowed:?}");
         }

@@ -118,6 +118,28 @@ class InfoPlistTest(unittest.TestCase):
         self.assertEqual(dev['CFBundleVersion'], '0.4.4')
         self.assertEqual(dev['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['puppyone-development'])
 
+    def test_a_local_display_name_relabels_only_a_dev_package(self):
+        """`desktopBuildIdentity.test.mjs`: a personal label is not an identity."""
+        dev = identity.release_identity('0.4.4', 'dev', COMMIT)
+        info = identity.info_plist(dev, [], {}, display_name='puppyone herb')
+        self.assertEqual(info['CFBundleName'], 'puppyone herb')
+        self.assertEqual(info['CFBundleDisplayName'], 'puppyone herb')
+        self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLName'], 'Open puppyone herb')
+        # Identifier, scheme and CLI data directory stay the dev channel's.
+        self.assertEqual(info['CFBundleIdentifier'], 'ai.puppyone.desktop.gpui.dev')
+        self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['puppyone-development'])
+        self.assertEqual(identity.build_environment(dev, display_name='puppyone herb')
+                         ['PUPPYONE_BUILD_DISPLAY_NAME'], 'puppyone herb')
+        self.assertNotIn('PUPPYONE_BUILD_DISPLAY_NAME', identity.build_environment(dev))
+        internal = identity.release_identity('0.4.4', 'internal', COMMIT, '7')
+        with self.assertRaisesRegex(ValueError, 'only supported for dev'):
+            identity.info_plist(internal, [], {}, display_name='puppyone herb')
+        with self.assertRaisesRegex(ValueError, 'only supported for dev'):
+            identity.build_environment(internal, display_name='puppyone herb')
+        for invalid in (' padded', 'padded ', '.hidden', 'a/b', 'a:b', 'a\nb', 'x' * 65, ''):
+            with self.assertRaisesRegex(ValueError, 'Invalid local display name', msg=invalid):
+                identity.local_display_name('dev', invalid)
+
 
 class SigningPlanTest(unittest.TestCase):
     """`macos-release-policy.test.mjs`'s credential cases."""
@@ -525,13 +547,13 @@ class PackagedBuildTest(unittest.TestCase):
     """`packagedDesktopBuildVerifier.test.mjs`: the packaged app, what its
     executable reports, its feed, its icon and the artifacts name one build."""
 
-    def release(self, out, channel='internal', feed_url=None, reports=None):
+    def release(self, out, channel='internal', feed_url=None, reports=None, display_name=None):
         import json
         import plistlib
         import stat
         build = identity.release_identity('1.4.0', channel, COMMIT, '72', built_at='2026-07-26T10:00:00.000Z')
         policy = identity.policy(channel)
-        app = Path(out) / f'{policy["name"]}.app'
+        app = Path(out) / f'{display_name or policy["name"]}.app'
         resources = app / 'Contents/Resources'
         executable = app / 'Contents/MacOS/puppy-one-rust'
         resources.mkdir(parents=True)
@@ -545,12 +567,14 @@ class PackagedBuildTest(unittest.TestCase):
         )
         reported = {key: build[key] for key in packaged.SHARED}
         reported['updateFeedUrl'] = feed_url or identity.platform_feed(channel, 'mac')
+        if display_name:
+            reported['localDisplayName'] = display_name
         reported.update(reports or {})
         # The executable reports what it was stamped with, as the real one does.
         executable.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(reported)}\nJSON\n")
         executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
         with (app / 'Contents/Info.plist').open('wb') as f:
-            plistlib.dump(identity.info_plist(build, [], {}), f)
+            plistlib.dump(identity.info_plist(build, [], {}, display_name=display_name), f)
         stem = f'puppyone-{build["version"]}-arm64'
         (Path(out) / f'{stem}.dmg').write_bytes(b'dmg')
         archive = Path(out) / f'{stem}.zip'
@@ -572,6 +596,23 @@ class PackagedBuildTest(unittest.TestCase):
             (Path(out) / 'puppyone-1.4.0-internal.71-arm64.dmg').write_bytes(b'old')
             with self.assertRaisesRegex(ValueError, 'not named after'):
                 packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
+
+    def test_a_labelled_dev_package_keeps_the_dev_identity(self):
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out, channel='dev', display_name='puppyone herb')
+            verified = packaged.verify_macos(out, 'dev', display_name='puppyone herb',
+                                             verify_icon=lambda a, c: None)
+            self.assertEqual(verified['application'], app)
+            self.assertEqual(app.name, 'puppyone herb.app')
+            # Without its label it is not the build that was asked for.
+            with self.assertRaisesRegex(ValueError, 'exactly'):
+                packaged.verify_macos(out, 'dev', verify_icon=lambda a, c: None)
+        with tempfile.TemporaryDirectory() as out:
+            self.release(out, channel='dev', display_name='puppyone herb',
+                         reports={'localDisplayName': None})
+            with self.assertRaisesRegex(ValueError, 'labelled'):
+                packaged.verify_macos(out, 'dev', display_name='puppyone herb',
+                                      verify_icon=lambda a, c: None)
 
     def test_an_internal_app_carrying_the_stable_feed_is_refused(self):
         with tempfile.TemporaryDirectory() as out:

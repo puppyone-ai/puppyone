@@ -36,6 +36,7 @@ pub mod working_copy;
 pub mod workspace_pool;
 
 pub use working_copy::{SNAPSHOT_TIMEOUT, WorkingCopy};
+pub(crate) use working_copy::{FoundReference, first_existing_file, reference_paths};
 pub use workspace_pool::{AuthorityKey, WorkspacePool};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,22 @@ pub enum Intent {
 /// What the document session asks the editor host (`file_bench::host`) to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostMessage {
+    /// Reveal `fragment` (a heading) once the document is shown: a link
+    /// asked for it (`requestDocumentAnchorReveal`). One-shot; it waits for
+    /// the slot's next `Open` when the document is not shown yet.
+    Reveal {
+        /// The document's workspace path.
+        name: String,
+        fragment: String,
+    },
+    /// Reveal a source range once the document is shown (a backlink's
+    /// link): the view scrolls to it and puts the caret there. One-shot,
+    /// like [`HostMessage::Reveal`].
+    RevealText {
+        /// The document's workspace path.
+        name: String,
+        range: std::ops::Range<usize>,
+    },
     /// Per-open-instance document context delivered before `Open` / `OpenResource` / `Oversized` (`RG-10`, `RG-11`, `RG-01`).
     Context {
         id: String,
@@ -176,6 +193,12 @@ pub enum ClientMessage {
     /// Open workspace paths a document referenced (`openWorkspaceCandidates`).
     OpenPaths {
         paths: Vec<String>,
+    },
+    /// Open the first path, then reveal `fragment` (a heading) in it
+    /// (`openWorkspaceCandidateAt`).
+    OpenPathsAt {
+        paths: Vec<String>,
+        fragment: String,
     },
 }
 
@@ -678,6 +701,11 @@ impl Documents {
         {
             self.begin(intent, ctx);
         }
+        // A link whose candidates were probed opens the one that exists.
+        let folder_tx = self.folder_tx.clone();
+        self.copy.open_found_reference(ctx, move |copy, path, wake| {
+            Self::spawn_open_folder(copy, folder_tx, path, wake);
+        });
     }
 }
 

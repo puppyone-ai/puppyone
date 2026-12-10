@@ -73,6 +73,24 @@ fn configuration_is_explicit_credential_free_and_root_closed() {
         profile_account(Some(OsStr::new("a"))),
         profile_account(Some(OsStr::new("a")))
     );
+    // The installed app keeps its sign-in; a source checkout never reads or
+    // replaces it.
+    use super::store::account_for;
+    use crate::platform::paths::Profile;
+    assert_eq!(account_for(&Profile::Standard), "session-v1/default");
+    let development = Profile::Development {
+        id: "worktree-0123456789ab".into(),
+        root: "/dev-profiles/worktree-0123456789ab".into(),
+    };
+    assert_ne!(account_for(&development), account_for(&Profile::Standard));
+    assert_eq!(
+        account_for(&development),
+        profile_account(Some(OsStr::new("/dev-profiles/worktree-0123456789ab")))
+    );
+    assert_eq!(
+        account_for(&Profile::Custom("/isolated".into())),
+        profile_account(Some(OsStr::new("/isolated")))
+    );
     for api in [
         "http://puppyone.ai/api/v1",
         "https://evil.test/api/v1",

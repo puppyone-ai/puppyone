@@ -1,7 +1,7 @@
 //! `MarkdownExtension`: assembles `core`, `composition`, `platform`, and
 //! optional `addons` into an [`EditorExtension`] (product `markdownCodeMirrorExtensions.ts`).
 use super::{
-    addons,
+    addons, boundaries,
     composition::{FEATURES, MDX_FEATURES},
     config::{
         KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences, ToggleLivePreview,
@@ -11,17 +11,16 @@ use super::{
     core::{
         commands,
         features::{self as contract, CommandCx, Features},
+        interaction::outline::OutlineProvider,
         plans::Plan,
         state::PreviewState,
-        syntax::{
-            Syntax,
-            block_boundaries::{BlockBoundaries, BoundaryProvider},
-        },
+        syntax::Syntax,
     },
     features,
     pipeline::{PipelineCache, PipelineInput},
     platform::sessions::{self, Sessions},
     style::MarkdownTheme,
+    widget_source,
 };
 use crate::{
     file_bench::{
@@ -72,6 +71,8 @@ pub struct MarkdownExtension {
     /// The Sub Theme the theme was resolved under (`tokens::theme_key`).
     theme_key: u64,
     pub(super) cache: Rc<RefCell<PipelineCache>>,
+    /// What link completion reads (`boundaries::link_completion`).
+    completion: Rc<RefCell<boundaries::CompletionInputs>>,
 }
 
 impl MarkdownExtension {
@@ -92,6 +93,7 @@ impl MarkdownExtension {
             test_features: None,
             theme_key: crate::file_bench::tokens::theme_key(),
             cache: Rc::new(RefCell::new(PipelineCache::default())),
+            completion: Rc::default(),
         }
     }
 
@@ -159,20 +161,26 @@ impl MarkdownExtension {
         cache.ensure_parsed_in(state, &self.preview.features, self.features())
     }
 
-    pub(super) fn heading_position(&mut self, state: &EditorState, key: &str) -> Option<usize> {
+    pub(super) fn heading_position(&self, state: &EditorState, key: &str) -> Option<usize> {
         let mut cache = self.cache.borrow_mut();
         cache.heading_position(state, &self.preview.features, self.features(), key)
     }
 
+    /// The link a click (or ⌘/Ctrl-Enter) at `offset` follows. Editable
+    /// documents require the `command` gesture (⌘/Ctrl-click) in both live
+    /// preview and source text so a plain click always places the caret to
+    /// edit the link; read-only documents follow a plain click in live preview.
     pub(crate) fn link_activation(
         &mut self,
         state: &EditorState,
         offset: usize,
         release: bool,
+        command: bool,
     ) -> Option<LinkActivation> {
-        if !self.live || self.read_only {
+        if (!self.read_only || !self.live) && !command {
             return None;
         }
+        let release = release || command;
         let (syntax, _) = self.parse(state);
         let reveal = self.preview.reveal.clone();
         let references = self.references.clone();
@@ -217,24 +225,31 @@ impl EditorExtension for MarkdownExtension {
     }
 
     fn install_plugins(&mut self, plugins: &mut Vec<Box<dyn ViewPlugin>>) {
+        let (blocks, inserts) = boundaries::providers(
+            Rc::downgrade(&self.cache),
+            self.features(),
+            Rc::clone(&self.live_flag),
+        );
+        plugins.push(addons::block_drag::BlockDragAddon::install(blocks));
+        plugins.push(addons::image_drop::ImageDropAddon::install(inserts));
         let cache = Rc::downgrade(&self.cache);
-        let live_flag = Rc::clone(&self.live_flag);
-        let features = self.features();
-        let provider: BoundaryProvider = Rc::new(move |doc, revision| {
-            let live = live_flag.get();
-            if let Some(rc) = cache.upgrade()
-                && let Ok(mut borrow) = rc.try_borrow_mut()
-                && let Some(p) = borrow.parsed.as_mut()
-                && p.revision == revision
-                && p.len == doc.len()
-            {
-                p.materialize_tail();
-                return BlockBoundaries::of(&p.syntax, revision, live);
-            }
-            let syntax = Syntax::parse_with(doc, features);
-            BlockBoundaries::of(&syntax, revision, live)
+        let outline: OutlineProvider = Rc::new(move |doc, revision| {
+            let rc = cache.upgrade()?;
+            let mut cache = rc.try_borrow_mut().ok()?;
+            cache.outline(doc, revision)
         });
-        plugins.push(addons::block_drag::BlockDragAddon::install(provider));
+        let live = Rc::clone(&self.live_flag);
+        plugins.push(addons::heading_outline::HeadingOutlineAddon::install(
+            outline,
+            Rc::clone(&live),
+        ));
+        let toolbar = boundaries::selection_toolbar(Rc::downgrade(&self.cache));
+        plugins.push(addons::selection_toolbar::SelectionToolbarAddon::install(
+            toolbar, live,
+        ));
+        let inputs = Rc::clone(&self.completion);
+        let completion = boundaries::link_completion(Rc::downgrade(&self.cache), inputs);
+        plugins.push(addons::link_completion::install(completion));
     }
 
     fn apply_effects(
@@ -249,6 +264,7 @@ impl EditorExtension for MarkdownExtension {
             changed = true;
         }
         for eff in effects {
+            self.completion.borrow_mut().apply(eff);
             if let Some(dialect) = eff.downcast_ref::<SetDialect>() {
                 changed |= self.set_dialect(dialect.0);
             }
@@ -325,8 +341,9 @@ impl EditorExtension for MarkdownExtension {
         state: &EditorState,
         offset: usize,
         release: bool,
+        command: bool,
     ) -> Option<LinkActivation> {
-        self.link_activation(state, offset, release)
+        self.link_activation(state, offset, release, command)
     }
 
     fn link_target(&mut self, state: &EditorState, href: &str) -> Option<LinkAction> {
@@ -485,6 +502,13 @@ impl EditorExtension for MarkdownExtension {
             )));
         }
         let (syntax, plans) = self.parse(state);
+        if intent == EditIntent::Enter
+            && !self.read_only
+            && let Some(tr) =
+                widget_source::reveal_selected(&mut self.preview, state, &syntax, &plans)
+        {
+            return Some(tr);
+        }
         if intent == EditIntent::Escape {
             let from = state.selection.from();
             let to = state.selection.to();
@@ -506,6 +530,14 @@ impl EditorExtension for MarkdownExtension {
                     state.doc.clamp(exit),
                 )));
             }
+        }
+        let feature_cx = CommandCx {
+            state,
+            syntax: &syntax,
+            plans: &plans,
+        };
+        if let Some(tr) = contract::intercept(self.features(), intent, &feature_cx) {
+            return Some(tr);
         }
         commands::intercept(
             intent,
@@ -563,37 +595,5 @@ impl EditorExtension for MarkdownExtension {
             )
         })
         .flatten()
-    }
-}
-
-#[cfg(test)]
-impl MarkdownExtension {
-    pub(crate) fn config_epoch_for_tests(&self) -> u64 {
-        self.cache.borrow().config_epoch
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn begin_block_drag_for_tests(
-    view: &mut EditorView,
-    offset: usize,
-    boundary: usize,
-) -> bool {
-    let state = view.state().clone();
-    let Some(addon) = view.plugin_mut::<addons::block_drag::BlockDragAddon>() else {
-        return false;
-    };
-    addon.begin_drag_for_tests(&state.doc, state.revision, offset, boundary)
-}
-
-#[cfg(test)]
-pub(crate) fn finish_block_drag_for_tests(view: &mut EditorView, cx: &mut Context<EditorView>) {
-    let state = view.state().clone();
-    let read_only = view.read_only();
-    let tx = view
-        .plugin_mut::<addons::block_drag::BlockDragAddon>()
-        .and_then(|addon| addon.finish_drag_for_tests(&state, read_only));
-    if let Some(tr) = tx {
-        view.dispatch(tr, cx);
     }
 }

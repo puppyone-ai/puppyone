@@ -90,6 +90,18 @@ impl<C: RegisteredController> AgentControllerRegistry<C> {
         }
     }
 
+    /// `observeController`: `observe` sees every controller the registry
+    /// makes, once, as it is made.
+    pub fn observing(mut self, observe: impl Fn(&C) + 'static) -> Self {
+        let create = self.create.clone();
+        self.create = Rc::new(move |id| {
+            let controller = create(id);
+            observe(&controller);
+            controller
+        });
+        self
+    }
+
     pub fn get(&self, id: &str) -> AgentResult<C> {
         if self.disposed.get() {
             return Err(AgentError::new(

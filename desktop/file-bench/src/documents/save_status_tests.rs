@@ -125,10 +125,14 @@ fn slow_save_announces_at_the_boundary_and_new_typing_retires_its_saved_confirma
     assert_eq!(d.save_status(), SaveStatus::Clean);
     d.poll_at(&wake, started + auto_save::SLOW_SAVE);
     assert_eq!(d.save_status(), SaveStatus::Saving);
+    assert_eq!(d.saves, 0);
     held.release();
     wait(&mut d, &wake);
     assert_eq!(d.save_status(), SaveStatus::Saved);
     assert!(!d.dirty);
+    // The completed write is counted, its text the saved document's.
+    assert_eq!(d.saves, 1);
+    assert_eq!(d.document.as_ref().unwrap().text, "slow draft");
     assert_eq!(
         d.save_status_expiry(),
         d.saved_at.map(|at| at + SAVED_STATUS_DURATION)

@@ -5,10 +5,11 @@
 //! `PlanCache`, lazy `Headings`, and optional detached `DeferredTail` so edits
 //! in the document prefix avoid shifting untouched suffix elements/plans.
 use super::super::{
+    interaction::outline::{self, Outline},
     links::Headings,
     plans::{self, Plan, PlanCache},
     state::FeatureStateStore,
-    syntax::{Syntax, SyntaxSplice},
+    syntax::{Kind, Syntax, SyntaxSplice},
 };
 use crate::file_bench::engines::text::buffer::Buffer;
 use std::{cell::OnceCell, rc::Rc};
@@ -38,6 +39,30 @@ pub struct Parsed {
 }
 
 impl Parsed {
+    /// Links to this document's own headings (`[x](#Intro)`, `[[#Intro]]`).
+    /// Like reference definitions, they need the whole document: such a
+    /// document keeps no deferred tail.
+    fn has_in_document_links(&self) -> bool {
+        self.syntax.elements.iter().any(|e| {
+            matches!(e.kind, Kind::Link | Kind::WikiLink)
+                && e.href.as_deref().is_some_and(|h| h.trim_start().starts_with('#'))
+        })
+    }
+
+    /// The headings in-document links can name, as one value (`0` without
+    /// such links); `None` while a deferred tail hides some headings from a
+    /// document that just gained one.
+    pub fn anchor_signature(&self, doc: &Buffer) -> Option<u64> {
+        if !self.has_in_document_links() {
+            return Some(0);
+        }
+        if self.tail.is_some() {
+            return None;
+        }
+        let headings = self.headings.get_or_init(|| Headings::from_syntax(doc, &self.syntax));
+        Some(headings.signature())
+    }
+
     pub fn from_syntax(
         revision: u64,
         doc: &Buffer,
@@ -72,6 +97,20 @@ impl Parsed {
             && max_old < tail.split_byte
     }
 
+    /// The heading outline of this revision; a deferred tail is read
+    /// shifted, not materialized.
+    pub fn outline(&self, doc: &Buffer) -> Outline {
+        let mut headings = Vec::new();
+        outline::collect(doc, &self.syntax, 0, &mut headings);
+        if let Some(tail) = &self.tail {
+            outline::collect(doc, &tail.syntax, tail.byte_delta, &mut headings);
+        }
+        Outline {
+            revision: self.revision,
+            headings,
+        }
+    }
+
     pub fn materialize_tail(&mut self) {
         let Some(tail) = self.tail.take() else {
             return;
@@ -103,6 +142,7 @@ impl Parsed {
             || !self.syntax.link_defs.is_empty()
             || !self.syntax.footnotes.is_empty()
             || !self.syntax.block_delimiters.is_empty()
+            || self.has_in_document_links()
             || self.syntax.has_unbalanced_html(doc)
         {
             return;

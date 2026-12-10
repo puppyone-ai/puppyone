@@ -481,6 +481,21 @@ impl AgentSessionController {
         }
     }
 
+    /// `subscribe` handing each published state to `listener` in place,
+    /// for watchers outside the chat (`observeController`). The listener
+    /// holds no strong reference to the controller.
+    pub fn subscribe_state(
+        &self,
+        listener: Rc<dyn Fn(&AgentControllerState)>,
+    ) -> impl FnOnce() + 'static {
+        let store = Rc::downgrade(&self.0.store);
+        self.subscribe(Rc::new(move || {
+            if let Some(store) = store.upgrade() {
+                store.read(|state| listener(state));
+            }
+        }))
+    }
+
     /// Releases Renderer subscriptions only; it never sends a runtime stop.
     pub fn dispose(&self, preserve_draft: bool) {
         self.0.dispose(preserve_draft);

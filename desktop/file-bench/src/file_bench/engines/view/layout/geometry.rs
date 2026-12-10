@@ -53,6 +53,8 @@ impl Leaf {
 #[derive(Clone, Debug)]
 pub struct BlockGeometry {
     pub bounds: Bounds<Pixels>,
+    /// How far below `bounds.top()` a widget's visible surface starts.
+    pub inset: Pixels,
     /// Read by the geometry dump.
     #[cfg(feature = "dev-capture")]
     pub lines: Range<usize>,

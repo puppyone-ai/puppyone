@@ -3,7 +3,7 @@
 //! borderless surface and unified 12px typography as `command_card.rs` — zero
 //! elbow rails, zero borders.
 use super::super::activity::agent_activity_views::{
-    EvidenceContent, EvidenceNode, EvidenceTone, PlanStep,
+    EvidenceContent, EvidenceNode, EvidenceTone, PlanStep, ResultLinks,
 };
 use super::super::theme::AgentTheme;
 use super::detail_surface::{
@@ -91,9 +91,15 @@ pub fn evidence_detail(
                     .map(str::to_owned);
                 file_path_row(&node_id, path, open_file.clone(), a)
             }
-            EvidenceContent::SearchResults(results) => {
-                search_results(&node_id, results, open_file.clone(), show_all, toggle, a)
-            }
+            EvidenceContent::SearchResults(results, links) => search_results(
+                &node_id,
+                results,
+                links,
+                open_file.clone(),
+                show_all,
+                toggle,
+                a,
+            ),
             EvidenceContent::Empty(text) => div()
                 .text_size(px(TOOL_DETAIL_FONT_SIZE))
                 .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
@@ -290,6 +296,7 @@ fn file_path_row(id: &str, path: &str, open_file: Option<OpenFile>, a: &AgentThe
 fn search_results(
     id: &str,
     results: &crate::features::chat_session::domain::tool_evidence::AgentToolResultLines,
+    links: &ResultLinks,
     open_file: Option<OpenFile>,
     show_all: bool,
     on_toggle_lines: ToggleLines,
@@ -325,7 +332,7 @@ fn search_results(
         .line_height(px(TOOL_DETAIL_LINE_HEIGHT));
 
     for (index, line) in results.lines.iter().take(visible_count).enumerate() {
-        let path = super::super::activity::agent_activity_views::result_path(line);
+        let path = links.path_for(line);
         let row = div()
             .id(SharedString::from(format!("{id}-result-{index}")))
             .px(px(6.))

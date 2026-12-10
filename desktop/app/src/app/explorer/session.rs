@@ -22,6 +22,11 @@ use std::{
     sync::Arc,
 };
 
+mod backlinks;
+mod workspace_files;
+pub use backlinks::BacklinkState;
+use workspace_files::{Listings, RELIST_DELAY};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileClipboard {
     Copy(Vec<PathBuf>),
@@ -33,6 +38,8 @@ pub enum FileClipboard {
 pub(in crate::app) enum SessionEvent {
     /// Background revalidation changed the metadata used by document links.
     ReferencesChanged,
+    /// A project's backlinks were built again (`backlinks.rs`).
+    BacklinksChanged,
     /// Read a folder's children; they come back through
     /// [`ExplorerSession::children_loaded`].
     LoadChildren(PathBuf),
@@ -103,6 +110,14 @@ impl SwitchingTarget {
     }
 }
 
+/// A project's link index, and the tree revision and listing it was built
+/// from.
+type CachedReferences = (
+    u64,
+    Option<Arc<crate::file_bench::navigation::WorkspaceFiles>>,
+    Arc<crate::file_bench::navigation::ReferenceIndex>,
+);
+
 /// A project the window showed before: its session, kept to come back to.
 struct Retained {
     tree: Tree,
@@ -147,8 +162,13 @@ pub(in crate::app) struct ExplorerSession {
     /// frame 0 while the backing `Workspace` is rebinding/revalidating.
     preview_target: Option<SwitchingTarget>,
     refresh: std::collections::HashMap<PathBuf, Task<()>>,
-    references:
-        std::collections::BTreeMap<String, (u64, Arc<crate::file_bench::navigation::ReferenceIndex>)>,
+    /// Each kept project's link index, with the tree revision and the
+    /// listing it was built from.
+    references: std::collections::BTreeMap<String, CachedReferences>,
+    /// Each kept project's complete file listing (`workspace_files.rs`).
+    listings: Listings,
+    /// Each kept project's backlinks, read from its listing (`backlinks.rs`).
+    backlinks: backlinks::Backlinks,
     /// What the file clipboard says (`FileOperationNotice`), its
     /// generation (a later one outlives an earlier timer), and the paste or
     /// duplicate it reports when it finishes.
@@ -158,6 +178,10 @@ pub(in crate::app) struct ExplorerSession {
     /// `(parent, entry)` currently being created by `Shell::start_create` /
     /// `DialogLayer::create_untitled` so `FilesBrowser` shows immediate feedback.
     creating: Option<(PathBuf, crate::features::create_new::Entry)>,
+    /// The document a reveal is opening folders for, while one is read.
+    revealing: Option<PathBuf>,
+    /// Folders whose listing is being read.
+    loading: std::collections::BTreeSet<PathBuf>,
 }
 impl EventEmitter<SessionEvent> for ExplorerSession {}
 
@@ -207,10 +231,14 @@ impl ExplorerSession {
             preview_target: None,
             refresh: Default::default(),
             references: Default::default(),
+            listings: Default::default(),
+            backlinks: Default::default(),
             notice: None,
             notice_generation: 0,
             clipboard_op: None,
             creating: None,
+            revealing: None,
+            loading: Default::default(),
         };
         let files = preferences.read(cx).state.files.clone();
         session.apply_visibility(&files, cx);
@@ -224,6 +252,8 @@ impl ExplorerSession {
         if self.tree.visibility != visibility {
             self.tree.visibility = visibility;
             self.tree.rebuild();
+            // What the Explorer hides, links do not find either.
+            self.relist(None, cx);
             cx.notify();
         }
     }
@@ -318,18 +348,31 @@ impl ExplorerSession {
             return true;
         }
         if self.tree.find(path).is_some_and(|n| n.folder) {
-            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+            self.read_folder(path.to_path_buf(), cx);
         }
         false
+    }
+    /// Asks the shell for `folder`'s listing; the folder's row shows it is
+    /// loading until it comes back (`loadingPaths`).
+    fn read_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.loading.insert(folder.clone());
+        cx.emit(SessionEvent::LoadChildren(folder));
+    }
+    /// `folder`'s listing is being read.
+    pub fn is_loading(&self, folder: &Path) -> bool {
+        self.loading.contains(folder)
     }
     /// Retries a failed folder listing for `path`.
     pub fn retry_folder_load(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.tree.retry_folder(path) {
-            cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
+            self.read_folder(path.to_path_buf(), cx);
             cx.notify();
         }
     }
-    /// Metadata uses every hydrated node, including collapsed descendants.
+    /// Links resolve against the workspace's complete listing
+    /// (`workspace_files.rs`) merged with every hydrated node, including
+    /// collapsed descendants and files created since the listing was read;
+    /// before the listing is read, against the hydrated nodes alone.
     /// Retained editors resolve against their owner, never the active project.
     pub fn reference_context(
         &mut self,
@@ -337,21 +380,21 @@ impl ExplorerSession {
         path: &Path,
     ) -> Option<crate::file_bench::navigation::ReferenceContext> {
         use crate::file_bench::navigation::{Document, ReferenceContext, ReferenceIndex};
-        let key = |workspace: &Workspace| {
-            crate::file_bench::workbench::catalog::resource_key(
-                &workspace
-                    .resource_id(Path::new(""))
-                    .expect("workspace root"),
-            )
-        };
-        let owner = key(workspace);
-        let tree = if self.workspace.as_ref().is_some_and(|ws| key(ws) == owner) {
+        let owner = Self::workspace_key(workspace);
+        let tree = if self.workspace.as_ref().is_some_and(|ws| Self::workspace_key(ws) == owner) {
             &self.tree
         } else {
             &self.retained.get(&owner)?.tree
         };
+        let files = self.workspace_files(workspace);
         let cached = self.references.get(&owner);
-        if cached.is_none_or(|(revision, _)| *revision != tree.revision) {
+        if cached.is_none_or(|(revision, listed, _)| {
+            *revision != tree.revision
+                || match (listed, &files) {
+                    (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                    (a, b) => a.is_some() != b.is_some(),
+                }
+        }) {
             fn collect(nodes: &[Node], out: &mut Vec<Document>) {
                 for node in nodes {
                     if !node.folder {
@@ -365,16 +408,19 @@ impl ExplorerSession {
             }
             let mut documents = Vec::new();
             collect(&tree.roots, &mut documents);
-            let index = cached
-                .filter(|(_, index)| index.matches(&documents))
-                .map(|(_, index)| index.clone())
-                .unwrap_or_else(|| Arc::new(ReferenceIndex::new(documents)));
+            let index = match &files {
+                Some(files) => files.reference_index(&documents),
+                None => cached
+                    .filter(|(_, _, index)| !index.is_complete() && index.matches(&documents))
+                    .map(|(_, _, index)| index.clone())
+                    .unwrap_or_else(|| Arc::new(ReferenceIndex::new(documents))),
+            };
             self.references
-                .insert(owner.clone(), (tree.revision, index));
+                .insert(owner.clone(), (tree.revision, files, index));
         }
         Some(ReferenceContext {
             source: path.to_string_lossy().replace('\\', "/"),
-            index: self.references[&owner].1.clone(),
+            index: self.references[&owner].2.clone(),
         })
     }
 
@@ -433,6 +479,7 @@ impl ExplorerSession {
     ///   view-matched skeleton for `target` instead of freezing on stale files.
     pub fn begin_switch(&mut self, target: SwitchingTarget, cx: &mut Context<Self>) -> bool {
         self.switching_error = None;
+        self.loading.clear();
         if let Some(ws) = &self.workspace
             && Self::workspace_matches_target(ws, &target)
             && self.tree_owner.as_deref() == Some(Self::workspace_key(ws).as_str())
@@ -561,6 +608,7 @@ impl ExplorerSession {
                 } else {
                     self.refresh_loaded_folders(cx);
                 }
+                self.relist(None, cx);
                 cx.notify();
             }
             return;
@@ -568,6 +616,8 @@ impl ExplorerSession {
         let visibility = self.tree.visibility.clone();
         // The banner belongs to the project whose operation failed.
         self.operation_error = None;
+        self.revealing = None;
+        self.loading.clear();
         self.op_inline = false;
         let empty = Retained {
             tree: Tree {
@@ -604,6 +654,7 @@ impl ExplorerSession {
         if revalidate {
             self.refresh_loaded_folders(cx);
         }
+        self.relist(None, cx);
         cx.notify();
     }
     /// Directory subscription: external changes (Agents, terminals, other
@@ -635,6 +686,7 @@ impl ExplorerSession {
                             cx.emit(SessionEvent::ContentChanged);
                             if !s.op {
                                 s.refresh_loaded_folders(cx);
+                                s.relist(Some(RELIST_DELAY), cx);
                             }
                         }
                         Some(WatchEvent::Changed(paths)) => {
@@ -642,6 +694,7 @@ impl ExplorerSession {
                             cx.emit(SessionEvent::ContentChanged);
                             if !s.op {
                                 s.refresh_folders(Some(&paths), cx);
+                                s.relist(Some(RELIST_DELAY), cx);
                             }
                         }
                         Some(WatchEvent::Failed(error)) => {
@@ -666,10 +719,12 @@ impl ExplorerSession {
         self.watch = None;
         self.subscribe_tree(&workspace, cx);
         self.refresh_loaded_folders(cx);
+        self.relist(None, cx);
     }
     /// A Cloud publication: reread what is loaded (`onPublication`).
     pub fn refresh_published(&mut self, cx: &mut Context<Self>) {
         self.refresh_loaded_folders(cx);
+        self.relist(Some(RELIST_DELAY), cx);
     }
     fn refresh_loaded_folders(&mut self, cx: &mut Context<Self>) {
         self.refresh_folders(None, cx);
@@ -716,6 +771,11 @@ impl ExplorerSession {
                     s.refresh.remove(&folder);
                     if s.tree.revision != previous_revision {
                         cx.emit(SessionEvent::ReferencesChanged);
+                        // Files the tree shows (or no longer shows) change
+                        // what links resolve to: backlinks too.
+                        if let Some(workspace) = s.workspace.clone() {
+                            s.backlinks_follow_references(&workspace, cx);
+                        }
                         cx.notify();
                     }
                 });
@@ -732,6 +792,7 @@ impl ExplorerSession {
         children: crate::workspace::Result<Vec<Node>>,
         cx: &mut Context<Self>,
     ) {
+        self.loading.remove(path);
         match children {
             // The root reread of `retry_root`.
             Ok(nodes) if path.as_os_str().is_empty() => self.tree.refresh_children(path, nodes),
@@ -742,7 +803,15 @@ impl ExplorerSession {
             Ok(nodes) => self.tree.attach_children(path, nodes),
             Err(error) => self.tree.fail_children(path, error.to_string()),
         }
-        cx.notify();
+        // A reveal waiting on this folder goes on.
+        if let Some(revealing) = self
+            .revealing
+            .take_if(|revealing| revealing.starts_with(path))
+        {
+            self.reveal(&revealing, cx);
+        } else {
+            cx.notify();
+        }
     }
     /// A root read failed: a network failure keeps the rows shown (cached),
     /// but denied access clears them, so nothing the person may no longer
@@ -770,27 +839,25 @@ impl ExplorerSession {
             None => {}
         }
         self.tree.select(path, false, false);
+        // The tree shows the new file at once (links find it through the
+        // merged index); the listing catches up.
+        self.relist(Some(RELIST_DELAY), cx);
         cx.notify();
     }
 
     // ------------------------------------------------------ expansion, focus
-    /// The editor opened `path`: the selection follows it.
+    /// The editor opened `path` (from the tree or anywhere else): its
+    /// folders open, read first when they never were, the selection becomes
+    /// it unless it already holds it, and the row scrolls just into view.
     pub fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let mut changed = false;
-        for parent in path.ancestors().skip(1) {
-            if let Some(node) = self.tree.find_mut(parent)
-                && node.folder
-                && node.loaded
-                && !node.expanded
-            {
-                node.expanded = true;
-                changed = true;
-            }
+        self.revealing = None;
+        if let Some(folder) = self.tree.reveal(path) {
+            self.revealing = Some(path.to_path_buf());
+            self.read_folder(folder, cx);
         }
-        if changed {
-            self.tree.rebuild();
+        if let Some(index) = self.tree.index_of(path) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         }
-        self.tree.selected = path.to_path_buf();
         cx.notify();
     }
     /// `onActivate`: a folder opens or closes (read first if it never was), a
@@ -810,7 +877,7 @@ impl ExplorerSession {
         cx.notify();
         if item.folder {
             if self.tree.toggle(&item.path) {
-                cx.emit(SessionEvent::LoadChildren(item.path));
+                self.read_folder(item.path, cx);
             }
             Some(Activation::Folder)
         } else {
@@ -825,14 +892,14 @@ impl ExplorerSession {
     /// Expands or collapses `path`, reading it first if it never was.
     pub fn set_expanded(&mut self, path: &Path, expanded: bool, cx: &mut Context<Self>) {
         if self.tree.set_expanded(path, expanded) {
-            cx.emit(SessionEvent::LoadChildren(path.to_owned()));
+            self.read_folder(path.to_owned(), cx);
         }
         cx.notify();
     }
     /// `onRetryFolder`: read a failed folder again.
     pub fn retry_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.tree.retry_folder(path) {
-            cx.emit(SessionEvent::LoadChildren(path.to_owned()));
+            self.read_folder(path.to_owned(), cx);
         }
         cx.notify();
     }
@@ -931,6 +998,7 @@ impl ExplorerSession {
         let is_active = active.as_deref() == Some(owner);
         if is_active {
             self.carry_pins(&outcome.moved, &outcome.removed, cx);
+            self.carry_agent_changes(&outcome.moved, &outcome.removed, cx);
         }
         let inline = is_active && std::mem::take(&mut self.op_inline);
         // A paste or duplicate reports in its notice, not a dialog.
@@ -968,6 +1036,10 @@ impl ExplorerSession {
             if let Some(path) = outcome.select {
                 tree.select(&path, false, false);
             }
+        }
+        // Renamed, moved, deleted or copied files: read the listing again.
+        if is_active {
+            self.relist(Some(RELIST_DELAY), cx);
         }
         let mut cloud_import = false;
         if is_active && let Some((imported, failed)) = outcome.import {
@@ -1104,6 +1176,29 @@ impl ExplorerSession {
     /// The tree folds away under the pins, or comes back.
     pub fn set_files_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         self.change_pins(|pins| pins.set_files_collapsed(collapsed), cx);
+    }
+    /// A file operation's moves carry the Agent's changed-file marks and its
+    /// deletions drop them, so no folder stays marked for a file gone.
+    fn carry_agent_changes(&self, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf], cx: &mut App) {
+        let Some(root) = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.local_root())
+            .map(|root| root.to_string_lossy().into_owned())
+        else {
+            return;
+        };
+        let Some(store) = crate::features::agent_changes::store(cx) else {
+            return;
+        };
+        store.update(cx, |store, cx| {
+            for (from, to) in moved {
+                store.moved(&root, from, to, cx);
+            }
+            for path in removed {
+                store.forget(&root, path, cx);
+            }
+        });
     }
     /// A file operation's moves and deletions carry their pins.
     fn carry_pins(&self, moved: &[(PathBuf, PathBuf)], removed: &[PathBuf], cx: &mut App) {

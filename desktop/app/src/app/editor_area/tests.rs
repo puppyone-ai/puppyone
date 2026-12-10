@@ -253,8 +253,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });
@@ -292,6 +291,21 @@ use super::*;
             assert!(s.editor.read(cx).pending_external_drop.is_none());
         });
 
+        // Copying the same file again fails: a dismissible drop notice.
+        view.update_in(cx, |s, w, cx| {
+            let paths = ExternalPaths(vec![ext_a.clone()].into());
+            s.editor.update(cx, |e, cx| {
+                assert!(e.handle_external_paths_drop(&paths, &active_pane, None, cx));
+                e.confirm_external_drop_copy_to_workspace(w, cx);
+            });
+        });
+        view.read_with(cx, |s, cx| {
+            assert_eq!(
+                s.editor.read(cx).drop_failure,
+                Some("workspace.drag.exportFailed")
+            );
+        });
+
         // 2. Drop outside file `external_b.md` -> Choice B: "Open in File Window".
         let initial_windows = cx.read(|app| app.windows().len());
         view.update(cx, |s, cx| {
@@ -300,8 +314,7 @@ use super::*;
                 e.handle_external_paths_drop(
                     &paths,
                     &active_pane,
-                    Direction::Horizontal,
-                    Placement::Second,
+                    Some((Direction::Horizontal, Placement::Second)),
                     cx,
                 )
             });
@@ -315,4 +328,214 @@ use super::*;
         cx.run_until_parked();
         assert!(!folder.path().join("external_b.md").exists());
         assert_eq!(cx.read(|app| app.windows().len()), initial_windows + 1);
+    }
+
+    /// The backlinks pill over a Markdown document lists the documents that
+    /// link to it; choosing one opens it with the caret at the link.
+    #[gpui::test]
+    fn choosing_a_backlink_opens_the_linking_document_at_the_link(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let source = "# B\n\nIntro.\n\nSee [[Spec]] here.\n";
+        std::fs::write(folder.path().join("Spec.md"), "# Spec\n").unwrap();
+        std::fs::create_dir(folder.path().join("notes")).unwrap();
+        std::fs::write(folder.path().join("notes/b.md"), source).unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("Spec.md".into())));
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("Spec.md"))
+        });
+        let slot = view.read_with(cx, |s, cx| s.session.docs.read(cx).active_slot());
+        let pill: &'static str = format!("editor-backlinks-{slot}").leak();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cx.debug_bounds(pill).is_none() {
+            assert!(std::time::Instant::now() < deadline, "no backlinks pill");
+            settle(&view, cx, |_, _| true);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let bounds = cx.debug_bounds(pill).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        settle(&view, cx, |_, _| true);
+        let row = cx
+            .debug_bounds("backlink:notes/b.md:L5")
+            .expect("the linking line is listed");
+        cx.simulate_click(row.center(), Modifiers::default());
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, p)| p == std::path::Path::new("notes/b.md"))
+        });
+        let link = source.find("[[Spec]]").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let selection = view.read_with(cx, |s, cx| {
+                s.editor
+                    .read(cx)
+                    .front
+                    .read(cx)
+                    .view_state(cx)
+                    .and_then(|v| v.selection)
+            });
+            if selection == Some((link, link)) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "caret at {selection:?}");
+            settle(&view, cx, |_, _| true);
+        }
+    }
+
+    /// Back and Forward between two documents: open A, follow a link to B,
+    /// go back to A where its caret was, forward to B where it was left,
+    /// and back again once A's tab was closed. The Header's arrows are
+    /// dimmed (and do nothing) while there is nothing that way.
+    #[gpui::test]
+    fn back_and_forward_return_to_each_document_where_it_was_left(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let a: String = (0..80).map(|i| format!("Line {i} of A, see [[b]].\n\n")).collect();
+        let b: String = (0..40).map(|i| format!("Line {i} of B.\n\n")).collect();
+        std::fs::write(folder.path().join("a.md"), &a).unwrap();
+        std::fs::write(folder.path().join("b.md"), &b).unwrap();
+        let (view, cx) = setup_shell(cx);
+        view.update(cx, |s, cx| {
+            s.session.project.update(cx, |p, _| {
+                p.record.fixture = false;
+                p.home = false;
+            });
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFolder(folder.path().into())));
+        });
+        settle(&view, cx, |s, cx| s.files(cx).state().is_some());
+        let shows = |name: &'static str| {
+            move |s: &Shell, cx: &App| {
+                s.files(cx)
+                    .opened()
+                    .is_some_and(|(_, p)| p == std::path::Path::new(name))
+            }
+        };
+        let history = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |s, cx| s.editor.read(cx).history_available(cx))
+        };
+        let caret = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |s, cx| {
+                s.editor
+                    .read(cx)
+                    .front
+                    .read(cx)
+                    .view_state(cx)
+                    .and_then(|v| v.selection)
+            })
+        };
+        let click = |selector: &'static str, cx: &mut VisualTestContext| {
+            let bounds = cx.debug_bounds(selector).expect(selector);
+            cx.simulate_click(bounds.center(), Modifiers::default());
+        };
+        view.update(cx, |s, cx| {
+            s.session
+                .docs
+                .update(cx, |d, _| d.begin(Intent::OpenFile("a.md".into())));
+        });
+        settle(&view, cx, shows("a.md"));
+        assert_eq!(history(&view, cx), (false, false));
+        // A disabled arrow does nothing.
+        click("history-back", cx);
+        settle(&view, cx, shows("a.md"));
+
+        // The caret at A's end, then a link to B followed from A.
+        cx.simulate_keystrokes("secondary-down");
+        let in_a = caret(&view, cx).filter(|s| s.0 > 0).expect("caret in A");
+        view.update(cx, |s, cx| {
+            let slot = s.session.docs.read(cx).active_slot();
+            s.session.docs.update(cx, |d, _| {
+                d.client_for(
+                    slot,
+                    crate::documents::ClientMessage::OpenPaths {
+                        paths: vec!["b.md".into()],
+                    },
+                )
+            });
+        });
+        settle(&view, cx, shows("b.md"));
+        settle(&view, cx, |s, cx| s.editor.read(cx).history_available(cx) == (true, false));
+        cx.simulate_keystrokes("secondary-down");
+        let in_b = caret(&view, cx).filter(|s| s.0 > 0).expect("caret in B");
+        assert_ne!(in_a, in_b);
+
+        // Back with the Header's arrow: A, where its caret was.
+        click("history-back", cx);
+        settle(&view, cx, shows("a.md"));
+        assert_eq!(caret(&view, cx), Some(in_a));
+        assert_eq!(history(&view, cx), (false, true));
+
+        // Forward with the platform's chord: B, where it was left.
+        let conventions = crate::platform::conventions::Conventions::current();
+        cx.simulate_keystrokes(conventions.navigate_forward_key);
+        settle(&view, cx, shows("b.md"));
+        settle(&view, cx, |s, cx| {
+            s.editor
+                .read(cx)
+                .front
+                .read(cx)
+                .view_state(cx)
+                .and_then(|v| v.selection)
+                == Some(in_b)
+        });
+        assert_eq!(history(&view, cx), (true, false));
+        // A disabled Forward does nothing.
+        click("history-forward", cx);
+        settle(&view, cx, shows("b.md"));
+
+        // A's tab closed: Back reopens it where it was left.
+        view.update(cx, |s, cx| {
+            s.session.docs.update(cx, |d, _| {
+                let key = d
+                    .state()
+                    .unwrap()
+                    .catalog
+                    .editors
+                    .iter()
+                    .find(|e| e.label == "a.md")
+                    .unwrap()
+                    .id
+                    .clone();
+                let wake = d.wake().clone();
+                d.close_editor_key(&key, &wake);
+            });
+        });
+        settle(&view, cx, |s, cx| {
+            s.files(cx)
+                .state()
+                .is_some_and(|st| st.catalog.editors.iter().all(|e| e.label != "a.md"))
+        });
+        assert_eq!(history(&view, cx), (true, false));
+        cx.simulate_keystrokes(conventions.navigate_back_key);
+        settle(&view, cx, shows("a.md"));
+        settle(&view, cx, |s, cx| {
+            s.editor
+                .read(cx)
+                .front
+                .read(cx)
+                .view_state(cx)
+                .and_then(|v| v.selection)
+                == Some(in_a)
+        });
+        // Going back recorded nothing: B is still ahead.
+        assert_eq!(history(&view, cx), (false, true));
+        view.update_in(cx, |s, w, cx| s.command(Command::NavigateForward, w, cx));
+        settle(&view, cx, shows("b.md"));
     }

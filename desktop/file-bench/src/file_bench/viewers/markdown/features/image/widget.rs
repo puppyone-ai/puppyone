@@ -143,6 +143,16 @@ impl ImageEmbed {
                     let (w, h) = fit(item.size, self.block, (width, height), available);
                     (Shown::Image(image), w, h)
                 }
+                // A reloading image holds the box it last decoded to.
+                AssetState::Loading
+                    if let Some(size) =
+                        item.source.as_ref().ok().and_then(|s| {
+                            asset_broker::remembered_size(s, self.assets.as_ref())
+                        }) =>
+                {
+                    let (w, h) = fit(item.size, self.block, size, available);
+                    (Shown::Loading, w, h)
+                }
                 AssetState::Loading if self.block => {
                     (Shown::Loading, available, clamp(54., 10. * vw, 96.))
                 }

@@ -16,37 +16,112 @@
 //! - `style/`: one typed style per element type, the line cascade and the
 //!   inline mark mapping; every value is a product token
 mod addons;
+mod boundaries;
 pub mod composition;
 mod config;
 pub mod core;
+mod drop_target;
 mod extension;
 pub mod features;
 mod pipeline;
+mod workspace_scan;
 pub mod platform;
 pub mod shared;
+mod shortcuts;
 pub mod style;
 #[cfg(test)]
 mod tests;
 mod viewer;
+mod widget_source;
 
 pub use self::{
     config::{
-        FORMAT_FEATURE_ID, Heading0, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6,
-        InsertLink, KEY_CONTEXT, SetAssets, SetDialect, SetLivePreview, SetReferences, ToggleBold,
-        ToggleBulletList, ToggleCode, ToggleItalic, ToggleLivePreview, ToggleOrderedList,
-        ToggleQuote, ToggleStrike, ToggleTaskList, ToggleUnderline, format_command,
+        FORMAT_FEATURE_ID, KEY_CONTEXT, SetAssets, SetCompletion, SetDialect, SetLivePreview,
+        SetReferences, ToggleLivePreview, format_command,
     },
     core::{
         commands::{FormatCommand, block_move::set_enabled as set_block_drag_enabled},
-        links::{find_links, find_wiki_links},
+        interaction::outline::set_enabled as set_heading_outline_enabled,
+        links::{
+            OutgoingLink, OutlineHeading, find_links, find_wiki_links,
+            interaction::workspace_destination,
+        },
         presentation::{
             content_language::resolve as resolve_content_language,
             source_highlight::source_highlights,
         },
     },
     extension::MarkdownExtension,
+    workspace_scan::{MarkdownScan, scan},
+    shortcuts::{MarkdownShortcut, SHORTCUTS as MARKDOWN_SHORTCUTS},
+    features::image::drop::is_drop_image_name,
     viewer::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID, open_markdown},
 };
 
 #[cfg(test)]
-pub(crate) use self::extension::{begin_block_drag_for_tests, finish_block_drag_for_tests};
+use crate::file_bench::engines::view::EditorView;
+
+#[cfg(test)]
+impl MarkdownExtension {
+    pub(crate) fn config_epoch_for_tests(&self) -> u64 {
+        self.cache.borrow().config_epoch
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn begin_block_drag_for_tests(
+    view: &mut EditorView,
+    offset: usize,
+    boundary: usize,
+) -> bool {
+    let state = view.state().clone();
+    let Some(addon) = view.plugin_mut::<addons::block_drag::BlockDragAddon>() else {
+        return false;
+    };
+    addon.begin_drag_for_tests(&state.doc, state.revision, offset, boundary)
+}
+
+#[cfg(test)]
+pub(crate) fn finish_block_drag_for_tests(
+    view: &mut EditorView,
+    cx: &mut gpui::Context<EditorView>,
+) {
+    let state = view.state().clone();
+    let read_only = view.read_only();
+    let tx = view
+        .plugin_mut::<addons::block_drag::BlockDragAddon>()
+        .and_then(|addon| addon.finish_drag_for_tests(&state, read_only));
+    if let Some(tr) = tx {
+        view.dispatch(tr, cx);
+    }
+}
+
+/// The image drop add-on's hooks for the Markdown surface (product
+/// `DocumentDropTargetRegistration`): preview, clear, capture and insert.
+pub(crate) mod image_drop {
+    use super::addons::image_drop::ImageDropAddon;
+    use crate::file_bench::engines::view::EditorView;
+    use gpui::{Context, Pixels, Point};
+
+    pub fn preview(view: &mut EditorView, at: Point<Pixels>, cx: &mut Context<EditorView>) -> bool {
+        ImageDropAddon::preview(view, at, cx)
+    }
+    pub fn clear(view: &mut EditorView, cx: &mut Context<EditorView>) {
+        ImageDropAddon::clear(view, cx);
+    }
+    pub fn capture(
+        view: &mut EditorView,
+        at: Point<Pixels>,
+        cx: &mut Context<EditorView>,
+    ) -> Option<usize> {
+        ImageDropAddon::capture(view, at, cx)
+    }
+    pub fn insert(
+        view: &mut EditorView,
+        position: usize,
+        snippet: &str,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        ImageDropAddon::insert(view, position, snippet, cx)
+    }
+}

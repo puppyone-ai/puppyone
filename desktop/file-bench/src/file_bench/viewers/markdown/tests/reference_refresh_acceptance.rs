@@ -330,7 +330,7 @@ fn t5_a5_references_resolve_in_owning_document_directory(cx: &mut TestAppContext
         let offset = source.find("target").unwrap();
         v.extension_mut::<MarkdownExtension>()
             .unwrap()
-            .link_activation(&state, offset, false)
+            .link_activation(&state, offset, false, true)
             .map(|a| a.action)
     });
     assert_eq!(
@@ -348,7 +348,7 @@ fn t5_a5_references_resolve_in_owning_document_directory(cx: &mut TestAppContext
         let offset = source.find("target").unwrap();
         v.extension_mut::<MarkdownExtension>()
             .unwrap()
-            .link_activation(&state, offset, false)
+            .link_activation(&state, offset, false, true)
             .map(|a| a.action)
     });
     assert_eq!(
@@ -431,4 +431,48 @@ fn t5_a7_html_entity_decoded_link_candidates_conservatively_refresh(cx: &mut Tes
         plain_e0,
         "HTML with non-link entities must stay stable when unrelated files change"
     );
+}
+
+/// A broken in-document anchor (`[x](#nowhere)`) gets the missing
+/// underline, and renaming the heading it names (an edit on another line)
+/// moves the missing style to the link that broke.
+#[gpui::test]
+fn broken_in_document_anchors_are_missing_and_follow_heading_edits(cx: &mut TestAppContext) {
+    use crate::file_bench::engines::text::{
+        change::ChangeSet,
+        state::{Transaction, UserEvent},
+    };
+    // Paragraphs apart, so the edit redecorates only near the heading.
+    let source = format!(
+        "# Intro\n\n{}See [ok](#intro) and [broken](#nowhere) and [[#Intro|wiki]].\n",
+        "Filler paragraph.\n\n".repeat(40)
+    );
+    let source = source.as_str();
+    let (view, visual) = setup_with_focus(cx, source, false);
+    settle(&view, visual);
+    let missing = |view: &Entity<EditorView>, cx: &VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let text = v.text().to_owned();
+            v.decorations()
+                .underlines
+                .iter()
+                .filter(|u| (u.dash - 1.).abs() < 0.05)
+                .map(|u| text[u.range.clone()].to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(missing(&view, visual), ["broken"]);
+    let at = source.find("Intro").unwrap();
+    view.update(visual, |v, cx| {
+        v.dispatch(
+            Transaction::edit(
+                ChangeSet::replace(at..at + 5, "Nowhere"),
+                None,
+                UserEvent::Input,
+            ),
+            cx,
+        );
+    });
+    settle(&view, visual);
+    assert_eq!(missing(&view, visual), ["ok", "wiki"]);
 }

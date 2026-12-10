@@ -894,3 +894,304 @@ fn denied_access_clears_the_cached_rows_a_network_failure_keeps(cx: &mut TestApp
     let error = session.read_with(cx, |s, _| s.operation_error().cloned());
     assert!(error.is_some_and(|e| e.contains("Forbidden")));
 }
+
+/// `DataWorkspace`'s active-path sync: a document opened from outside the
+/// tree (a pane switch, an Agent's file link) becomes the selection, so
+/// Copy or Delete right after never acts on the rows selected before it.
+#[gpui::test]
+fn a_document_opened_elsewhere_replaces_a_stale_selection(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let opened = Path::new("document/puppyone-desktop/architecture/03-workspace.md");
+    session.update(cx, |s, cx| {
+        s.select(Path::new("Cargo.toml"), false, false, cx);
+        s.select(Path::new("README.md"), true, false, cx);
+        assert_eq!(s.tree().selected_roots().len(), 2);
+        s.reveal(opened, cx);
+    });
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    cx.simulate_keystrokes("secondary-c");
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.tree().selected_roots(), vec![opened.to_path_buf()]);
+        assert_eq!(
+            s.clipboard(),
+            Some(&explorer::FileClipboard::Copy(vec![opened.to_path_buf()]))
+        );
+    });
+}
+
+/// `agentChangedFileMark.test.tsx`: files an Agent changed carry a mark
+/// (and their folders do) until the person opens them.
+#[gpui::test]
+fn files_an_agent_changed_stay_marked_until_they_are_opened(cx: &mut TestAppContext) {
+    cx.update(crate::features::agent_changes::init);
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/plan.md"), "a").unwrap();
+    std::fs::write(root.join("notes.md"), "b").unwrap();
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let store = cx.update(|_, cx| crate::features::agent_changes::store(cx).unwrap());
+    let key = root.to_string_lossy().into_owned();
+    store.update(cx, |s, cx| {
+        s.mark(&key, &["docs/plan.md".into(), "notes.md".into()], cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-changed-mark").is_some());
+    let open = |path: &'static str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            s.explorer_event(&ExplorerEvent::Open(PathBuf::from(path)), w, cx)
+        });
+        settle_cloud(&view, cx, "opened from the tree", &|s, cx| {
+            s.files(cx)
+                .opened()
+                .is_some_and(|(_, opened)| opened == Path::new(path))
+        });
+    };
+    open("notes.md", cx);
+    store.read_with(cx, |s, _| {
+        assert!(!s.has(&root, Path::new("notes.md"), false));
+        assert!(s.has(&root, Path::new("docs"), true));
+    });
+    open("docs/plan.md", cx);
+    store.read_with(cx, |s, _| assert!(!s.has(&root, Path::new(""), true)));
+    draw(cx);
+    assert!(cx.debug_bounds("agent-changed-mark").is_none());
+}
+
+/// `ExplorerTree.tsx`: Space opens like Enter; the disclosure opens a folder
+/// and leaves the selection; Home and End skip a folder's status line; the
+/// keyboard cursor shows its focus ring until a click.
+#[gpui::test]
+fn the_keyboard_cursor_space_and_the_disclosure_follow_the_product(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let folder = Path::new("document");
+    session.update(cx, |s, cx| {
+        s.select(Path::new("Cargo.toml"), false, false, cx)
+    });
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    // The disclosure closes the folder; the selection stays.
+    let name = cx
+        .debug_bounds("tree-row-name:document")
+        .expect("the folder row");
+    let slot = point(name.origin.x - px(13.), name.center().y);
+    cx.simulate_click(slot, Modifiers::none());
+    draw(cx);
+    session.update(cx, |s, _| {
+        assert!(!s.tree_mut().find_mut(folder).unwrap().expanded);
+        assert_eq!(s.tree().selected, Path::new("Cargo.toml"));
+    });
+    explorer.read_with(cx, |e, _| assert!(!e.keyboard_cursor()));
+    // Home lands on the first folder and shows the ring; Space opens it.
+    let first = Path::new(".github");
+    cx.simulate_keystrokes("home");
+    draw(cx);
+    session.read_with(cx, |s, _| assert_eq!(s.tree().selected, first));
+    explorer.read_with(cx, |e, _| assert!(e.keyboard_cursor()));
+    cx.simulate_keystrokes("space");
+    session.update(cx, |s, _| {
+        assert!(s.tree_mut().find_mut(first).unwrap().expanded)
+    });
+    // End stops at the last entry above a trailing status line.
+    session.update(cx, |s, cx| {
+        let tree = s.tree_mut();
+        let last = tree.rows.last().unwrap().clone();
+        tree.rows.push(crate::model::Row {
+            path: last.path.join("\u{0}error"),
+            status: true,
+            error: Some("denied".into()),
+            ..last.clone()
+        });
+        cx.notify();
+    });
+    let last = session.read_with(cx, |s, _| {
+        s.tree().rows[s.tree().rows.len() - 2].path.clone()
+    });
+    cx.simulate_keystrokes("end");
+    session.read_with(cx, |s, _| assert_eq!(s.tree().selected, last));
+}
+
+/// `explorerDeleteShortcuts.test.tsx`: Delete asks, deletes the selection
+/// the cursor is in, and the cursor moves on to the next row; a held key,
+/// an open menu or a cursor outside the selection deletes nothing.
+#[gpui::test]
+fn the_delete_key_deletes_the_selection_and_the_cursor_moves_on(cx: &mut TestAppContext) {
+    use explorer::{MenuAt, RowTrigger};
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    for name in ["a.md", "b.md", "c.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    session.update(cx, |s, cx| s.select(Path::new("b.md"), false, false, cx));
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    // A held key, or a cursor the selection does not hold, asks nothing.
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("delete").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(!cx.has_pending_prompt());
+    session.update(cx, |s, _| s.tree_mut().selection.clear());
+    cx.simulate_keystrokes("delete");
+    assert!(!cx.has_pending_prompt());
+    // Nor while a menu is open.
+    session.update(cx, |s, cx| s.select(Path::new("b.md"), false, false, cx));
+    let index = session.read_with(cx, |s, _| s.tree().index_of(Path::new("b.md")).unwrap());
+    explorer.update(cx, |e, cx| {
+        e.open_node_menu(index, MenuAt::Row("b.md".into(), RowTrigger::More), cx)
+    });
+    cx.simulate_keystrokes("delete");
+    assert!(!cx.has_pending_prompt());
+    explorer.update(cx, |e, cx| e.dismiss_menu(cx));
+    explorer.update_in(cx, |e, w, cx| e.focus_handle(cx).focus(w, cx));
+    draw(cx);
+    cx.simulate_keystrokes("delete");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(&crate::localization::tf(
+        "workspace.node.deleteItems",
+        &[("count", 1usize.into())],
+    ));
+    settle_cloud(&view, cx, "the deletion", &|s, cx| {
+        let session = s.explorer.session.read(cx);
+        !session.busy() && session.tree().index_of(Path::new("b.md")).is_none()
+    });
+    assert!(!root.join("b.md").exists());
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.tree().selected, Path::new("c.md"));
+        assert_eq!(s.tree().selected_roots(), vec![PathBuf::from("c.md")]);
+    });
+}
+
+/// `ExplorerTree.tsx` drag controller: a folder row takes the drop above its
+/// lower third, beside it its parent does; a collapsed folder held under the
+/// drag opens after 620ms; where the entries already are is no target.
+#[gpui::test]
+fn dragged_entries_show_where_they_drop_and_open_a_held_folder(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/in.md"), "in").unwrap();
+    for name in ["a.md", "b.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let session = session_of(&view, cx);
+    let target = |cx: &mut VisualTestContext| explorer.read_with(cx, |e, _| e.drop_target());
+    let row = cx.debug_bounds("tree-row-name:a.md").unwrap();
+    cx.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::default());
+    let docs = cx.debug_bounds("tree-row-name:docs").unwrap();
+    let stride = px(crate::theme::sidebar_stride());
+    let over = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        draw(cx);
+    };
+    // The drag starts once the pointer moves.
+    over(point(row.center().x + px(8.), row.center().y), cx);
+    // Into the folder from its upper part; the dragged row fades.
+    over(point(docs.center().x, docs.center().y - stride * 0.25), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs".into()), "docs".into(), false, true))
+    );
+    explorer.read_with(cx, |e, _| assert_eq!(e.dragging(), [PathBuf::from("a.md")]));
+    // Beside it, a.md would stay where it is: no target.
+    over(point(docs.center().x, docs.center().y + stride * 0.3), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs".into()), "".into(), true, false))
+    );
+    let b = cx.debug_bounds("tree-row-name:b.md").unwrap();
+    over(b.center(), cx);
+    assert_eq!(target(cx).map(|t| t.3), Some(false));
+    // Held over the closed folder, it opens.
+    over(point(docs.center().x, docs.center().y - stride * 0.25), cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    settle_cloud(&view, cx, "the held folder opens", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .index_of(Path::new("docs/in.md"))
+            .is_some()
+    });
+    // Beside a file in it: into the folder, with the line.
+    let inner = cx.debug_bounds("tree-row-name:docs/in.md").unwrap();
+    over(inner.center(), cx);
+    assert_eq!(
+        target(cx),
+        Some((Some("docs/in.md".into()), "docs".into(), true, true))
+    );
+    cx.simulate_mouse_up(inner.center(), MouseButton::Left, Modifiers::default());
+    settle_cloud(&view, cx, "the move", &|s, cx| {
+        let session = s.explorer.session.read(cx);
+        !session.busy() && session.tree().index_of(Path::new("docs/a.md")).is_some()
+    });
+    assert!(root.join("docs/a.md").exists());
+    explorer.read_with(cx, |e, _| {
+        assert!(e.drop_target().is_none());
+        assert!(e.dragging().is_empty());
+    });
+    let _ = session;
+}
+
+/// `.explorer-tree-drop-feedback`: files from outside over the tree show a
+/// dashed outline with "Drop to add files", and come in where it said.
+#[gpui::test]
+fn files_from_outside_show_where_they_come_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("a.md"), "a").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("new.md");
+    std::fs::write(&file, "new").unwrap();
+    let (view, cx) = setup(cx);
+    super::autosave::open_project_files(&view, cx, &root, &[]);
+    let explorer = explorer_of(&view, cx);
+    let docs = cx.debug_bounds("tree-row-name:docs").unwrap();
+    let at = point(docs.center().x, docs.top() + px(4.));
+    cx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(vec![file.clone()].into()),
+    });
+    cx.simulate_event(FileDropEvent::Pending { position: at });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_some());
+    explorer.read_with(cx, |e, _| {
+        assert_eq!(
+            e.drop_target(),
+            Some((Some("docs".into()), "docs".into(), false, true))
+        )
+    });
+    // Taken back out of the window: nothing stays.
+    cx.simulate_event(FileDropEvent::Exited);
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_none());
+    cx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(vec![file.clone()].into()),
+    });
+    cx.simulate_event(FileDropEvent::Pending { position: at });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_some());
+    cx.simulate_event(FileDropEvent::Submit { position: at });
+    settle_cloud(&view, cx, "the import", &|_, _| {
+        root.join("docs/new.md").exists()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("explorer-drop-hint").is_none());
+}

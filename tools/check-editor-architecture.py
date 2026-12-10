@@ -67,8 +67,15 @@ FORBIDDEN_EDIT_INTENTS = {
 # `scripts/check-markdown-architecture.mjs`).
 ADDON_CORE_PORTS = (
     ("commands", "block_move"),
+    # The heading outline rail reads the outline model and rail geometry.
+    ("interaction", "outline"),
+    # The selection toolbar reads its model and runs its commands.
+    ("interaction", "selection_toolbar"),
+    # Link completion reads its suggestions and the edit accepting one makes.
+    ("interaction", "link_completion"),
     ("localization",),
     ("syntax", "block_boundaries"),
+    ("syntax", "insert_boundaries"),
 )
 
 MARKDOWN_INTERNAL_SUBMODULES = {
@@ -93,6 +100,7 @@ CORE_SYNTAX_ALLOWED_FILES = {
     "lines.rs",
     "autolink.rs",
     "block_boundaries.rs",
+    "insert_boundaries.rs",
     "list_structure.rs",
     "front_matter.rs",
 }

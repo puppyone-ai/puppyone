@@ -13,9 +13,16 @@ use gpui_kit::component::Sizable as _;
 pub type OpenFile = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// Unified geometry & typography for every tool step and detail (`v1` Option A,
-/// borderless): strictly two sizes across Tools — 13px for step rows, 12px for
-/// all expanded details, diffs, search results, prose, and metadata.
+/// borderless): step rows sit at the meta size of the working status
+/// ([`tool_step_font_size`]), and 12px serves all expanded details, diffs,
+/// search results, prose, and metadata.
 pub const TOOL_ICON: f32 = 14.;
+/// Every tool glyph (and the step rows' left icon column): one size and one
+/// fine stroke for every state.
+pub const TOOL_GLYPH: f32 = 16.;
+/// 1.25px on screen, as the product's non-scaling glyph stroke; Lucide
+/// strokes are in its 24-unit view box.
+pub const TOOL_GLYPH_STROKE: f32 = 1.25 * 24. / TOOL_GLYPH;
 pub const ROW_PADDING: f32 = 6.;
 pub const STEP_OUTER_MARGIN: f32 = 4.;
 pub const GROUP_NEST_INDENT: f32 = 22.;
@@ -23,8 +30,16 @@ pub const GROUP_NEST_INDENT: f32 = 22.;
 pub const CARD_RADIUS: f32 = 8.;
 /// Unified interactive row / chip / control radius across the transcript.
 pub const ROW_RADIUS: f32 = 6.;
-pub const TOOL_STEP_FONT_SIZE: f32 = 13.;
-pub const TOOL_STEP_LINE_HEIGHT: f32 = 18.;
+/// Step rows and their folded summaries read at the working status's meta
+/// size (`AgentRunFeedback`, `--agent-font-size-meta`): 12px at the Medium
+/// preset, following the user's text size.
+pub fn tool_step_font_size() -> f32 {
+    theme::ty().left.meta
+}
+/// `--agent-meta-line-height`: 19px at the Medium preset.
+pub fn tool_step_line_height() -> f32 {
+    theme::ty().right.meta_line_height
+}
 pub const TOOL_DETAIL_FONT_SIZE: f32 = 12.;
 pub const TOOL_DETAIL_LINE_HEIGHT: f32 = 18.5;
 

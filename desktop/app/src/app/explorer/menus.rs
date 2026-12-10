@@ -568,9 +568,15 @@ impl Explorer {
             ));
         }
         let delete = paths;
-        rows.push(Some(
+        let mut delete_item =
             MenuItem::new(tf("workspace.node.deleteItems", &[("count", count.into())]))
-                .icon("trash-2")
+                .icon("trash-2");
+        // The chord the tree answers, beside the command it runs.
+        if capabilities.remove {
+            delete_item = delete_item.shortcut(super::keyboard::delete_shortcut_label());
+        }
+        rows.push(Some(
+            delete_item
                 .disabled(!capabilities.remove)
                 .danger()
                 .on_click(act(Box::new(move |s, w, cx| {

@@ -16,6 +16,14 @@ pub(in crate::file_bench::engines::view) struct LinkPress {
     position: Point<Pixels>,
     revision: u64,
     anchor: usize,
+    /// Pressed with the follow modifier (⌘ on macOS, Ctrl elsewhere).
+    command: bool,
+}
+
+/// The follow gesture of source text: the platform's primary modifier alone
+/// (GPUI's `secondary`: ⌘ on macOS, Ctrl elsewhere).
+fn follow_modifier(modifiers: &Modifiers) -> bool {
+    modifiers.secondary() && !modifiers.alt && !modifiers.shift
 }
 
 impl EditorView {
@@ -23,6 +31,7 @@ impl EditorView {
         &mut self,
         position: Point<Pixels>,
         release: bool,
+        command: bool,
     ) -> Option<super::super::extension::LinkActivation> {
         let layout = self.caches.layout.as_ref()?;
         if layout.revision != self.state.revision || !layout.bounds.contains(&position) {
@@ -31,7 +40,7 @@ impl EditorView {
         let point = layout.to_layout(position, self.scroll_y);
         let (offset, _) = layout.offset_at(point);
         for offset in [offset, self.state.doc.clamp(offset.saturating_sub(1))] {
-            if let Some(link) = self.extensions.link_at(&self.state, offset, release)
+            if let Some(link) = self.extensions.link_at(&self.state, offset, release, command)
                 && layout
                     .range_boxes(link.label.clone())
                     .iter()
@@ -75,18 +84,17 @@ impl EditorView {
         }
         self.secondary.clear();
         self.pointer.link_press = None;
-        if event.click_count == 1
-            && self.state.selection.is_empty()
-            && !self.composing()
-            && !self.read_only()
-        {
+        // Read-only documents follow their links too.
+        if event.click_count == 1 && self.state.selection.is_empty() && !self.composing() {
+            let command = follow_modifier(&event.modifiers);
             self.pointer.link_press =
-                self.link_for(event.position, false)
+                self.link_for(event.position, false, command)
                     .map(|activation| LinkPress {
                         activation,
                         position: event.position,
                         revision: self.state.revision,
                         anchor: self.state.selection.anchor,
+                        command,
                     });
         }
         let granularity = match event.click_count {
@@ -131,18 +139,55 @@ impl EditorView {
         );
     }
 
+    fn update_link_hover(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: &Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let over = self
+            .link_for(position, false, follow_modifier(modifiers))
+            .is_some();
+        if over != self.pointer.over_link {
+            self.pointer.over_link = over;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::file_bench::engines::view) fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pointer.drag.is_some() {
+            return;
+        }
+        if let Some(position) = self.pointer.position {
+            self.update_link_hover(position, &event.modifiers, cx);
+        }
+    }
+
     pub(in crate::file_bench::engines::view) fn mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pointer.position = Some(event.position);
         if self.pointer.link_press.as_ref().is_some_and(|press| {
             (press.position.x - event.position.x).abs() > px(4.)
                 || (press.position.y - event.position.y).abs() > px(4.)
                 || event.pressed_button != Some(MouseButton::Left)
         }) {
             self.pointer.link_press = None;
+        }
+        // A followable link under the pointer shows the pointing hand.
+        if event.pressed_button.is_none() {
+            self.update_link_hover(event.position, &event.modifiers, cx);
+        } else if self.pointer.over_link {
+            self.pointer.over_link = false;
+            cx.notify();
         }
 
         let max_scroll = self.max_scroll();
@@ -265,10 +310,9 @@ impl EditorView {
             && press.revision == self.state.revision
             && self.state.selection.is_empty()
             && !self.composing()
-            && !self.read_only()
             && (press.position.x - event.position.x).abs() <= px(4.)
             && (press.position.y - event.position.y).abs() <= px(4.)
-            && let Some(release) = self.link_for(event.position, true)
+            && let Some(release) = self.link_for(event.position, true, press.command)
             && release.key == press.activation.key
         {
             self.follow(release.action, press.anchor, cx);
@@ -301,9 +345,30 @@ impl EditorView {
             LinkAction::Workspace(paths) => {
                 cx.emit(super::super::editor::EditorEvent::OpenPaths(paths))
             }
+            LinkAction::WorkspaceAt { paths, fragment } => {
+                cx.emit(super::super::editor::EditorEvent::OpenPathsAt { paths, fragment })
+            }
             LinkAction::External(href) => cx.open_url(&href),
             LinkAction::Position(_) => {}
         }
+    }
+
+    /// `Mod-Enter`: follow the link the caret is in (its label, or right
+    /// after it). False when there is none, so the key does what it does
+    /// elsewhere.
+    pub fn follow_link_at_caret(&mut self, cx: &mut Context<Self>) -> bool {
+        let selection = self.state.selection;
+        if !selection.is_empty() || self.composing() {
+            return false;
+        }
+        let head = self.state.doc.clamp(selection.head);
+        for offset in [head, head.saturating_sub(1)] {
+            if let Some(link) = self.extensions.link_at(&self.state, offset, true, true) {
+                self.follow(link.action, selection.anchor, cx);
+                return true;
+            }
+        }
+        false
     }
 
     /// Follow a link a widget carries (a linked image).
@@ -338,6 +403,8 @@ impl EditorView {
     pub(crate) fn scroll_by(&mut self, dy: f32, _: &mut Window, cx: &mut Context<Self>) {
         let max = self.max_scroll();
         let next = (self.scroll_y + dy).clamp(0., max);
+        // The person scrolls: a pending top reveal stops holding the view.
+        self.pointer.reveal_top = None;
         if next != self.scroll_y {
             self.scroll_y = next;
             cx.notify();

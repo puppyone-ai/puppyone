@@ -801,6 +801,28 @@ fn a_referenced_workspace_path_opens_that_file() {
     assert_eq!(d.document.as_ref().unwrap().relative, Path::new("b.md"));
 }
 
+/// Several candidate paths: the first that exists opens, off the UI thread.
+#[test]
+fn a_referenced_link_opens_its_first_existing_candidate() {
+    let (_temp, mut d, ctx) = setup();
+    d.document = None;
+    d.client(
+        ClientMessage::OpenPaths {
+            paths: vec!["b".into(), "/b.md".into(), "b.markdown".into()],
+        },
+        &ctx,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while d.document.is_none() {
+        assert!(std::time::Instant::now() < deadline, "{:?}", d.error);
+        d.poll(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    wait(&mut d, &ctx);
+    assert!(d.error.is_none(), "{:?}", d.error);
+    assert_eq!(d.document.as_ref().unwrap().relative, Path::new("b.md"));
+}
+
 #[test]
 fn a_new_lease_of_the_same_storage_rebinds_the_working_copy_and_keeps_saving() {
     use crate::workspace::testing::Memory;

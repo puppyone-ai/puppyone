@@ -667,8 +667,13 @@ impl HostLink {
         })
     }
     /// `host:autostart`: this installation's login entry, where the
-    /// system has one.
+    /// system has one. Only an installed app has one: the entry's label is
+    /// the same for every build, so a source checkout (temporary, on a
+    /// development profile) never replaces the installed app's.
     pub fn autostart() -> Option<crate::workspace::hosts::process::Autostart> {
+        if !crate::platform::build_identity::current().packaged {
+            return None;
+        }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
         Some(crate::workspace::hosts::process::Autostart::new(
@@ -700,6 +705,14 @@ fn hostname() -> String {
 mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
+
+    /// A build that is not an installed app (a source checkout, this test)
+    /// offers no login entry, so it can never replace the installed app's.
+    #[test]
+    fn only_an_installed_app_offers_starting_at_login() {
+        assert!(!crate::platform::build_identity::current().packaged);
+        assert!(HostLink::autostart().is_none());
+    }
 
     /// Starting at login says so when the setting cannot be changed.
     #[cfg(target_os = "macos")]

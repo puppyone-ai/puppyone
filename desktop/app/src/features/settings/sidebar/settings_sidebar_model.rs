@@ -18,6 +18,8 @@ pub enum Page {
     General,
     Appearance,
     Typography,
+    /// The keyboard shortcut reference.
+    KeyboardShortcuts,
     CreateNew,
     OtherAppImports,
     Privacy,
@@ -87,6 +89,7 @@ impl Page {
             Self::General => "settings.general.title",
             Self::Appearance => "settings.appearance.title",
             Self::Typography => "settings.typography.title",
+            Self::KeyboardShortcuts => "settings.shortcuts.title",
             Self::CreateNew => "settings.createNew.title",
             Self::OtherAppImports => "settings.experimental.otherAppImports.title",
             Self::Privacy => "settings.privacy.title",
@@ -128,6 +131,11 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
         item(General, "settings.sidebar.general", "settings"),
         item(Appearance, "settings.sidebar.appearance", "monitor"),
         item(Typography, "settings.sidebar.typography", "type"),
+        item(
+            KeyboardShortcuts,
+            "settings.sidebar.keyboardShortcuts",
+            "keyboard",
+        ),
         item(Privacy, "settings.sidebar.privacy", "shield-check"),
         item(
             Experimental,
@@ -414,6 +422,7 @@ mod unit_tests {
                 Page::General,
                 Page::Appearance,
                 Page::Typography,
+                Page::KeyboardShortcuts,
                 Page::Privacy,
                 Page::Experimental
             ]

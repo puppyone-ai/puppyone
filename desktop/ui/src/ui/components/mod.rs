@@ -28,12 +28,13 @@ mod settings;
 mod sidebar;
 mod sidebar_status;
 mod spinner;
+mod split_card;
 mod stepper;
 mod surface;
 mod switch;
 mod tooltip;
 
-pub use agent_presence::{FilePresence, PresenceVariant};
+pub use agent_presence::{AgentChangedMark, FilePresence, PresenceVariant};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use checkbox::{native_checkbox, tinted_checkbox};
 pub use computer_mark::{
@@ -67,6 +68,7 @@ pub use sidebar::{
 pub use sidebar_status::{SidebarStatusKind, SidebarStatusMark};
 pub use machine_mark::{MachineMark, MachineMarkSize, MachinePlanBadge, PersonMark};
 pub use spinner::Spinner;
+pub use split_card::SplitDropCard;
 pub use stepper::Stepper;
 pub use surface::{
     SurfaceCorners, SurfaceElevation, SurfaceFrame, SurfaceStyledExt, SurfaceVariant, inner_radius,

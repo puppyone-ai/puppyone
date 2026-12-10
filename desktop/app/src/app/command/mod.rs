@@ -18,6 +18,11 @@ pub enum Command {
     /// ⌃Tab / ⌃⇧Tab: the next or previous editor tab.
     NextEditor,
     PreviousEditor,
+    /// Back / Forward through the documents the project's panes showed
+    /// (the Header's arrows, the platform's chords, the mouse's side
+    /// buttons).
+    NavigateBack,
+    NavigateForward,
     /// View → Toggle Full Screen.
     ToggleFullScreen,
     /// Editor pane menu "Open in default app".
@@ -164,8 +169,35 @@ shell_actions! {
     OpenHelp => Feedback,
     NextEditor => NextEditor,
     PreviousEditor => PreviousEditor,
+    NavigateBack => NavigateBack,
+    NavigateForward => NavigateForward,
     ToggleFullScreen => ToggleFullScreen,
     CloseBackgroundProject => CloseBackgroundProject,
+}
+
+/// The mouse's side buttons go back and forward (`MouseButton::Navigate`),
+/// wherever the pointer is in the window.
+pub fn mouse_navigation(
+    handler: impl Fn(Command, &mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let handler = handler.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                let command = match e.button {
+                    MouseButton::Navigate(NavigationDirection::Back) => Command::NavigateBack,
+                    MouseButton::Navigate(NavigationDirection::Forward) => Command::NavigateForward,
+                    _ => return,
+                };
+                if phase == DispatchPhase::Capture {
+                    handler(command, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 pub use super::menus::app_menus;

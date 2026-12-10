@@ -292,19 +292,19 @@ fn keyboard_moves_history_fences_renumbering_readonly_scroll_and_toggle_off(
     off_visual.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
-    off_view.update(off_visual, |v, cx| {
+    off_view.update_in(off_visual, |v, window, cx| {
         assert!(crate::file_bench::viewers::markdown::begin_block_drag_for_tests(v, 0, 2));
         let addon = v.plugin::<BlockDragAddon>().unwrap();
         assert!(
-            !addon.overlay(v, cx).is_empty(),
+            !addon.overlay(v, window, cx).is_empty(),
             "overlay renders while enabled"
         );
     });
     block_move::set_enabled(false);
-    off_view.update_in(off_visual, |v, _, cx| {
+    off_view.update_in(off_visual, |v, window, cx| {
         let addon = v.plugin::<BlockDragAddon>().unwrap();
         assert!(
-            addon.overlay(v, cx).is_empty(),
+            addon.overlay(v, window, cx).is_empty(),
             "overlay clears when disabled"
         );
         v.set_selection(Selection::cursor(0), cx);
@@ -339,4 +339,79 @@ fn blocks_move_by_keyboard_and_by_handle_with_the_experiment(cx: &mut TestAppCon
         assert_eq!(v.text(), "last\n\npara\n\n# A");
         assert_eq!(v.state().selection, Selection::range(0, v.text().len()));
     });
+}
+
+/// `readHandlePoint` (cd2dc8993): a widget's handle aligns to the top of
+/// its visible surface, below the block gap the widget carries as padding;
+/// text centres it on the first row.
+#[gpui::test]
+fn the_handle_aligns_to_a_widgets_visible_top(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    let text = "intro\n\n```js\nlet a = 1;\nlet b = 2;\n```\n";
+    let (view, cx) = setup(cx, text);
+    block_move::set_enabled(true);
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+    };
+    draw(cx);
+    let code = text.find("let a").unwrap();
+    let (block, inset, at) = view.read_with(cx, |v, _| {
+        let layout = v.layout().unwrap();
+        let block = layout
+            .blocks
+            .iter()
+            .find(|b| b.source.start <= code && code <= b.source.end)
+            .unwrap()
+            .clone();
+        (
+            block.bounds,
+            block.inset,
+            layout.range_boxes(code..code + 1)[0].center(),
+        )
+    });
+    assert!(inset > px(0.), "the code block carries its gap as padding");
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    draw(cx);
+    let handle = cx.debug_bounds("md-block-drag-handle").expect("a handle");
+    let expected = block.top() + inset + px(12.);
+    assert!(
+        (handle.center().y - expected).abs() < px(0.5),
+        "{:?} vs {:?}",
+        handle.center().y,
+        expected
+    );
+    // A formula's surface starts at its block's top: 12px below it, not
+    // halfway down its first 52px.
+    let (view, cx) = setup(cx, "intro\n\n$$\nx^2\n$$\n");
+    draw(cx);
+    let (block, inset) = view.read_with(cx, |v, _| {
+        let b = v
+            .layout()
+            .unwrap()
+            .blocks
+            .iter()
+            .find(|b| b.source.start == 7)
+            .unwrap()
+            .clone();
+        (b.bounds, b.inset)
+    });
+    assert_eq!(inset, px(0.));
+    cx.simulate_mouse_move(block.center(), None, Modifiers::none());
+    draw(cx);
+    let handle = cx.debug_bounds("md-block-drag-handle").expect("a handle");
+    assert!((handle.center().y - (block.top() + px(12.))).abs() < px(0.5));
+    // A paragraph centres it on its first row.
+    let intro = view.read_with(cx, |v, _| v.layout().unwrap().range_boxes(0..1)[0]);
+    cx.simulate_mouse_move(
+        point(intro.center().x, intro.center().y),
+        None,
+        Modifiers::none(),
+    );
+    draw(cx);
+    let handle = cx.debug_bounds("md-block-drag-handle").expect("a handle");
+    assert!((handle.center().y - intro.center().y).abs() < px(2.));
+    block_move::set_enabled(false);
 }

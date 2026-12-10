@@ -122,6 +122,8 @@ struct PlannedBlock {
     height: f32,
     /// A block widget (not a line box).
     widget: bool,
+    /// The widget's [`BlockWidget::surface_inset`].
+    inset: f32,
 }
 
 /// One built document: the element tree and the plan it was built from.
@@ -273,6 +275,10 @@ impl EditorElement {
             let lines = block.lines();
             let source = doc.line_range(lines.start).start..doc.line_range(lines.end - 1).end;
             let mut is_widget = matches!(block, Block::Widget { .. });
+            let inset = match block {
+                Block::Widget { widget, .. } => widget.surface_inset(),
+                Block::Line { .. } => 0.,
+            };
             let (element, height) = match block {
                 Block::Line { line, style } => rcx.line(
                     source.clone(),
@@ -363,6 +369,11 @@ impl EditorElement {
                 top: y,
                 height,
                 widget: is_widget,
+                inset: if is_widget {
+                    inset.clamp(0., height)
+                } else {
+                    0.
+                },
             });
             y += height;
         }
@@ -482,6 +493,7 @@ impl EditorElement {
                     origin + point(px(0.), px(b.top)),
                     size(px(frame.column_width), px(b.height)),
                 ),
+                inset: px(b.inset),
                 #[cfg(feature = "dev-capture")]
                 lines: b.lines.clone(),
                 source: b.source.clone(),
@@ -535,6 +547,34 @@ impl EditorElement {
                     v.scroll_y = (top - SCROLL_MARGIN).max(0.);
                 } else if bottom + SCROLL_MARGIN > v.scroll_y + height {
                     v.scroll_y = bottom + SCROLL_MARGIN - height;
+                }
+            }
+            if let Some((offset, margin)) = v.pointer.reveal_top
+                && settled
+            {
+                let doc = &v.state.doc;
+                let offset = doc.clamp(offset);
+                let exact = layout.covers(offset).then(|| {
+                    let line = doc.line_index(offset);
+                    let block = layout
+                        .blocks
+                        .iter()
+                        .find(|b| b.source.start <= offset && offset <= b.source.end)
+                        .filter(|b| doc.line_index(b.source.start) == line);
+                    let top = block
+                        .map_or_else(|| layout.caret(offset, false).row_top, |b| b.bounds.top());
+                    f32::from(top - bounds.top()) + frame.scroll
+                });
+                let top = exact.or_else(|| v.estimated_block_of(offset).map(|(top, _)| top));
+                match top {
+                    Some(top) => {
+                        let target = (top - margin).clamp(0., layout.max_scroll());
+                        if exact.is_some() || (target - v.scroll_y).abs() < 0.5 {
+                            v.pointer.reveal_top = None;
+                        }
+                        v.scroll_y = target;
+                    }
+                    None => v.pointer.reveal_top = None,
                 }
             }
             // A caret reveal moved away from the anchor: the next frame
@@ -614,7 +654,14 @@ impl Element for EditorElement {
         cx: &mut App,
     ) {
         let Prepainted { frame, hitbox } = prepainted;
-        window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        // A link a click follows shows the pointing hand (the product's
+        // `cursor: pointer` on rendered links); text shows the I-beam.
+        let cursor = if self.view.read(cx).pointer.over_link {
+            crate::theme::navigation_cursor()
+        } else {
+            CursorStyle::IBeam
+        };
+        window.set_cursor_style(cursor, hitbox);
 
         // Plugin underlays (e.g. FindPlugin match highlights, binary-searched
         // over visible viewport byte range, `TA-13`, `TA-20`).

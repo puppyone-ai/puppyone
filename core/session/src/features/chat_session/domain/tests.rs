@@ -164,3 +164,35 @@ fn runtime_lists_keep_the_registry_and_drop_uninstalled_or_hidden_agents() {
         ["Codex", "OpenCode"]
     );
 }
+
+/// `agent-tool-input.ts`: a call's purpose and target come from its
+/// arguments, structured or encoded, as one bounded line.
+#[test]
+fn a_tool_call_names_its_purpose_and_target_from_its_arguments() {
+    use super::tool_input::{generic_tool_summary, informative_tool_label, purpose_for_activity};
+    use crate::agent::contract::dto::Part;
+    let tool = |detail: serde_json::Value, label: &str| -> Part {
+        typed(json!({"id": "tool", "turnId": "turn", "itemId": "tool", "kind": "tool",
+            "label": label, "status": "completed", "sequence": 1, "detail": detail}))
+    };
+    let described = tool(
+        json!({"arguments": json!({"title": "  Check\n   the   layout  "}).to_string()}),
+        "lookup",
+    );
+    assert_eq!(purpose_for_activity(&described), "Check the layout");
+    let queries = tool(
+        json!({"input": {"queries": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]}}),
+        "search",
+    );
+    assert_eq!(purpose_for_activity(&queries), "");
+    assert_eq!(generic_tool_summary(&queries), "a, b, c, d, e, f, g, h");
+    let long = tool(json!({"input": {"description": "x".repeat(600)}}), "Tool");
+    assert_eq!(text::len16(&purpose_for_activity(&long)), 512);
+    for label in ["Tool", "mcp: tool", "Run command", "tool activity", " bash "] {
+        assert_eq!(informative_tool_label(&tool(json!({}), label)), "", "{label}");
+    }
+    assert_eq!(
+        informative_tool_label(&tool(json!({}), "persome.context")),
+        "persome.context"
+    );
+}

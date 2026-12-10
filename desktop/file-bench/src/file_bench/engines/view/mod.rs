@@ -30,7 +30,11 @@ pub use self::{
     interaction::{commands, find},
     layout::{element, projection, render},
 };
-use self::{extension::EditIntent, interaction::commands::Motion, layout::element::EditorElement};
+use self::{
+    extension::EditIntent,
+    interaction::{commands::Motion, lines::LineCommand},
+    layout::element::EditorElement,
+};
 use crate::ui::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui::{prelude::*, *};
 
@@ -71,6 +75,16 @@ actions!(
         Indent,
         Outdent,
         Cancel,
+        MoveLineUp,
+        MoveLineDown,
+        CopyLineUp,
+        CopyLineDown,
+        DeleteLine,
+        InsertBlankLine,
+        SelectLine,
+        IndentMore,
+        IndentLess,
+        GoToMatchingBracket,
     ]
 );
 
@@ -130,8 +144,23 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-v", Paste, c),
         KeyBinding::new("secondary-z", Undo, c),
         KeyBinding::new("secondary-shift-z", Redo, c),
+        // CodeMirror's line commands (`standardKeymap` / `defaultKeymap`).
+        KeyBinding::new("alt-up", MoveLineUp, c),
+        KeyBinding::new("alt-down", MoveLineDown, c),
+        KeyBinding::new("alt-shift-up", CopyLineUp, c),
+        KeyBinding::new("alt-shift-down", CopyLineDown, c),
+        KeyBinding::new("secondary-shift-k", DeleteLine, c),
+        KeyBinding::new("secondary-enter", InsertBlankLine, c),
+        KeyBinding::new("secondary-]", IndentMore, c),
+        KeyBinding::new("secondary-[", IndentLess, c),
+        KeyBinding::new("secondary-shift-\\", GoToMatchingBracket, c),
     ]);
-    if crate::platform::conventions::Conventions::current().emacs_line_bindings {
+    let conventions = crate::platform::conventions::Conventions::current();
+    cx.bind_keys([KeyBinding::new(conventions.select_line_key, SelectLine, c)]);
+    if conventions.redo_with_primary_y {
+        cx.bind_keys([KeyBinding::new("secondary-y", Redo, c)]);
+    }
+    if conventions.emacs_line_bindings {
         cx.bind_keys([
             KeyBinding::new("ctrl-a", MoveLineStart, c),
             KeyBinding::new("ctrl-e", MoveLineEnd, c),
@@ -153,7 +182,7 @@ impl Render for EditorView {
         let mut overlays = Vec::new();
         for plugin in &self.extensions.plugins {
             headers.extend(plugin.header(self, cx));
-            overlays.extend(plugin.overlay(self, cx));
+            overlays.extend(plugin.overlay(self, window, cx));
         }
         self.has_header_banner = !headers.is_empty();
 
@@ -187,11 +216,17 @@ impl Render for EditorView {
         let widget_focus =
             !self.focus.is_focused(window) && self.focus.contains_focused(window, cx);
         let mut scoped = self.extensions.bind_actions(body, cx);
-        for ext_ctx in self.extensions.key_contexts().into_iter().rev() {
-            scoped = div()
-                .size_full()
-                .when(!widget_focus, |d| d.key_context(ext_ctx))
-                .child(scoped);
+        // One context entry holds every extension's identifier: nested
+        // entries would rank an outer extension's bindings below a binding
+        // without context (GPUI ranks those as deep as the focused entry),
+        // so a window-wide key would take a format's own key.
+        let ext_contexts = self.extensions.key_contexts();
+        if !ext_contexts.is_empty() && !widget_focus {
+            let mut context = gpui::KeyContext::default();
+            for ext_ctx in ext_contexts {
+                context.add(ext_ctx);
+            }
+            scoped = div().size_full().key_context(context).child(scoped);
         }
 
         let root = div()
@@ -199,11 +234,17 @@ impl Render for EditorView {
             .relative()
             .size_full()
             .when(!widget_focus, |d| d.key_context(KEY_CONTEXT))
-            .on_hover(cx.listener(|s, hovered: &bool, _, _| {
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
                 if !hovered {
                     s.pointer.link_press = None;
+                    s.pointer.position = None;
+                    if s.pointer.over_link {
+                        s.pointer.over_link = false;
+                        cx.notify();
+                    }
                 }
             }))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -260,6 +301,36 @@ impl Render for EditorView {
             .on_action(cx.listener(|v, _: &Indent, _, cx| v.edit_intent(EditIntent::Tab, cx)))
             .on_action(cx.listener(|v, _: &Outdent, _, cx| v.edit_intent(EditIntent::BackTab, cx)))
             .on_action(cx.listener(|v, _: &Cancel, _, cx| v.edit_intent(EditIntent::Escape, cx)))
+            .on_action(cx.listener(|v, _: &MoveLineUp, _, cx| {
+                v.line_command(LineCommand::Move { up: true }, cx)
+            }))
+            .on_action(cx.listener(|v, _: &MoveLineDown, _, cx| {
+                v.line_command(LineCommand::Move { up: false }, cx)
+            }))
+            .on_action(cx.listener(|v, _: &CopyLineUp, _, cx| {
+                v.line_command(LineCommand::Copy { up: true }, cx)
+            }))
+            .on_action(cx.listener(|v, _: &CopyLineDown, _, cx| {
+                v.line_command(LineCommand::Copy { up: false }, cx)
+            }))
+            .on_action(
+                cx.listener(|v, _: &DeleteLine, _, cx| v.line_command(LineCommand::Delete, cx)),
+            )
+            .on_action(cx.listener(|v, _: &InsertBlankLine, _, cx| {
+                v.line_command(LineCommand::InsertBlank, cx)
+            }))
+            .on_action(
+                cx.listener(|v, _: &SelectLine, _, cx| v.line_command(LineCommand::SelectLine, cx)),
+            )
+            .on_action(cx.listener(|v, _: &IndentMore, _, cx| {
+                v.line_command(LineCommand::Indent { more: true }, cx)
+            }))
+            .on_action(cx.listener(|v, _: &IndentLess, _, cx| {
+                v.line_command(LineCommand::Indent { more: false }, cx)
+            }))
+            .on_action(cx.listener(|v, _: &GoToMatchingBracket, _, cx| {
+                v.line_command(LineCommand::MatchingBracket, cx)
+            }))
             .on_action(cx.listener(|v, _: &SelectAll, _, cx| v.select_all(cx)))
             .on_action(cx.listener(|v, _: &Copy, _, cx| v.copy(false, cx)))
             .on_action(cx.listener(|v, _: &Cut, _, cx| v.copy(true, cx)))

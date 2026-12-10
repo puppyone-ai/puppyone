@@ -93,6 +93,39 @@ pub struct Conventions {
     /// Whether text editors install Emacs-style `Ctrl+A`/`Ctrl+E`/`Ctrl+D` line
     /// navigation bindings (standard on macOS, where `Ctrl` is separate from `Cmd`).
     pub emacs_line_bindings: bool,
+    /// Whether the Markdown editor's insertion shortcuts and list / quote
+    /// alternates use `Cmd+Option` (macOS, where several `Cmd+Shift` chords
+    /// belong to the system) instead of `Ctrl+Shift` (the product's
+    /// `MARKDOWN_SHORTCUT_DEFINITIONS` `mac` keys).
+    pub markdown_option_shortcuts: bool,
+    /// Whether document editors also redo with `Ctrl+Y` (Windows / Linux)
+    /// besides `Mod+Shift+Z`.
+    pub redo_with_primary_y: bool,
+    /// CodeMirror's `selectLine` chord: `Ctrl-L` on macOS (where `Cmd-L` is
+    /// taken), `Alt-L` elsewhere.
+    pub select_line_key: &'static str,
+    /// CodeMirror's `foldCode` / `unfoldCode` chords: `Cmd-Alt-[` / `Cmd-Alt-]`
+    /// on macOS, `Ctrl-Shift-[` / `Ctrl-Shift-]` elsewhere.
+    pub fold_code_key: &'static str,
+    pub unfold_code_key: &'static str,
+    /// Back / Forward through the documents a project showed. macOS:
+    /// `Cmd-Option-Left` / `Cmd-Option-Right` (Obsidian's). Windows and
+    /// Linux: `Ctrl-Alt-Left` / `Ctrl-Alt-Right`, not the browsers' `Alt-Left`
+    /// / `Alt-Right`, which move the caret by word in every document editor
+    /// (`MoveGroupLeft` / `MoveGroupRight`) and would never reach the window
+    /// from a document.
+    pub navigate_back_key: &'static str,
+    pub navigate_forward_key: &'static str,
+    /// The same chords as tooltips show them.
+    pub navigate_back_label: &'static str,
+    pub navigate_forward_label: &'static str,
+    /// Keycap label of the Control key (shortcut references).
+    pub control_keycap: &'static str,
+    /// Keycap label of the platform key (`Cmd` / `Win` / `Super`).
+    pub platform_keycap: &'static str,
+    /// Whether the Explorer deletes with `Cmd+Backspace` besides plain
+    /// `Delete` (macOS, whose keycaps say Delete on the Backspace key).
+    pub delete_with_primary_backspace: bool,
     /// Whether terminal clipboard shortcuts use the platform modifier (`Cmd+C/V/A`
     /// on macOS) instead of `Ctrl+Shift+C/V/A` (Windows/Linux).
     pub terminal_clipboard_uses_platform_modifier: bool,
@@ -152,6 +185,18 @@ impl Conventions {
                 last_window_close_quits: false,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: true,
+                markdown_option_shortcuts: true,
+                redo_with_primary_y: false,
+                select_line_key: "ctrl-l",
+                fold_code_key: "secondary-alt-[",
+                unfold_code_key: "secondary-alt-]",
+                navigate_back_key: "secondary-alt-left",
+                navigate_forward_key: "secondary-alt-right",
+                navigate_back_label: "⌥⌘←",
+                navigate_forward_label: "⌥⌘→",
+                control_keycap: "Ctrl",
+                platform_keycap: "⌘",
+                delete_with_primary_backspace: true,
                 terminal_clipboard_uses_platform_modifier: true,
                 has_macos_app_visibility_shortcuts: true,
                 append_ui_font_fallbacks: false,
@@ -186,6 +231,18 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                markdown_option_shortcuts: false,
+                redo_with_primary_y: true,
+                select_line_key: "alt-l",
+                fold_code_key: "ctrl-shift-[",
+                unfold_code_key: "ctrl-shift-]",
+                navigate_back_key: "ctrl-alt-left",
+                navigate_forward_key: "ctrl-alt-right",
+                navigate_back_label: "Ctrl+Alt+←",
+                navigate_forward_label: "Ctrl+Alt+→",
+                control_keycap: "Ctrl",
+                platform_keycap: "Win",
+                delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,
                 append_ui_font_fallbacks: true,
@@ -220,6 +277,18 @@ impl Conventions {
                 last_window_close_quits: true,
                 sidebar_footer_visible: false,
                 emacs_line_bindings: false,
+                markdown_option_shortcuts: false,
+                redo_with_primary_y: true,
+                select_line_key: "alt-l",
+                fold_code_key: "ctrl-shift-[",
+                unfold_code_key: "ctrl-shift-]",
+                navigate_back_key: "ctrl-alt-left",
+                navigate_forward_key: "ctrl-alt-right",
+                navigate_back_label: "Ctrl+Alt+←",
+                navigate_forward_label: "Ctrl+Alt+→",
+                control_keycap: "Ctrl",
+                platform_keycap: "Super",
+                delete_with_primary_backspace: false,
                 terminal_clipboard_uses_platform_modifier: false,
                 has_macos_app_visibility_shortcuts: false,
                 append_ui_font_fallbacks: true,
@@ -252,6 +321,29 @@ impl Conventions {
                 self.primary_modifier_symbol, self.shift_modifier_symbol
             ),
         }
+    }
+
+    /// Keycaps of a chord's modifiers in the platform's reading order
+    /// (`⌃⌥⇧⌘` on macOS, `Ctrl Alt Shift Win` elsewhere).
+    pub fn modifier_keycaps(
+        &self,
+        control: bool,
+        alt: bool,
+        shift: bool,
+        platform: bool,
+    ) -> Vec<&'static str> {
+        let trim = |symbol: &'static str| symbol.trim_end_matches('+');
+        // Apple's ⌃⌥⇧⌘ and Windows' Ctrl+Alt+Shift+Win read the same way.
+        let order = [
+            (control, self.control_keycap),
+            (alt, trim(self.alt_modifier_symbol)),
+            (shift, trim(self.shift_modifier_symbol)),
+            (platform, self.platform_keycap),
+        ];
+        order
+            .into_iter()
+            .filter_map(|(held, label)| held.then_some(label))
+            .collect()
     }
 
     /// Optical vertical lift (px) for single-line Header text: on macOS GPUI
@@ -321,6 +413,33 @@ mod unit_tests {
         assert_eq!(mac.reveal_label_key, "workspace.node.revealInFinder");
         assert_eq!(win.reveal_label_key, "native.desktop.showInExplorer");
         assert_eq!(linux.reveal_label_key, "native.desktop.showInFiles");
+
+        assert_eq!(
+            mac.modifier_keycaps(false, true, true, true),
+            ["⌥", "⇧", "⌘"]
+        );
+        assert_eq!(
+            win.modifier_keycaps(true, true, true, false),
+            ["Ctrl", "Alt", "Shift"]
+        );
+        assert_eq!(linux.modifier_keycaps(false, false, false, true), ["Super"]);
+        assert!(!mac.redo_with_primary_y && win.redo_with_primary_y && linux.redo_with_primary_y);
+        assert_eq!(mac.select_line_key, "ctrl-l");
+        assert_eq!(win.select_line_key, "alt-l");
+        assert_eq!(mac.fold_code_key, "secondary-alt-[");
+        assert_eq!(linux.unfold_code_key, "ctrl-shift-]");
+        assert_eq!(
+            (mac.navigate_back_key, mac.navigate_forward_key),
+            ("secondary-alt-left", "secondary-alt-right")
+        );
+        for other in [win, linux] {
+            assert_eq!(
+                (other.navigate_back_key, other.navigate_forward_key),
+                ("ctrl-alt-left", "ctrl-alt-right")
+            );
+            assert_eq!(other.navigate_back_label, "Ctrl+Alt+←");
+        }
+        assert_eq!(mac.navigate_forward_label, "⌥⌘→");
 
         assert_eq!(mac.header_text_optical_y(), -1.5);
         assert_eq!(win.header_text_optical_y(), 0.);

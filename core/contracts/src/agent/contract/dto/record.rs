@@ -18,6 +18,28 @@ pub struct Record(Map<String, Value>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecordRef<'a>(&'a Map<String, Value>);
 
+/// An open record read in place, or decoded from the JSON text a provider
+/// sent instead of an object ([`RecordRef::arguments`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArgumentsRecord<'a> {
+    InPlace(RecordRef<'a>),
+    Decoded(Record),
+}
+
+impl ArgumentsRecord<'_> {
+    pub fn view(&self) -> RecordRef<'_> {
+        match self {
+            Self::InPlace(record) => *record,
+            Self::Decoded(record) => record.view(),
+        }
+    }
+}
+
+/// Encoded arguments longer than this (UTF-16 units) are not decoded.
+pub const MAX_ENCODED_ARGUMENTS: usize = 64 * 1024;
+/// How many encodings deep [`RecordRef::arguments`] reads.
+const MAX_ARGUMENT_ENCODINGS: usize = 2;
+
 static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
 
 impl Record {
@@ -95,6 +117,59 @@ impl<'a> RecordRef<'a> {
     }
     pub fn list_len(&self, key: &str) -> Option<usize> {
         self.get(key).and_then(Value::as_array).map(Vec::len)
+    }
+    /// `record[key]` when it is a list of strings only.
+    pub fn texts(&self, key: &str) -> Option<Vec<&'a str>> {
+        self.get(key)
+            .and_then(Value::as_array)?
+            .iter()
+            .map(Value::as_str)
+            .collect()
+    }
+    /// Whether `record[key]` is text encoding a JSON object or list (one too
+    /// long to read counts as encoded): arguments, not a command a shell
+    /// would run. Shell blocks and tests (`{ echo; }`, `[ -f x ]`) are not.
+    pub fn is_encoded_json(&self, key: &str) -> bool {
+        let Some(raw) = self.text(key).map(text::trim) else {
+            return false;
+        };
+        (raw.starts_with('{') || raw.starts_with('['))
+            && (text::len16(raw) > MAX_ENCODED_ARGUMENTS
+                || serde_json::from_str::<serde::de::IgnoredAny>(raw).is_ok())
+    }
+    /// `record[key]` read as a tool's arguments, which providers send
+    /// structured or as a completed JSON string (`inputForActivity`): the
+    /// object itself, the object a JSON string encodes, or the one inside
+    /// ACP's lone `{ value }` wrapper of a non-object input. Partial JSON
+    /// is never guessed at, and anything else reads as an empty record.
+    /// `None` when `record[key]` is missing or `null` (`??`).
+    pub fn arguments(&self, key: &str) -> Option<ArgumentsRecord<'a>> {
+        fn wrapped(map: &Map<String, Value>) -> Option<&str> {
+            (map.len() == 1).then(|| map.get("value")?.as_str())?
+        }
+        fn decode(text: &str, depth: usize) -> Map<String, Value> {
+            if depth > MAX_ARGUMENT_ENCODINGS || text::len16(text) > MAX_ENCODED_ARGUMENTS {
+                return Map::new();
+            }
+            match serde_json::from_str::<Value>(text) {
+                Ok(Value::Object(_)) if depth + 1 > MAX_ARGUMENT_ENCODINGS => Map::new(),
+                Ok(Value::Object(map)) => match wrapped(&map) {
+                    Some(inner) => decode(inner, depth + 2),
+                    None => map,
+                },
+                Ok(Value::String(inner)) => decode(&inner, depth + 1),
+                _ => Map::new(),
+            }
+        }
+        let value = self.get(key).filter(|value| !value.is_null())?;
+        Some(match value {
+            Value::Object(map) => match wrapped(map) {
+                Some(inner) => ArgumentsRecord::Decoded(Record(decode(inner, 1))),
+                None => ArgumentsRecord::InPlace(RecordRef(map)),
+            },
+            Value::String(encoded) => ArgumentsRecord::Decoded(Record(decode(encoded, 0))),
+            _ => ArgumentsRecord::Decoded(Record::default()),
+        })
     }
     pub fn display(&self, key: &str) -> Option<String> {
         self.get(key)

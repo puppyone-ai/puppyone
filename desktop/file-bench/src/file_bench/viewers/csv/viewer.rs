@@ -56,6 +56,7 @@ impl ViewerSurface for CsvSurface {
         cx: &mut App,
     ) {
         self.editor.update(cx, |e, cx| {
+            e.set_reference_source(context.as_ref().map(|c| c.source.clone()));
             e.set_reference_resolver(
                 context.map(|context| {
                     std::rc::Rc::new(move |target: &str| Some(context.resolve(target)))
@@ -81,9 +82,16 @@ impl ViewerSurface for CsvSurface {
                     },
                     cx,
                 ),
-                CsvEvent::OpenReference(paths) => {
-                    events(SurfaceEvent::OpenPaths(paths.clone()), cx)
-                }
+                CsvEvent::OpenReference { paths, fragment } => events(
+                    match fragment {
+                        Some(fragment) => SurfaceEvent::OpenPathsAt {
+                            paths: paths.clone(),
+                            fragment: fragment.clone(),
+                        },
+                        None => SurfaceEvent::OpenPaths(paths.clone()),
+                    },
+                    cx,
+                ),
             }),
         )
     }
@@ -112,8 +120,9 @@ impl ViewerSurface for CsvSurface {
         let ed = self.editor.read(cx);
         if ed.is_live() {
             let (scroll_x, scroll_y) = ed.view_scroll();
+            // The live table's selection is its active cell (row, column).
             Some(SurfaceViewState {
-                selection: None,
+                selection: ed.active_cell_position(),
                 scroll_y,
                 scroll_x,
                 mode: Some("live".into()),
@@ -145,6 +154,9 @@ impl ViewerSurface for CsvSurface {
             e.set_live(want_live, window, cx);
             if want_live {
                 e.set_view_scroll(state.scroll_x, state.scroll_y, cx);
+                if let Some(cell) = state.selection {
+                    e.restore_active_cell(cell, cx);
+                }
             } else if let Some(source) = e.source_editor_entity() {
                 source.update(cx, |src, cx| {
                     if let Some((anchor, head)) = state.clamped_selection(src.text()) {
@@ -159,6 +171,9 @@ impl ViewerSurface for CsvSurface {
             e.set_read_only(read_only, cx);
             e.set_appearance(dark, scale, cx);
         });
+    }
+    fn reveal_fragment(&self, fragment: &str, _: &mut Window, cx: &mut App) -> bool {
+        self.editor.update(cx, |e, cx| e.reveal_fragment(fragment, cx))
     }
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {
         match cmd {

@@ -11,6 +11,10 @@ Nothing is uploaded or published.
     VITE_DESKTOP_CLOUD_WEB_URL=https://puppyone.ai \\
     python3 tools/release/package-macos.py --channel internal --build-number 12
 
+A personal dev package may carry a local label (`--channel dev --display-name
+"puppyone herb"`): the bundle, menus and windows use it, while the bundle
+identifier, data directory and keychain accounts stay the dev channel's.
+
 Published channels (internal, stable) need a clean tree, a build number and
 a passing `tools/verify.py` receipt for the source being packaged. `--dry-run`
 prints the plan and builds nothing; `--release` refuses to package a stable
@@ -68,6 +72,9 @@ def main():
     parser.add_argument('--release', action='store_true',
                         help='Stable only: fail unless it can be Developer ID signed and notarized')
     parser.add_argument('--expected-tag', help='The release tag this build must exactly match (v<version>)')
+    parser.add_argument('--display-name',
+                        help='Dev only: a local label for the app (bundle, menus, windows); '
+                             'its identifier, data and sign-in stay the dev channel\'s')
     args = parser.parse_args()
 
     commit, dirty = identity.source_state(ROOT)
@@ -82,17 +89,19 @@ def main():
                                              os.environ.get('VITE_DESKTOP_CLOUD_WEB_URL'))
         if args.expected_tag is not None:
             identity.check_release_tag(release, args.expected_tag)
+        label = identity.local_display_name(args.channel, args.display_name)
     except ValueError as error:
         raise SystemExit(str(error))
     policy = identity.policy(args.channel)
+    name = label or policy['name']
     out = args.out if args.flat_out else args.out / args.channel
-    app = out / f'{policy["name"]}.app'
+    app = out / f'{name}.app'
     try:
-        stamps = identity.build_environment(release, args.update_feed_url)
+        stamps = identity.build_environment(release, args.update_feed_url, display_name=label)
     except ValueError as error:
         raise SystemExit(str(error))
     signing = sign.plan(args.channel, os.environ)
-    print(f'{policy["name"]} {release["version"]} ({policy["id"]}) → {app}')
+    print(f'{name} {release["version"]} ({policy["id"]}) → {app}')
     print(f'Cloud: {cloud["apiBase"]} · {cloud["webOrigin"]}')
     print(f'Update feed: {stamps.get("PUPPYONE_UPDATE_FEED_URL", "none (updates disabled)")}')
     if signing['release']:
@@ -120,7 +129,8 @@ def main():
     stamped_json = json.loads(stamped.stdout or '{}') if stamped.returncode == 0 else {}
     if (stamped.returncode != 0
             or stamped_json.get('version') != release['version']
-            or stamped_json.get('updateFeedUrl') != stamps.get('PUPPYONE_UPDATE_FEED_URL')):
+            or stamped_json.get('updateFeedUrl') != stamps.get('PUPPYONE_UPDATE_FEED_URL')
+            or stamped_json.get('localDisplayName') != label):
         raise SystemExit(f'{binary} is not stamped as {release["version"]} ({stamps.get("PUPPYONE_UPDATE_FEED_URL")}); build it with this script')
 
     # The channel's folder holds this build's artifacts only.
@@ -132,7 +142,8 @@ def main():
         args.build_info_out.parent.mkdir(parents=True, exist_ok=True)
         args.build_info_out.write_bytes(build_info_bytes)
     icon_source = icon.source_for(args.channel)
-    info = identity.info_plist(release, bundle.document_types(), bundle.cli_declaration())
+    info = identity.info_plist(release, bundle.document_types(), bundle.cli_declaration(),
+                               display_name=label)
     bundle.assemble(app, binary, info, resources={
         'desktop-cloud.json': json.dumps(cloud).encode(),
         'build-info.json': build_info_bytes,
@@ -148,14 +159,14 @@ def main():
             sign.notarize(app, signing['notarization'], os.environ)
             sign.verify_release_app(app)
         archive = dmg.archive(app, out / f'{stem}.zip')
-        image = dmg.create(app, out / f'{stem}.dmg', f'{policy["name"]} Installer',
+        image = dmg.create(app, out / f'{stem}.dmg', f'{name} Installer',
                            ROOT / 'assets/release/dmg-background.tiff')
         sign.sign(image, signer, keychain)
         if signing['release']:
             sign.notarize(image, signing['notarization'], os.environ)
     metadata = feed.write(out, args.channel, release['version'], [archive], released=release['builtAt'])
     packaged.verify_macos(out, args.channel, tag=args.expected_tag,
-                          update_feed=stamps.get('PUPPYONE_UPDATE_FEED_URL'))
+                          update_feed=stamps.get('PUPPYONE_UPDATE_FEED_URL'), display_name=label)
     for artifact in (app, archive, image, metadata):
         print(f'Packaged {artifact}')
 

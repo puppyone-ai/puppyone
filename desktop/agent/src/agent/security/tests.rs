@@ -45,6 +45,19 @@ fn reads_bounded_line_windows_and_writes_only_regular_workspace_files() {
         std::fs::read_to_string(Path::new(&root).join("nested/result.txt")).unwrap(),
         "safe"
     );
+    // A name that merely begins with two dots is not a parent traversal.
+    assert_eq!(
+        delegate
+            .write_text_file(&json!({"path": "..notes/today.md", "content": "inside"}))
+            .unwrap(),
+        json!({})
+    );
+    assert_eq!(
+        delegate
+            .read_text_file(&json!({"path": "..notes/today.md"}))
+            .unwrap(),
+        json!({"content": "inside"})
+    );
 }
 
 #[test]

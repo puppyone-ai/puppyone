@@ -59,11 +59,45 @@ impl EditorArea {
         let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
         for (slot, editor) in hosts {
             let references = self.references(slot, cx);
+            let completion = self.completion(slot, cx);
             editor.update(cx, |s, cx| {
                 s.set_reference_context(references, cx);
+                s.set_completion_context(completion, cx);
             });
         }
         cx.notify();
+    }
+    /// Hands every open editor the workspace's new backlink index (the
+    /// headings and columns `[[Note#` completion offers).
+    pub fn refresh_completion(&mut self, cx: &mut Context<Self>) {
+        let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
+        for (slot, editor) in hosts {
+            let completion = self.completion(slot, cx);
+            editor.update(cx, |s, cx| s.set_completion_context(completion, cx));
+        }
+        cx.notify();
+    }
+    /// What link completion offers a document besides its references: the
+    /// headings and columns of the other documents of its workspace, from
+    /// the workspace's backlink index.
+    pub(super) fn completion(
+        &self,
+        slot: u64,
+        cx: &mut App,
+    ) -> Option<crate::file_bench::navigation::CompletionContext> {
+        if self.file_mode {
+            return None;
+        }
+        let workspace = self.docs.read(cx).slot(slot)?.workspace.clone()?;
+        let outlines = self
+            .explorer
+            .read(cx)
+            .backlinks(&workspace)
+            .and_then(|state| state.index);
+        Some(crate::file_bench::navigation::CompletionContext {
+            outlines,
+            icon_theme: self.preferences.read(cx).state.file_icon_theme.clone(),
+        })
     }
     /// The references a document's links resolve against; a lone file has
     /// no neighbours (`EMPTY_MARKDOWN_WORKSPACE_ENVIRONMENT`).
@@ -85,10 +119,9 @@ impl EditorArea {
         })
     }
 
-    /// Delivers the runtime's messages to the hosts (making a host for a
-    /// new slot) and their answers back, drops the hosts of closed slots,
-    /// and holds the editors behind the gate.
-    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Hands the runtime each open editor's composition, page history and
+    /// view state (where its document is: caret, scroll, cell, page).
+    pub(super) fn sample_view_states(&mut self, cx: &mut Context<Self>) {
         let sampled: Vec<(
             u64,
             bool,
@@ -118,6 +151,15 @@ impl EditorArea {
             }
             d.persist_metadata(false);
         });
+    }
+    /// Delivers the runtime's messages to the hosts (making a host for a
+    /// new slot) and their answers back, drops the hosts of closed slots,
+    /// and holds the editors behind the gate.
+    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sample_view_states(cx);
+        // What the active pane shows now joins its project's history, with
+        // where the document shown until now was left (just sampled).
+        self.docs.update(cx, |d, _| d.track_history());
         let active = self.docs.read(cx).active_slot();
         let mut focus_native = self.hosts.get(&active).is_some_and(|e| e != &self.front);
         for _ in 0..4 {
@@ -145,6 +187,7 @@ impl EditorArea {
                             | HostMessage::Oversized { .. }
                     );
                 let references = self.references(slot, cx);
+                let completion = self.completion(slot, cx);
                 let workspace = self
                     .docs
                     .read(cx)
@@ -152,6 +195,7 @@ impl EditorArea {
                     .and_then(|s| s.workspace.clone());
                 let replies = self.hosts[&slot].update(cx, |s, cx| {
                     s.set_reference_context(references, cx);
+                    s.set_completion_context(completion, cx);
                     s.set_workspace(workspace);
                     s.receive(&message, window, cx)
                 });
@@ -168,6 +212,13 @@ impl EditorArea {
                         d.client_for(slot, reply);
                     }
                 });
+            }
+        }
+        // Back / Forward returned to a document whose view is live.
+        let restores = self.docs.update(cx, |d, _| d.take_live_view_restores());
+        for (slot, view) in restores {
+            if let Some(editor) = self.hosts.get(&slot) {
+                editor.update(cx, |s, cx| s.restore_view_state(&view, window, cx));
             }
         }
         let retained = self.docs.read(cx).retained_slots();
@@ -197,7 +248,17 @@ impl EditorArea {
             self.front = editor.clone();
         }
         self.apply_gate(window, cx);
+        // `canMovePane`: a handle moves its pane only among others.
+        let movable = self
+            .docs
+            .read(cx)
+            .state()
+            .is_some_and(|s| s.layout.root.panes().len() > 1);
+        for editor in self.hosts.values() {
+            editor.update(cx, |e, cx| e.set_pane_movable(movable, cx));
+        }
         self.schedule_saved_refresh(cx);
+        self.note_saves(cx);
         if self.gate.home || (active == 0 && self.docs.read(cx).state().is_some()) {
             // The editor gives up the keyboard; a control on screen outside
             // it (a Homepage menu, the Explorer) keeps it.
@@ -310,6 +371,7 @@ impl EditorArea {
         let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
         for (slot, editor) in hosts {
             let references = self.references(slot, cx);
+            let completion = self.completion(slot, cx);
             let blocked = gate.modal
                 || gate.home
                 || !visible.contains(&slot)
@@ -325,6 +387,7 @@ impl EditorArea {
             let failure = docs.read_failure(slot);
             editor.update(cx, |s, cx| {
                 s.set_reference_context(references, cx);
+                s.set_completion_context(completion, cx);
                 s.read_only = read_only;
                 s.set_reading(loading, failure, cx);
                 s.gate(blocked, gate.dark, window, cx);

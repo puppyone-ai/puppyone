@@ -95,7 +95,10 @@ pub fn spawn_with_model_configuration(configuration: Value, spawn: Option<Spawne
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let mut env = strip_puppyone_provider_credentials(&env);
+        let mut env = strip_puppyone_provider_credentials(
+            &env,
+            crate::agent::tooling::discovery::bounded_process_probe::node_platform(),
+        );
         env.insert("PUPPYONE_MODEL_CONNECTION_BOOTSTRAP".into(), "1".into());
         env.insert("PI_OFFLINE".into(), "1".into());
         options.env = Some(env.into_iter().collect());
@@ -200,7 +203,10 @@ impl ModelConnectionBinding {
             .into_iter()
             .collect();
         if self.read_only.get() && !self.disposed.get() {
-            let mut env = strip_puppyone_provider_credentials(&env);
+            let mut env = strip_puppyone_provider_credentials(
+                &env,
+                crate::agent::tooling::discovery::bounded_process_probe::node_platform(),
+            );
             env.insert("PUPPYONE_MODEL_CONNECTION_READ_ONLY".into(), "1".into());
             env.insert("PI_OFFLINE".into(), "1".into());
             options.env = Some(env.into_iter().collect());

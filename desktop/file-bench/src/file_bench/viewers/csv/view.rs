@@ -54,9 +54,12 @@ pub const BACKGROUND_PARSE_BYTES: usize = 256 * 1024;
 const PREVIEW_RECORDS: usize = 100;
 const NOTICE_BANNER_HEIGHT: f32 = 36.;
 
-actions!(csv_table, [Undo, Redo]);
+actions!(csv_table, [Undo, Redo, OpenCellLink]);
 
 pub fn bind_keys(cx: &mut App) {
+    // The cell's keys are bound after the view's own (`Mod-Enter` is the
+    // view's blank line elsewhere), and later bindings win.
+    crate::file_bench::engines::view::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("secondary-z", Undo, Some("CsvTable")),
         KeyBinding::new("secondary-shift-z", Redo, Some("CsvTable")),
@@ -65,7 +68,16 @@ pub fn bind_keys(cx: &mut App) {
             InsertSoftNewline,
             Some("CsvCell > PuppyEditor"),
         ),
+        // `CsvCellEditor`: ⌘Enter opens the link in the cell.
+        KeyBinding::new(
+            "secondary-enter",
+            OpenCellLink,
+            Some("CsvCell > PuppyEditor"),
+        ),
     ]);
+    if crate::platform::conventions::Conventions::current().redo_with_primary_y {
+        cx.bind_keys([KeyBinding::new("secondary-y", Redo, Some("CsvTable"))]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,8 +87,12 @@ pub enum CsvEvent {
         current: usize,
         total: usize,
     },
-    /// A workspace reference's candidate paths, for the host to open.
-    OpenReference(Vec<String>),
+    /// A workspace reference's candidate paths, for the host to open (the
+    /// first that exists), and the fragment to reveal in it.
+    OpenReference {
+        paths: Vec<String>,
+        fragment: Option<String>,
+    },
 }
 
 /// Which band of the grid a point falls in (front-most first, as the sticky
@@ -149,6 +165,12 @@ pub struct CsvEditor {
     /// Dev capture: a cell to activate once mounted (`PUPPYONE_CSV_ACTIVE`, `CS-15`).
     #[cfg(any(test, feature = "dev-capture"))]
     pending_active: Option<(usize, usize)>,
+    /// A link's `row=N&col=…` anchor to reveal once the table is parsed and
+    /// laid out (`requestDocumentAnchorReveal`).
+    pending_anchor: Option<super::anchor::CellAnchor>,
+    /// The cell a restored view state had active (`row`, `column`), to
+    /// activate once the table is parsed and laid out.
+    pending_cell: Option<(usize, usize)>,
     /// Set on the document's table view: its model outlives it.
     model_lease: Option<ModelLease>,
 }
@@ -235,6 +257,8 @@ impl CsvEditor {
             find: Default::default(),
             #[cfg(any(test, feature = "dev-capture"))]
             pending_active: None,
+            pending_anchor: None,
+            pending_cell: None,
             model_lease: None,
         };
         if let Some(full_rc) = full_rc {
@@ -934,6 +958,41 @@ impl CsvEditor {
         }
     }
 
+    /// Reveal a link's `row=N&col=…` fragment (`requestDocumentAnchorReveal`):
+    /// false when it is not a table anchor (a heading). A table still being
+    /// parsed or laid out reveals it when it is ready.
+    pub fn reveal_fragment(&mut self, fragment: &str, cx: &mut Context<Self>) -> bool {
+        let Some(anchor) = super::anchor::CellAnchor::parse(fragment) else {
+            return false;
+        };
+        self.pending_anchor = Some(anchor);
+        cx.notify();
+        true
+    }
+
+    /// Scroll the anchor's record to the top and select its cell.
+    fn reveal_anchor_now(
+        &mut self,
+        anchor: &super::anchor::CellAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let header = self.header_rows() == 1;
+        let model = &self.model;
+        let Some((row, column)) = anchor.locate(header, self.rows(), self.columns(), |c| {
+            model.rows().get(0).map_or("", |r| r.cell_or_empty(c))
+        }) else {
+            return;
+        };
+        let top = self.row_y(row)
+            - if header { self.theme.table.row_min_height } else { 0. }
+            - self.chrome_inset
+            - self.banner_offset();
+        self.port.scroll.y = top;
+        self.clamp_scroll();
+        self.activate(row, column, None, window, cx);
+    }
+
     /// Keep a cell clear of the viewport edges and the sticky bands.
     fn reveal(&mut self, row: usize, column: usize) {
         let (vw, vh) = (self.port.size.width, self.port.size.height);
@@ -981,6 +1040,14 @@ impl CsvEditor {
         self.end_cell(cx);
         let change = self.model.append_column(self.header);
         self.after_structure(change, window, cx);
+    }
+
+    /// The cell being edited: its record, column and current text.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn active_cell_for_tests(&self, cx: &App) -> Option<(usize, usize, String)> {
+        self.cell
+            .as_ref()
+            .map(|c| (c.row, c.column, c.editor.read(cx).text().to_owned()))
     }
 
     /// Window tests press the table's growth controls: the add-record and
@@ -1078,6 +1145,18 @@ impl CsvEditor {
             cx.notify();
         }
     }
+    /// The active cell (`row`, `column`), if one is (`WB-10`).
+    pub fn active_cell_position(&self) -> Option<(usize, usize)> {
+        self.cell.as_ref().map(|c| (c.row, c.column))
+    }
+
+    /// Activate `cell` (`row`, `column`) once the table can show it, as a
+    /// restored view state had it (`WB-10`).
+    pub fn restore_active_cell(&mut self, cell: (usize, usize), cx: &mut Context<Self>) {
+        self.pending_cell = Some(cell);
+        cx.notify();
+    }
+
     /// Current `(scroll_x, scroll_y)` of the CSV grid (`WB-10`).
     pub fn view_scroll(&self) -> (f32, f32) {
         (self.port.scroll.x, self.port.scroll.y)
@@ -1860,6 +1939,41 @@ impl Render for CsvEditor {
                 }
             });
         }
+        // A link's anchor, once the whole table is parsed and the scrollport
+        // has a size.
+        if self.live
+            && !self.loading
+            && self.port.size.width > 0.
+            && self.port.size.height > 0.
+            && let Some(anchor) = self.pending_anchor.take()
+        {
+            cx.defer_in(window, move |this, window, cx| {
+                this.reveal_anchor_now(&anchor, window, cx)
+            });
+        }
+        // A restored view state's cell, once the table can show it. It
+        // takes the keyboard only from the table itself.
+        if self.live
+            && !self.loading
+            && self.port.size.width > 0.
+            && self.port.size.height > 0.
+            && let Some((row, column)) = self.pending_cell.take()
+        {
+            cx.defer_in(window, move |this, window, cx| {
+                if row >= this.rows()
+                    || column >= this.columns()
+                    || this.active_cell_position() == Some((row, column))
+                {
+                    return;
+                }
+                let focused = window.focused(cx);
+                let ours = this.focus.contains_focused(window, cx);
+                this.activate(row, column, None, window, cx);
+                if !ours && let Some(focused) = focused {
+                    focused.focus(window, cx);
+                }
+            });
+        }
         #[cfg(any(test, feature = "dev-capture"))]
         if let Some((row, column)) = self.pending_active.take() {
             cx.defer_in(window, move |this, window, cx| {
@@ -2005,6 +2119,9 @@ impl Render for CsvEditor {
             }))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(false, window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.undo(true, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenCellLink, _, cx| {
+                this.open_cell_link(cx);
+            }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
                 this.close_menu(false, window, cx);
                 if this.live {

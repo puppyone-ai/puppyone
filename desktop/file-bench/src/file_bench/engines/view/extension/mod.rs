@@ -91,6 +91,11 @@ pub enum EditIntent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkAction {
     Workspace(Vec<String>),
+    /// A workspace document opened at a heading (`path#fragment`).
+    WorkspaceAt {
+        paths: Vec<String>,
+        fragment: String,
+    },
     External(String),
     Position(usize),
 }
@@ -152,11 +157,14 @@ pub trait EditorExtension: Any {
 
     /// The format owns recognition, edit/reveal policy and target resolution.
     /// Release may hit the label that the pointer selection just revealed.
+    /// `command` is the follow gesture of source text (⌘/Ctrl-click,
+    /// ⌘/Ctrl-Enter), where a plain click places the caret.
     fn link_at(
         &mut self,
         _state: &EditorState,
         _offset: usize,
         _release: bool,
+        _command: bool,
     ) -> Option<LinkActivation> {
         None
     }
@@ -208,6 +216,12 @@ pub trait EditorExtension: Any {
     }
 
     fn intercept(&mut self, _intent: EditIntent, _state: &EditorState) -> Option<Transaction> {
+        None
+    }
+
+    /// Spaces one indentation level takes (`indentUnit`), for the line-wise
+    /// indent commands; `None` keeps the view's default.
+    fn indent_unit(&self) -> Option<usize> {
         None
     }
 
@@ -520,6 +534,14 @@ impl ExtensionSet {
         None
     }
 
+    /// The first extension's indent unit, else CodeMirror's two spaces.
+    pub fn indent_unit(&self) -> usize {
+        self.extensions
+            .iter()
+            .find_map(|e| e.indent_unit())
+            .unwrap_or(2)
+    }
+
     pub fn command(&mut self, command: &Command, state: &EditorState) -> Option<Transaction> {
         for ext in &mut self.extensions {
             if let Some(tr) = ext.command(command, state) {
@@ -585,9 +607,10 @@ impl ExtensionSet {
         state: &EditorState,
         offset: usize,
         release: bool,
+        command: bool,
     ) -> Option<LinkActivation> {
         for ext in &mut self.extensions {
-            if let Some(link) = ext.link_at(state, offset, release) {
+            if let Some(link) = ext.link_at(state, offset, release, command) {
                 return Some(link);
             }
         }

@@ -3,10 +3,10 @@
 use super::{model::find_links, references::resolve_reference, wiki::find_wiki_links};
 use crate::file_bench::{
     viewers::markdown::{
-        core::syntax::{Kind, Syntax},
+        core::syntax::{Element, Kind, Syntax},
         platform::brokers::link::safe_href,
     },
-    navigation::{self, ReferenceContext},
+    navigation::{self, ReferenceContext, Resolution},
     engines::text::buffer::Buffer,
     engines::view::extension::{LinkAction, LinkActivation},
 };
@@ -48,6 +48,21 @@ pub fn link_activation(
                 .is_some_and(|range| range.contains(&offset))
             && (release || reveal != Some(&element.range))
     })?;
+    let (target, wiki) = link_target(doc, element)?;
+    let target = target.trim();
+    let key = format!("{}:{target}", if wiki { "wiki" } else { "href" });
+    Some(LinkActivation {
+        key,
+        action: resolve_link_action(references, target, wiki, &mut heading_position)?,
+        label: element.content.clone()?,
+    })
+}
+
+/// The target a link element names as written — a wiki link's target, an
+/// inline or reference link's href, an autolink's address, an inline HTML
+/// anchor's `href` — and whether it is a wiki link. Navigation and the
+/// backlink index read links through this one place.
+pub fn link_target(doc: &Buffer, element: &Element) -> Option<(String, bool)> {
     let source_cow = doc.slice_cow(element.range.clone());
     let source = source_cow.as_ref();
     let wiki = element.kind == Kind::WikiLink;
@@ -69,13 +84,48 @@ pub fn link_activation(
             // A bare URL, or a reference link's definition.
             .or_else(|| element.href.clone())?
     };
+    Some((target, wiki))
+}
+
+/// Where an authored link target leads in the workspace: the host's
+/// resolution and the fragment it names (`note.md#Intro`). `None` for an
+/// in-document fragment, an external URL, an unsafe href, or a target the
+/// metadata neither finds nor offers paths for.
+pub fn workspace_destination(
+    context: &ReferenceContext,
+    target: &str,
+    wiki: bool,
+) -> Option<(Resolution, Option<String>)> {
     let target = target.trim();
-    let key = format!("{}:{target}", if wiki { "wiki" } else { "href" });
-    Some(LinkActivation {
-        key,
-        action: resolve_link_action(references, target, wiki, &mut heading_position)?,
-        label: element.content.clone()?,
-    })
+    let href = if wiki {
+        target.to_owned()
+    } else {
+        safe_href(target)?
+    };
+    if href.starts_with('#') || !wiki && url::Url::parse(&href).is_ok() {
+        return None;
+    }
+    resolve_workspace(context, &href, wiki)
+}
+
+fn resolve_workspace(
+    context: &ReferenceContext,
+    href: &str,
+    wiki: bool,
+) -> Option<(Resolution, Option<String>)> {
+    let resolved = resolve_reference(context, href, wiki)?;
+    // Missing: nothing to open.
+    if !resolved.exists && resolved.candidates.is_empty() {
+        return None;
+    }
+    // The heading a link names (`note.md#Intro`, `[[Note#Intro]]`).
+    let target = if wiki {
+        href.to_owned()
+    } else {
+        navigation::markdown_target(href)?
+    };
+    let fragment = navigation::target_fragment(&target).map(str::to_owned);
+    Some((resolved, fragment))
 }
 
 /// Classify where an authored link target leads (in-document heading,
@@ -97,18 +147,20 @@ pub fn resolve_link_action(
         LinkAction::External(href)
     } else {
         let context = references?;
-        let resolved = resolve_reference(context, &href, wiki)?;
-        if !resolved.exists {
-            return None;
-        }
-        if !wiki
-            && resolved.path.as_deref() == Some(&context.source)
-            && let Some((_, fragment)) = navigation::markdown_target(&href)?.split_once('#')
-            && !fragment.is_empty()
-        {
-            LinkAction::Position(heading_position(fragment)?)
-        } else {
-            LinkAction::Workspace(resolved.candidates)
+        // Not in an index that covers only part of the workspace: its paths
+        // are tried in order, as a CSV cell's are
+        // (`resolveWorkspaceCandidatesOnOpen`).
+        let (resolved, fragment) = resolve_workspace(context, &href, wiki)?;
+        let own = resolved.exists && resolved.path.as_deref() == Some(&context.source);
+        match fragment {
+            // This document's own heading: a jump, whatever the syntax.
+            Some(fragment) if own => LinkAction::Position(heading_position(&fragment)?),
+            // `openWorkspaceCandidateAt`: the document opens, then reveals it.
+            Some(fragment) => LinkAction::WorkspaceAt {
+                paths: resolved.candidates,
+                fragment,
+            },
+            None => LinkAction::Workspace(resolved.candidates),
         }
     };
     Some(action)
@@ -145,34 +197,46 @@ mod unit_tests {
             }])),
         });
         let offset = text.find("alias").unwrap();
+        // Editable live preview requires ⌘/Ctrl-click so a plain click edits.
+        assert!(extension.link_at(&state, offset, false, false).is_none());
         assert_eq!(
-            extension.link_at(&state, offset, false).unwrap().action,
+            extension.link_at(&state, offset, false, true).unwrap().action,
             LinkAction::Workspace(vec!["dir/Target.md".into()])
         );
         for value in ["code", "image"] {
             assert!(
                 extension
-                    .link_at(&state, text.find(value).unwrap(), false)
+                    .link_at(&state, text.find(value).unwrap(), false, true)
                     .is_none()
             );
         }
         assert!(
             extension
-                .link_at(&state, text.rfind("Target]]").unwrap(), false)
+                .link_at(&state, text.rfind("Target]]").unwrap(), false, true)
                 .is_none()
         );
         state.selection = Selection::cursor(offset);
         extension.selection_changed(&state, true, false);
         assert!(
-            extension.link_at(&state, offset, false).is_none(),
+            extension.link_at(&state, offset, false, false).is_none(),
             "editing the source must not navigate"
         );
         assert!(
-            extension.link_at(&state, offset, true).is_some(),
-            "release revalidates target even after selection reveal"
+            extension.link_at(&state, offset, false, true).is_some(),
+            "⌘/Ctrl-click still follows a link whose source is revealed"
         );
+        // A read-only document (a large file) follows a plain click in live preview.
+        extension.read_only = true;
+        assert!(extension.link_at(&state, offset, true, false).is_some());
+        // Source text follows only ⌘/Ctrl-click: a plain click places the
+        // caret.
         extension.live = false;
-        assert!(extension.link_at(&state, offset, true).is_none());
+        assert!(extension.link_at(&state, offset, true, false).is_none());
+        assert!(extension.link_at(&state, offset, false, false).is_none());
+        assert_eq!(
+            extension.link_at(&state, offset, false, true).unwrap().action,
+            LinkAction::Workspace(vec!["dir/Target.md".into()])
+        );
     }
 
     /// `markdownLinkInteraction.test.ts`: `classifies only executable
@@ -184,18 +248,23 @@ mod unit_tests {
     #[test]
     fn links_navigate_only_to_executable_targets_and_headings_stay_exact() {
         let state = EditorState::new("# Current\n\nText");
+        let documents = vec![
+            Document {
+                path: "notes/current.md".into(),
+                name: "current.md".into(),
+            },
+            Document {
+                path: "notes/target.md".into(),
+                name: "target.md".into(),
+            },
+            Document {
+                path: "notes/My Note.md".into(),
+                name: "My Note.md".into(),
+            },
+        ];
         let context = ReferenceContext {
             source: "notes/current.md".into(),
-            index: std::sync::Arc::new(ReferenceIndex::new(vec![
-                Document {
-                    path: "notes/current.md".into(),
-                    name: "current.md".into(),
-                },
-                Document {
-                    path: "notes/target.md".into(),
-                    name: "target.md".into(),
-                },
-            ])),
+            index: std::sync::Arc::new(ReferenceIndex::complete(documents.clone())),
         };
         let mut md = MarkdownExtension::new(true, Scale::Medium);
         md.references = Some(context);
@@ -209,6 +278,43 @@ mod unit_tests {
             action("https://example.com", false),
             Some(LinkAction::External("https://example.com/".into()))
         );
+        // `openWorkspaceCandidateAt`: another document opens at the heading
+        // its fragment names; this document's own fragment stays a jump.
+        for (target, wiki) in [
+            ("target.md#Next%20Steps", false),
+            ("target#Next Steps", true),
+        ] {
+            assert_eq!(
+                action(target, wiki),
+                Some(LinkAction::WorkspaceAt {
+                    paths: vec!["notes/target.md".into()],
+                    fragment: "Next Steps".into()
+                }),
+                "{target}"
+            );
+        }
+        assert_eq!(
+            action("target.md#", false),
+            Some(LinkAction::Workspace(vec!["notes/target.md".into()]))
+        );
+        assert_eq!(
+            action("current.md#current", false),
+            Some(LinkAction::Position(2))
+        );
+        // A wiki link to this document's own heading jumps in place too.
+        assert_eq!(action("current#Current", true), Some(LinkAction::Position(2)));
+        assert_eq!(action("current#missing", true), None);
+        // A workspace path with a space renders as a link, and opens as one.
+        for target in ["My Note.md", "My%20Note.md#Intro"] {
+            assert!(
+                matches!(
+                    action(target, false),
+                    Some(LinkAction::Workspace(paths) | LinkAction::WorkspaceAt { paths, .. })
+                        if paths == ["notes/My Note.md"]
+                ),
+                "{target}"
+            );
+        }
         for (target, wiki) in [
             ("#missing", false),
             ("javascript:alert(1)", false),
@@ -218,6 +324,26 @@ mod unit_tests {
         }
         let mut bare = MarkdownExtension::new(true, Scale::Medium);
         assert_eq!(bare.link_action(&state, "target.md", false), None);
+        // Against an index that covers only part of the workspace (the
+        // listing is not read yet), an unknown target offers its paths to
+        // try, as a CSV cell does; against the complete listing it is missing.
+        let mut partial = MarkdownExtension::new(true, Scale::Medium);
+        partial.references = Some(ReferenceContext {
+            source: "notes/current.md".into(),
+            index: std::sync::Arc::new(ReferenceIndex::new(documents)),
+        });
+        assert_eq!(
+            partial.link_action(&state, "./Roadmap", false),
+            Some(LinkAction::Workspace(vec![
+                "notes/Roadmap".into(),
+                "notes/Roadmap.md".into(),
+                "notes/Roadmap.markdown".into(),
+                "Roadmap".into(),
+                "Roadmap.md".into(),
+                "Roadmap.markdown".into(),
+            ]))
+        );
+        assert_eq!(md.link_action(&state, "./Roadmap", false), None);
 
         let headings = |doc: &Buffer, syntax: &Syntax| {
             let mut keys: Vec<_> = Headings::from_syntax(doc, syntax)

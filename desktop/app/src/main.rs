@@ -85,6 +85,13 @@ fn main() {
         po_platform::outputln!("{}", platform::build_identity::current().json());
         return;
     }
+    // A source build runs beside the installed app on its checkout's own
+    // development profile; a mistyped `PUPPYONE_DESKTOP_DEV_PROFILE` stops
+    // it rather than guessing which profile was meant.
+    if let Some(error) = platform::paths::development_profile_error() {
+        po_platform::diagnosticln!("{error}");
+        std::process::exit(2);
+    }
     // PuppyOne Host: no windows, its own state and lock; it keeps sharing
     // this computer's folders after the App quits. In Phase 1, Channel 1
     // (`puppyone-agent-session`) is forwarded over the local agent bridge
@@ -117,6 +124,9 @@ fn main() {
     ) {
         return;
     }
+    if let platform::paths::Profile::Development { id, root } = platform::paths::profile() {
+        po_platform::diagnosticln!("Development profile {id}: {}", root.display());
+    }
     platform::text_rendering::match_product_font_smoothing();
     let application = gpui_kit::application().with_assets(assets::Assets);
     // Dock click with no window: the last active project (`activate`).
@@ -138,18 +148,11 @@ fn main() {
         // Before any input: tells swallowed function keys from delivered ones.
         cx.set_reduce_motion(platform::accessibility::reduce_motion());
         ui::ime::init(cx);
-        ui::input::bind_keys(cx);
-        ui::form_input::bind_keys(cx);
-        app::bind_keys(cx);
+        app::bind_all_keys(cx);
         // Hooked terminal Agents' file activity, for every window.
         features::agent_presence::init(cx);
+        features::agent_changes::init(cx);
         features::sub_theme_catalog::init(cx);
-        file_bench::actions::bind_keys(cx);
-        file_bench::engines::view::bind_keys(cx);
-        file_bench::viewers::csv::bind_keys(cx);
-        file_bench::viewers::pdf::bind_keys(cx);
-        file_bench::host::bind_keys(cx);
-        features::chat_session::bind_keys(cx);
         cx.set_menus(app::app_menus());
         let dimension = |key, default| {
             std::env::var(key)

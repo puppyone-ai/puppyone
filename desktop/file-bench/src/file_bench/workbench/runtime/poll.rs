@@ -22,6 +22,7 @@ impl Runtime {
             self.resume_visible_cloud(wake);
         }
         self.poll_metadata();
+        self.open_found_reference(wake);
         self.open_starting_file(wake);
         self.rehydrate_visible_hibernated(wake);
         let scratch_notices = self.scratch.notice_state_key();
@@ -62,6 +63,7 @@ impl Runtime {
                             slots: BTreeMap::new(),
                             hibernated: BTreeMap::new(),
                             view_states: crate::file_bench::workbench::view_state::ViewStateStore::new(),
+                            history: Default::default(),
                             recent_files: Vec::new(),
                             rows,
                             starting: !self.file_window,
@@ -119,6 +121,7 @@ impl Runtime {
                                     slots: BTreeMap::new(),
                                     hibernated: BTreeMap::new(),
                                     view_states: crate::file_bench::workbench::view_state::ViewStateStore::new(),
+                                    history: Default::default(),
                                     recent_files: Vec::new(),
                                     rows: rows.clone(),
                                     starting: false,
@@ -292,12 +295,7 @@ impl Runtime {
                     };
                     if let Some(target) = slot.drop_target.take() {
                         if host.pane_lifetimes.get(&target.pane) == Some(&target.lifetime) {
-                            host.state.open_at_edge(
-                                input,
-                                &target.pane,
-                                target.direction,
-                                target.placement,
-                            );
+                            host.state.open_dropped(input, &target.pane, target.split);
                         } else {
                             remove.push(*id);
                         }

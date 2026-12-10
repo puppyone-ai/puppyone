@@ -1,3 +1,4 @@
+pub mod agent_changes;
 pub mod agent_presence;
 pub mod build_info;
 pub mod chat_session;

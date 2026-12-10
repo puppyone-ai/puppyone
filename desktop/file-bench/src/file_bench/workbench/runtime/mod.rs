@@ -17,6 +17,7 @@ use std::{
 
 mod cloud;
 mod drops;
+mod history;
 mod navigation;
 mod operations;
 mod persistence;
@@ -66,6 +67,8 @@ struct Host {
     slots: BTreeMap<SlotId, Slot>,
     hibernated: BTreeMap<String, super::retention::HibernatedSlot>,
     view_states: super::view_state::ViewStateStore,
+    /// Back / Forward through the documents its panes showed.
+    history: super::history::History,
     /// Most-recently-opened relative file paths (newest first, capped at
     /// [`MAX_RECENT_FILES`]), persisted with workspace metadata so the quiet
     /// empty-editor list and `starting_file` fallback survive closing all tabs.
@@ -82,6 +85,10 @@ struct Host {
 }
 #[derive(Default)]
 pub struct Runtime {
+    /// The newest link followed, and what probing its candidate paths
+    /// found ([`Runtime::open_found_reference`]).
+    reference_serial: u64,
+    found_reference: crate::documents::FoundReference,
     /// Running and unreconciled file operations, and those waiting for an
     /// overlapping one (`ResourceOperationQueue`).
     mutations: Vec<operations::Mutation>,
@@ -148,6 +155,8 @@ pub struct Runtime {
     page_history_slots: std::collections::BTreeSet<SlotId>,
     /// Saved `SurfaceViewState`s queued to restore when `EditorArea` opens/rehydrates a slot (`WB-10`).
     pending_view_restores: BTreeMap<SlotId, super::view_state::SurfaceViewState>,
+    /// Where Back / Forward left an open document, to restore in its live view.
+    live_view_restores: Vec<(SlotId, super::view_state::SurfaceViewState)>,
     /// Mapping of recently hibernated `SlotId -> (workspace_key, resource_key)` so `EditorArea::sync`
     /// can capture one final `SurfaceViewState` right before dropping `DocumentEditor` (`WB-01`, `WB-10`).
     evicted_slot_keys: BTreeMap<SlotId, (String, String)>,

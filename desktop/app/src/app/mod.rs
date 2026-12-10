@@ -55,7 +55,9 @@ use dialogs::{DialogEvent, DialogKey, DialogLayer, Modal, Task};
 #[cfg(feature = "dev-capture")]
 pub(crate) use dialogs::{settings_dialog, task_backdrop};
 use explorer::{Explorer, ExplorerEvent, ExplorerSession, Host, SessionEvent};
-pub use menus::{app_menus, bind_keys, dock_menu, on_app_actions};
+#[cfg(test)]
+pub use menus::bind_keys;
+pub use menus::{app_menus, bind_all_keys, dock_menu, on_app_actions};
 use panes::{Layout, PaneEvent, PaneLayout, Side};
 use right_sidebar::Surface;
 use sidebar::SidebarFooter;
@@ -678,7 +680,7 @@ impl Render for Shell {
         if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
             cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
         }
-        let weak = cx.weak_entity();
+        let (weak, nav) = (cx.weak_entity(), cx.weak_entity());
         let mut root = on_shell_actions(
             div()
                 .id("gpui-shell")
@@ -695,7 +697,10 @@ impl Render for Shell {
             move |command, window, cx| {
                 let _ = weak.update(cx, |s, cx| s.command(command, window, cx));
             },
-        );
+        )
+        .child(command::mouse_navigation(move |c, w, cx| {
+            let _ = nav.update(cx, |s, cx| s.command(c, w, cx));
+        }));
         if file {
             root = root.child(
                 self.file

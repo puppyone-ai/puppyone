@@ -9,17 +9,24 @@ use super::{
     explorer,
 };
 use crate::{
-    file_bench::workbench::layout::{Direction, Node, Placement},
+    file_bench::{
+        registry::DocumentDrop,
+        viewers::markdown::is_drop_image_name,
+        workbench::layout::{Direction, Node, Placement, SplitCard},
+    },
     geometry::Rect,
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Icon, IconButton, ResizeHandle},
+        components::{Icon, IconButton, ResizeHandle, SplitDropCard},
     },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 pub(super) struct EditorResize {
     pub workspace: String,
@@ -29,11 +36,52 @@ pub(super) struct EditorResize {
     pub direction: Direction,
     pub original: f64,
 }
-#[derive(Clone, PartialEq)]
+/// What a drag over a pane would do on release.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct EditorDrop {
     pub(super) pane: String,
-    pub(super) direction: Direction,
-    pub(super) placement: Placement,
+    /// A single file is over the pane: its four split cards show
+    /// (`splitTargetPaneId`). A moved pane has none.
+    pub(super) cards: bool,
+    /// The split a release makes, previewed as the half it takes; `None`
+    /// (a file outside every card) opens the file in the pane itself.
+    pub(super) split: Option<(Direction, Placement)>,
+    /// An image over the pane's document: a release inserts it there
+    /// (`data-drop-kind="insert"`), shown by an accent ring.
+    pub(super) insert: bool,
+}
+/// The document showing where a dragged image would go, and its pane.
+pub(super) type InsertTarget = (String, Rc<dyn DocumentDrop>);
+/// Where a dropped image comes from.
+enum DroppedImage {
+    /// A workspace file, referenced where it is.
+    Workspace(PathBuf),
+    /// A Finder file outside the workspace, imported next to the document.
+    Outside(PathBuf),
+}
+/// `image/png`, `image/jpeg`, `image/gif` or `image/webp` by signature, up
+/// to 20 MiB (`createDocumentAssetImportPort`): the extension it is saved
+/// with.
+fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
+        return None;
+    }
+    if bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
+        Some("png")
+    } else if bytes.starts_with(&[255, 216, 255]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+/// A workspace path with `/` separators, as documents reference it.
+fn workspace_path(path: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
+    parts.map(|parts| parts.join("/"))
 }
 #[derive(Clone)]
 struct TabDrag {
@@ -72,7 +120,28 @@ pub(super) fn split_step(direction: Direction, key: &str) -> Option<f64> {
         _ => None,
     }
 }
-/// Which edge of `bounds` the pointer at `position` drops on.
+/// The split card of the pane at `bounds` under the pointer at `position`
+/// (`fileSplitDropEdge`), as the split it makes.
+fn split_card(position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<(Direction, Placement)> {
+    let point = position - bounds.origin;
+    SplitCard::at(
+        f32::from(point.x),
+        f32::from(point.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    )
+    .map(SplitCard::split)
+}
+/// `FILE_SPLIT_CARDS`: each card's glyph and label.
+fn card_face(card: SplitCard) -> (&'static str, &'static str) {
+    match card {
+        SplitCard::Left => ("panel-left", "editor.panes.splitLeft"),
+        SplitCard::Right => ("panel-right", "editor.panes.splitRight"),
+        SplitCard::Top => ("panel-top", "editor.panes.splitUp"),
+        SplitCard::Bottom => ("panel-bottom", "editor.panes.splitDown"),
+    }
+}
+/// Which edge of `bounds` a moved pane at `position` drops on.
 fn drop_edge(position: Point<Pixels>, bounds: Bounds<Pixels>) -> (Direction, Placement) {
     let point = position - bounds.origin;
     crate::file_bench::workbench::layout::drop_edge(
@@ -131,23 +200,144 @@ impl EditorArea {
         }
         path.is_file().then(|| path.clone())
     }
-    /// Routes a Finder drop onto `target` pane edge (`WB-21`): in-workspace single
-    /// files open directly; outside single regular files open the delivery prompt.
+    /// `shouldRouteToDocumentDrop`: the editable document of `pane` under
+    /// `at` when the dragged file is an image (only a split card comes
+    /// before it), with that document's workspace path.
+    fn image_target(
+        &self,
+        pane: &str,
+        name: Option<&std::ffi::OsStr>,
+        at: Point<Pixels>,
+        cx: &App,
+    ) -> Option<(Rc<dyn DocumentDrop>, PathBuf)> {
+        if self.file_mode
+            || !name
+                .and_then(|n| n.to_str())
+                .is_some_and(is_drop_image_name)
+        {
+            return None;
+        }
+        let docs = self.docs.read(cx);
+        let key = docs
+            .state()?
+            .layout
+            .root
+            .panes()
+            .into_iter()
+            .find(|(id, _)| *id == pane)?
+            .1?;
+        let slot = docs.slot_for_key(key)?;
+        let document = docs.slot(slot)?.document.as_ref()?.relative.clone();
+        let target = self.hosts.get(&slot)?.read(cx).document_drop()?;
+        target.contains(at, cx).then_some((target, document))
+    }
+    /// Shows where `target` (the document of `pane`) would take the image
+    /// at `at`, or stops showing it; whether the document takes it there.
+    fn preview_insert(
+        &mut self,
+        pane: &str,
+        target: Option<Rc<dyn DocumentDrop>>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if target.is_none() || self.insert_target.as_ref().is_some_and(|(p, _)| p != pane) {
+            self.clear_insert(cx);
+        }
+        let Some(target) = target else {
+            return false;
+        };
+        let accepts = target.preview_insert(at, cx);
+        self.insert_target = Some((pane.to_owned(), target));
+        accepts
+    }
+    /// The image insertion preview goes away.
+    pub(super) fn clear_insert(&mut self, cx: &mut App) {
+        if let Some((_, target)) = self.insert_target.take() {
+            target.clear_insert_preview(cx);
+        }
+    }
+    /// An image released over its document (`prepareInsert`): it goes in at
+    /// the boundary last shown; a refused spot takes the drop and does
+    /// nothing. A failure shows `workspace.drag.imageInsertFailed`.
+    fn drop_image(
+        &mut self,
+        target: Rc<dyn DocumentDrop>,
+        document: &Path,
+        image: DroppedImage,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let position = target.capture_insert(at, cx);
+        self.clear_insert(cx);
+        let Some(position) = position else {
+            return;
+        };
+        let (image, name) = match image {
+            DroppedImage::Workspace(path) => (Some(path.clone()), path),
+            DroppedImage::Outside(path) => (
+                self.import_image(&path, document.parent().unwrap_or(Path::new("")), cx),
+                path,
+            ),
+        };
+        let name = name
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let inserted = image
+            .as_deref()
+            .and_then(workspace_path)
+            .zip(workspace_path(document))
+            .is_some_and(|(image, document)| {
+                target.insert_image(position, &document, &image, name, cx)
+            });
+        if !inserted {
+            self.drop_failure = Some("workspace.drag.imageInsertFailed");
+        }
+        cx.emit(EditorEvent::Pump);
+        cx.notify();
+    }
+    /// `importImage`: a Finder image saved next to the document as
+    /// `image-<uuid>.<ext>` through the workspace's own import.
+    fn import_image(
+        &self,
+        source: &Path,
+        folder: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        let ws = self.docs.read(cx).workspace.clone()?;
+        let size = std::fs::metadata(source).ok()?.len();
+        if size > 20 * 1024 * 1024 {
+            return None;
+        }
+        let bytes = std::fs::read(source).ok()?;
+        let extension = image_extension(&bytes)?;
+        let staging = tempfile::tempdir().ok()?;
+        let staged = staging
+            .path()
+            .join(format!("image-{}.{extension}", uuid::Uuid::new_v4()));
+        std::fs::write(&staged, &bytes).ok()?;
+        let imported = ws.import_external(&staged, folder).ok()?;
+        let listing = ws.list(folder).ok();
+        self.explorer
+            .update(cx, |e, cx| e.entry_created(folder, listing, &imported, cx));
+        Some(imported)
+    }
+    /// Routes a Finder drop onto `target` (`WB-21`), split at `split`'s edge
+    /// or into the pane: in-workspace single files open directly; outside
+    /// single regular files open the delivery prompt.
     pub(super) fn handle_external_paths_drop(
         &mut self,
         paths: &ExternalPaths,
         target: &str,
-        direction: Direction,
-        placement: Placement,
+        split: Option<(Direction, Placement)>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.gate.modal {
             return false;
         }
         if let Some(path) = self.external_document(paths, cx) {
-            self.docs.update(cx, |d, _| {
-                d.open_at_edge(path, target, direction, placement)
-            });
+            self.docs
+                .update(cx, |d, _| d.open_dropped(path, target, split));
             cx.emit(EditorEvent::Pump);
             cx.notify();
             return true;
@@ -156,8 +346,7 @@ impl EditorArea {
             self.pending_external_drop = Some(PendingExternalDrop {
                 path: outside_path,
                 pane: target.to_owned(),
-                direction,
-                placement,
+                split,
             });
             cx.notify();
             return true;
@@ -610,20 +799,42 @@ impl EditorArea {
                                 && drag.belongs_to(&s.docs.read(cx).workspace)
                                 && !s.gate.modal;
                             if inside {
-                                let (direction, placement) =
-                                    drop_edge(event.event.position, event.bounds);
+                                let at = event.event.position;
+                                let split = split_card(at, event.bounds);
+                                let name = drag
+                                    .paths
+                                    .first()
+                                    .and_then(|p| p.file_name())
+                                    .map(|n| n.to_os_string());
+                                let target = split
+                                    .is_none()
+                                    .then(|| {
+                                        s.image_target(&preview_target, name.as_deref(), at, cx)
+                                    })
+                                    .flatten()
+                                    .map(|(target, _)| target);
+                                let insert = s.preview_insert(&preview_target, target, at, cx);
                                 let preview = Some(EditorDrop {
                                     pane: preview_target.clone(),
-                                    direction,
-                                    placement,
+                                    cards: true,
+                                    split,
+                                    insert,
                                 });
                                 if s.drop != preview {
                                     s.drop = preview;
                                     cx.notify();
                                 }
-                            } else if s.drop.as_ref().is_some_and(|p| p.pane == preview_target) {
-                                s.drop = None;
-                                cx.notify();
+                            } else {
+                                if s.insert_target
+                                    .as_ref()
+                                    .is_some_and(|(p, _)| *p == preview_target)
+                                {
+                                    s.clear_insert(cx);
+                                }
+                                if s.drop.as_ref().is_some_and(|p| p.pane == preview_target) {
+                                    s.drop = None;
+                                    cx.notify();
+                                }
                             }
                         },
                     ))
@@ -634,6 +845,12 @@ impl EditorArea {
                               event: &DragMoveEvent<crate::file_bench::workbench::pane::PaneDrag>,
                               _,
                               cx| {
+                            // `data-move-source`: the moved pane dims.
+                            let (owner, moved) = (event.drag(cx).owner, event.drag(cx).slot);
+                            if owner == cx.entity_id() && s.moving != Some(moved) {
+                                s.moving = Some(moved);
+                                cx.notify();
+                            }
                             let drag = event.drag(cx);
                             let docs = s.docs.read(cx);
                             let own = shows.as_deref().and_then(|key| docs.slot_for_key(key))
@@ -643,14 +860,11 @@ impl EditorArea {
                                 && docs.visible_slots().contains(&drag.slot)
                                 && !own
                                 && !s.gate.modal;
-                            let preview = inside.then(|| {
-                                let (direction, placement) =
-                                    drop_edge(event.event.position, event.bounds);
-                                EditorDrop {
-                                    pane: move_preview.clone(),
-                                    direction,
-                                    placement,
-                                }
+                            let preview = inside.then(|| EditorDrop {
+                                pane: move_preview.clone(),
+                                cards: false,
+                                split: Some(drop_edge(event.event.position, event.bounds)),
+                                insert: false,
                             });
                             let ours = s.drop.as_ref().is_some_and(|p| p.pane == move_preview);
                             if preview.is_some() && s.drop != preview || preview.is_none() && ours {
@@ -667,14 +881,31 @@ impl EditorArea {
                                 && !s.shows_empty_start(cx)
                                 && (s.external_document(drag, cx).is_some()
                                     || s.external_outside_file(drag, cx).is_some());
-                            let preview = inside.then(|| {
-                                let (direction, placement) =
-                                    drop_edge(event.event.position, event.bounds);
-                                EditorDrop {
-                                    pane: external_preview.clone(),
-                                    direction,
-                                    placement,
-                                }
+                            let at = event.event.position;
+                            let split = split_card(at, event.bounds);
+                            let name = drag
+                                .paths()
+                                .first()
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_os_string());
+                            let target = (inside && split.is_none())
+                                .then(|| s.image_target(&external_preview, name.as_deref(), at, cx))
+                                .flatten()
+                                .map(|(target, _)| target);
+                            let ours = s
+                                .insert_target
+                                .as_ref()
+                                .is_some_and(|(p, _)| *p == external_preview);
+                            let insert = if inside || ours {
+                                s.preview_insert(&external_preview, target, at, cx)
+                            } else {
+                                false
+                            };
+                            let preview = inside.then(|| EditorDrop {
+                                pane: external_preview.clone(),
+                                cards: true,
+                                split,
+                                insert,
                             });
                             let ours = s.drop.as_ref().is_some_and(|p| p.pane == external_preview);
                             if preview.is_some() && s.drop != preview || preview.is_none() && ours {
@@ -686,20 +917,42 @@ impl EditorArea {
                     .on_drop(cx.listener(move |s, paths: &ExternalPaths, w, cx| {
                         // `claimEditorDropDocument` + `WB-21`: in-workspace files open
                         // directly; outside regular files prompt "Copy to Workspace" or
-                        // "Open in File Window".
+                        // "Open in File Window". Only a split card splits.
                         s.drop = None;
+                        s.drop_failure = None;
                         let Some(bounds) = s.pane_bounds.borrow().get(&external_target).copied()
                         else {
                             return;
                         };
-                        let (direction, placement) = drop_edge(w.mouse_position(), bounds);
+                        let at = w.mouse_position();
+                        let split = split_card(at, bounds);
                         let target = external_target.clone();
-                        if s.handle_external_paths_drop(paths, &target, direction, placement, cx) {
+                        // An image over a Markdown document goes into it.
+                        let name = paths.paths().first().and_then(|p| p.file_name());
+                        if split.is_none()
+                            && !s.gate.modal
+                            && let Some((document, path)) = s.image_target(&target, name, at, cx)
+                        {
+                            let image = s
+                                .external_document(paths, cx)
+                                .map(DroppedImage::Workspace)
+                                .or_else(|| {
+                                    s.external_outside_file(paths, cx)
+                                        .map(DroppedImage::Outside)
+                                });
+                            if let Some(image) = image {
+                                s.drop_image(document, &path, image, at, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                        }
+                        if s.handle_external_paths_drop(paths, &target, split, cx) {
                             cx.stop_propagation();
                         }
                     }))
                     .on_drop(cx.listener(move |s, drag: &explorer::DragNodes, w, cx| {
                         s.drop = None;
+                        s.drop_failure = None;
                         if !drag.single_file
                             || !drag.belongs_to(&s.docs.read(cx).workspace)
                             || s.gate.modal
@@ -712,11 +965,27 @@ impl EditorArea {
                         let Some(bounds) = s.pane_bounds.borrow().get(&file_target).copied() else {
                             return;
                         };
-                        let (direction, placement) = drop_edge(w.mouse_position(), bounds);
+                        // A split card splits; an image over a Markdown
+                        // document goes into it; anywhere else opens here.
+                        let at = w.mouse_position();
+                        let split = split_card(at, bounds);
                         let target = file_target.clone();
-                        s.docs.update(cx, |d, _| {
-                            d.open_at_edge(path, &target, direction, placement)
-                        });
+                        if split.is_none()
+                            && let Some((document, doc_path)) =
+                                s.image_target(&target, path.file_name(), at, cx)
+                        {
+                            s.drop_image(
+                                document,
+                                &doc_path,
+                                DroppedImage::Workspace(path),
+                                at,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                            return;
+                        }
+                        s.docs
+                            .update(cx, |d, _| d.open_dropped(path, &target, split));
                         cx.emit(EditorEvent::Pump);
                         cx.stop_propagation();
                         cx.notify();
@@ -724,6 +993,7 @@ impl EditorArea {
                     .on_drop(cx.listener(
                         move |s, drag: &crate::file_bench::workbench::pane::PaneDrag, w, cx| {
                             s.drop = None;
+                            s.moving = None;
                             if drag.owner != cx.entity_id()
                                 || !s.docs.read(cx).visible_slots().contains(&drag.slot)
                                 || s.gate.modal
@@ -783,11 +1053,33 @@ impl EditorArea {
                     if let Some(presence) = slot.and_then(|slot| self.file_presence(slot, cx)) {
                         view = view.child(presence);
                     }
+                    if let Some(backlinks) = slot.and_then(|slot| self.backlinks_control(slot, cx))
+                    {
+                        view = view.child(backlinks);
+                    }
                 } else if !pane_loading && split {
                     // Only a split has an empty pane to close; the last
                     // pane is the editor area itself (`showPaneHandle`).
                     let close = id.clone();
                     let selector = format!("close-empty:{id}");
+                    let t = cx.palette();
+                    // `desktop-editor-pane-empty`: "Select a file to preview".
+                    view = view.child(
+                        div()
+                            .id(SharedString::from(format!("editor-pane-empty-{id}")))
+                            .debug_selector(|| "editor-pane-empty".into())
+                            .role(Role::Status)
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .px(px(24.))
+                            .text_center()
+                            .text_size(px(theme::ty().ui.body))
+                            .text_color(t.muted)
+                            .child(crate::localization::t("shared-ui.preview.selectFile")),
+                    );
                     view = view.child(
                         div()
                             .debug_selector(move || selector.clone())
@@ -844,19 +1136,79 @@ impl EditorArea {
                 if cx.has_active_drag()
                     && let Some(drop) = self.drop.as_ref().filter(|d| d.pane == *id)
                 {
-                    let horizontal = drop.direction == Direction::Horizontal;
-                    let first = drop.placement == Placement::First;
-                    let preview = if horizontal {
-                        Rect::new(if first { 0. } else { 0.5 }, 0., 0.5, 1.)
-                    } else {
-                        Rect::new(0., if first { 0. } else { 0.5 }, 1., 0.5)
-                    };
+                    // Insert intent: the document's accent ring, no split.
+                    if drop.insert {
+                        let t = cx.palette();
+                        view = view.child(
+                            div()
+                                .debug_selector(|| "editor-insert-ring".into())
+                                .absolute()
+                                .inset_0()
+                                .border_2()
+                                .border_color(t.accent)
+                                .rounded(px(6.)),
+                        );
+                    }
+                    // `.desktop-editor-drop-preview`: the half the split
+                    // takes, a 13% accent wash without a border.
+                    if let Some((direction, placement)) = drop.split {
+                        let first = placement == Placement::First;
+                        let preview = if direction == Direction::Horizontal {
+                            Rect::new(if first { 0. } else { 0.5 }, 0., 0.5, 1.)
+                        } else {
+                            Rect::new(0., if first { 0. } else { 0.5 }, 1., 0.5)
+                        };
+                        let t = cx.palette();
+                        view = view.child(
+                            fraction(preview)
+                                .debug_selector(|| "editor-drop-preview".into())
+                                .bg(theme::alpha(t.accent, 0.13)),
+                        );
+                    }
+                    let pane_size = self.pane_bounds.borrow().get(id).map(|b| b.size);
+                    if drop.cards
+                        && let Some(pane_size) = pane_size
+                    {
+                        let width = f32::from(pane_size.width);
+                        let height = f32::from(pane_size.height);
+                        let mut cards = div()
+                            .debug_selector(|| "editor-split-cards".into())
+                            .absolute()
+                            .inset_0();
+                        for card in SplitCard::ALL {
+                            let frame = card.frame(width, height);
+                            if frame.w <= 0. || frame.h <= 0. {
+                                continue;
+                            }
+                            let (icon, label) = card_face(card);
+                            cards = cards.child(
+                                SplitDropCard::new(
+                                    icon,
+                                    crate::localization::t(label),
+                                    Bounds::new(
+                                        point(px(frame.x), px(frame.y)),
+                                        size(px(frame.w), px(frame.h)),
+                                    ),
+                                    width,
+                                )
+                                .row(card.row())
+                                .active(drop.split == Some(card.split())),
+                            );
+                        }
+                        view = view.child(cards);
+                    }
+                }
+                // `[data-move-source]`: the pane being moved dims to 0.58
+                // inside the resizer's active frame.
+                if cx.has_active_drag() && slot.is_some() && self.moving == slot {
                     let t = cx.palette();
-                    view = view.child(
-                        fraction(preview)
-                            .bg(theme::alpha(t.accent, 0.12))
+                    view = view.opacity(0.58).child(
+                        div()
+                            .debug_selector(|| "editor-move-source".into())
+                            .absolute()
+                            .inset_0()
                             .border_1()
-                            .border_color(t.accent),
+                            .border_color(theme::alpha(t.pane_resizer_active, 0.76)),
                     );
                 }
                 view.into_any_element()

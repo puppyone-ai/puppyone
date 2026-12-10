@@ -490,6 +490,8 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         start_with_agent: false,
         host_devices: on("enableHostDevices"),
         markdown_block_drag: on("enableMarkdownBlockDrag"),
+        // `parseExperimentalSettings`: on unless switched off.
+        markdown_heading_rail: not_off("enableMarkdownHeadingOutline"),
         other_app_imports: on("enableOtherAppImports")
             || on("enableNotionImport")
             || on("enableGoogleDriveImport")

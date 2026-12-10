@@ -3,6 +3,7 @@
 //! in a line made only of images (or images wrapped in links). Model and
 //! sizing live in [`model`], line extraction/classification in [`plan`], and
 //! the pure-image line widget in [`widget`].
+pub mod drop;
 pub mod model;
 pub mod plan;
 mod widget;

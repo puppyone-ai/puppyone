@@ -244,6 +244,14 @@ impl Shell {
         }
         if let Some(relative) = pumped.revealed {
             explorer.update(cx, |e, cx| e.reveal(&relative, cx));
+            // `useAgentFileReview`: the document shows, so its Agent change
+            // is viewed.
+            if let (Some(root), Some(store)) = (
+                self.workspace_root(cx),
+                crate::features::agent_changes::store(cx),
+            ) {
+                store.update(cx, |store, cx| store.viewed(&root, &relative, cx));
+            }
         }
     }
     /// The Documents error shows above the dialogs while it is set; a file

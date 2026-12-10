@@ -459,6 +459,29 @@ impl Shell {
                     self.sync_editor(window, cx);
                 }
             }
+            Command::NavigateBack | Command::NavigateForward => {
+                use crate::file_bench::workbench::history::Direction;
+                let direction = if command == Command::NavigateBack {
+                    Direction::Back
+                } else {
+                    Direction::Forward
+                };
+                // The documents' history is the Files view's: not over the
+                // Homepage, a dialog or the Cloud Computer's screen.
+                if !self.file_mode()
+                    && !self.is_agent_view(cx)
+                    && !self.modal(cx)
+                    && !self.home_visible(cx)
+                    && !self.cloud.read(cx).screen_shown(cx)
+                {
+                    let asked = self
+                        .editor
+                        .update(cx, |e, cx| e.navigate_history(direction, window, cx));
+                    if asked {
+                        self.receive(window, cx);
+                    }
+                }
+            }
             Command::CloseBackgroundProject => {
                 self.session.docs.update(cx, |d, _| {
                     let wake = d.wake().clone();

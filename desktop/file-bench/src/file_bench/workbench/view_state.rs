@@ -19,6 +19,8 @@ const MAX_FOLDS_PER_ENTRY: usize = 512;
 /// Never stores document text or unsaved input.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceViewState {
+    /// Text surfaces: the selection's `(anchor, head)` byte offsets. A live
+    /// table: its active cell's `(row, column)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<(usize, usize)>,
     #[serde(default)]

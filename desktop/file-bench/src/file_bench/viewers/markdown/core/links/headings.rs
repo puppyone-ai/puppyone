@@ -20,13 +20,6 @@ impl Headings {
     pub fn from_syntax(doc: &Buffer, syntax: &Syntax) -> Self {
         static TRAILING: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"[ \t]+#+[ \t]*$").unwrap());
-        static IMAGE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\([^)]*\)").unwrap());
-        static LINK: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\([^)]*\)").unwrap());
-        static PUNCTUATION: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"[^\p{Letter}\p{Number}\p{Mark}\s_-]").unwrap());
-        static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
         let mut positions = HashMap::new();
         let mut ids: HashMap<String, usize> = HashMap::new();
@@ -58,19 +51,8 @@ impl Headings {
                 continue;
             }
             let position = clamped.start + leading;
-            let plain = IMAGE.replace_all(text, "$1");
-            let plain = LINK.replace_all(&plain, "$1");
-            let plain = plain.replace(['`', '*', '_', '~'], "").trim().to_owned();
-            let lower = plain.to_lowercase();
-            let slug = PUNCTUATION.replace_all(&lower, "");
-            let slug = WHITESPACE.replace_all(slug.trim(), "-").into_owned();
-            let count = counts.entry(slug.clone()).or_default();
-            let key = if *count == 0 {
-                slug
-            } else {
-                format!("{slug}-{count}")
-            };
-            *count += 1;
+            let plain = plain_text(text);
+            let key = numbered_slug(&slug(&plain), &mut counts);
             for key in [fragment(&plain), fragment(&key)] {
                 if !key.is_empty() {
                     positions.entry(key).or_insert(position);
@@ -90,10 +72,58 @@ impl Headings {
             .copied()
     }
 
+    /// Which fragments resolve, as one value (positions left out: moving a
+    /// heading does not change which links reach it).
+    pub fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut keys: Vec<&String> = self.0.keys().chain(self.1.keys()).collect();
+        keys.sort_unstable();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        keys.hash(&mut hasher);
+        hasher.finish()
+    }
+
     #[cfg(test)]
     pub(crate) fn entries(&self) -> &HashMap<String, usize> {
         &self.0
     }
+}
+
+/// A heading's visible text: images and links reduced to their text,
+/// emphasis, strike and code markers removed (one of the two forms a
+/// `#fragment` matches).
+pub fn plain_text(text: &str) -> String {
+    static IMAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\([^)]*\)").unwrap());
+    static LINK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\([^)]*\)").unwrap());
+    let plain = IMAGE.replace_all(text.trim(), "$1");
+    let plain = LINK.replace_all(&plain, "$1");
+    plain.replace(['`', '*', '_', '~'], "").trim().to_owned()
+}
+
+/// A heading's slug (`Getting Started!` → `getting-started`), before
+/// duplicates are numbered.
+pub fn slug(plain: &str) -> String {
+    static PUNCTUATION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[^\p{Letter}\p{Number}\p{Mark}\s_-]").unwrap());
+    static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+    let lower = plain.to_lowercase();
+    let slug = PUNCTUATION.replace_all(&lower, "");
+    WHITESPACE.replace_all(slug.trim(), "-").into_owned()
+}
+
+/// `slug` as the document's headings number it: the second `intro` is
+/// `intro-1`. `counts` holds the slugs of the headings before it.
+pub fn numbered_slug(slug: &str, counts: &mut HashMap<String, usize>) -> String {
+    let count = counts.entry(slug.to_owned()).or_default();
+    let key = if *count == 0 {
+        slug.to_owned()
+    } else {
+        format!("{slug}-{count}")
+    };
+    *count += 1;
+    key
 }
 
 #[cfg(test)]
@@ -128,7 +158,12 @@ mod unit_tests {
         // The product's `RELATIVE_PREFIXES` lost `./` to `.//` in the
         // packages→src move (515d798cb), so it refuses `./Space Note.md`.
         // That is a regression of the move, not a policy: keep accepting it.
-        let reviewed = [("./Space Note.md", serde_json::json!("./Space Note.md"))];
+        // Likewise `Space Note.md`: a workspace path with a space renders as
+        // a link, so it must open as one (decorations and activation agree).
+        let reviewed = [
+            ("./Space Note.md", serde_json::json!("./Space Note.md")),
+            ("Space Note.md", serde_json::json!("Space Note.md")),
+        ];
         for case in fixture["urls"].as_array().unwrap() {
             let value = case["value"].as_str().unwrap();
             let expected = reviewed
