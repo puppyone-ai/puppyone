@@ -2187,3 +2187,55 @@ fn a_link_reveal_waits_for_its_document_and_outlasts_the_restored_view(cx: &mut 
     draw(cx);
     assert!((below_top(cx, 2) - 16.).abs() <= 1.);
 }
+
+/// A link into a table (`[[data/t.csv#row=3&col=name]]`) reveals its cell
+/// once the table opens: the pending reveal reaches the CSV surface.
+#[gpui::test]
+fn a_link_reveal_opens_a_table_at_its_cell(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx, "a.md", "# A\n");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    draw(cx);
+    let mut text = String::from("id,name\n");
+    for i in 1..=100 {
+        text.push_str(&format!("{i},item {i}\n"));
+    }
+    view.update_in(cx, |v, w, cx| {
+        v.receive(
+            &HostMessage::Reveal {
+                name: "data/t.csv".into(),
+                fragment: "row=60&col=NAME".into(),
+            },
+            w,
+            cx,
+        );
+        v.receive(
+            &HostMessage::Open {
+                id: "doc-2".into(),
+                name: "data/t.csv".into(),
+                text: text.clone(),
+                revision: 0,
+                external: false,
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let csv = view.read_with(cx, |v, _| {
+        v.surface
+            .as_ref()
+            .and_then(|s| s.as_test_probe())
+            .and_then(|p| p.csv_editor())
+            .unwrap()
+    });
+    assert_eq!(
+        csv.read_with(cx, |c, cx| c.active_cell_for_tests(cx)),
+        Some((60, 1, "item 60".to_string()))
+    );
+}

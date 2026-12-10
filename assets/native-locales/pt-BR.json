@@ -215,6 +215,8 @@
   "editor.controls.edit": "Editar",
   "editor.controls.resizeSource": "Redimensionar o código-fonte",
   "editor.controls.source": "Código-fonte",
+  "editor.csv.copyLinkToCell": "Copiar link para a célula",
+  "editor.csv.copyLinkToRow": "Copiar link para a linha",
   "editor.outline.headings": "Títulos do documento",
   "editor.outline.label": "Estrutura do documento",
   "editor.outline.untitled": "Sem título",

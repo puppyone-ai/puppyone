@@ -6,6 +6,11 @@ use crate::file_bench::engines::table::{
     operation::MenuAction,
 };
 
+/// "Copy link to cell" / "Copy link to row": a `[[path.csv#row=N…]]` link
+/// to paste into a document (`anchor.rs`).
+pub(super) const COPY_CELL_LINK: &str = "copy-cell-link";
+pub(super) const COPY_ROW_LINK: &str = "copy-row-link";
+
 /// `CsvTableMenuTarget.kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuKind {
@@ -48,13 +53,25 @@ impl CsvEditor {
             columns: self.columns(),
             first_movable: self.first_movable(),
         };
-        menu::sections(
+        let mut sections = menu::sections(
             target,
             Extras {
                 auto_fit: true,
                 ..Default::default()
             },
-        )
+        );
+        // Data records in a workspace can be linked to.
+        let link = match kind {
+            MenuKind::Cell => Some((COPY_CELL_LINK, "editor.csv.copyLinkToCell", Some(column))),
+            MenuKind::Row => Some((COPY_ROW_LINK, "editor.csv.copyLinkToRow", None)),
+            MenuKind::Column => None,
+        };
+        if let Some((id, label, column)) = link
+            && self.cell_link(row, column).is_some()
+        {
+            sections.push(vec![Item::new(id, "copy-link", t(label))]);
+        }
+        sections
     }
 
     #[expect(
@@ -124,6 +141,13 @@ impl CsvEditor {
                 };
                 if id == MenuAction::AutoFitColumn.id() {
                     return self.auto_fit(column, cx);
+                }
+                if id == COPY_CELL_LINK || id == COPY_ROW_LINK {
+                    let column = (id == COPY_CELL_LINK).then_some(column);
+                    if let Some(link) = self.cell_link(row, column) {
+                        cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    }
+                    return;
                 }
                 let Some(operation) = Operation::from_menu_id(id) else {
                     return;

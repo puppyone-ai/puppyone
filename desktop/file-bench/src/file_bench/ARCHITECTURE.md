@@ -17,7 +17,8 @@ src/file_bench/
 ├── registry/         Format routing: preset viewer manifest, contributions validated
 │                     against it, the ViewerSurface contract, external viewer packs
 ├── document_session/ Persistence, autosave, external-change reconciliation, model leases
-├── navigation/       Cross-file document references and workspace link index
+├── navigation/       Cross-file document references, the workspace file listing
+│                     (`listing.rs`, read by the host off the UI thread) and link index
 │
 ├── viewers/          Horizontal format extension slot (1 format = 1 self-contained folder):
 │   ├── markdown/     Markdown / MDX live-preview editor (core, features, platform, shared,
@@ -403,7 +404,8 @@ The editable-table primitive (product `editor/table`, editable-table.css):
 
 ## CSV (`csv/`)
 
-`document` (parse / serialise), `operations` (apply), `model` (rows, history),
+`document` (parse / serialise), `anchor` (the `row=N&col=…` link fragment
+grammar), `operations` (apply), `model` (rows, history),
 `layout` (columns), `theme`, `preferences`, `cell` (the active cell's editor
 extension), and `view/` — `CsvEditor` composed of its parts: `handles`
 (grips on the shared primitive, sticky docking), `controls` (rails, expansion

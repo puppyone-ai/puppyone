@@ -215,6 +215,8 @@
   "editor.controls.edit": "편집",
   "editor.controls.resizeSource": "소스 코드 너비 조절",
   "editor.controls.source": "소스 코드",
+  "editor.csv.copyLinkToCell": "셀 링크 복사",
+  "editor.csv.copyLinkToRow": "행 링크 복사",
   "editor.outline.headings": "문서 제목",
   "editor.outline.label": "문서 개요",
   "editor.outline.untitled": "제목 없음",

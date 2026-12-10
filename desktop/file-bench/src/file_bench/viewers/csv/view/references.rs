@@ -7,14 +7,48 @@
 use super::*;
 use crate::{
     file_bench::{
+        engines::table::paint::{self, TextUnderline},
         navigation::{self, Reference, Resolution, Status},
-        engines::table::paint,
+        viewers::csv::anchor::CellAnchor,
     },
     theme::Theme,
 };
 
 /// `padding-inline-end: 29px` of a workspace reference's input.
 pub(super) const WORKSPACE_END_PADDING: f32 = 29.;
+/// The Markdown `.is-missing` underline: 1px dots 2px apart, the link
+/// colour at 46%.
+const MISSING_UNDERLINE_DASH: (f32, f32) = (1., 2.);
+const MISSING_UNDERLINE_ALPHA: f32 = 0.46;
+
+/// A link to this table's own anchor (`[x](#row=3)`) reveals it; any other
+/// in-document fragment (a heading) names nothing in a table: missing.
+fn in_document(reference: Reference) -> Reference {
+    match reference {
+        Reference::Workspace {
+            syntax,
+            raw,
+            label,
+            target,
+            fragment,
+            ..
+        } if target.starts_with('#')
+            && fragment.as_deref().is_none_or(|f| CellAnchor::parse(f).is_none()) =>
+        {
+            Reference::Workspace {
+                syntax,
+                raw,
+                label,
+                target,
+                status: Status::Missing,
+                path: None,
+                candidates: Vec::new(),
+                fragment,
+            }
+        }
+        reference => reference,
+    }
+}
 
 pub(super) type Resolver = Rc<dyn Fn(&str) -> Option<Resolution>>;
 
@@ -23,6 +57,9 @@ pub(super) type Resolver = Rc<dyn Fn(&str) -> Option<Resolution>>;
 #[derive(Default)]
 pub(super) struct ReferenceCells {
     pub(super) resolver: Option<Resolver>,
+    /// This document's workspace path (`ReferenceContext::source`): what a
+    /// copied cell link names.
+    pub(super) source: Option<String>,
     pub(super) cache: std::cell::RefCell<std::collections::HashMap<String, Option<Reference>>>,
     pub(super) hovered_label: Option<(usize, usize)>,
 }
@@ -55,6 +92,27 @@ impl CsvEditor {
         cx.notify();
     }
 
+    /// This document's workspace path (`None` outside a workspace).
+    pub fn set_reference_source(&mut self, source: Option<String>) {
+        self.refs.source = source;
+    }
+
+    /// `[[path.csv#row=N&col=Header]]` for a data record (and a cell in
+    /// it), the path from the workspace root; `None` outside a workspace or
+    /// on the header record.
+    pub fn cell_link(&self, row: usize, column: Option<usize>) -> Option<String> {
+        let source = self.refs.source.as_deref()?;
+        let record = row.checked_sub(self.header_rows())? + 1;
+        let column = column.map(|c| {
+            let name = (self.header_rows() == 1)
+                .then(|| self.model.rows().get(0).map(|r| r.cell_or_empty(c)))
+                .flatten();
+            (c + 1, name)
+        });
+        let fragment = super::super::anchor::fragment(record, column);
+        Some(format!("[[{}#{fragment}]]", source.trim_start_matches('/')))
+    }
+
     /// The reference a cell's value is, if any (cached by value).
     pub fn reference(&self, row: usize, column: usize) -> Option<Reference> {
         let value = self.model.rows().get(row)?.cell(column)?;
@@ -70,7 +128,8 @@ impl CsvEditor {
             resolver
                 .as_ref()
                 .map(|r| r.as_ref() as &dyn Fn(&str) -> Option<Resolution>),
-        );
+        )
+        .map(in_document);
         let mut cache = self.refs.cache.borrow_mut();
         if cache.len() > 4096 {
             cache.clear();
@@ -119,15 +178,35 @@ impl CsvEditor {
                 column: Some(column),
             }
             && self.refs.hovered_label == Some((row, column));
+        let missing = matches!(
+            reference,
+            Reference::Workspace {
+                status: Status::Missing,
+                ..
+            }
+        );
         let (color, end) = match &reference {
             // `.csv-table-editor__external-reference`: max-content, at most
             // the cell less 20px.
             Reference::External { .. } => (t.link, content_w - p.left - (content_w - 20.).max(0.)),
+            // A target that does not exist: muted, with the Markdown
+            // `.is-missing` dotted underline.
+            _ if missing => (t.text_muted, WORKSPACE_END_PADDING),
             _ => (t.link, WORKSPACE_END_PADDING),
         };
-        let underline = Rgba {
-            a: color.a * if hovered { 1. } else { 0.42 },
-            ..color
+        let underline = if missing {
+            TextUnderline {
+                color: Rgba {
+                    a: t.link.a * MISSING_UNDERLINE_ALPHA,
+                    ..t.link
+                },
+                dash: Some(MISSING_UNDERLINE_DASH),
+            }
+        } else {
+            TextUnderline::solid(Rgba {
+                a: color.a * if hovered { 1. } else { 0.42 },
+                ..color
+            })
         };
         let style = TextStyle { color, ..base };
         let clip = Draw::rect(x + p.left, y, (content_w - p.left - end).max(0.), content_h);
@@ -214,9 +293,14 @@ impl CsvEditor {
     pub(super) fn open_reference(&mut self, reference: &Reference, cx: &mut Context<Self>) {
         match reference {
             Reference::External { href, .. } => cx.open_url(href),
-            Reference::Workspace { candidates, .. } if navigation::can_open(reference) => {
-                cx.emit(CsvEvent::OpenReference(candidates.clone()))
-            }
+            Reference::Workspace {
+                candidates,
+                fragment,
+                ..
+            } if navigation::can_open(reference) => cx.emit(CsvEvent::OpenReference {
+                paths: candidates.clone(),
+                fragment: fragment.clone(),
+            }),
             _ => {}
         }
     }

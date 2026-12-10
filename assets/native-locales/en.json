@@ -215,6 +215,8 @@
   "editor.controls.edit": "Edit",
   "editor.controls.resizeSource": "Resize the source code",
   "editor.controls.source": "Source code",
+  "editor.csv.copyLinkToCell": "Copy link to cell",
+  "editor.csv.copyLinkToRow": "Copy link to row",
   "editor.outline.headings": "Document headings",
   "editor.outline.label": "Document outline",
   "editor.outline.untitled": "Untitled",

@@ -574,7 +574,7 @@ fn reference_cells_show_labels_and_open_from_their_label(cx: &mut TestAppContext
     let sink = opened.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, event: &CsvEvent, _| {
-            if let CsvEvent::OpenReference(paths) = event {
+            if let CsvEvent::OpenReference { paths, .. } = event {
                 sink.borrow_mut().push(paths.clone());
             }
         })
@@ -1544,4 +1544,196 @@ fn csv_corner_picker_jitter_inward_cancel_viewport_clamp_and_column_cap(cx: &mut
     wide_view.read_with(visual2, |v, _| {
         assert_eq!(v.picker_size(), (6, 2));
     });
+}
+
+/// Workspace references in cells carry the fragment they name to the
+/// opened document, normalize Markdown-link syntax like a Markdown document
+/// does, and show a missing target as missing (muted, dotted underline).
+#[gpui::test]
+fn reference_cells_carry_fragments_and_show_missing_targets(cx: &mut TestAppContext) {
+    use crate::file_bench::{
+        engines::table::paint::Draw,
+        navigation::{Document, ReferenceIndex, Reference, Status},
+    };
+    let (view, _, cx) = setup(
+        cx,
+        "link\n[[Spec#Heading]]\n[t](My%20Note.md?x=1#Intro)\n./Spec.md#Plan\n[[Nowhere]]\n[x](#heading)\n[x](#row=2)\n",
+    );
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let sink = opened.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CsvEvent, _| {
+            if let CsvEvent::OpenReference { paths, fragment } = event {
+                sink.borrow_mut().push((paths.clone(), fragment.clone()));
+            }
+        })
+        .detach();
+    });
+    let index = std::sync::Arc::new(ReferenceIndex::complete(
+        ["notes/Spec.md", "notes/My Note.md", "notes/t.csv"]
+            .map(|path| Document {
+                path: path.into(),
+                name: path.rsplit('/').next().unwrap().into(),
+            })
+            .to_vec(),
+    ));
+    view.update_in(cx, |v, w, cx| {
+        v.header = true;
+        v.port.origin = Some(point(px(0.), px(0.)));
+        v.port.size = size(800., 600.);
+        let context = crate::file_bench::navigation::ReferenceContext {
+            source: "notes/t.csv".into(),
+            index,
+        };
+        v.set_reference_source(Some(context.source.clone()));
+        v.set_reference_resolver(Some(Rc::new(move |t: &str| Some(context.resolve(t)))), cx);
+        let status = |v: &CsvEditor, row| match v.reference(row, 0) {
+            Some(Reference::Workspace { status, .. }) => status,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(status(v, 1), Status::Resolved);
+        assert_eq!(status(v, 2), Status::Resolved, "`%20` decoded, query dropped");
+        // A complete listing knows `Nowhere` is missing; a heading names
+        // nothing in a table; its own row anchor does.
+        assert_eq!(status(v, 4), Status::Missing);
+        assert_eq!(status(v, 5), Status::Missing);
+        assert_eq!(status(v, 6), Status::Resolved);
+        let underline = |v: &CsvEditor, row| {
+            let mut out = Vec::new();
+            assert!(v.draw_reference(row, 0, &mut out));
+            match &out[0] {
+                Draw::Text {
+                    underline, style, ..
+                } => (underline.unwrap(), style.color),
+                _ => unreachable!(),
+            }
+        };
+        let (resolved, resolved_color) = underline(v, 1);
+        let (missing, missing_color) = underline(v, 4);
+        assert_eq!(resolved.dash, None);
+        assert_eq!(missing.dash, Some((1., 2.)));
+        assert_ne!(missing_color, resolved_color);
+        assert_eq!(missing_color, v.theme.text_muted);
+        for row in 1..=6 {
+            let at = press_point(v, v.column_x(0) + 12., v.row_y(row) + 10.);
+            v.press(at, gpui::Modifiers::secondary_key(), w, cx);
+        }
+    });
+    assert_eq!(
+        *opened.borrow(),
+        [
+            (vec!["notes/Spec.md".to_string()], Some("Heading".to_string())),
+            (vec!["notes/My Note.md".to_string()], Some("Intro".to_string())),
+            (vec!["notes/Spec.md".to_string()], Some("Plan".to_string())),
+            (vec!["notes/t.csv".to_string()], Some("row=2".to_string())),
+        ]
+    );
+}
+
+/// `[[data.csv#row=N&col=…]]`: the table scrolls the record to the top and
+/// selects the cell, once it is parsed and laid out; a heading fragment is
+/// not a table anchor.
+#[gpui::test]
+fn a_row_anchor_reveals_and_selects_its_cell(cx: &mut TestAppContext) {
+    let mut csv = String::from("id,Name,Unit Price\n");
+    for i in 1..=200 {
+        csv.push_str(&format!("{i},item {i},{}\n", i * 10));
+    }
+    let (view, _, cx) = setup(cx, &csv);
+    view.update(cx, |v, cx| {
+        assert!(v.header);
+        assert!(!v.reveal_fragment("Intro", cx));
+        assert!(v.reveal_fragment("row=150&col=unit%20price", cx));
+    });
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    // Record 150 is below the header record: model row 150, column 2.
+    assert_eq!(active(&view, cx), Some((150, 2, "1500".into())));
+    view.update(cx, |v, _| {
+        let header = v.theme.table.row_min_height;
+        assert!(v.port.scroll.y > 0.);
+        assert!((v.row_y(150) - v.port.scroll.y - header).abs() < 1.);
+    });
+}
+
+#[gpui::test]
+fn a_row_anchor_waits_for_a_large_table_to_finish_parsing(cx: &mut TestAppContext) {
+    let mut big = String::from("id,title,notes\n");
+    for i in 0..6_000 {
+        big.push_str(&format!(
+            "{i},item_{i},some_longer_description_payload_for_row_{i:05}\n"
+        ));
+    }
+    assert!(big.len() > super::BACKGROUND_PARSE_BYTES);
+    cx.update(|cx| {
+        if cx.try_global::<gpui_kit::component::Theme>().is_none() {
+            gpui_kit::init(cx);
+        }
+        bind_keys(cx);
+        super::bind_keys(cx);
+    });
+    let (view, cx) = cx.add_window_view(move |_, cx| {
+        let mut editor = CsvEditor::new("", "big.csv", &big, true, Scale::Medium, cx);
+        // Asked while the preview is all there is (the host's pending reveal).
+        assert!(editor.reveal_fragment("row=5000&col=2", cx));
+        editor
+    });
+    for _ in 0..3 {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+    view.read_with(cx, |v, _| assert!(!v.is_loading()));
+    assert_eq!(active(&view, cx).map(|(r, c, _)| (r, c)), Some((5000, 1)));
+}
+
+/// "Copy link to cell" / "Copy link to row" name the cell the way anchors
+/// read it, with the path from the workspace root; the header record and a
+/// table outside a workspace offer no link.
+#[gpui::test]
+fn copied_cell_links_name_their_cell_from_the_workspace_root(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx, "id,Unit Price\n1,10\n2,20\n");
+    view.update_in(cx, |v, w, cx| {
+        v.header = true;
+        assert_eq!(v.cell_link(2, Some(1)), None, "outside a workspace");
+        assert!(
+            v.menu_sections(MenuKind::Cell, 2, 1)
+                .iter()
+                .flatten()
+                .all(|i| i.id != super::menu::COPY_CELL_LINK)
+        );
+        v.set_reference_source(Some("data/prices.csv".into()));
+        assert_eq!(
+            v.cell_link(2, Some(1)).as_deref(),
+            Some("[[data/prices.csv#row=2&col=Unit Price]]")
+        );
+        assert_eq!(v.cell_link(1, None).as_deref(), Some("[[data/prices.csv#row=1]]"));
+        assert_eq!(v.cell_link(0, Some(0)), None, "the header record");
+        v.header = false;
+        assert_eq!(
+            v.cell_link(0, Some(1)).as_deref(),
+            Some("[[data/prices.csv#row=1&col=2]]")
+        );
+        v.header = true;
+        // The cell's menu runs it, and the clipboard holds the link.
+        v.open_menu(MenuKind::Cell, 2, 1, point(px(10.), px(10.)), None, w, cx);
+        assert!(
+            v.menu_sections(MenuKind::Row, 2, 0)
+                .iter()
+                .flatten()
+                .any(|i| i.id == super::menu::COPY_ROW_LINK)
+        );
+        v.menu_event(MenuEvent::Run(super::menu::COPY_CELL_LINK), w, cx);
+    });
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("[[data/prices.csv#row=2&col=Unit Price]]")
+    );
 }

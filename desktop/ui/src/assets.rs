@@ -213,6 +213,7 @@ embedded! {
     "icons" / "table-align-left.svg",
     "icons" / "table-align-right.svg",
     "icons" / "table-auto-fit-column.svg",
+    "icons" / "table-copy-link.svg",
     "icons" / "table-delete.svg",
     "icons" / "table-duplicate-row.svg",
     "icons" / "table-fit-viewport.svg",

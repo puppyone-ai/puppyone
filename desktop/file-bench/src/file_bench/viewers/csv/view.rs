@@ -87,8 +87,12 @@ pub enum CsvEvent {
         current: usize,
         total: usize,
     },
-    /// A workspace reference's candidate paths, for the host to open.
-    OpenReference(Vec<String>),
+    /// A workspace reference's candidate paths, for the host to open (the
+    /// first that exists), and the fragment to reveal in it.
+    OpenReference {
+        paths: Vec<String>,
+        fragment: Option<String>,
+    },
 }
 
 /// Which band of the grid a point falls in (front-most first, as the sticky
@@ -161,6 +165,9 @@ pub struct CsvEditor {
     /// Dev capture: a cell to activate once mounted (`PUPPYONE_CSV_ACTIVE`, `CS-15`).
     #[cfg(any(test, feature = "dev-capture"))]
     pending_active: Option<(usize, usize)>,
+    /// A link's `row=N&col=…` anchor to reveal once the table is parsed and
+    /// laid out (`requestDocumentAnchorReveal`).
+    pending_anchor: Option<super::anchor::CellAnchor>,
     /// Set on the document's table view: its model outlives it.
     model_lease: Option<ModelLease>,
 }
@@ -247,6 +254,7 @@ impl CsvEditor {
             find: Default::default(),
             #[cfg(any(test, feature = "dev-capture"))]
             pending_active: None,
+            pending_anchor: None,
             model_lease: None,
         };
         if let Some(full_rc) = full_rc {
@@ -946,6 +954,41 @@ impl CsvEditor {
         }
     }
 
+    /// Reveal a link's `row=N&col=…` fragment (`requestDocumentAnchorReveal`):
+    /// false when it is not a table anchor (a heading). A table still being
+    /// parsed or laid out reveals it when it is ready.
+    pub fn reveal_fragment(&mut self, fragment: &str, cx: &mut Context<Self>) -> bool {
+        let Some(anchor) = super::anchor::CellAnchor::parse(fragment) else {
+            return false;
+        };
+        self.pending_anchor = Some(anchor);
+        cx.notify();
+        true
+    }
+
+    /// Scroll the anchor's record to the top and select its cell.
+    fn reveal_anchor_now(
+        &mut self,
+        anchor: &super::anchor::CellAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let header = self.header_rows() == 1;
+        let model = &self.model;
+        let Some((row, column)) = anchor.locate(header, self.rows(), self.columns(), |c| {
+            model.rows().get(0).map_or("", |r| r.cell_or_empty(c))
+        }) else {
+            return;
+        };
+        let top = self.row_y(row)
+            - if header { self.theme.table.row_min_height } else { 0. }
+            - self.chrome_inset
+            - self.banner_offset();
+        self.port.scroll.y = top;
+        self.clamp_scroll();
+        self.activate(row, column, None, window, cx);
+    }
+
     /// Keep a cell clear of the viewport edges and the sticky bands.
     fn reveal(&mut self, row: usize, column: usize) {
         let (vw, vh) = (self.port.size.width, self.port.size.height);
@@ -993,6 +1036,14 @@ impl CsvEditor {
         self.end_cell(cx);
         let change = self.model.append_column(self.header);
         self.after_structure(change, window, cx);
+    }
+
+    /// The cell being edited: its record, column and current text.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn active_cell_for_tests(&self, cx: &App) -> Option<(usize, usize, String)> {
+        self.cell
+            .as_ref()
+            .map(|c| (c.row, c.column, c.editor.read(cx).text().to_owned()))
     }
 
     /// Window tests press the table's growth controls: the add-record and
@@ -1870,6 +1921,18 @@ impl Render for CsvEditor {
                     });
                     this.focus_subscriptions = vec![on_focus, on_blur, on_activation];
                 }
+            });
+        }
+        // A link's anchor, once the whole table is parsed and the scrollport
+        // has a size.
+        if self.live
+            && !self.loading
+            && self.port.size.width > 0.
+            && self.port.size.height > 0.
+            && let Some(anchor) = self.pending_anchor.take()
+        {
+            cx.defer_in(window, move |this, window, cx| {
+                this.reveal_anchor_now(&anchor, window, cx)
             });
         }
         #[cfg(any(test, feature = "dev-capture"))]

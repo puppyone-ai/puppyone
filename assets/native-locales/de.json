@@ -215,6 +215,8 @@
   "editor.controls.edit": "Bearbeiten",
   "editor.controls.resizeSource": "Breite des Quelltexts ändern",
   "editor.controls.source": "Quelltext",
+  "editor.csv.copyLinkToCell": "Link zur Zelle kopieren",
+  "editor.csv.copyLinkToRow": "Link zur Zeile kopieren",
   "editor.outline.headings": "Dokumentüberschriften",
   "editor.outline.label": "Dokumentgliederung",
   "editor.outline.untitled": "Ohne Titel",

@@ -56,6 +56,7 @@ impl ViewerSurface for CsvSurface {
         cx: &mut App,
     ) {
         self.editor.update(cx, |e, cx| {
+            e.set_reference_source(context.as_ref().map(|c| c.source.clone()));
             e.set_reference_resolver(
                 context.map(|context| {
                     std::rc::Rc::new(move |target: &str| Some(context.resolve(target)))
@@ -81,9 +82,16 @@ impl ViewerSurface for CsvSurface {
                     },
                     cx,
                 ),
-                CsvEvent::OpenReference(paths) => {
-                    events(SurfaceEvent::OpenPaths(paths.clone()), cx)
-                }
+                CsvEvent::OpenReference { paths, fragment } => events(
+                    match fragment {
+                        Some(fragment) => SurfaceEvent::OpenPathsAt {
+                            paths: paths.clone(),
+                            fragment: fragment.clone(),
+                        },
+                        None => SurfaceEvent::OpenPaths(paths.clone()),
+                    },
+                    cx,
+                ),
             }),
         )
     }
@@ -159,6 +167,9 @@ impl ViewerSurface for CsvSurface {
             e.set_read_only(read_only, cx);
             e.set_appearance(dark, scale, cx);
         });
+    }
+    fn reveal_fragment(&self, fragment: &str, _: &mut Window, cx: &mut App) -> bool {
+        self.editor.update(cx, |e, cx| e.reveal_fragment(fragment, cx))
     }
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {
         match cmd {

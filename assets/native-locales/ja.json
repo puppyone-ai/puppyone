@@ -215,6 +215,8 @@
   "editor.controls.edit": "編集",
   "editor.controls.resizeSource": "ソースコードの幅を調整",
   "editor.controls.source": "ソースコード",
+  "editor.csv.copyLinkToCell": "セルへのリンクをコピー",
+  "editor.csv.copyLinkToRow": "行へのリンクをコピー",
   "editor.outline.headings": "ドキュメントの見出し",
   "editor.outline.label": "ドキュメントのアウトライン",
   "editor.outline.untitled": "無題",

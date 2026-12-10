@@ -215,6 +215,8 @@
   "editor.controls.edit": "编辑",
   "editor.controls.resizeSource": "调整源代码宽度",
   "editor.controls.source": "源代码",
+  "editor.csv.copyLinkToCell": "复制单元格链接",
+  "editor.csv.copyLinkToRow": "复制行链接",
   "editor.outline.headings": "文档标题",
   "editor.outline.label": "文档大纲",
   "editor.outline.untitled": "无标题",
