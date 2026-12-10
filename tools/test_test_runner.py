@@ -49,12 +49,20 @@ class LibtestEvidence(unittest.TestCase):
     def test_timeout_terminates_the_cli_process_group_and_drains_output(self):
         child = Mock(pid=12345)
         child.communicate.side_effect = [subprocess.TimeoutExpired('fixture', 1), ('partial\n', None)]
-        with patch('test_runner.subprocess.Popen', return_value=child) as start, patch('test_runner.os.killpg') as kill:
-            code, output = execute(['fixture'], timeout=1)
+        if hasattr(os, 'killpg') and hasattr(signal, 'SIGKILL'):
+            with patch('test_runner.subprocess.Popen', return_value=child) as start, patch('test_runner.os.killpg') as kill:
+                code, output = execute(['fixture'], timeout=1)
+            self.assertTrue(start.call_args.kwargs['start_new_session'])
+            kill.assert_called_once_with(12345, signal.SIGKILL)
+        else:
+            with patch('test_runner.subprocess.Popen', return_value=child) as start, patch('test_runner.subprocess.run') as taskkill:
+                code, output = execute(['fixture'], timeout=1)
+            self.assertIn('creationflags', start.call_args.kwargs)
+            taskkill.assert_called_once()
+            self.assertEqual(taskkill.call_args.args[0], ['taskkill', '/F', '/T', '/PID', '12345'])
+            child.kill.assert_called_once()
         self.assertEqual(code, 124)
         self.assertIn('partial\n', output)
-        self.assertTrue(start.call_args.kwargs['start_new_session'])
-        kill.assert_called_once_with(12345, signal.SIGKILL)
         self.assertEqual(child.communicate.call_count, 2)
 
 
