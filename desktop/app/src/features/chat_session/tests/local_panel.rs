@@ -45,7 +45,7 @@ fn a_degraded_turn_offers_details_and_one_continuation(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("agent-recovery-continue").is_some());
 }
 
-type Asked = std::rc::Rc<std::cell::RefCell<Vec<AgentOperation>>>;
+type Asked = crate::features::chat_session::fixture::AskedOps;
 
 /// A presented fresh chat over the fixture runtime (see `seeded_fixture`),
 /// drawn until it settles.
@@ -117,7 +117,6 @@ fn a_seeded_prompt_sends_once_when_ready_and_otherwise_stays_a_draft(cx: &mut Te
 #[gpui::test]
 fn display_recovery_stays_actionable_and_quiet_until_it_escalates(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{AgentDisplayRecovery, AgentDisplayRecoveryCause as Cause, AgentDisplayRecoveryPolicy as Policy, AgentDisplayRecoveryStage as Stage};
-use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -126,17 +125,15 @@ use crate::features::session_ports::StatePatch;
     draw(cx);
     let recover = |cx: &mut VisualTestContext, policy, stage| {
         panel.update(cx, |p, cx| {
-            p.fixture_engine().unwrap()
-                .store()
-                .patch(
-                    StatePatch::new().display_recovery(Some(AgentDisplayRecovery {
-                        policy,
-                        stage,
-                        cause: Cause::RevisionGap,
-                        attempt: 2,
-                        max_attempts: 5,
-                    })),
-                );
+            p.fixture_handle().unwrap().patch(|s| {
+                s.display_recovery = Some(AgentDisplayRecovery {
+                    policy,
+                    stage,
+                    cause: Cause::RevisionGap,
+                    attempt: 2,
+                    max_attempts: 5,
+                });
+            });
             cx.notify();
         });
         draw(cx);
@@ -197,7 +194,6 @@ use crate::features::session_ports::StatePatch;
 #[gpui::test]
 fn a_failed_preparation_needs_attention_and_an_exit_offers_reconnect(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::AgentControllerPhase;
-use crate::features::session_ports::StatePatch;
     use crate::features::session_ports::create_agent_error;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
@@ -221,11 +217,10 @@ use crate::features::session_ports::StatePatch;
             .add_window_view(|window, cx| UnifiedChatConversation::lab_fixture("chat-empty", window, cx));
         draw(cx);
         panel.update(cx, |p, cx| {
-            p.fixture_engine().unwrap().store().patch(
-                StatePatch::new()
-                    .phase(phase)
-                    .error(Some(create_agent_error(code, None))),
-            );
+            p.fixture_handle().unwrap().patch(|s| {
+                s.phase = phase;
+                s.error = Some(create_agent_error(code, None));
+            });
             cx.notify();
         });
         draw(cx);
@@ -246,7 +241,6 @@ use crate::features::session_ports::StatePatch;
 fn an_incompatible_engine_offers_its_recovery_and_keeps_the_draft_editable(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -261,9 +255,9 @@ fn an_incompatible_engine_offers_its_recovery_and_keeps_the_draft_editable(
         readiness.status = "unsupported-version".into();
         readiness.code = "RUNTIME_VERSION_UNSUPPORTED".into();
         readiness.message = message.into();
-        p.fixture_engine().unwrap()
-            .store()
-            .patch(StatePatch::new().inspection(Some(inspection)));
+        p.fixture_handle().unwrap().patch(|s| {
+            s.inspection = Some(inspection);
+        });
         cx.notify();
     });
     draw(cx);
@@ -339,13 +333,14 @@ fn a_discovery_failure_stays_visible_and_prepares_nothing(cx: &mut TestAppContex
 /// runs it once.
 #[gpui::test]
 fn first_use_compute_keeps_the_draft_until_the_next_send(cx: &mut TestAppContext) {
+    use crate::features::chat_session::fixture::SharedBool;
     use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
-    use std::{cell::Cell, collections::HashMap, rc::Rc};
+    use std::{collections::HashMap, rc::Rc};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let draft = "Help me with this local project";
-    let available = Rc::new(Cell::new(false));
+    let available = SharedBool::new(false);
     let slot = Rc::new(std::cell::RefCell::new(None));
     let (panel, cx) = cx.add_window_view(|window, cx| {
         let (panel, asked) = UnifiedChatConversation::managed_fixture(available.clone(), window, cx);
@@ -394,7 +389,7 @@ fn first_use_compute_keeps_the_draft_until_the_next_send(cx: &mut TestAppContext
     assert_eq!(asked_for(AgentOperation::StartTurn), 0);
     assert_eq!(asked_for(AgentOperation::CreateSession), 0);
 
-    let opened = Rc::new(Cell::new(0));
+    let opened = Rc::new(std::cell::Cell::new(0));
     let count = opened.clone();
     cx.update(|_, cx| {
         cx.subscribe(&panel, move |_, event, _| {
@@ -464,14 +459,13 @@ fn an_unsent_draft_keeps_the_empty_chat(cx: &mut TestAppContext) {
 #[gpui::test]
 fn startup_is_one_centered_loader_until_the_runtime_is_ready(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::AgentControllerPhase;
-use crate::features::session_ports::StatePatch;
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (panel, _, cx) = seeded(cx, true, None, "");
     let phase = |panel: &Entity<UnifiedChatConversation>, cx: &mut VisualTestContext, phase| {
         panel.update(cx, |p, cx| {
-            p.fixture_engine().unwrap().store().patch(StatePatch::new().phase(phase));
+            p.fixture_handle().unwrap().patch(|s| s.phase = phase);
             cx.notify();
         });
         draw(cx);
@@ -495,7 +489,8 @@ use crate::features::session_ports::StatePatch;
 fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppContext) {
     use UnifiedChatEvent;
     use crate::features::chat_session::{ComputeSnapshot, ManagedCompute};
-    use std::{cell::Cell, cell::RefCell, rc::Rc};
+    use crate::features::chat_session::fixture::SharedBool;
+    use std::{cell::RefCell, rc::Rc};
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
@@ -503,7 +498,7 @@ fn the_compute_dock_names_its_route_and_hands_off_its_actions(cx: &mut TestAppCo
     let kept = slot.clone();
     let (panel, cx) = cx.add_window_view(|window, cx| {
         let (panel, asked) =
-            UnifiedChatConversation::managed_fixture(Rc::new(Cell::new(false)), window, cx);
+            UnifiedChatConversation::managed_fixture(SharedBool::new(false), window, cx);
         *kept.borrow_mut() = Some(asked);
         panel
     });
@@ -613,7 +608,12 @@ fn the_access_prompt_signs_in_retries_with_progress_and_offers_the_trial(cx: &mu
     let hooks = crate::features::model_connections::compute_support::hooks(&world);
     let wallet = cx.update(|cx| crate::features::model_connections::install_compute(hooks, cx));
     let (panel, cx) = cx.add_window_view(|window, cx| {
-        UnifiedChatConversation::managed_fixture(Rc::new(Cell::new(false)), window, cx).0
+        UnifiedChatConversation::managed_fixture(
+            crate::features::chat_session::fixture::SharedBool::new(false),
+            window,
+            cx,
+        )
+        .0
     });
     panel.update_in(cx, |p, window, cx| {
         p.set_presentation(true, true, window, cx);
@@ -841,8 +841,11 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     let slot = Rc::new(RefCell::new(None));
     let kept = slot.clone();
     let (panel, cx) = cx.add_window_view(|window, cx| {
-        let (mut panel, asked) =
-            UnifiedChatConversation::managed_fixture(Rc::new(Cell::new(false)), window, cx);
+        let (mut panel, asked) = UnifiedChatConversation::managed_fixture(
+            crate::features::chat_session::fixture::SharedBool::new(false),
+            window,
+            cx,
+        );
         panel.set_presentation(true, true, window, cx);
         panel.set_payments(true, cx);
         panel.watch_local_wallet(cx);
@@ -1145,7 +1148,7 @@ fn a_dropped_workspace_image_keeps_its_preview(cx: &mut TestAppContext) {
             .map(|r| {
                 (
                     r.display_name.clone(),
-                    p.fixture_engine().unwrap().get_reference_preview_url(&r.id),
+                    p.fixture_handle().unwrap().preview_url(&r.id),
                 )
             })
             .collect()

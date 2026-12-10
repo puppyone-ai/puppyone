@@ -260,7 +260,13 @@ impl Channel1Connector for DuplexServiceTransport {
             tokio::spawn(async move {
                 server::serve(server_stream, service, folder_id, resolve_root, allow).await;
             });
-            Ok(AgentSessionClient::new(client_stream))
+            Ok(AgentSessionClient::new(client_stream).with_negotiated_protocol(
+                crate::workspace::hosts::agent_session::AGENT_SESSION_PROTOCOL_VERSION,
+                crate::workspace::hosts::agent_session::AGENT_SESSION_V2_OPS
+                    .iter()
+                    .map(|op| (*op).to_owned())
+                    .collect(),
+            ))
         })
     }
 
@@ -297,6 +303,7 @@ struct Shared {
     listeners: Mutex<Vec<(u64, WakeListener)>>,
     next_listener: AtomicU64,
     subscriptions: Mutex<HashMap<String, JoinHandle<()>>>,
+    listing_sessions: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Drop for Shared {
@@ -334,6 +341,7 @@ impl HostClient {
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
                 subscriptions: Mutex::default(),
+                listing_sessions: Mutex::default(),
             }),
         }
     }
@@ -1066,7 +1074,8 @@ impl AgentSessionPort for HostClient {
                 turn.mode_id = Some(mode);
             }
         }
-        if turn.session_id.is_none()
+        if self.shared.connector.machine_kind() == MachineKind::Local
+            && turn.session_id.is_none()
             && let Some(bound) = self.shared.bound_session_id.lock().unwrap().clone()
         {
             turn.session_id = Some(bound);
@@ -1253,7 +1262,35 @@ impl AgentSessionPort for HostClient {
             // Push-driven callers (`UnifiedSessionController` on the UI thread)
             // read strictly from the in-memory feed updated by `submit`,
             // `open_saved_session`, and Channel 1 v2 `SubscribeEvents` push
-            // events — never blocking the UI thread on synchronous IPC.
+            // events — never blocking the UI thread on synchronous IPC. If a
+            // saved session id has never been listed yet, kick off a single
+            // background load and wake listeners when it lands.
+            if !self.shared.sessions.is_known_or_listed(effective_sid)
+                && self
+                    .shared
+                    .listing_sessions
+                    .lock()
+                    .unwrap()
+                    .insert(effective_sid.to_owned())
+            {
+                let loader = self.clone();
+                let sid = effective_sid.to_owned();
+                runtime().spawn_blocking(move || {
+                    if let Ok(runs) = loader.shared.sessions.ensure_listed(&loader, &sid) {
+                        for run in &runs {
+                            if run.state.is_active() {
+                                loader.ensure_push_subscription(
+                                    run.session_id.clone(),
+                                    run.id.clone(),
+                                    run.sequence,
+                                );
+                            }
+                        }
+                    }
+                    loader.shared.listing_sessions.lock().unwrap().remove(&sid);
+                    loader.notify_listeners();
+                });
+            }
             Ok(self
                 .shared
                 .sessions

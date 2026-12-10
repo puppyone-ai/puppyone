@@ -2,8 +2,8 @@
 //! model is the one the computer was given, and the conversation is kept in
 //! the Cloud's records under the computer's own device.
 use super::*;
-use crate::agent::contract::protocol::{
-    AgentRequest, AgentResponse, CommandPreconditions, CreateSession, RuntimeQuery, StartTurn,
+use crate::agent::contract::session_port::{
+    DurableRunState, InputPart, SessionControlAction, SubmitTurn,
 };
 use crate::agent::model_connections::configuration::{
     self, Auth, Driver, ModelConnection, SourceKind,
@@ -11,11 +11,13 @@ use crate::agent::model_connections::configuration::{
 use crate::agent::model_connections::fake_managed_cloud::{self, ManagedCloud, SharedCloud};
 use crate::agent::storage::fake_records_cloud::{self, SharedRecords};
 use crate::host::testing::{ACCOUNT, DEVICE, Relay, gateways, provision_at};
+use crate::workspace::hosts::agent_session::{
+    RemoteAgentSessionClient, connect_local_socket,
+};
 use crate::workspace::hosts::control;
 use crate::workspace::hosts::identity::CALLER_DEVICE_HEADER;
 use crate::workspace::hosts::process::state_dir;
 use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::local::HostConnection;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -144,31 +146,32 @@ fn start_headless(data_dir: &Path, api: &str) -> std::thread::JoinHandle<i32> {
     std::thread::spawn(move || run_with(&config, seams))
 }
 
-/// This computer's client, allowed `root`.
-fn connect(data_dir: &Path, root: &str) -> HostConnection {
+/// This computer's Channel 1 client scoped to `root`.
+fn connect(data_dir: &Path, root: &str) -> RemoteAgentSessionClient {
     let mut connection = None;
-    wait_until("the Host socket answers", || {
-        connection = HostConnection::connect(data_dir, "agent-test").ok();
+    wait_until("the Host Channel 1 socket answers", || {
+        connection = runtime().block_on(connect_local_socket(data_dir, root)).ok();
         connection.is_some()
     });
-    let connection = connection.unwrap();
-    connection.authorize_roots(vec![root.to_string()]);
-    connection
+    connection.unwrap()
 }
 
 /// Waits until the Built-in Agent offers a model `chosen` picks; returns its route.
-fn offered(connection: &HostConnection, root: &str, chosen: impl Fn(&str) -> bool) -> String {
+fn offered(
+    connection: &RemoteAgentSessionClient,
+    _root: &str,
+    chosen: impl Fn(&str) -> bool,
+) -> String {
     let mut found = None;
     wait_until("the Built-in Agent offers the model", || {
-        let inspection = runtime().block_on(connection.request(AgentRequest::DiscoverRuntimes(
-            RuntimeQuery {
-                root_path: Some(root.to_string()),
-                runtime_id: Some("puppyone-agent".into()),
-                refresh: Some(true),
-            },
-        )));
-        if let Ok(AgentResponse::Inspection(inspection)) = inspection {
-            found = inspection.models.iter().map(|m| m.id.clone()).find(|id| chosen(id));
+        if let Ok(caps) = runtime().block_on(connection.capabilities())
+            && let Some(provider) = caps.providers.iter().find(|p| p.id == "puppyone-agent")
+        {
+            found = provider
+                .resolved_models()
+                .into_iter()
+                .map(|m| m.id)
+                .find(|id| chosen(id));
         }
         found.is_some()
     });
@@ -176,32 +179,20 @@ fn offered(connection: &HostConnection, root: &str, chosen: impl Fn(&str) -> boo
 }
 
 /// Starts one turn saying "Say hello" on `route`; returns its session id.
-fn one_turn(connection: &HostConnection, root: &str, route: &str) -> String {
-    let created = runtime().block_on(connection.request(AgentRequest::CreateSession(
-        CreateSession {
-            root_path: root.to_string(),
-            runtime_id: Some("puppyone-agent".into()),
-            model: Some(route.to_string()),
-            ..Default::default()
-        },
-    )));
-    let Ok(AgentResponse::Snapshot(snapshot)) = created else {
-        panic!("a session: {created:?}");
-    };
-    let session = snapshot.session.clone();
-    let started = runtime().block_on(connection.request(AgentRequest::StartTurn(StartTurn {
-        root_path: root.to_string(),
-        session_id: session.id.clone(),
-        preconditions: CommandPreconditions {
-            instance_id: session.instance_id.clone(),
-            ..Default::default()
-        },
-        prompt: "Say hello".into(),
-        model: Some(route.to_string()),
-        ..Default::default()
-    })));
-    assert!(started.is_ok(), "{started:?}");
-    session.id
+fn one_turn(connection: &RemoteAgentSessionClient, _root: &str, route: &str) -> String {
+    let run = runtime()
+        .block_on(connection.submit(SubmitTurn {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            session_id: None,
+            provider_id: Some("puppyone-agent".into()),
+            model_id: Some(route.to_string()),
+            parts: vec![InputPart::Text {
+                text: "Say hello".into(),
+            }],
+            ..SubmitTurn::default()
+        }))
+        .expect("submit one_turn over Channel 1");
+    run.session_id
 }
 
 /// Whether the session's turn has ended in the Cloud's records.
@@ -314,7 +305,7 @@ fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_clou
     );
     drop(asked);
 
-    connection.close();
+    drop(connection);
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }
@@ -383,7 +374,7 @@ fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
     }
     drop(managed);
 
-    connection.close();
+    drop(connection);
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }
@@ -437,7 +428,7 @@ fn a_model_the_app_saves_later_is_offered_once_the_app_says_so() {
     );
     assert_eq!(offered(&connection, &root, |id| id == route), route);
 
-    connection.close();
+    drop(connection);
     let _ = runtime().block_on(app.call("shutdown", json!({})));
     assert_eq!(running.join().unwrap(), 0);
 }
@@ -472,24 +463,18 @@ fn two_windows_of_one_host_see_the_same_conversations() {
     offered(&first, &root, |id| id == route);
     let session = one_turn(&first, &root, &route);
     // The window that started it leaves; the turn still ends.
-    first.close();
+    drop(first);
     wait_until("the turn ends without its window", || completed(&records, &session));
 
     let mut listed = Vec::new();
     wait_until("the other window lists the conversation", || {
-        let page = runtime().block_on(second.request(AgentRequest::ListSessions(
-            crate::agent::contract::protocol::ListSessions {
-                root_path: root.clone(),
-                ..Default::default()
-            },
-        )));
-        if let Ok(AgentResponse::Sessions(page)) = page {
-            listed = page.sessions.iter().map(|s| s.id.clone()).collect();
+        if let Ok(sessions) = runtime().block_on(second.list_sessions(50)) {
+            listed = sessions.into_iter().map(|s| s.id).collect();
         }
         listed.contains(&session)
     });
 
-    second.close();
+    drop(second);
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }
@@ -499,8 +484,6 @@ fn two_windows_of_one_host_see_the_same_conversations() {
 /// with the device key and `X-PuppyOne-Device-Owner`.
 #[test]
 fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_approval() {
-    use crate::agent::contract::protocol::{ApprovalDecision, ResolveApproval};
-
     let cloud = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -666,56 +649,34 @@ fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_a
     offered(&connection, &root, |id| id == route);
     let session = one_turn(&connection, &root, &route);
 
-    // Wait for the approval request to arrive in the session snapshot; publish must not have run yet.
-    let mut approval_req: Option<(Option<String>, String, String)> = None;
+    // Wait for the approval request to arrive over Channel 1; publish must not have run yet.
+    let mut approval_req: Option<(String, String)> = None;
     wait_until("publish_to_git pauses for approval", || {
-        let opened = runtime().block_on(connection.request(AgentRequest::OpenSession(
-            crate::agent::contract::protocol::OpenSession {
-                root_path: root.clone(),
-                session_id: session.clone(),
-                runtime_id: "puppyone-agent".into(),
-                item_id: None,
-            },
-        )));
-        if let Ok(AgentResponse::Opened(crate::agent::contract::dto::SessionOpenResult::Opened(
-            snapshot,
-        ))) = opened
-            && let Some(first) = snapshot.display.approvals.first()
-            && let Some(request_id) = first["requestId"].as_str()
-        {
-            let turn_id = first["turnId"]
-                .as_str()
-                .map(str::to_string)
-                .or_else(|| snapshot.session.active_turn_id.clone())
-                .unwrap_or_default();
-            if !turn_id.is_empty() {
-                approval_req = Some((
-                    snapshot.session.instance_id.clone(),
-                    turn_id,
-                    request_id.to_string(),
-                ));
+        if let Ok(runs) = runtime().block_on(connection.get_runs(session.clone())) {
+            for run in runs {
+                if run.state == DurableRunState::WaitingApproval
+                    && let Some(tool) = run.tools.iter().find(|t| t.state == "waiting")
+                {
+                    approval_req = Some((run.id, tool.call_id.clone()));
+                    break;
+                }
             }
         }
         approval_req.is_some()
     });
     assert!(publish_calls.lock().unwrap().is_empty());
 
-    // Approve over the Host protocol -> Host invokes the device-signed publish endpoint.
-    let (instance_id, turn_id, request_id) = approval_req.unwrap();
-    let resolved = runtime().block_on(connection.request(AgentRequest::ResolveApproval(
-        ResolveApproval {
-            root_path: root.clone(),
-            session_id: session.clone(),
-            turn_id,
-            request_id,
-            command_id: None,
-            preconditions: CommandPreconditions {
-                instance_id,
-                ..Default::default()
-            },
-            decision: ApprovalDecision::Accept,
+    // Approve over Channel 1 -> Host invokes the device-signed publish endpoint.
+    let (run_id, call_id) = approval_req.unwrap();
+    let resolved = runtime().block_on(connection.control(
+        run_id,
+        SessionControlAction::ResolveApproval {
+            call_id,
+            decision_id: "dec-cloud-publish".into(),
+            allow: true,
+            decision: Some("accept".into()),
         },
-    )));
+    ));
     assert!(resolved.is_ok(), "{resolved:?}");
 
     wait_until("device-signed publish call lands on Cloud", || {
@@ -730,7 +691,7 @@ fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_a
     assert_eq!(calls[0].1, DEVICE);
     assert_eq!(calls[0].2["message"], "Cloud ship");
 
-    connection.close();
+    drop(connection);
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }

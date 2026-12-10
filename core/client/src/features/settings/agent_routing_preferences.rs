@@ -243,7 +243,7 @@ mod unit_tests {
     /// bring the one entry these rules read.
     fn registered() {
         use crate::agent::contract::provider_catalog::{
-            ChatRecipeVariant, ProviderId, ProviderSpec, install_default_provider_loader,
+            ChatRecipeVariant, ProviderId, ProviderSpec, register_providers,
         };
         use std::borrow::Cow;
         fn specs() -> Vec<ProviderSpec> {
@@ -261,7 +261,7 @@ mod unit_tests {
                 ..ProviderSpec::default()
             }]
         }
-        install_default_provider_loader(specs);
+        register_providers(specs());
     }
 
     #[test]

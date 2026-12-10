@@ -1081,6 +1081,8 @@ pub struct AgentHostRuntimeDriver {
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
     runs: Mutex<HashMap<String, BoundRun>>,
     staged_references: Mutex<HashMap<String, (Option<String>, DraftReference)>>,
+    cached_providers: Mutex<Option<(std::time::Instant, Vec<ProviderCapability>)>>,
+    discover_lock: Mutex<()>,
     dispatcher: Arc<SessionFrameDispatcher>,
 }
 
@@ -1098,6 +1100,8 @@ impl AgentHostRuntimeDriver {
             sessions: Mutex::default(),
             runs: Mutex::default(),
             staged_references: Mutex::default(),
+            cached_providers: Mutex::default(),
+            discover_lock: Mutex::default(),
             dispatcher: Arc::new(SessionFrameDispatcher::new()),
         }
     }
@@ -1155,6 +1159,8 @@ impl AgentHostRuntimeDriver {
             sessions: Mutex::default(),
             runs: Mutex::default(),
             staged_references: Mutex::default(),
+            cached_providers: Mutex::default(),
+            discover_lock: Mutex::default(),
             dispatcher,
         }
     }
@@ -1465,20 +1471,69 @@ impl AgentHostRuntimeDriver {
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
+        const PROVIDER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+        let _guard = self.discover_lock.lock().unwrap();
+        if let Some((captured_at, cached)) = self.cached_providers.lock().unwrap().as_ref()
+            && captured_at.elapsed() < PROVIDER_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
         let resp = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery::default()))?;
         let AgentResponse::Inspection(inspection) = resp else {
             return Ok(Vec::new());
         };
-        Ok(providers_from_inspection(&inspection, |id| {
-            let own = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery {
-                runtime_id: Some(id.to_owned()),
-                ..RuntimeQuery::default()
-            }));
-            match own {
-                Ok(AgentResponse::Inspection(own)) => Some(*own),
-                _ => None,
-            }
-        }))
+        let selected = inspection
+            .selected_runtime_id
+            .clone()
+            .or_else(|| inspection.runtime.as_ref().map(|rt| rt.id.clone()));
+        let other_ids: Vec<String> = inspection
+            .runtimes
+            .as_ref()
+            .map(|catalog| {
+                catalog
+                    .iter()
+                    .filter(|entry| entry.readiness.selectable.unwrap_or(true))
+                    .map(|entry| entry.descriptor.id.clone())
+                    .filter(|id| selected.as_deref() != Some(id.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut own_inspections: HashMap<String, RuntimeInspection> = HashMap::new();
+        if !other_ids.is_empty()
+            && let Ok(handle) = self.handle()
+        {
+            let window_id = self.window_id;
+            let fetched = runtime().block_on(async move {
+                let mut tasks = Vec::with_capacity(other_ids.len());
+                for id in other_ids {
+                    let handle = handle.clone();
+                    tasks.push(tokio::spawn(async move {
+                        let res = handle
+                            .request(
+                                window_id,
+                                AgentRequest::DiscoverRuntimes(RuntimeQuery {
+                                    runtime_id: Some(id.clone()),
+                                    ..RuntimeQuery::default()
+                                }),
+                            )
+                            .await;
+                        (id, res)
+                    }));
+                }
+                let mut map = HashMap::with_capacity(tasks.len());
+                for task in tasks {
+                    if let Ok((id, Ok(AgentResponse::Inspection(own)))) = task.await {
+                        map.insert(id, *own);
+                    }
+                }
+                map
+            });
+            own_inspections = fetched;
+        }
+        let providers = providers_from_inspection(&inspection, |id| own_inspections.remove(id));
+        *self.cached_providers.lock().unwrap() =
+            Some((std::time::Instant::now(), providers.clone()));
+        Ok(providers)
     }
 
     fn run_turn(

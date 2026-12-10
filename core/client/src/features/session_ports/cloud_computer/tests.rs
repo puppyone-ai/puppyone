@@ -16,7 +16,92 @@ use crate::workspace::hosts::agent_session::{
 use crate::workspace::hosts::remote::Hosts;
 use crate::workspace::hosts::testing::{DEVICE, fake_with_agent_executor};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
+
+fn ensure_test_catalog() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        use crate::agent::contract::provider_catalog::{
+            CloudCliMeta, ProviderBillingMode, ProviderCapabilities, ProviderId, ProviderSpec,
+            register_providers,
+        };
+        use std::borrow::Cow;
+        register_providers(vec![
+            ProviderSpec {
+                id: ProviderId::new("puppyone-agent"),
+                display_name: Cow::Borrowed("PuppyOne Agent"),
+                icon_key: Cow::Borrowed("puppyone-agent"),
+                billing: ProviderBillingMode::ManagedBilled,
+                aliases: Cow::Borrowed(&[Cow::Borrowed("built-in-agent"), Cow::Borrowed("cloud-pi")]),
+                capabilities: ProviderCapabilities {
+                    chat: true,
+                    cloud: true,
+                    history_import: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ProviderSpec {
+                id: ProviderId::new("codex"),
+                display_name: Cow::Borrowed("Codex"),
+                icon_key: Cow::Borrowed("codex"),
+                billing: ProviderBillingMode::BringOwn,
+                aliases: Cow::Borrowed(&[Cow::Borrowed("Codex")]),
+                capabilities: ProviderCapabilities {
+                    chat: true,
+                    terminal: true,
+                    cloud: true,
+                    ..Default::default()
+                },
+                cloud: Some(CloudCliMeta {
+                    account_name: Cow::Borrowed("ChatGPT"),
+                    plan_name: Cow::Borrowed("ChatGPT"),
+                    prefers_device_code: false,
+                    cloud_sort_order: 0,
+                }),
+                ..Default::default()
+            },
+            ProviderSpec {
+                id: ProviderId::new("claude"),
+                display_name: Cow::Borrowed("Claude Code"),
+                icon_key: Cow::Borrowed("claude"),
+                billing: ProviderBillingMode::BringOwn,
+                aliases: Cow::Borrowed(&[Cow::Borrowed("claude-code")]),
+                capabilities: ProviderCapabilities {
+                    chat: true,
+                    terminal: true,
+                    cloud: true,
+                    ..Default::default()
+                },
+                cloud: Some(CloudCliMeta {
+                    account_name: Cow::Borrowed("Claude"),
+                    plan_name: Cow::Borrowed("Claude"),
+                    prefers_device_code: false,
+                    cloud_sort_order: 1,
+                }),
+                ..Default::default()
+            },
+            ProviderSpec {
+                id: ProviderId::new("github-copilot"),
+                display_name: Cow::Borrowed("GitHub Copilot"),
+                icon_key: Cow::Borrowed("github-copilot"),
+                billing: ProviderBillingMode::BringOwn,
+                aliases: Cow::Borrowed(&[Cow::Borrowed("copilot"), Cow::Borrowed("Copilot")]),
+                capabilities: ProviderCapabilities {
+                    cloud: true,
+                    ..Default::default()
+                },
+                cloud: Some(CloudCliMeta {
+                    account_name: Cow::Borrowed("GitHub"),
+                    plan_name: Cow::Borrowed("GitHub Copilot"),
+                    prefers_device_code: true,
+                    cloud_sort_order: 2,
+                }),
+                ..Default::default()
+            },
+        ]);
+    });
+}
 
 /// The Cloud's answers about the person's cloud computer: asleep until it
 /// is opened, then running; its Host enrolls after `enrolls_after` reads.
@@ -29,6 +114,7 @@ struct Cloud {
 
 impl Cloud {
     fn new(enrolls_after: Option<usize>) -> Arc<Self> {
+        ensure_test_catalog();
         Arc::new(Self {
             running: Mutex::new(false),
             reads: Mutex::new(0),

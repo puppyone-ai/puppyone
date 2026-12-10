@@ -262,6 +262,16 @@ impl RunSessions {
         false
     }
 
+    /// Returns `true` if `session_id` has already been listed from the host or
+    /// already tracks at least one run locally (e.g. from `submit`).
+    pub fn is_known_or_listed(&self, session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|s| s.listed || !s.runs.is_empty())
+    }
+
     /// Ensures `session_id`'s historical runs have been fetched from `port` at
     /// least once, publishing them to the display feed.
     pub fn ensure_listed(

@@ -89,7 +89,7 @@ pub use domain::chat_policy::{
 };
 pub use domain::error_presentation::present_agent_error;
 pub use domain::history_source::ConversationHistorySource;
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub use domain::history_source::ConversationHistoryState;
 #[cfg(test)]
 pub use domain::history_target::AgentChatHistoryPayload;

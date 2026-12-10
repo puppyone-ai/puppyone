@@ -93,6 +93,7 @@ pub struct RemoteAgentSessionClient {
     pending_subscriptions: PendingSubscriptions,
     subscriptions: ActiveSubscriptions,
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
+    negotiated_protocol: Arc<Mutex<Option<(u32, Vec<String>)>>>,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }
@@ -109,6 +110,7 @@ impl RemoteAgentSessionClient {
             pending_subscriptions: Arc::default(),
             subscriptions: Arc::default(),
             negotiated: Arc::default(),
+            negotiated_protocol: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
             closed: Arc::default(),
         };
@@ -196,14 +198,37 @@ impl RemoteAgentSessionClient {
         !self.closed.load(Ordering::SeqCst)
     }
 
+    /// Seeds the negotiated protocol version and supported op list learned from
+    /// an out-of-band handshake (e.g. local Unix socket `welcome` or in-process
+    /// Channel 1 v2 duplex service), avoiding a full provider-discovery
+    /// `Capabilities` round-trip before running v2 operations like staging.
+    pub fn with_negotiated_protocol(
+        self,
+        protocol_version: u32,
+        supported_ops: Vec<String>,
+    ) -> Self {
+        *self.negotiated_protocol.lock().unwrap() = Some((protocol_version, supported_ops));
+        self
+    }
+
     /// Returns the cached negotiated Channel 1 protocol version if
-    /// [`Self::capabilities`] has been queried on this connection.
+    /// [`Self::capabilities`] or [`Self::with_negotiated_protocol`] has been
+    /// recorded on this connection.
     pub fn negotiated_protocol_version(&self) -> Option<u32> {
-        self.negotiated
+        if let Some(version) = self
+            .negotiated
             .lock()
             .unwrap()
             .as_ref()
             .map(|caps| caps.protocol_version)
+        {
+            return Some(version);
+        }
+        self.negotiated_protocol
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(version, _)| *version)
     }
 
     async fn ensure_op_supported(
@@ -212,6 +237,14 @@ impl RemoteAgentSessionClient {
         min_version: u32,
     ) -> Result<(), SessionPortError> {
         if min_version <= 1 {
+            return Ok(());
+        }
+        if let Some((version, ops)) = self.negotiated_protocol.lock().unwrap().clone() {
+            if version < min_version || (!ops.is_empty() && !ops.iter().any(|item| item == op)) {
+                return Err(SessionPortError::unsupported(format!(
+                    "Host Channel 1 protocol v{version} does not support '{op}'."
+                )));
+            }
             return Ok(());
         }
         let cached = self.negotiated.lock().unwrap().clone();

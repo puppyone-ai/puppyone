@@ -2,8 +2,17 @@
 //! recorded conversation through Main's own control and transcript
 //! reducers. No provider startup, inference or credentials.
 use super::conversation::UnifiedChatConversation;
-use crate::agent::agent_error::AgentError;
+use crate::agent::contract::dto::{
+    AgentProjection, DraftReference, PromptMention, ReferenceError, ReferenceKind, ReferenceStatus,
+    RuntimeInspection, SessionControl, SessionMetadata,
+};
 use crate::agent::contract::protocol::AgentOperation;
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentControllerState, AgentSessionPort, AgentSessionPreparation,
+    DisplayRead, DraftOverride, DurableRun, ErrorDescriptor, MachineCapabilities, ProviderCapability,
+    ReplicaStatus, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
+    SessionStatus, SessionSummary, SnapshotDisplayFeed, SubmitTurn,
+};
 use crate::agent::domain::agent_control_view::project_agent_control_view;
 use crate::agent::domain::agent_session_control::{
     create_agent_session_control, reduce_agent_session_control,
@@ -14,13 +23,14 @@ use crate::agent::domain::transcript::transcript_reducer::{
     apply_agent_event, create_agent_projection,
 };
 use crate::features::chat_session::AgentSessionControlId;
-use crate::features::session_ports::{
-    AgentClientPort, AgentSessionController, Cleanup, DisplayDraft, JsonAgent, JsonAnswer,
-    JsonPort, WindowUiRuntime,
-};
+use base64::Engine as _;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 fn event(
     sequence: i64,
@@ -531,82 +541,489 @@ fn managed_inspection(models: &Value, available: bool) -> Value {
     inspection
 }
 
-/// The recorded conversation as a client port.
-struct FixtureClient {
-    snapshot: Option<Value>,
-    /// The session a fresh chat starts.
-    fresh: Value,
-    models: Value,
-    /// The runtime is ready to run turns.
-    ready: bool,
-    /// Discovery fails with this message.
-    offline: Option<&'static str>,
-    /// The runtime routes through PuppyOne compute and offers its model only
-    /// while this holds (`managed_inspection`).
-    managed: Option<Rc<std::cell::Cell<bool>>>,
-    /// Every operation asked of it, in order (no turn runs).
-    asked: Rc<std::cell::RefCell<Vec<AgentOperation>>>,
-}
+/// Thread-safe log of operations requested of a fixture port.
+#[derive(Clone, Default)]
+pub(crate) struct AskedOps(Arc<Mutex<Vec<AgentOperation>>>);
 
-impl JsonAgent for FixtureClient {
-    fn supports(&self, operation: AgentOperation) -> bool {
-        use AgentOperation as O;
-        matches!(
-            operation,
-            O::StartTurn
-                | O::DiscoverRuntimes
-                | O::ResumeSession
-                | O::CreateSession
-                | O::AttachSession
-                | O::AcknowledgeFeed
-                | O::ReadFeedWatermark
-                | O::DetachFeed
-                | O::StageReferences
-                | O::ResolveWorkspaceReferences
-        )
+impl AskedOps {
+    pub(crate) fn push(&self, op: AgentOperation) {
+        self.0.lock().unwrap().push(op);
     }
 
-    fn delivers_frames(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn borrow(&self) -> std::sync::MutexGuard<'_, Vec<AgentOperation>> {
+        self.0.lock().unwrap()
+    }
+}
+
+/// Thread-safe boolean toggle shared between tests and a managed fixture port.
+#[derive(Clone)]
+pub(crate) struct SharedBool(Arc<AtomicBool>);
+
+impl SharedBool {
+    #[cfg(test)]
+    pub(crate) fn new(value: bool) -> Self {
+        Self(Arc::new(AtomicBool::new(value)))
+    }
+
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set(&self, value: bool) {
+        self.0.store(value, Ordering::SeqCst);
+    }
+}
+
+/// Direct handle to a [`FixtureSessionPort`] for test state injection and lab
+/// visual setup (replacing the retired `AgentSessionController` fixture hook).
+#[derive(Clone)]
+pub(crate) struct FixtureHandle(Arc<FixtureSessionPort>);
+
+impl FixtureHandle {
+    pub(crate) fn snapshot(&self) -> AgentControllerState {
+        self.0.state.lock().unwrap().clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn patch(&self, edit: impl FnOnce(&mut AgentControllerState)) {
+        self.0.patch_state(edit);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preview_url(&self, id: &str) -> Option<String> {
+        self.0.previews.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn set_lab_references(&self, references: Vec<DraftReference>) {
+        self.0.patch_state(|s| {
+            s.references = references;
+        });
+    }
+}
+
+struct FixtureConfig {
+    root: String,
+    snapshot: Option<Value>,
+    fresh: Value,
+    models: Value,
+    ready: bool,
+    offline: Option<&'static str>,
+    managed: Option<SharedBool>,
+    asked: AskedOps,
+}
+
+type WakeCb = Arc<dyn Fn() + Send + Sync>;
+
+/// Self-contained [`AgentSessionPort`] for visual fixtures, pixel lab
+/// scenarios, and `local_panel` component tests — directly owns
+/// [`AgentControllerState`] and [`SnapshotDisplayFeed`] with zero legacy
+/// `local/engine` dependencies.
+pub(crate) struct FixtureSessionPort {
+    config: FixtureConfig,
+    state: Mutex<AgentControllerState>,
+    feed: SnapshotDisplayFeed,
+    previews: Mutex<HashMap<String, String>>,
+    draft_override: Mutex<Option<DraftOverride>>,
+    draft_revision: AtomicU64,
+    listeners: Mutex<Vec<(u64, WakeCb)>>,
+    next_listener: AtomicU64,
+    next_ref: AtomicU64,
+}
+
+impl FixtureSessionPort {
+    fn new(config: FixtureConfig) -> Arc<Self> {
+        let port = Arc::new(Self {
+            config,
+            state: Mutex::new(AgentControllerState::default()),
+            feed: SnapshotDisplayFeed::default(),
+            previews: Mutex::default(),
+            draft_override: Mutex::default(),
+            draft_revision: AtomicU64::new(0),
+            listeners: Mutex::default(),
+            next_listener: AtomicU64::new(1),
+            next_ref: AtomicU64::new(1),
+        });
+        port.discover();
+        port
+    }
+
+    fn notify(&self) {
+        let listeners: Vec<WakeCb> = self
+            .listeners
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, cb)| cb.clone())
+            .collect();
+        for cb in listeners {
+            cb();
+        }
+    }
+
+    fn patch_state(&self, edit: impl FnOnce(&mut AgentControllerState)) {
+        let proj = {
+            let mut s = self.state.lock().unwrap();
+            edit(&mut s);
+            s.projection.clone()
+        };
+        self.feed.publish(&proj);
+        self.notify();
+    }
+
+    fn apply_snapshot_value(state: &mut AgentControllerState, value: &Value) {
+        if let Ok(session) = serde_json::from_value::<SessionMetadata>(value["session"].clone()) {
+            state.session = Some(session);
+        }
+        if let Ok(control) = serde_json::from_value::<SessionControl>(value["control"].clone()) {
+            state.control = Some(control);
+        }
+        if let Ok(display) =
+            crate::agent::contract::display_types::AgentDisplay::from_value(&value["display"])
+            && let Ok(projection) = AgentProjection::project(&display, None)
+        {
+            state.projection = projection;
+        }
+        state.replica_status = ReplicaStatus::Live;
+        state.session_preparation = AgentSessionPreparation::Ready;
+    }
+
+    fn discover(&self) {
+        self.config.asked.push(AgentOperation::DiscoverRuntimes);
+        let proj = {
+            let mut s = self.state.lock().unwrap();
+            s.initialized = true;
+            if let Some(message) = self.config.offline {
+                s.phase = AgentControllerPhase::Failed;
+                s.error = Some(ErrorDescriptor {
+                    code: "unknown".into(),
+                    detail: Some(message.to_owned()),
+                    ..ErrorDescriptor::default()
+                });
+                s.projection.clone()
+            } else {
+                let raw_inspection = match &self.config.managed {
+                    Some(available) => managed_inspection(&self.config.models, available.get()),
+                    None => inspection(&self.config.models, self.config.ready),
+                };
+                let parsed: RuntimeInspection =
+                    serde_json::from_value(raw_inspection).unwrap_or_default();
+                let default_model = parsed
+                    .models
+                    .iter()
+                    .find(|m| m.is_default)
+                    .or_else(|| parsed.models.first())
+                    .map(|m| m.model.clone());
+                let default_effort = default_model.as_deref().and_then(|mid| {
+                    parsed
+                        .models
+                        .iter()
+                        .find(|m| m.model == mid || m.id == mid)
+                        .and_then(|m| m.default_variant.clone())
+                });
+                let default_mode = parsed.modes.as_ref().and_then(|modes| {
+                    modes
+                        .iter()
+                        .find(|m| m.is_default)
+                        .or_else(|| modes.first())
+                        .map(|m| m.id.clone())
+                });
+                s.inspection = Some(parsed);
+                s.selected_runtime_id = Some("codex".into());
+                s.selected_provider_id = Some("codex".into());
+                if s.selected_model.is_none() || default_model.is_none() {
+                    s.selected_model = default_model;
+                }
+                if s.selected_effort.is_none() {
+                    s.selected_effort = default_effort;
+                }
+                if s.selected_mode.is_none() {
+                    s.selected_mode = default_mode;
+                }
+                s.phase = AgentControllerPhase::Ready;
+                s.error = None;
+                if let Some(snap) = &self.config.snapshot
+                    && s.session.is_none()
+                {
+                    Self::apply_snapshot_value(&mut s, snap);
+                }
+                s.projection.clone()
+            }
+        };
+        self.feed.publish(&proj);
+        self.notify();
+    }
+
+    fn prepare_session(&self) {
+        self.config.asked.push(AgentOperation::CreateSession);
+        let proj = {
+            let mut s = self.state.lock().unwrap();
+            let target = self.config.snapshot.as_ref().unwrap_or(&self.config.fresh);
+            Self::apply_snapshot_value(&mut s, target);
+            s.projection.clone()
+        };
+        self.feed.publish(&proj);
+        self.notify();
+    }
+}
+
+impl AgentSessionPort for FixtureSessionPort {
+    fn capabilities(&self) -> MachineCapabilities {
+        let mut caps = MachineCapabilities::local(
+            vec![ProviderCapability::from_catalog(
+                "codex",
+                "Codex",
+                Some("codex".into()),
+                vec!["gpt-5.4".into()],
+                vec!["agent".into(), "plan".into()],
+            )],
+            true,
+            true,
+        );
+        caps.reports_session_state = true;
+        caps.supports_model_connections = self.config.managed.is_some();
+        caps.attachments.staging = true;
+        caps
+    }
+
+    fn list_sessions(&self, _limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+        Ok(Vec::new())
+    }
+
+    fn submit(&self, _turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        self.config.asked.push(AgentOperation::StartTurn);
+        Err(SessionPortError::unsupported(
+            "The visual fixture does not run Agent work.",
+        ))
+    }
+
+    fn control(
+        &self,
+        _run_id: &str,
+        action: SessionControlAction,
+    ) -> Result<DurableRun, SessionPortError> {
+        if let SessionControlAction::SetControls {
+            model,
+            effort,
+            mode,
+        } = action
+        {
+            self.patch_state(|s| {
+                if let Some(m) = model {
+                    s.selected_model = Some(m);
+                }
+                if let Some(e) = effort {
+                    s.selected_effort = Some(e);
+                }
+                if let Some(md) = mode {
+                    s.selected_mode = Some(md);
+                }
+            });
+            return Ok(DurableRun::default());
+        }
+        Err(SessionPortError::unsupported(
+            "The visual fixture does not run Agent work.",
+        ))
+    }
+
+    fn status(&self, _session_id: Option<&str>) -> SessionStatus {
+        let state = self.state.lock().unwrap().clone();
+        let previews: Vec<(String, String)> = self
+            .previews
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let draft_override = self.draft_override.lock().unwrap().clone();
+        SessionStatus {
+            session_id: state.session.as_ref().map(|s| s.id.clone()),
+            runtime_id: state.selected_runtime_id.clone(),
+            running: state.running_turn_id().is_some(),
+            waiting_approval: !state.projection.approvals.is_empty(),
+            waiting_question: !state.projection.questions.is_empty(),
+            draft_override,
+            reference_previews: previews,
+            agent: Some(Box::new(state)),
+            ..SessionStatus::default()
+        }
+    }
+
+    fn sync_draft(&self, text: &str, mentions: &[PromptMention]) {
+        let mut s = self.state.lock().unwrap();
+        s.draft = text.to_owned();
+        s.draft_mentions = mentions.to_vec();
+    }
+
+    fn read_display(
+        &self,
+        _session_id: Option<&str>,
+        after_revision: u64,
+    ) -> Result<DisplayRead, SessionPortError> {
+        Ok(self.feed.read(after_revision))
+    }
+
+    fn subscribe_wake(&self, wake: WakeCb) -> Option<Box<dyn FnOnce() + Send>> {
+        let id = self.next_listener.fetch_add(1, Ordering::SeqCst);
+        self.listeners.lock().unwrap().push((id, wake));
+        Some(Box::new(|| {}))
+    }
+
+    fn calls_return_at_once(&self) -> bool {
         true
     }
 
-    fn answer(&self, operation: AgentOperation, request: Value) -> JsonAnswer {
-        use AgentOperation as O;
-        let snapshot = self.snapshot.clone();
-        // A fresh chat attaches to the session `createAgentSession` started.
-        let current = snapshot.clone().unwrap_or_else(|| self.fresh.clone());
-        self.asked.borrow_mut().push(operation);
-        let result = match operation {
-            O::DiscoverRuntimes => match (self.offline, &self.managed) {
-                (Some(message), _) => Err(AgentError::new(message)),
-                (None, Some(available)) => Ok(managed_inspection(&self.models, available.get())),
-                (None, None) => Ok(inspection(&self.models, self.ready)),
-            },
-            O::ResumeSession => Ok(snapshot.unwrap_or(Value::Null)),
-            O::CreateSession => Ok(current),
-            O::AttachSession => Ok(json!({ "subscriptionId": "fixture", "snapshot": current })),
-            O::AcknowledgeFeed => {
-                let mut receipt = request;
-                receipt["synchronized"] = Value::Bool(true);
-                Ok(receipt)
-            }
-            O::ReadFeedWatermark => Ok(json!({
-                "subscriptionId": "fixture",
-                "streamId": current["cursor"]["streamId"],
-                "revision": current["cursor"]["revision"],
-                "acknowledgedRevision": current["cursor"]["revision"],
-                "resyncRequired": false,
-            })),
-            O::DetachFeed => Ok(json!({ "subscriptionId": "fixture", "detached": true })),
-            _ => Err(AgentError::new(
-                "The visual fixture does not run Agent work.",
-            )),
-        };
-        Box::pin(async move { result })
+    fn workspace_root(&self) -> Option<String> {
+        Some(self.config.root.clone())
     }
 
-    fn on_frame(&self, _listener: Rc<dyn Fn(Value)>) -> Option<Cleanup> {
-        Some(Box::new(|| {}))
+    fn command(&self, command: SessionCommand) -> Result<SessionCommandOutcome, SessionPortError> {
+        match command {
+            SessionCommand::Discover { .. } | SessionCommand::RefreshModelConnections => {
+                self.discover();
+                Ok(SessionCommandOutcome::Done)
+            }
+            SessionCommand::Prepare => {
+                self.prepare_session();
+                Ok(SessionCommandOutcome::Accepted(true))
+            }
+            SessionCommand::StartModelConnection { model } => {
+                self.patch_state(|s| {
+                    s.selected_model = Some(model);
+                });
+                Ok(SessionCommandOutcome::Done)
+            }
+            SessionCommand::StageFiles { files } => {
+                self.config.asked.push(AgentOperation::StageReferences);
+                let mut refs = Vec::new();
+                let mut previews = Vec::new();
+                for file in files {
+                    let id = format!(
+                        "error-{}",
+                        self.next_ref.fetch_add(1, Ordering::SeqCst)
+                    );
+                    if file.mime.starts_with("image/") {
+                        if let Some(path) = file.path.clone() {
+                            previews.push((id.clone(), path));
+                        } else if let Some(bytes) = file.bytes.as_ref() {
+                            let encoded = base64::engine::general_purpose::STANDARD
+                                .encode(bytes.as_slice());
+                            previews
+                                .push((id.clone(), format!("data:{};base64,{encoded}", file.mime)));
+                        }
+                    }
+                    let mut error = ReferenceError::new(
+                        "STAGE_FAILED",
+                        "The visual fixture does not run Agent work.",
+                    );
+                    error.retryable = Some(true);
+                    refs.push(DraftReference {
+                        id,
+                        kind: ReferenceKind::StagedAttachment,
+                        status: ReferenceStatus::Error,
+                        display_name: file.name,
+                        mime: Some(file.mime),
+                        size: Some(file.size),
+                        error: Some(error),
+                        ..DraftReference::default()
+                    });
+                }
+                {
+                    let mut guard = self.previews.lock().unwrap();
+                    for (k, v) in previews {
+                        guard.insert(k, v);
+                    }
+                }
+                self.patch_state(|s| s.references.extend(refs));
+                Ok(SessionCommandOutcome::Added(0))
+            }
+            SessionCommand::AddWorkspacePaths { paths } => {
+                self.config
+                    .asked
+                    .push(AgentOperation::ResolveWorkspaceReferences);
+                let mut added = 0usize;
+                let mut refs = Vec::new();
+                let mut previews = Vec::new();
+                let root_path = Path::new(&self.config.root);
+                for raw in paths {
+                    let candidate = Path::new(&raw);
+                    let rel = candidate
+                        .strip_prefix(root_path)
+                        .ok()
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|| raw.clone());
+                    let display_name = Path::new(&rel)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&rel)
+                        .to_owned();
+                    let mime = po_client::features::chat_session::mime_for(&display_name);
+                    let id = format!(
+                        "fixture-ws-{}",
+                        self.next_ref.fetch_add(1, Ordering::SeqCst)
+                    );
+                    if mime.starts_with("image/") {
+                        previews.push((id.clone(), raw.clone()));
+                    }
+                    refs.push(DraftReference {
+                        id,
+                        kind: ReferenceKind::WorkspaceEntry,
+                        status: ReferenceStatus::Error,
+                        display_name,
+                        relative_path: Some(rel),
+                        mime: Some(mime.to_owned()),
+                        error: Some(ReferenceError::new(
+                            "RESOLVE_FAILED",
+                            "The visual fixture does not run Agent work.",
+                        )),
+                        ..DraftReference::default()
+                    });
+                    added += 1;
+                }
+                {
+                    let mut guard = self.previews.lock().unwrap();
+                    for (k, v) in previews {
+                        guard.insert(k, v);
+                    }
+                }
+                self.patch_state(|s| s.references.extend(refs));
+                Ok(SessionCommandOutcome::Added(added))
+            }
+            SessionCommand::AddPathText { text } => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return Ok(SessionCommandOutcome::Accepted(false));
+                }
+                let revision = self.draft_revision.fetch_add(1, Ordering::SeqCst) + 1;
+                let (next_text, mentions) = {
+                    let mut s = self.state.lock().unwrap();
+                    if !s.draft.is_empty() && !s.draft.ends_with([' ', '\n']) {
+                        s.draft.push(' ');
+                    }
+                    s.draft.push_str(trimmed);
+                    (s.draft.clone(), s.draft_mentions.clone())
+                };
+                *self.draft_override.lock().unwrap() = Some(DraftOverride {
+                    revision,
+                    text: next_text,
+                    mentions,
+                });
+                self.notify();
+                Ok(SessionCommandOutcome::Accepted(true))
+            }
+            SessionCommand::RetryReference { .. } => {
+                self.config.asked.push(AgentOperation::StageReferences);
+                self.notify();
+                Ok(SessionCommandOutcome::Done)
+            }
+            SessionCommand::RemoveReference { id } => {
+                self.previews.lock().unwrap().remove(&id);
+                self.patch_state(|s| s.references.retain(|r| r.id != id));
+                Ok(SessionCommandOutcome::Done)
+            }
+            _ => Ok(SessionCommandOutcome::Done),
+        }
     }
 }
 
@@ -619,36 +1036,19 @@ pub(super) struct LabState {
 }
 
 impl UnifiedChatConversation {
-    fn fixture(client: FixtureClient, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::fixture_at("/visual-reference-only", client, window, cx)
-    }
-
-    fn fixture_at(
-        root: &str,
-        client: FixtureClient,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let client: Rc<dyn AgentClientPort> = Rc::new(JsonPort(client));
-        let runtime = WindowUiRuntime::create(cx);
-        let controller = AgentSessionController::new(
-            root,
-            Rc::new(move || Some(client.clone())),
-            runtime.clone(),
-        );
-        drop(controller.initialize(false));
-        let port =
-            crate::features::session_ports::LocalHostSessionPort::new(controller.clone(), runtime);
-        let mut panel = Self::over_port(std::sync::Arc::new(port), window, cx);
-        panel.fixture_engine = Some(Rc::new(controller));
+    fn fixture(config: FixtureConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let port = FixtureSessionPort::new(config);
+        let handle = FixtureHandle(port.clone());
+        let mut panel = Self::over_port(port, window, cx);
+        panel.fixture_engine = Some(Rc::new(handle));
         panel
     }
 
-    /// Tests and captures: the engine behind this chat.
-    pub(crate) fn fixture_engine(&self) -> Option<AgentSessionController> {
+    /// Tests and captures: the fixture handle behind this chat.
+    pub(crate) fn fixture_handle(&self) -> Option<FixtureHandle> {
         self.fixture_engine
             .as_ref()?
-            .downcast_ref::<AgentSessionController>()
+            .downcast_ref::<FixtureHandle>()
             .cloned()
     }
 
@@ -661,7 +1061,8 @@ impl UnifiedChatConversation {
         let events = conversation();
         let models = models();
         Self::fixture(
-            FixtureClient {
+            FixtureConfig {
+                root: "/visual-reference-only".into(),
                 snapshot: populated
                     .then(|| snapshot(&events, &models, Some("Markdown editor review"))),
                 fresh: snapshot(&events[..1], &models, None),
@@ -669,7 +1070,7 @@ impl UnifiedChatConversation {
                 ready: true,
                 offline: None,
                 managed: None,
-                asked: Rc::default(),
+                asked: AskedOps::default(),
             },
             window,
             cx,
@@ -686,7 +1087,7 @@ impl UnifiedChatConversation {
         prompt: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Self, Rc<std::cell::RefCell<Vec<AgentOperation>>>) {
+    ) -> (Self, AskedOps) {
         Self::seeded_fixture_at("/visual-reference-only", ready, offline, prompt, window, cx)
     }
 
@@ -699,13 +1100,13 @@ impl UnifiedChatConversation {
         prompt: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Self, Rc<std::cell::RefCell<Vec<AgentOperation>>>) {
+    ) -> (Self, AskedOps) {
         let events = lab_conversation("chat-empty");
         let models = models();
-        let asked = Rc::<std::cell::RefCell<Vec<AgentOperation>>>::default();
-        let panel = Self::fixture_at(
-            root,
-            FixtureClient {
+        let asked = AskedOps::default();
+        let mut panel = Self::fixture(
+            FixtureConfig {
+                root: root.to_owned(),
                 snapshot: None,
                 fresh: snapshot(&events[..1], &models, None),
                 models,
@@ -717,7 +1118,6 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
-        let mut panel = panel;
         let trimmed = crate::text::trim(prompt);
         if !trimmed.is_empty() {
             panel.session.set_draft(trimmed.to_owned());
@@ -731,10 +1131,10 @@ impl UnifiedChatConversation {
     /// runtime.
     #[cfg(test)]
     pub(crate) fn managed_fixture(
-        available: Rc<std::cell::Cell<bool>>,
+        available: SharedBool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Self, Rc<std::cell::RefCell<Vec<AgentOperation>>>) {
+    ) -> (Self, AskedOps) {
         let events = lab_conversation("chat-empty");
         let models = json!([{
             "id": "test-model", "model": "mc_paid/test-model", "connectionId": "mc_paid",
@@ -742,9 +1142,10 @@ impl UnifiedChatConversation {
         }]);
         let mut fresh = snapshot(&events[..1], &models, None);
         fresh["capabilities"]["modelConnections"] = json!(true);
-        let asked = Rc::<std::cell::RefCell<Vec<AgentOperation>>>::default();
+        let asked = AskedOps::default();
         let panel = Self::fixture(
-            FixtureClient {
+            FixtureConfig {
+                root: "/visual-reference-only".into(),
                 snapshot: None,
                 fresh,
                 models,
@@ -764,14 +1165,15 @@ impl UnifiedChatConversation {
         let models = lab_models(scenario);
         let events = lab_conversation(scenario);
         let mut panel = Self::fixture(
-            FixtureClient {
+            FixtureConfig {
+                root: "/visual-reference-only".into(),
                 snapshot: Some(snapshot(&events, &models, Some("Codex"))),
                 fresh: snapshot(&events[..1], &models, None),
                 models,
                 ready: true,
                 offline: None,
                 managed: None,
-                asked: Rc::default(),
+                asked: AskedOps::default(),
             },
             window,
             cx,
@@ -786,10 +1188,10 @@ impl UnifiedChatConversation {
 
     /// Applies the lab's UI state once its conversation is attached.
     pub(super) fn apply_lab_state(&mut self, cx: &mut Context<Self>) {
-        let Some((lab, controller)) = self.setup.lab.clone().zip(self.fixture_engine()) else {
+        let Some((lab, handle)) = self.setup.lab.clone().zip(self.fixture_handle()) else {
             return;
         };
-        let state = controller.get_snapshot();
+        let state = handle.snapshot();
         if state.session.is_none() {
             return;
         }
@@ -801,20 +1203,18 @@ impl UnifiedChatConversation {
             return;
         }
         if lab.references {
-            let epoch = controller.export_display_draft().reference_epoch;
-            drop(controller.restore_display_draft(DisplayDraft {
-                text: "@README.md ".into(),
-                mentions: serde_json::from_value(
-                    json!([{ "referenceId": "ref-file", "start": 0, "end": 10 }]),
-                )
-                .unwrap_or_default(),
-                references: serde_json::from_value(json!([
-                    { "id": "ref-image", "kind": "staged-attachment", "token": "lab", "displayName": "screenshot.png", "mime": "image/png", "size": 256, "status": "ready" },
-                    { "id": "ref-file", "kind": "workspace-entry", "entryType": "file", "relativePath": "README.md", "displayName": "README.md", "status": "ready" },
-                ]))
-                .unwrap_or_default(),
-                reference_epoch: epoch,
-            }));
+            let mentions: Vec<PromptMention> = serde_json::from_value(
+                json!([{ "referenceId": "ref-file", "start": 0, "end": 10 }]),
+            )
+            .unwrap_or_default();
+            let references: Vec<DraftReference> = serde_json::from_value(json!([
+                { "id": "ref-image", "kind": "staged-attachment", "token": "lab", "displayName": "screenshot.png", "mime": "image/png", "size": 256, "status": "ready" },
+                { "id": "ref-file", "kind": "workspace-entry", "entryType": "file", "relativePath": "README.md", "displayName": "README.md", "status": "ready" },
+            ]))
+            .unwrap_or_default();
+            handle.set_lab_references(references);
+            self.session
+                .set_draft_document("@README.md ".into(), mentions);
         }
         self.setup.lab = None;
         cx.notify();

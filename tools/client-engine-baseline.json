@@ -1,13 +1,1 @@
-{
-  "core/client/src/features/session_ports/local/engine/tests/controller.rs": 1,
-  "core/client/src/features/session_ports/local/engine/tests/controller_registry.rs": 1,
-  "core/client/src/features/session_ports/local/engine/tests/display_fixture.rs": 6,
-  "core/client/src/features/session_ports/local/engine/tests/history_controller.rs": 1,
-  "core/client/src/features/session_ports/local/engine/tests/reference_drafts.rs": 1,
-  "core/client/src/features/session_ports/local/engine/tests/session_feed.rs": 3,
-  "core/client/src/features/session_ports/local/engine/tests/submission_lifecycle.rs": 3,
-  "core/client/src/features/session_ports/local/infrastructure/host/agent_host_client.rs": 1,
-  "core/client/src/features/session_ports/local/infrastructure/host/test_host.rs": 4,
-  "core/client/src/features/session_ports/local/infrastructure/host/tests.rs": 3,
-  "core/client/src/features/session_ports/local/tests.rs": 2
-}
+{}

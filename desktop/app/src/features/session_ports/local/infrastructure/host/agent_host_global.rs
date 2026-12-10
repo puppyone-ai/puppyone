@@ -12,39 +12,15 @@ use std::time::Duration;
 const QUIT_DRAIN: Duration = Duration::from_secs(10);
 
 struct AgentHostGlobal {
-    handle: AgentHostHandle,
+    _handle: AgentHostHandle,
     channel1: Arc<HostAgentSessionService>,
 }
 
 impl Global for AgentHostGlobal {}
 
-/// A window's link to the engine thread in this process (tests and
-/// captures): the client reaches an engine only through a link.
-#[allow(dead_code)]
-#[derive(Clone)]
-pub struct InProcessEngine(pub AgentHostHandle);
-
-impl po_client::features::session_ports::local::AgentHostLink for InProcessEngine {
-    fn open_window(&self, window: u64, sink: crate::agent::contract::protocol::EventSink) {
-        self.0.open_window(window, sink);
-    }
-
-    fn request(
-        &self,
-        window: u64,
-        request: crate::agent::contract::protocol::AgentRequest,
-    ) -> po_client::features::session_ports::local::PendingReply {
-        Box::pin(self.0.request(window, request))
-    }
-
-    fn close_window(&self, window: u64) {
-        self.0.close_window(window);
-    }
-}
-
-fn ensure_global(cx: &mut App) -> Result<(AgentHostHandle, Arc<HostAgentSessionService>), String> {
+fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
     if let Some(global) = cx.try_global::<AgentHostGlobal>() {
-        return Ok((global.handle.clone(), global.channel1.clone()));
+        return Ok(global.channel1.clone());
     }
     let model_connections = crate::features::model_connections::service(cx);
     let handle = start_production_host(AgentHostOptions {
@@ -81,23 +57,16 @@ fn ensure_global(cx: &mut App) -> Result<(AgentHostHandle, Arc<HostAgentSessionS
     })
     .detach();
     cx.set_global(AgentHostGlobal {
-        handle: handle.clone(),
+        _handle: handle,
         channel1: channel1.clone(),
     });
-    Ok((handle, channel1))
-}
-
-/// The running Agent host, started on first use and wired to the single
-/// process-wide [`crate::agent::model_connections::ModelConnectionService`].
-#[allow(dead_code)]
-pub fn agent_host(cx: &mut App) -> Result<AgentHostHandle, String> {
-    ensure_global(cx).map(|(handle, _)| handle)
+    Ok(channel1)
 }
 
 /// In-process local Channel 1 service for tests and development captures,
 /// sharing the same [`AgentHostHandle`] and wire service as `puppyone-host`.
 pub fn in_process_channel1_service(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
-    ensure_global(cx).map(|(_, service)| service)
+    ensure_global(cx)
 }
 
 /// Tests: `handle` serves this app's windows in place of the production
@@ -109,5 +78,8 @@ pub fn install_for_test(handle: AgentHostHandle, cx: &mut App) {
         None,
     );
     let channel1 = Arc::new(HostAgentSessionService::new_local(executor));
-    cx.set_global(AgentHostGlobal { handle, channel1 });
+    cx.set_global(AgentHostGlobal {
+        _handle: handle,
+        channel1,
+    });
 }

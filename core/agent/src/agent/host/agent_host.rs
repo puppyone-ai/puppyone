@@ -8,7 +8,7 @@ use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspac
 use crate::agent::application::agent_service::{AgentService, AgentServiceOptions};
 use crate::agent::application::processes::agent_process_supervisor::AgentProcessSupervisor;
 use crate::agent::contract::dto::{OperationFailure, SessionFrame};
-use crate::agent::contract::host_protocol::failure_payload;
+use crate::agent::contract::operation_error::failure_payload;
 use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;

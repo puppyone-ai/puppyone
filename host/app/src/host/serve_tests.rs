@@ -1,9 +1,11 @@
 use super::*;
 use crate::host::testing::{API, DEVICE, Relay, gateways, provision};
+use crate::workspace::hosts::agent_session::{
+    local_socket_paths, probe_local_socket_version,
+};
 use crate::workspace::hosts::control;
 use crate::workspace::hosts::process::state_dir;
 use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::local::HostConnection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,14 +72,13 @@ fn a_headless_host_serves_its_engine_and_reaches_the_relay() {
     };
     let running = std::thread::spawn(move || run_with(&config, seams));
 
-    // This computer's clients reach the Host's engine.
-    let mut connection = None;
-    wait_until("the Host socket answers", || {
-        connection = HostConnection::connect(&data_dir, "headless-test").ok();
-        connection.is_some()
+    // This computer's clients reach the Host's engine over Channel 1 local socket.
+    let mut welcome = None;
+    wait_until("the Host Channel 1 socket answers", || {
+        welcome = runtime().block_on(probe_local_socket_version(&data_dir)).ok();
+        welcome.is_some()
     });
-    let connection = connection.unwrap();
-    assert_eq!(connection.welcome().host_version, "0.6.0");
+    assert_eq!(welcome.unwrap().host_version, "0.6.0");
 
     // The device connection resumed on its own and reached the relay.
     wait_until("the relay is asked for a challenge", || {
@@ -85,12 +86,11 @@ fn a_headless_host_serves_its_engine_and_reaches_the_relay() {
     });
 
     // The control channel stops it.
-    connection.close();
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
-    let paths = crate::agent::contract::host_protocol::local_host_paths(&data_dir);
-    assert!(!paths.token.exists(), "the Host's token is removed");
-    assert!(HostConnection::connect(&data_dir, "late").is_err());
+    let (_, token_path) = local_socket_paths(&data_dir);
+    assert!(!token_path.exists(), "the Host's token is removed");
+    assert!(runtime().block_on(probe_local_socket_version(&data_dir)).is_err());
 }
 
 /// A second Host for the same data directory finds the first and leaves
@@ -120,18 +120,13 @@ fn a_second_host_for_the_same_data_leaves_at_once() {
         )
     });
     wait_until("the first Host answers", || {
-        HostConnection::connect(&data_dir, "probe").is_ok()
+        runtime().block_on(probe_local_socket_version(&data_dir)).is_ok()
     });
-    let token = std::fs::read_to_string(
-        crate::agent::contract::host_protocol::local_host_paths(&data_dir).token,
-    )
-    .unwrap();
+    let (_, token_path) = local_socket_paths(&data_dir);
+    let token = std::fs::read_to_string(&token_path).unwrap();
     assert_eq!(run_with(&config, Seams::default()), 0);
     assert_eq!(
-        std::fs::read_to_string(
-            crate::agent::contract::host_protocol::local_host_paths(&data_dir).token
-        )
-        .unwrap(),
+        std::fs::read_to_string(&token_path).unwrap(),
         token,
         "the first Host's token stays"
     );
@@ -162,7 +157,7 @@ fn a_host_that_cannot_reach_its_cloud_records_does_not_start() {
     )
     .unwrap();
     assert_eq!(run_with(&config, Seams::default()), 1);
-    assert!(HostConnection::connect(&data_dir, "late").is_err());
+    assert!(runtime().block_on(probe_local_socket_version(&data_dir)).is_err());
 }
 
 /// The desktop's Host (gated) runs this computer's Agents whether or not
@@ -191,12 +186,12 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
     };
     let running = std::thread::spawn(move || run_with(&config, seams));
 
-    let mut connection = None;
-    wait_until("the Host socket answers", || {
-        connection = HostConnection::connect(&data_dir, "desktop-test").ok();
-        connection.is_some()
+    let mut welcome = None;
+    wait_until("the Host Channel 1 socket answers", || {
+        welcome = runtime().block_on(probe_local_socket_version(&data_dir)).ok();
+        welcome.is_some()
     });
-    assert_eq!(connection.as_ref().unwrap().welcome().host_version, "0.6.0");
+    assert_eq!(welcome.unwrap().host_version, "0.6.0");
 
     let dir = state_dir(&data_dir);
     let mut app = None;
@@ -221,7 +216,6 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
         );
         assert!(relay.0.lock().unwrap().is_empty(), "never reaches the relay");
     }
-    connection.unwrap().close();
     let _ = runtime().block_on(app.call("shutdown", json!({})));
     assert_eq!(running.join().unwrap(), 0);
 }
@@ -300,8 +294,8 @@ fn a_cloud_computers_host_installs_the_pinned_clis_when_it_starts() {
             let config = config.clone();
             std::thread::spawn(move || run_with(&config, seams))
         };
-        wait_until("the Host socket answers", || {
-            HostConnection::connect(&data_dir, "steward-test").is_ok()
+        wait_until("the Host Channel 1 socket answers", || {
+            runtime().block_on(probe_local_socket_version(&data_dir)).is_ok()
         });
         wait_until("the pinned codex is installed", || {
             crate::host::steward::installed_version(&layout, "codex").as_deref() == Some("0.174.0")

@@ -10,7 +10,7 @@
 //!   token verification runs in constant time and `allow(Capability::Agent)` is
 //!   re-checked on every request and push event.
 use super::client::RemoteAgentSessionClient;
-use super::protocol::AGENT_SESSION_PROTOCOL_VERSION;
+use super::protocol::{AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_V2_OPS};
 use super::server::{HostAgentSessionService, RootResolver};
 use crate::agent::contract::session_port::SessionPortError;
 use crate::platform::{fs as platform_fs, local_ipc};
@@ -190,6 +190,14 @@ impl LocalChannel1Server {
         std::fs::create_dir_all(&dir)?;
         let _ = platform_fs::set_private_dir_permissions(&dir);
         let (socket, token_file) = paths(&dir);
+        // Single-instance guard: never replace a live Host already serving
+        // this data directory (and leave its socket & token intact).
+        if socket.exists() && probe_local_socket_version(&dir).await.is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "another PuppyOne Host is already serving this data directory",
+            ));
+        }
         let token = generate_token()?;
         let listener = local_ipc::Listener::bind(&socket).await?;
         save_private(&token_file, token.as_bytes()).map_err(io::Error::other)?;
@@ -400,7 +408,17 @@ pub async fn connect_local_socket_with_welcome(
                     .to_owned(),
             };
             let prefixed = PrefixedStream::new(rest, stream);
-            Ok((RemoteAgentSessionClient::new(prefixed), welcome))
+            let mut client = RemoteAgentSessionClient::new(prefixed);
+            if welcome.protocol_version >= AGENT_SESSION_PROTOCOL_VERSION {
+                client = client.with_negotiated_protocol(
+                    welcome.protocol_version,
+                    AGENT_SESSION_V2_OPS
+                        .iter()
+                        .map(|op| (*op).to_owned())
+                        .collect(),
+                );
+            }
+            Ok((client, welcome))
         }
         Some("reject") if reply["code"].as_str() == Some("permission_denied") => {
             Err(SessionPortError::permission_denied(

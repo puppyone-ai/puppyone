@@ -22,7 +22,8 @@ pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_wind
 pub use client::{AgentSessionClient, EventSubscription, RemoteAgentSessionClient};
 pub use local_socket::{
     LOCAL_CHANNEL1_SOCKET, LOCAL_CHANNEL1_TOKEN, LocalChannel1Server, LocalWelcome,
-    connect_local_socket, connect_local_socket_with_welcome, probe_local_socket_version,
+    connect_local_socket, connect_local_socket_with_welcome, paths as local_socket_paths,
+    probe_local_socket_version,
 };
 pub use protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_SUBSYSTEM, AGENT_SESSION_V1_OPS,

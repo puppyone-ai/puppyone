@@ -3,13 +3,12 @@
 //! of theirs, a cloud computer).
 //!
 //! It composes, and holds no logic of its own beyond that: the engine with
-//! the installed products (`po-providers`), the local Host socket this
-//! computer's clients speak the Host protocol on (`po-agent`'s
-//! `HostServer`), and the Cloud's device connection with Channel 1 driving
-//! the same engine (`po-workspace`'s Host service). The desktop app runs it
-//! from its `--puppyone-host` branch; `bin/puppyone-host.rs` runs it
-//! headless. The CLI steward ([`host::steward`]) turns the Cloud's pinned
-//! CLI versions into an install plan for this computer.
+//! the installed products (`po-providers`), the local Channel 1 Unix socket
+//! (`po-workspace`'s `LocalChannel1Server`), and the Cloud's device connection
+//! with Channel 1 driving the same engine (`po-workspace`'s Host service). The
+//! desktop app runs it from its `--puppyone-host` branch; `bin/puppyone-host.rs`
+//! runs it headless. The CLI steward ([`host::steward`]) turns the Cloud's
+//! pinned CLI versions into an install plan for this computer.
 //!
 //! It never links a client: clients reach it only through the Host
 //! protocol (`tools/check-core-dependencies.py`).

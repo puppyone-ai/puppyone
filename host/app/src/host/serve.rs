@@ -26,7 +26,6 @@ use super::records::records_location;
 use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
-use crate::agent::host::host_server::HostServer;
 use crate::agent::model_connections::ModelConnectionService;
 use crate::workspace::hosts::agent_session::{HostAgentSessionService, LocalChannel1Server};
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
@@ -88,15 +87,6 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             return 1;
         }
     };
-    let serving = match HostServer::new(handle.clone(), &config.version).listen(&config.data_dir) {
-        Ok(serving) => serving,
-        Err(error) => {
-            // Another Host already serves this data directory.
-            po_platform::diagnosticln!("PuppyOne Host not started: {error}");
-            drain(&handle);
-            return 0;
-        }
-    };
     let local_executor =
         build_local_host_agent_executor_with_models(handle.clone(), Some(models.clone()));
     let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
@@ -116,9 +106,14 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         Arc::new(|_| true),
     )) {
         Ok(server) => server,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            // Another Host already serves this data directory.
+            po_platform::diagnosticln!("PuppyOne Host not started: {error}");
+            drain(&handle);
+            return 0;
+        }
         Err(error) => {
             po_platform::diagnosticln!("PuppyOne Host local Channel 1 not started: {error}");
-            serving.stop();
             drain(&handle);
             return 1;
         }
@@ -160,7 +155,6 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         },
     );
     runtime().block_on(local_channel1.stop());
-    serving.stop();
     drain(&handle);
     code
 }

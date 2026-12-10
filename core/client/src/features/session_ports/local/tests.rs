@@ -1,122 +1,148 @@
-//! This computer's port over a real Agent host whose fake provider answers
-//! prompts: the shared conformance suite, and what the chat relies on.
-use super::LocalHostSessionPort;
-use crate::agent::application::tests::harness::run;
+//! This computer's Channel 1 port (`HostClient::local_socket`) over a real
+//! local Unix-socket `LocalChannel1Server`: runs the shared `AgentSessionPort`
+//! conformance suite with zero `po-agent` or `po-providers` engine linkage.
 use crate::agent::contract::session_port::conformance::{Fixture, check_port};
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentSessionPort, ReplicaStatus, SessionCommand, SessionCommandOutcome,
+    AgentSessionPort, DurableRunState, ProviderCapability, RunEventKind, SessionCommand,
+    SessionCommandOutcome, SessionPortError,
 };
-use super::{TokioUiRuntime, UiRuntime, test_host};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use crate::features::session_ports::host::HostClient;
+use crate::workspace::hosts::agent_session::{
+    HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionMode,
+    HostExecutionOutput, HostRunSink, LocalChannel1Server,
+};
+use crate::workspace::hosts::remote::runtime;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
-static NEXT_WINDOW: AtomicU64 = AtomicU64::new(100);
+struct AnsweringLocalExecutor {
+    stops: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
 
-/// A port over a fresh engine for codex in a new folder, whose engine runs
-/// on its own thread until the port is dropped.
-fn local_port(host: &crate::agent::host::agent_host::AgentHostHandle) -> Arc<dyn AgentSessionPort> {
-    let (sent, received) = mpsc::channel();
-    let host = host.clone();
-    std::thread::spawn(move || {
-        let workspace = tempfile::tempdir().expect("workspace");
-        let root = std::fs::canonicalize(workspace.path())
-            .expect("root")
-            .to_string_lossy()
-            .into_owned();
-        run(async move {
-            let runtime: Rc<dyn UiRuntime> = TokioUiRuntime::create();
-            let window = NEXT_WINDOW.fetch_add(1, Ordering::SeqCst);
-            let engine = test_host::engine_on(host, window, &root, &runtime);
-            engine.begin_initialize_for_runtime("codex");
-            let port = Arc::new(LocalHostSessionPort::new(engine, runtime));
-            let alive = Arc::downgrade(&port);
-            sent.send(port).expect("the test waits for its port");
-            while alive.strong_count() > 0 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+impl Default for AnsweringLocalExecutor {
+    fn default() -> Self {
+        Self {
+            stops: Mutex::default(),
+        }
+    }
+}
+
+impl HostAgentExecutor for AnsweringLocalExecutor {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability::from_catalog(
+            "codex",
+            "Codex",
+            Some("codex".into()),
+            vec!["gpt-5.4".into()],
+            vec!["agent".into()],
+        )]
+    }
+
+    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        Ok(HostExecutionOutput {
+            assistant_text: format!("Reply: {}", ctx.turn.prompt_text()),
+            tools: Vec::new(),
+            state: DurableRunState::Succeeded,
+            error_code: None,
+        })
+    }
+
+    fn start_turn(
+        &self,
+        ctx: HostExecutionContext,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let prompt = ctx.turn.prompt_text();
+        if prompt.contains("endless") {
+            let stopped = Arc::new(AtomicBool::new(false));
+            self.stops
+                .lock()
+                .unwrap()
+                .insert(ctx.run_id.clone(), stopped.clone());
+            std::thread::spawn(move || {
+                sink.emit(RunEventKind::TextDelta {
+                    delta: "working...".into(),
+                });
+                while !stopped.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+            return Ok(HostExecutionMode::Streaming);
+        }
+        sink.emit(RunEventKind::TextDelta {
+            delta: format!("Reply: {prompt}"),
         });
-        drop(workspace);
-    });
-    let port: Arc<dyn AgentSessionPort> = received.recv().expect("a port");
-    // The chat discovers the runtime and prepares a session first.
-    let ready = |port: &Arc<dyn AgentSessionPort>| {
-        port.status(None)
-            .agent
-            .is_some_and(|state| {
-                state.initialized
-                    && state.phase == AgentControllerPhase::Ready
-                    && state.replica_status != ReplicaStatus::Subscribing
-            })
-    };
-    for _ in 0..400 {
-        if ready(&port) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+        sink.finish(DurableRunState::Succeeded, None);
+        Ok(HostExecutionMode::Completed)
     }
-    assert!(ready(&port), "the engine became ready");
-    assert_eq!(
-        port.command(SessionCommand::Prepare).expect("prepare"),
-        SessionCommandOutcome::Accepted(true)
-    );
-    for _ in 0..400 {
-        let live = port.status(None).agent;
-        if live.is_some_and(|s| s.replica_status == ReplicaStatus::Live) {
-            break;
+
+    fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
+        if let Some(flag) = self.stops.lock().unwrap().get(run_id) {
+            flag.store(true, Ordering::SeqCst);
         }
-        std::thread::sleep(Duration::from_millis(5));
+        Ok(())
     }
-    port
 }
 
 #[test]
-fn the_local_port_passes_the_conformance_suite() {
-    let host = test_host::start_answering_host();
-    let factory = host.clone();
+fn the_local_channel1_port_passes_the_conformance_suite() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("data");
+    let workspace = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("workspace");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let executor = Arc::new(AnsweringLocalExecutor::default());
+    let service = Arc::new(HostAgentSessionService::new_local(executor));
+    let resolver = Arc::new(|folder_id: &str| {
+        let p = PathBuf::from(folder_id);
+        let canon = crate::platform::paths::canonical_user_path(&p).ok()?;
+        canon.is_dir().then_some(canon)
+    });
+    let server = runtime()
+        .block_on(LocalChannel1Server::bind_with_version(
+            data_dir.clone(),
+            "0.7.0-local-test".into(),
+            service,
+            resolver,
+            Arc::new(|_| true),
+        ))
+        .expect("bind LocalChannel1Server");
+
+    let ws_str = workspace.to_string_lossy().into_owned();
+    let ddir = data_dir.clone();
     check_port(&Fixture {
-        name: "local",
-        make: Box::new(move || local_port(&factory)),
+        name: "local-channel1",
+        make: Box::new(move || {
+            let port = HostClient::local_socket(
+                ddir.clone(),
+                ws_str.clone(),
+                Some("0.7.0-local-test".into()),
+            );
+            port.select_provider("codex");
+            assert!(matches!(
+                port.command(SessionCommand::Discover { refresh: false })
+                    .expect("discover"),
+                SessionCommandOutcome::Done
+            ));
+            assert_eq!(
+                port.command(SessionCommand::Prepare).expect("prepare"),
+                SessionCommandOutcome::Accepted(true)
+            );
+            Arc::new(port)
+        }),
         quick_prompt: "Hello",
         endless_prompt: "endless work",
     });
-    drop(host);
-}
 
-/// The chat's draft, written through the port, reaches the engine; a draft
-/// the engine writes itself comes back once as an override.
-#[test]
-fn drafts_reach_the_engine_and_its_own_drafts_come_back_once() {
-    let host = test_host::start_answering_host();
-    let port = local_port(&host);
-    port.sync_draft("Hello there", &[]);
-    let engine_draft = || {
-        port.status(None)
-            .agent
-            .map(|s| s.draft)
-            .unwrap_or_default()
-    };
-    for _ in 0..200 {
-        if engine_draft() == "Hello there" {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(engine_draft(), "Hello there");
-    assert!(
-        port.status(None).draft_override.is_none(),
-        "the chat's own draft is no override"
-    );
-    port.command(SessionCommand::AddPathText {
-        text: "/tmp/folder".into(),
-    })
-    .expect("add a path as text");
-    let over = port.status(None).draft_override;
-    assert!(
-        over.as_ref()
-            .is_some_and(|o| o.text.contains("/tmp/folder")),
-        "the engine's draft comes back: {over:?}"
-    );
-    drop(host);
+    runtime().block_on(server.stop());
 }

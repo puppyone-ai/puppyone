@@ -1,7 +1,6 @@
 //! The Agent host thread and its window bridge.
 pub mod agent_host;
 pub mod create_agent_runtime_host;
-pub mod host_server;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
