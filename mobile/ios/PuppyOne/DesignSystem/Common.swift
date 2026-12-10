@@ -87,47 +87,6 @@ struct Avatar: View {
 
 // MARK: chat pieces
 
-/// Where an Agent's time went: one coloured run per kind of work.
-struct Ribbon: View {
-    var spans: [Span]
-    var live = false
-    static let colors: [String: Color] = ["think": Color(hex: "#B9B7B2"), "explore": Color(hex: "#2a78d6"), "run": Color(hex: "#eb6834"), "edit": Color(hex: "#1baf7a")]
-
-    var body: some View {
-        let runs = Self.runs(spans)
-        let total = max(spans.last?.end ?? 1, 1)
-        GeometryReader { geo in
-            let weights = runs.map { max($0.end - $0.start, total / 80) } + (live ? [total * 0.3] : [])
-            let sum = weights.reduce(0, +)
-            let gaps = CGFloat(max(weights.count - 1, 0)) * 2
-            HStack(spacing: 2) {
-                ForEach(Array(runs.enumerated()), id: \.offset) { i, r in
-                    RoundedRectangle(cornerRadius: 1).fill(Self.colors[r.kind] ?? .gray)
-                        .frame(width: max(1, (geo.size.width - gaps) * weights[i] / sum))
-                }
-                if live {
-                    RoundedRectangle(cornerRadius: 1).fill(Color.secondary.opacity(0.25))
-                        .frame(width: max(1, (geo.size.width - gaps) * weights.last! / sum))
-                }
-            }
-        }
-        .frame(width: 84, height: 5)
-    }
-
-    static func runs(_ spans: [Span]) -> [Span] {
-        var out: [Span] = []
-        for s in spans {
-            if var last = out.last, last.kind == s.kind {
-                last.end = s.end
-                out[out.count - 1] = last
-            } else {
-                out.append(s)
-            }
-        }
-        return out
-    }
-}
-
 /// Renders sample-data `Block`s by passing them through core's Markdown parser
 /// (`parseMarkdown`) so Swift never parses Markdown itself.
 struct BlocksView: View {

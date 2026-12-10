@@ -111,6 +111,7 @@ private struct ComputerTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(TileStyle())
+        .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
             Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
             Button { store.navigator.openComputerDetails(c.id, tab: .files) } label: { Label("Files", systemImage: "folder") }
@@ -124,6 +125,7 @@ private struct ComputerTile: View {
 /// The free place after the computers: get a new one.
 private struct AddTile: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.zoomSpace) private var zoom
     var title: LocalizedStringKey
     var route: Route
 
@@ -131,6 +133,8 @@ private struct AddTile: View {
         Button { store.navigator.path.append(route) } label: {
             VStack(spacing: 2) {
                 NewComputerSlot(size: 92)
+                    // A computer's page zooms back here from its empty last place.
+                    .zoomSource(route == .newComputer ? ComputerPage.newPage : "", in: route == .newComputer ? zoom : nil)
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).padding(.top, 2)
                 Text(" ").font(.footnote)
             }

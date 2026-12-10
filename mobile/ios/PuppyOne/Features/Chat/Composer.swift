@@ -1,18 +1,19 @@
 import SwiftUI
 
+/// The chat's composer, one rounded row: attach on the left, what you type in the middle (it grows up to six
+/// lines), send on the right (stop while the Agent works and nothing is typed). The Agent is chosen from the
+/// title at the top, so the row stays this simple.
 struct Composer: View {
     @Environment(AppStore.self) private var store
     var chat: ChatModel
-    var computer: Computer
     @Binding var draft: String
     @Binding var attachments: [String]
     var typing: FocusState<Bool>.Binding
-    var pickAgent: () -> Void
     var attach: () -> Void
 
     var body: some View {
         let working = chat.st == .working
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
@@ -26,27 +27,18 @@ struct Composer: View {
                             .background(Capsule().fill(Color(.secondarySystemFill)))
                         }
                     }
+                    .padding(.horizontal, 6).padding(.top, 4)
                 }
             }
-            TextField(placeholder(working), text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused(typing)
-                .padding(.horizontal, 6)
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
                 if store.capabilities.attachments {
-                    Button(action: attach) { Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 36, height: 36) }
-                        .buttonStyle(.plain).background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
+                    ComposerCircle(symbol: "plus", label: "Attach", action: attach)
                 }
-                Spacer()
-                Button(action: pickAgent) {
-                    HStack(spacing: 6) {
-                        AgentMark(kind: chat.agent, size: 16)
-                        Text(chat.agent.name)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline)
-                }
-                .buttonStyle(.plain)
+                TextField(placeholder(working), text: $draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused(typing)
+                    .padding(.horizontal, store.capabilities.attachments ? 2 : 10)
+                    .padding(.vertical, 8)
                 if working && draft.isEmpty {
                     Button { store.stop(chat.id) } label: {
                         Image(systemName: "stop.fill").font(.footnote).foregroundStyle(Color(.systemBackground))
@@ -54,27 +46,20 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Stop")
                 } else {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up").font(.body.weight(.semibold))
-                            .foregroundStyle(draft.isEmpty ? Color.secondary : Color(.systemBackground))
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(draft.isEmpty ? Color(.secondarySystemFill) : Color.primary))
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Send")
+                    SendCircle(enabled: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: send)
                 }
             }
         }
-        .padding(.leading, 12).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .padding(5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 23))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
 
     private func placeholder(_ working: Bool) -> String {
-        if working { return "Add to the queue" }
-        if chat.turns.isEmpty { return "Ask \(chat.agent.name)…" }
-        return "Send follow-up"
+        if working { return String(localized: "Add to the queue") }
+        if chat.turns.isEmpty { return String(localized: "Ask \(chat.agent.name)…") }
+        return String(localized: "Send a message")
     }
 
     private func send() {
@@ -83,6 +68,40 @@ struct Composer: View {
         store.send(chat.id, text: text, attachments: attachments)
         draft = ""
         attachments = []
+    }
+}
+
+/// A round button at the start of a composer row.
+struct ComposerCircle: View {
+    var symbol: String
+    var label: LocalizedStringKey
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.body.weight(.medium))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The send button: dim until there is something to send.
+struct SendCircle: View {
+    var enabled: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up").font(.body.weight(.semibold))
+                .foregroundStyle(enabled ? Color(.systemBackground) : Color.secondary)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(enabled ? Color.primary : Color(.secondarySystemFill)))
+        }
+        .disabled(!enabled)
+        .accessibilityLabel("Send")
     }
 }
 

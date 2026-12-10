@@ -194,10 +194,10 @@ final class CoreSyncTests: XCTestCase {
             isCloud: true,
             computerId: "todo",
             computerName: "My Todo",
+            stamp: nil,
             expandedSteps: ["0:0"],
             onToggleStep: { _ in },
-            onOpenDiff: { _, _, _ in },
-            showTimeline: {}
+            onOpenDiff: { _, _, _ in }
         )
         let v1Same = TurnView(
             turn: t1,
@@ -207,10 +207,10 @@ final class CoreSyncTests: XCTestCase {
             isCloud: true,
             computerId: "todo",
             computerName: "My Todo",
+            stamp: nil,
             expandedSteps: ["0:0"],
             onToggleStep: { _ in },
-            onOpenDiff: { _, _, _ in },
-            showTimeline: {}
+            onOpenDiff: { _, _, _ in }
         )
         let v2ChangedTurn = TurnView(
             turn: t2,
@@ -220,10 +220,10 @@ final class CoreSyncTests: XCTestCase {
             isCloud: true,
             computerId: "todo",
             computerName: "My Todo",
+            stamp: nil,
             expandedSteps: ["0:0"],
             onToggleStep: { _ in },
-            onOpenDiff: { _, _, _ in },
-            showTimeline: {}
+            onOpenDiff: { _, _, _ in }
         )
         let v2ChangedExpanded = TurnView(
             turn: t1,
@@ -233,14 +233,18 @@ final class CoreSyncTests: XCTestCase {
             isCloud: true,
             computerId: "todo",
             computerName: "My Todo",
+            stamp: nil,
             expandedSteps: [],
             onToggleStep: { _ in },
-            onOpenDiff: { _, _, _ in },
-            showTimeline: {}
+            onOpenDiff: { _, _, _ in }
         )
+
+        var v2ChangedStamp = v1
+        v2ChangedStamp.stamp = "Yesterday 21:04"
 
         XCTAssertEqual(v1, v1Same)
         XCTAssertNotEqual(v1, v2ChangedTurn)
         XCTAssertNotEqual(v1, v2ChangedExpanded)
+        XCTAssertNotEqual(v1, v2ChangedStamp)
     }
 }

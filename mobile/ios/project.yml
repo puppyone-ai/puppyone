@@ -75,3 +75,29 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PuppyOne.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PuppyOne"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  PuppyOneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PuppyOneUITests
+    dependencies:
+      - target: PuppyOne
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.puppyone.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PuppyOne
+schemes:
+  PuppyOne:
+    build:
+      targets:
+        PuppyOne: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PuppyOneTests
+        - PuppyOneUITests
+    archive:
+      config: Release

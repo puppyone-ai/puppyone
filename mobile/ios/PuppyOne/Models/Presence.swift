@@ -78,12 +78,11 @@ extension ChatDirectory {
         if c.status == .offline {
             return Presence(tone: .off, text: c.statusText, short: String(localized: "Offline"))
         }
-        let kind = c.isCloud ? (c.region.map { String(localized: "Cloud · \($0)") } ?? String(localized: "Cloud computer"))
-            : (c.hw ?? String(localized: "Your computer"))
+        // Idle: the page shows just the name. Whether it is a cloud computer or your own needn't be said.
         let count = mine.count == 1 ? String(localized: "1 chat") : String(localized: "\(mine.count) chats")
         return Presence(
             tone: .on,
-            text: kind,
+            text: "",
             short: mine.first?.tm.nilIfEmpty ?? (mine.isEmpty ? String(localized: "No chats") : count)
         )
     }
