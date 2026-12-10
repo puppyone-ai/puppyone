@@ -15,6 +15,13 @@ on:
         options:
           - unsigned
           - authenticode
+      confirm_unsigned_windows_no_auto_update:
+        description: >-
+          Required when windows_signing=unsigned: type UNSIGNED-NO-AUTO-UPDATE to acknowledge
+          that these Windows users will NOT receive automatic updates
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -30,6 +37,16 @@ jobs:
     steps:
       - name: Checkout tagged source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Enforce Windows unsigned auto-update acknowledgement
+        env:
+          WINDOWS_SIGNING_MODE: ${{ inputs.windows_signing }}
+          CONFIRM_UNSIGNED_WINDOWS_NO_AUTO_UPDATE: ${{ inputs.confirm_unsigned_windows_no_auto_update }}
+        shell: bash
+        run: |
+          python3 -B tools/release/windows_signing_policy.py \
+            --signing-mode "${WINDOWS_SIGNING_MODE}" \
+            --confirm-unsigned "${CONFIRM_UNSIGNED_WINDOWS_NO_AUTO_UPDATE}"
 
       - name: Verify Cloud API contract against production OpenAPI
         shell: bash
@@ -612,6 +629,21 @@ jobs:
           }
           if ($identity.updateFeedUrl -ne "https://updates.puppyone.ai/desktop/stable/windows/x64/nsis/latest") {
             throw "Unexpected Windows Stable updateFeedUrl: $($identity.updateFeedUrl)"
+          }
+
+      - name: Verify Electron 0.5.1 to Rust Windows upgrade
+        env:
+          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem "release/puppyone-*-x64-setup.exe" | Select-Object -First 1
+          if (-not $installer) { throw "Candidate Windows NSIS installer is missing." }
+          python tools/release/verify-electron-to-rust-windows.py `
+            --candidate-installer $installer.FullName `
+            --candidate-version "$env:EXPECTED_VERSION"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows Electron 0.5.1 -> Rust upgrade verification failed with exit code $LASTEXITCODE."
           }
 
       - name: Write Windows Stable release preface
