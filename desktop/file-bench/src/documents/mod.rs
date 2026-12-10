@@ -35,7 +35,7 @@ pub mod reconcile;
 pub mod working_copy;
 pub mod workspace_pool;
 
-pub use working_copy::{SNAPSHOT_TIMEOUT, WorkingCopy};
+pub use working_copy::{MonotonicClock, SNAPSHOT_TIMEOUT, WorkingCopy};
 pub use workspace_pool::{AuthorityKey, WorkspacePool};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -614,7 +614,8 @@ impl Documents {
     }
 
     pub fn poll(&mut self, ctx: &Wake) {
-        self.poll_at(ctx, Instant::now());
+        let now = self.copy.now();
+        self.poll_at(ctx, now);
     }
 
     pub(crate) fn poll_at(&mut self, ctx: &Wake, now: Instant) {

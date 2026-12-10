@@ -130,6 +130,8 @@ pub struct OversizedFile {
     pub can_reveal_in_finder: bool,
 }
 
+pub type MonotonicClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 pub struct WorkingCopy {
     /// Window/task admission scope (`EditorTaskOwner.scope`).
     pub task_scope: String,
@@ -206,6 +208,8 @@ pub struct WorkingCopy {
     /// A file chosen while another transition was under way; it opens once
     /// the copy is free, so the newest choice is the one that stays.
     pub(super) next_open: Option<Intent>,
+    /// Monotonic clock source (`None` reads `Instant::now()`).
+    pub(super) clock: Option<MonotonicClock>,
 }
 
 impl Default for WorkingCopy {
@@ -263,6 +267,7 @@ impl Default for WorkingCopy {
             copy_tx,
             copy_rx,
             next_open: None,
+            clock: None,
         }
     }
 }
@@ -335,9 +340,20 @@ impl WorkingCopy {
         }
     }
 
+    /// Current monotonic instant from the configured clock (`Instant::now()` by default).
+    pub fn now(&self) -> Instant {
+        self.clock.as_ref().map_or_else(Instant::now, |clock| clock())
+    }
+
+    /// Injects a monotonic clock (used by deterministic UI timer tests).
+    pub fn set_clock(&mut self, clock: Option<MonotonicClock>) {
+        self.clock = clock;
+    }
+
     /// `EditorSaveButton`'s status for the open document.
     pub fn save_status(&self) -> SaveStatus {
         let conflict = self.cloud_conflict();
+        let now = self.now();
         if self.save_error.is_some() && !conflict {
             SaveStatus::Failed
         } else if self.save_announced && self.session.as_ref().is_some_and(|s| s.has_active_write())
@@ -346,7 +362,7 @@ impl WorkingCopy {
         } else if !self.dirty
             && self
                 .saved_at
-                .is_some_and(|at| at.elapsed() < SAVED_STATUS_DURATION)
+                .is_some_and(|at| now.saturating_duration_since(at) < SAVED_STATUS_DURATION)
         {
             SaveStatus::Saved
         } else {
@@ -373,10 +389,11 @@ impl WorkingCopy {
             self.save_error = None;
             self.save_error_kind = None;
             self.auto_save.cancel();
+            let now = self.now();
             self.drafts.sync_schedule(
                 self.document.as_ref(),
                 self.session.as_ref(),
-                Instant::now(),
+                now,
             );
             ctx.notify();
         }
@@ -385,17 +402,19 @@ impl WorkingCopy {
     /// Window blur/hidden: flush pending typing in place without freezing input.
     pub fn flush_pending_auto_save(&mut self, ctx: &Wake) {
         if self.auto_save.flush() {
-            self.poll_copy(ctx, Instant::now());
+            let now = self.now();
+            self.poll_copy(ctx, now);
         }
     }
 
     /// Flushes any pending unflushable draft to [`DraftJournal`] immediately
     /// (for example when closing with unsaved unflushable changes).
     pub fn flush_unflushable_draft(&mut self) {
+        let now = self.now();
         if let (Some(doc), Some(session)) = (&self.document, &self.session)
             && let Some((journal, entry)) =
                 self.drafts
-                    .take_due_entry(doc, session, Instant::now(), true)
+                    .take_due_entry(doc, session, now, true)
         {
             let _ = journal.write_entry(&entry);
         }
@@ -495,7 +514,8 @@ impl WorkingCopy {
                 .as_ref()
                 .is_some_and(|s| s.needs_snapshot && !s.has_active_write())
         {
-            self.request_autosave_snapshot(Instant::now(), ctx);
+            let now = self.now();
+            self.request_autosave_snapshot(now, ctx);
         }
         ctx.notify();
     }
@@ -607,7 +627,7 @@ impl WorkingCopy {
         }
         self.save_error = None;
         self.save_error_kind = None;
-        let now = Instant::now();
+        let now = self.now();
         self.auto_save.schedule(now);
         self.sync_state();
         self.outgoing.push(HostMessage::Policy {
@@ -654,7 +674,8 @@ impl WorkingCopy {
             self.watch_failures += 1;
             delay
         });
-        self.watch_retry = retry.map(|delay| Instant::now() + delay);
+        let now = self.now();
+        self.watch_retry = retry.map(|delay| now + delay);
         if let Some(delay) = retry {
             ctx.after(delay);
         }
@@ -1025,7 +1046,7 @@ impl WorkingCopy {
         self.autosave_request = None;
         self.serial += 1;
         self.auto_save.cancel();
-        let now = Instant::now();
+        let now = self.now();
         self.outgoing.push(HostMessage::Snapshot {
             request: self.serial,
             freeze: true,
@@ -1206,7 +1227,7 @@ impl WorkingCopy {
             return;
         }
         self.ensure_session(ctx);
-        let now = Instant::now();
+        let now = self.now();
         match message {
             ClientMessage::RetryInput { id } => {
                 if self.opened().is_some_and(|(current, _)| current == id) {
@@ -1427,7 +1448,7 @@ impl WorkingCopy {
                 let input_bytes = (snapshot_buf.len() as u64).min(max_bytes);
 
                 self.status = "Saving…".into();
-                self.saving_since = Some(Instant::now());
+                self.saving_since = Some(self.clock.as_ref().map_or_else(Instant::now, |c| c()));
                 self.saved_at = None;
                 self.save_announced = matches!(
                     self.phase,

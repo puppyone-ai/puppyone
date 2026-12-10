@@ -178,11 +178,11 @@ impl EditorArea {
         }
         // Dropping the previous task retires its deadline. After the earliest
         // confirmation expires, arrange the next retained document's repaint.
+        let now = docs.now();
         self.saved_refresh = expires.map(|at| {
+            let delay = at.saturating_duration_since(now);
             let task = cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(at.saturating_duration_since(std::time::Instant::now()))
-                    .await;
+                cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |s, cx| {
                     s.saved_refresh = None;
                     s.schedule_saved_refresh(cx);

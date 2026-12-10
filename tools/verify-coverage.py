@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import subprocess
 from coverage_report import measure, failures
-from test_runner import CARGO, ROOT, execute, isolated_test_environment, source_hashes, validate_result
+from flaky_tests import load_entries as load_flaky_entries, skip_args as flaky_skip_args
+from test_runner import CARGO, ROOT, execute, isolated_test_environment, outcomes, source_hashes, validate_result
 
 
 # Each test runs in exactly one shard: libtest filters and `--skip`s match
@@ -38,6 +39,17 @@ def main():
         return verify(args, env)
 
 
+def failed_test_names(output):
+    """Return deduplicated libtest names that reported FAILED, in observed order."""
+    seen = set()
+    failed = []
+    for name, status in outcomes(output):
+        if status == 'FAILED' and name not in seen:
+            seen.add(name)
+            failed.append(name)
+    return failed
+
+
 def verify(args, env):
     out = ROOT / 'artifacts/coverage'
     out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +57,8 @@ def verify(args, env):
     receipt.unlink(missing_ok=True)
     before = source_hashes()
     compiler = subprocess.check_output([CARGO, '--version'], text=True).strip()
+    quarantined = [entry['name'] for entry in load_flaky_entries()]
+    quarantine_skips = flaky_skip_args()
     commands = [
         # LLVM scans matching binaries in the target directory, including old
         # feature/source variants. Remove workspace artifacts as well as profiles
@@ -55,20 +69,28 @@ def verify(args, env):
         # their quit handlers), and macOS stops one process at 4096 threads.
         # Run them in shards; profiles accumulate across runs (`--no-report`).
         *(
-            (f'workspace-{name}', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', *filters, '--skip', 'e2e_native_tests', '--test-threads=4'])
+            (f'workspace-{name}', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', *filters, '--skip', 'e2e_native_tests', *quarantine_skips, '--test-threads=4'])
             for name, filters in WORKSPACE_SHARDS
         ),
     ]
     native = importlib.util.spec_from_file_location('native', ROOT / 'tools/verify-native-dependencies.py')
     module = importlib.util.module_from_spec(native)
     native.loader.exec_module(module)
-    required = [*module.CHECKS, ('po-agent', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
+    required = [*module.CHECKS, ('po-providers', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
     checks = []
     for name, command in commands:
         print(f'Coverage: {name}', flush=True)
         code, output = execute(command, env=env, timeout=1800)
         (out / f'{name}.log').write_text(output, encoding='utf-8')
-        checks.append({'name': name, 'exit': code, 'passed': code == 0})
+        failed_tests = failed_test_names(output)
+        entry = {'name': name, 'exit': code, 'passed': code == 0}
+        if failed_tests:
+            entry['failedTests'] = failed_tests
+        checks.append(entry)
+        if code != 0:
+            print(f'Coverage: {name}: FAILED (exit {code})', flush=True)
+            for test_name in failed_tests:
+                print(f'  FAILED test: {test_name}', flush=True)
     for index, (package, test) in enumerate(required):
         # Preserve workspace feature unification from the measured build.
         # Selecting one package recompiles different dependency variants and can
@@ -98,12 +120,28 @@ def verify(args, env):
     baseline = json.loads(args.baseline.read_text(encoding='utf-8'))
     errors = failures(report, baseline)
     unchanged = source_hashes() == before
-    report.update(compiler=compiler, checks=checks, sourceHashes=before,
+    report.update(compiler=compiler, checks=checks, quarantinedTests=quarantined, sourceHashes=before,
                   sourceUnchangedDuringVerification=unchanged,
                   capturedAt=datetime.now(timezone.utc).isoformat(), thresholdFailures=errors,
                   passed=unchanged and all(check['passed'] for check in checks) and not errors)
     receipt.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report['domains'], indent=2))
+    failed_summary = []
+    for check in checks:
+        if check['passed']:
+            continue
+        if check.get('failedTests'):
+            for test_name in check['failedTests']:
+                failed_summary.append(f'[{check["name"]}] {test_name}')
+        elif check.get('package'):
+            detail = check.get('error') or f'exit {check["exit"]}'
+            failed_summary.append(f'[{check["package"]}] {check["name"]} ({detail})')
+        else:
+            failed_summary.append(f'[{check["name"]}] exit {check["exit"]}')
+    if failed_summary:
+        print('\nFailed tests in coverage:')
+        for item in failed_summary:
+            print(f'  - {item}')
     for error in errors:
         print(error)
     return 0 if report['passed'] else 1

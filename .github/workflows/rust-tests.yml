@@ -168,8 +168,12 @@ jobs:
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"
       - name: Run fast L1 unit + L2 component fail-early layers
         run: |
-          cargo test --locked --offline --workspace -- unit_tests::
-          cargo test --locked --offline --workspace -- component_tests::
+          FLAKY_SKIPS=()
+          while IFS= read -r arg; do
+            [ -n "$arg" ] && FLAKY_SKIPS+=("$arg")
+          done < <(python3 -B tools/flaky_tests.py --skip-args)
+          cargo test --locked --offline --workspace -- unit_tests:: ${FLAKY_SKIPS[@]+"${FLAKY_SKIPS[@]}"}
+          cargo test --locked --offline --workspace -- component_tests:: ${FLAKY_SKIPS[@]+"${FLAKY_SKIPS[@]}"}
       - name: Install WebView & release tooling dependencies
         working-directory: .
         run: npm ci
@@ -181,6 +185,9 @@ jobs:
         env:
           PUPPYONE_VERIFY_SKIP: ${{ inputs.full && '' || 'release,editor-frames' }}
         run: python3 -B tools/verify.py
+      - name: Print failed test names from verification artifacts
+        if: failure()
+        run: python3 -B tools/verify.py --summarize-failures
       - name: Check shared release-infrastructure contracts
         if: ${{ !cancelled() }}
         working-directory: .
@@ -234,6 +241,57 @@ jobs:
           cargo test --locked --offline --workspace -- unit_tests::
           cargo test --locked --offline --workspace -- component_tests::
           cargo test --locked --offline -p puppyone-host
+
+  # Non-blocking job for temporarily quarantined flaky tests (tests/config/flaky-tests.toml).
+  # Intentionally excluded from `build.needs` so quarantined flakes stay visible without
+  # blocking merges or forcing full-suite reruns.
+  flaky-quarantine:
+    name: Quarantined flaky tests (non-blocking)
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check quarantine registry
+        id: quarantine
+        run: |
+          python3 -B tools/flaky_tests.py --validate
+          count=$(python3 -B tools/flaky_tests.py --count)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = "0" ]; then
+            echo "Quarantine is empty (0 tests); skipping build."
+          fi
+      - name: Cache Cargo registry and workspace target
+        if: steps.quarantine.outputs.count != '0'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-arm64-flaky-quarantine-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            macos-arm64-flaky-quarantine-v1-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-flaky-quarantine-v1-
+      - name: Install reviewed Rust toolchain
+        if: steps.quarantine.outputs.count != '0'
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+      - name: Run quarantined flaky tests
+        if: steps.quarantine.outputs.count != '0'
+        run: python3 -B tools/verify.py --layer flaky
+      - name: Retain quarantine logs
+        if: always() && steps.quarantine.outputs.count != '0'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-flaky-quarantine
+          path: artifacts/flaky-quarantine/
+          retention-days: 14
 
   # The required status check on main.
   build:
