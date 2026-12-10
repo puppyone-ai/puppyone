@@ -93,8 +93,10 @@ impl WindowCloud {
                     })),
             ),
             Recovery::Account => {
-                let open_plan = failure.code == "workspace-plan-required"
-                    && crate::features::flags::cloud_enabled(&self.preferences, cx)
+                let open_plan = matches!(
+                    failure.code,
+                    "workspace-plan-required" | "workspace-hours-exhausted"
+                ) && crate::features::flags::cloud_enabled(&self.preferences, cx)
                     && crate::features::flags::payments_enabled(&self.preferences, cx);
                 let (label_key, page) = if open_plan {
                     (

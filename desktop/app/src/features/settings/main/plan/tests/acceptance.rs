@@ -326,7 +326,7 @@ fn signed_out_plan_renders_comparable_prices_and_routes_every_offer_to_account()
             "$40",
             "per person / month",
             "5 h a month, 1 GB, 1 project online",
-            "40 agent hours per person a month",
+            "40 computer hours per person a month",
             "10 GB of storage per person",
             "20 projects each",
             "Members and roles",
@@ -339,12 +339,10 @@ fn signed_out_plan_renders_comparable_prices_and_routes_every_offer_to_account()
         }
         assert_eq!(f.rows(), ["Free", "Team", "Enterprise"]);
         assert_eq!(f.buttons(), ["Sign in to choose"; 3]);
-        assert!(
-            f.strings()
-                .iter()
-                .any(|s| s.contains("Agent hours cover agents only")
-                    && s.contains("AI model costs are separate"))
-        );
+        assert!(f.strings().iter().any(|s| {
+            s.contains("Computer hours count the time your cloud computers are on")
+                && s.contains("AI model costs are separate")
+        }));
         assert!(!forbidden.is_match(&f.strings().join("\n")));
         f.excludes("Current plan");
         f.cx.update(|w, cx| w.click(SharedString::from(format!("plan-sign-in-{plan}")), cx));
@@ -358,7 +356,7 @@ fn signed_in_and_restoring_pages_keep_loading_without_offering_sign_in_or_free()
         assert!(f.cx.debug_bounds("plan-loading").is_some());
         f.cells("plan-hours-meter", 0, 0);
         f.cells("plan-storage-meter", 0, 0);
-        f.contains("Agent hours");
+        f.contains("Computer hours");
         f.contains("Storage");
         f.excludes("Free");
         f.excludes("Sign in to choose");
@@ -417,7 +415,7 @@ fn actual_current_plan_meters_hours_and_storage_and_warns_only_when_storage_need
         f.cells("plan-storage-meter", used, 0);
         let meters = f.meters();
         assert_eq!(meters.len(), 2);
-        assert_eq!(meters[0]["label"], "Agent hours");
+        assert_eq!(meters[0]["label"], "Computer hours");
         assert_eq!(meters[0]["numeric_value"], 50.0);
         assert_eq!(meters[0]["min_numeric_value"], 0.0);
         assert_eq!(meters[0]["max_numeric_value"], 100.0);
@@ -448,7 +446,7 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
             Some(usage(1200, 2400, 60, 1000000000)),
             "20/40 h",
             "50%",
-            Some("Agent hours: 1 h in progress"),
+            Some("Computer hours: 1 h in progress"),
             (20, 1),
             Some(50.),
         ),
@@ -457,7 +455,7 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
             Some(legacy(120, 300, 150, 30)),
             "2/5 h",
             "40%",
-            Some("Agent hours: 0.5 h in progress"),
+            Some("Computer hours: 0.5 h in progress"),
             (16, 4),
             Some(40.),
         ),
@@ -474,7 +472,7 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
         let meters: Vec<_> = f
             .meters()
             .into_iter()
-            .filter(|n| n["label"] == "Agent hours")
+            .filter(|n| n["label"] == "Computer hours")
             .collect();
         if let Some(percent) = percent {
             assert_eq!(meters.len(), 1);
@@ -520,3 +518,43 @@ fn scheduled_changes_render_the_renewal_and_deliver_one_keep_action() {
 
 #[path = "controller.rs"]
 mod controller_tests;
+#[test]
+fn computer_time_shows_by_kind_and_warns_when_a_running_computer_is_out_of_hours() {
+    let mut reading = usage(1200, 2400, 0, 1000000000);
+    reading.computers = serde_json::from_value(json!([
+        {"computer_id": "wb-1", "kind": "computer.personal", "units": 90, "running": true, "state": "ok"},
+        {"computer_id": "wb-2", "kind": "computer.project", "units": 30, "running": false}
+    ]))
+    .unwrap();
+    let f = Fixture::mount(
+        Content::Current(holding()),
+        Some(reading.clone()),
+        false,
+        false,
+        false,
+    );
+    f.contains("Personal computer 1.5 h · Project computers 0.5 h");
+    f.excludes("Out of computer hours");
+
+    reading.computers[0].state = Some("exhausted".into());
+    let f = Fixture::mount(
+        Content::Current(holding()),
+        Some(reading),
+        false,
+        false,
+        false,
+    );
+    f.contains(
+        "Out of computer hours. Running computers go to sleep in about 10 minutes unless you add hours.",
+    );
+
+    // Servers that bill agents send no computers: no line.
+    let f = Fixture::mount(
+        Content::Current(holding()),
+        Some(usage(1200, 2400, 0, 1000000000)),
+        false,
+        false,
+        false,
+    );
+    f.excludes("Personal computer");
+}

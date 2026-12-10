@@ -4,7 +4,7 @@
 //! session-generation isolation, async `/ai/usage/{reservation}` receipts,
 //! and Polar-origin-checked `/ai/checkouts`.
 use super::configuration::{self, ModelConnection};
-use super::snapshot::ManagedComputeSnapshot;
+use super::snapshot::{ManagedComputeSnapshot, TopUp};
 use super::wallet::{
     Balance, Catalog, ErrorCode, Reason, Usage, checkout_url, data, parse_balance, parse_catalog,
     parse_usage,
@@ -28,6 +28,11 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 pub const CATALOG_TTL: Duration = Duration::from_secs(60);
 /// Without `force`, the wallet is read at most this often.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+/// After a checkout opens, the purchase is read this often at first
+/// (four times slower after the first eighth of [`TOP_UP_WAIT`]).
+pub const TOP_UP_POLL: Duration = Duration::from_secs(3);
+/// How long a top-up is watched before it is shown as not paid yet.
+pub const TOP_UP_WAIT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failed;
@@ -144,6 +149,12 @@ pub struct ManagedCore {
     pub last_usage: Option<Usage>,
     pub receipt_pending: bool,
     pub checkout_failed: bool,
+    pub top_up: TopUp,
+    /// Bumped by every checkout and session change: a watch whose number is
+    /// no longer current stops.
+    pub top_up_seq: u64,
+    pub top_up_poll: Duration,
+    pub top_up_wait: Duration,
     pub deadline: Duration,
 }
 
@@ -163,6 +174,10 @@ impl Default for ManagedCore {
             last_usage: None,
             receipt_pending: false,
             checkout_failed: false,
+            top_up: TopUp::Idle,
+            top_up_seq: 0,
+            top_up_poll: TOP_UP_POLL,
+            top_up_wait: TOP_UP_WAIT,
             deadline: DEADLINE,
         }
     }
@@ -207,6 +222,7 @@ impl ManagedCore {
                 .map_or(0, |c| c.trial_credit_micro_usd),
             session_key: self.session.as_ref().map(|s| s.key.clone()),
             checkout_failed: self.checkout_failed,
+            top_up: self.top_up,
         }
     }
 
@@ -244,6 +260,8 @@ impl ManagedCore {
         self.last_usage = None;
         self.receipt_pending = false;
         self.checkout_failed = false;
+        self.top_up = TopUp::Idle;
+        self.top_up_seq += 1;
         true
     }
 
@@ -374,6 +392,25 @@ impl ManagedCore {
             .any(|p| p.id == pack_id)
             .then(|| (session.binding.clone(), catalog.sandbox))
     }
+
+    /// Starts a checkout: the previous top-up's watch stops. Returns the
+    /// new watch number.
+    pub fn begin_top_up(&mut self) -> u64 {
+        self.pending = true;
+        self.checkout_failed = false;
+        self.top_up = TopUp::Idle;
+        self.top_up_seq += 1;
+        self.top_up_seq
+    }
+
+    /// Records where watch `seq` stands, if it is still the current one.
+    pub fn note_top_up(&mut self, seq: u64, top_up: TopUp) -> bool {
+        if seq != self.top_up_seq {
+            return false;
+        }
+        self.top_up = top_up;
+        true
+    }
 }
 
 pub struct RefreshPlan {
@@ -474,6 +511,14 @@ pub async fn run_receipt(
     }
 }
 
+/// What `POST /ai/checkouts` opened: the checkout page, and the purchase to
+/// watch (absent from servers that do not report it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    pub url: String,
+    pub purchase_id: Option<String>,
+}
+
 /// Calls `POST /ai/checkouts` with an idempotency key and validates the
 /// returned Polar checkout URL origin.
 pub async fn run_checkout(
@@ -481,7 +526,7 @@ pub async fn run_checkout(
     binding: Option<Binding>,
     pack_id: String,
     sandbox: bool,
-) -> Option<String> {
+) -> Option<Checkout> {
     let value = gateway
         .request(
             binding,
@@ -492,5 +537,45 @@ pub async fn run_checkout(
         )
         .await
         .ok()?;
-    checkout_url(value["checkout_url"].as_str()?, sandbox)
+    let url = checkout_url(value["checkout_url"].as_str()?, sandbox)?;
+    let purchase_id = value["purchase_id"]
+        .as_str()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .map(|id| id.to_string());
+    Some(Checkout { url, purchase_id })
+}
+
+/// Where one purchase stands on the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purchase {
+    Pending,
+    /// Paid; this much credit is in the wallet.
+    Paid(i64),
+    Refunded,
+}
+
+/// Reads `GET /ai/purchases/{purchase_id}` bounded by `deadline`; `None`
+/// when it could not be read.
+pub async fn run_purchase(
+    gateway: Arc<dyn ManagedGateway>,
+    binding: Option<Binding>,
+    purchase_id: &str,
+    deadline: Duration,
+) -> Option<Purchase> {
+    let path = format!("/ai/purchases/{purchase_id}");
+    let value = tokio::time::timeout(
+        deadline,
+        gateway.request(binding, Method::GET, &path, None, None),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    match value["status"].as_str()? {
+        "paid" => Some(Purchase::Paid(
+            value["credited_micro_usd"].as_i64().unwrap_or(0),
+        )),
+        "refunded" => Some(Purchase::Refunded),
+        "pending" => Some(Purchase::Pending),
+        _ => None,
+    }
 }

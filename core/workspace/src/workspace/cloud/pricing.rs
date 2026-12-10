@@ -366,6 +366,35 @@ pub struct AgentHours {
     pub remaining: Option<f64>,
     pub reserved: Option<f64>,
 }
+/// This month's computer time by kind, and whether a running computer is
+/// out of hours (it sleeps after a short grace). `None` without per-computer
+/// readings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ComputerHours {
+    pub personal: f64,
+    pub project: f64,
+    pub exhausted: bool,
+}
+pub fn resolve_computer_hours(usage: Option<&Usage>) -> Option<ComputerHours> {
+    let usage = usage.filter(|u| !u.computers.is_empty())?;
+    let seconds = usage
+        .runtime
+        .allowance
+        .as_ref()
+        .map_or(DEFAULT_UNIT_SECONDS, |a| a.unit_seconds);
+    let mut hours = ComputerHours::default();
+    for computer in &usage.computers {
+        let spent = units_to_hours(computer.units as f64, seconds);
+        if computer.kind == "computer.personal" {
+            hours.personal += spent;
+        } else {
+            hours.project += spent;
+        }
+        hours.exhausted |= computer.running && computer.state.as_deref() == Some("exhausted");
+    }
+    Some(hours)
+}
+
 pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
     let Some(usage) = usage else {
         return AgentHours::default();
@@ -736,6 +765,27 @@ mod unit_tests {
         assert_eq!(
             resolve_holding(Some(&waiting), Some(&catalog)).scheduled,
             None
+        );
+    }
+
+    /// Computer time adds up by kind; a running computer out of hours shows.
+    #[test]
+    fn computer_hours_add_up_by_kind() {
+        assert_eq!(resolve_computer_hours(Some(&usage(0, 600, 0, None))), None);
+        let mut reading = usage(0, 600, 0, None);
+        reading.computers = serde_json::from_value(json!([
+            {"computer_id": "wb-1", "kind": "computer.personal", "units": 90, "running": true, "state": "low"},
+            {"computer_id": "wb-2", "kind": "computer.project", "units": 30, "running": false},
+            {"computer_id": "wb-3", "kind": "computer.project", "units": 6, "running": true, "state": "exhausted"}
+        ]))
+        .unwrap();
+        assert_eq!(
+            resolve_computer_hours(Some(&reading)),
+            Some(ComputerHours {
+                personal: 1.5,
+                project: 0.6,
+                exhausted: true
+            })
         );
     }
 

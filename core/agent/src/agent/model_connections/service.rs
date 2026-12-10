@@ -16,11 +16,11 @@
 use super::configuration::{self, ModelConnection};
 use super::drivers::{self, Candidate, CatalogModel};
 use super::managed::{
-    BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, run_checkout, run_receipt,
-    run_refresh,
+    BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, Purchase, run_checkout,
+    run_purchase, run_receipt, run_refresh,
 };
 use super::schema::{connection_error, model_route, parse_model_route};
-use super::snapshot::{CatalogStatus, ConnectionCatalog, ModelConnectionSnapshot};
+use super::snapshot::{CatalogStatus, ConnectionCatalog, ModelConnectionSnapshot, TopUp};
 use crate::agent::domain::agent_error::AgentResult;
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use serde_json::{Value, json};
@@ -176,6 +176,14 @@ impl ModelConnectionService {
             leases: Mutex::new(HashMap::new()),
             tx,
         })
+    }
+
+    /// Tests: watch top-ups at `poll`, giving up after `wait`.
+    #[cfg(test)]
+    pub(crate) fn set_top_up_timing(&self, poll: Duration, wait: Duration) {
+        let mut state = self.state.lock().unwrap();
+        state.managed.top_up_poll = poll;
+        state.managed.top_up_wait = wait;
     }
 
     /// Current immutable snapshot.
@@ -366,7 +374,10 @@ impl ModelConnectionService {
     }
 
     /// Starts a Polar checkout for `pack_id`, invoking `open_url` only if the
-    /// server returns an origin-verified Polar HTTPS URL.
+    /// server returns an origin-verified Polar HTTPS URL, then watches the
+    /// purchase until the payment lands (`TopUp::Credited`) or the wait ends
+    /// (`TopUp::NotYet`). A checkout that cannot start says so
+    /// (`checkout_failed`) instead of doing nothing.
     pub fn checkout(
         self: &Arc<Self>,
         pack_id: String,
@@ -375,38 +386,101 @@ impl ModelConnectionService {
         let Some(gateway) = self.gateway.clone() else {
             return;
         };
-        let validated = {
+        let started = {
             let mut state = self.state.lock().unwrap();
-            if !state.payments_enabled {
-                return;
+            let validated = state
+                .payments_enabled
+                .then(|| state.managed.validate_checkout_pack(&pack_id))
+                .flatten();
+            let started = validated.map(|(binding, sandbox)| {
+                let seq = state.managed.begin_top_up();
+                (binding, sandbox, seq)
+            });
+            if started.is_none() {
+                state.managed.checkout_failed = true;
             }
-            let v = state.managed.validate_checkout_pack(&pack_id);
-            if v.is_some() {
-                state.managed.pending = true;
-                state.managed.checkout_failed = false;
-                self.publish_locked(&mut state);
-            }
-            v
+            self.publish_locked(&mut state);
+            started
         };
-        let Some((binding, sandbox)) = validated else {
+        let Some((binding, sandbox, seq)) = started else {
             return;
         };
         let service = self.clone();
         background_runtime().spawn(async move {
-            let url = run_checkout(gateway, binding, pack_id, sandbox).await;
-            {
+            let opened = run_checkout(gateway.clone(), binding.clone(), pack_id, sandbox).await;
+            let current = {
                 let mut state = service.state.lock().unwrap();
-                state.managed.pending = false;
-                if url.is_none() {
-                    state.managed.checkout_failed = true;
+                let current = seq == state.managed.top_up_seq;
+                if current {
+                    state.managed.pending = false;
+                    match &opened {
+                        None => state.managed.checkout_failed = true,
+                        Some(checkout) if checkout.purchase_id.is_some() => {
+                            state.managed.top_up = TopUp::Waiting;
+                        }
+                        Some(_) => {}
+                    }
+                    service.publish_locked(&mut state);
                 }
-                service.publish_locked(&mut state);
-            }
-            if let Some(url) = url {
-                open_url(url);
-            }
+                current
+            };
             service.refresh_managed(true);
+            let Some(checkout) = opened.filter(|_| current) else {
+                return;
+            };
+            open_url(checkout.url);
+            if let Some(purchase_id) = checkout.purchase_id {
+                service
+                    .watch_purchase(gateway, binding, purchase_id, seq)
+                    .await;
+            }
         });
+    }
+
+    /// Reads the purchase until it is paid, refunded, or the wait ends; stops
+    /// as soon as another checkout or a session change replaces watch `seq`.
+    async fn watch_purchase(
+        self: &Arc<Self>,
+        gateway: Arc<dyn ManagedGateway>,
+        binding: Option<Binding>,
+        purchase_id: String,
+        seq: u64,
+    ) {
+        let (poll, wait, deadline) = {
+            let state = self.state.lock().unwrap();
+            let managed = &state.managed;
+            (managed.top_up_poll, managed.top_up_wait, managed.deadline)
+        };
+        let started = tokio::time::Instant::now();
+        loop {
+            let slow = started.elapsed() >= wait / 8;
+            tokio::time::sleep(if slow { poll * 4 } else { poll }).await;
+            if seq != self.state.lock().unwrap().managed.top_up_seq {
+                return;
+            }
+            let read = run_purchase(gateway.clone(), binding.clone(), &purchase_id, deadline).await;
+            let ended = match read {
+                Some(Purchase::Paid(credited)) => Some(TopUp::Credited(credited)),
+                Some(Purchase::Refunded) => Some(TopUp::Idle),
+                _ if started.elapsed() >= wait => Some(TopUp::NotYet),
+                _ => None,
+            };
+            let Some(ended) = ended else {
+                continue;
+            };
+            let noted = {
+                let mut state = self.state.lock().unwrap();
+                let noted = state.managed.note_top_up(seq, ended);
+                if noted {
+                    self.publish_locked(&mut state);
+                }
+                noted
+            };
+            if noted && matches!(ended, TopUp::Credited(_)) {
+                self.refresh_managed(true);
+            }
+            return;
+        }
     }
 
     /// Reloads custom connections from disk and publishes a fresh snapshot.

@@ -180,6 +180,12 @@ fn an_opening_follows_the_server_phase_and_keeps_its_reason() {
             opening::Recovery::Account,
         ),
         (
+            "workbench_hours_exhausted",
+            false,
+            "workspace-hours-exhausted",
+            opening::Recovery::Account,
+        ),
+        (
             "workbench_preparing",
             true,
             "workspace-preparing",

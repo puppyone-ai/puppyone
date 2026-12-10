@@ -24,6 +24,7 @@ pub use wallet::{
 };
 
 use crate::agent::model_connections::ManagedComputeSnapshot;
+pub use crate::agent::model_connections::TopUp;
 use crate::cloud::auth::{Broker, model::ApiRequest};
 use futures_util::future::{Either, select};
 use gpui::*;
@@ -177,6 +178,8 @@ pub struct ManagedCompute {
     receipt_pending: bool,
     /// The last checkout gave no usable address.
     pub checkout_failed: bool,
+    /// Where the last top-up stands (the core watches the purchase).
+    pub top_up: TopUp,
     /// The last browser sign-in could not start (`AUTHENTICATION_FAILED`).
     pub sign_in_failed: bool,
     /// Production authority backing this view projection; `None` in standalone
@@ -241,6 +244,7 @@ impl ManagedCompute {
         self.pending = snap.pending;
         self.last_usage = snap.last_usage.clone();
         self.checkout_failed = snap.checkout_failed;
+        self.top_up = snap.top_up;
     }
 
     pub fn new(hooks: Hooks) -> Self {
@@ -259,6 +263,7 @@ impl ManagedCompute {
             last_usage: None,
             receipt_pending: false,
             checkout_failed: false,
+            top_up: TopUp::Idle,
             sign_in_failed: false,
             backing: None,
             _account: None,

@@ -8,7 +8,7 @@ use super::{
     drivers::CatalogModel,
     managed::{Answer, Failed, ManagedGateway, ManagedSession},
     service::ModelConnectionService,
-    snapshot::{CatalogStatus, ConnectionCatalog},
+    snapshot::{CatalogStatus, ConnectionCatalog, TopUp},
     wallet::{ErrorCode, Reason, UsageStatus},
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
@@ -26,6 +26,8 @@ struct ScriptedGateway {
     balance: Mutex<Result<Value, Failed>>,
     trial: Mutex<Result<Value, Failed>>,
     usage: Mutex<Result<Value, Failed>>,
+    checkout: Mutex<Result<Value, Failed>>,
+    purchase: Mutex<Result<Value, Failed>>,
     calls: Mutex<Vec<String>>,
 }
 impl ScriptedGateway {
@@ -52,6 +54,8 @@ impl ScriptedGateway {
                 "trial_granted_micro_usd": trial_credit
             }))),
             usage: Mutex::new(Err(Failed)),
+            checkout: Mutex::new(Err(Failed)),
+            purchase: Mutex::new(Err(Failed)),
             calls: Mutex::new(vec![]),
         })
     }
@@ -81,6 +85,8 @@ impl ManagedGateway for ScriptedGateway {
                 granted
             }
             p if p.starts_with("/ai/usage/") => self.usage.lock().unwrap().clone(),
+            "/ai/checkouts" => self.checkout.lock().unwrap().clone(),
+            p if p.starts_with("/ai/purchases/") => self.purchase.lock().unwrap().clone(),
             _ => Err(Failed),
         };
         Box::pin(async move { res })
@@ -551,6 +557,137 @@ fn managed_inference_reservation_and_finish_refresh_balance_and_receipt() {
         })
         .await
         .expect("settled receipt and refreshed balance must arrive promptly");
+    });
+}
+
+const PURCHASE: &str = "6a1f0c52-8d0e-4c1b-9a51-0f8f3f0b7e21";
+
+fn top_up_service(gw: Arc<ScriptedGateway>) -> (tempfile::TempDir, Arc<ModelConnectionService>) {
+    let dir = tempfile::tempdir().unwrap();
+    let service = ModelConnectionService::with_gateway(
+        dir.path().to_path_buf(),
+        None,
+        Some(gw),
+        Duration::from_secs(5),
+    );
+    service.set_top_up_timing(Duration::from_millis(20), Duration::from_millis(400));
+    (dir, service)
+}
+
+async fn top_up_reaches(
+    service: &Arc<ModelConnectionService>,
+    done: impl Fn(&super::snapshot::ManagedComputeSnapshot) -> bool,
+) -> super::snapshot::ManagedComputeSnapshot {
+    let mut updates = service.subscribe();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snap = updates.borrow_and_update().clone();
+            if done(&snap.managed) {
+                return snap.managed.clone();
+            }
+            updates.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the top-up must reach its state promptly")
+}
+
+#[test]
+fn a_paid_top_up_is_watched_until_the_credit_lands() {
+    let gw = ScriptedGateway::new(0, 0);
+    *gw.checkout.lock().unwrap() = Ok(json!({
+        "purchase_id": PURCHASE,
+        "checkout_url": "https://sandbox.polar.sh/checkout/abc",
+        "status": "pending",
+        "credited_micro_usd": 0
+    }));
+    *gw.purchase.lock().unwrap() =
+        Ok(json!({"purchase_id": PURCHASE, "status": "pending", "credited_micro_usd": 0}));
+    let (_dir, service) = top_up_service(gw.clone());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        service.set_payments(true);
+        service.adopt_session(Some(ManagedSession::of(test_binding("buyer", 1))));
+        service.refresh_managed_now(true).await;
+        let opened = Arc::new(Mutex::new(None));
+        let sink = opened.clone();
+        service.checkout("pack-5".into(), move |url| {
+            *sink.lock().unwrap() = Some(url)
+        });
+        top_up_reaches(&service, |m| m.top_up == TopUp::Waiting).await;
+        assert_eq!(
+            opened.lock().unwrap().as_deref(),
+            Some("https://sandbox.polar.sh/checkout/abc")
+        );
+
+        // The webhook lands: the purchase reads paid and the wallet refreshes.
+        *gw.balance.lock().unwrap() = Ok(json!({
+            "balance_micro_usd": 5_000_000,
+            "reserved_micro_usd": 0,
+            "available_micro_usd": 5_000_000,
+            "trial_granted_micro_usd": 0
+        }));
+        *gw.purchase.lock().unwrap() =
+            Ok(json!({"purchase_id": PURCHASE, "status": "paid", "credited_micro_usd": 5_000_000}));
+        let done = top_up_reaches(&service, |m| {
+            m.top_up == TopUp::Credited(5_000_000)
+                && m.balance
+                    .is_some_and(|b| b.available_micro_usd == 5_000_000)
+        })
+        .await;
+        assert!(!done.failed());
+        assert!(
+            gw.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c == &format!("GET /ai/purchases/{PURCHASE}"))
+        );
+    });
+}
+
+#[test]
+fn an_unpaid_top_up_says_not_yet_and_a_refused_checkout_says_failed() {
+    let gw = ScriptedGateway::new(0, 0);
+    *gw.checkout.lock().unwrap() = Ok(json!({
+        "purchase_id": PURCHASE,
+        "checkout_url": "https://sandbox.polar.sh/checkout/abc"
+    }));
+    *gw.purchase.lock().unwrap() =
+        Ok(json!({"purchase_id": PURCHASE, "status": "pending", "credited_micro_usd": 0}));
+    let (_dir, service) = top_up_service(gw.clone());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        service.set_payments(true);
+        service.adopt_session(Some(ManagedSession::of(test_binding("buyer", 1))));
+        service.refresh_managed_now(true).await;
+        service.checkout("pack-5".into(), |_| {});
+        top_up_reaches(&service, |m| m.top_up == TopUp::NotYet).await;
+
+        // An unknown pack, or a server that refuses, is a visible failure.
+        service.checkout("no-such-pack".into(), |_| panic!("nothing to open"));
+        assert!(service.snapshot().managed.checkout_failed);
+        *gw.checkout.lock().unwrap() = Err(Failed);
+        service.checkout("pack-5".into(), |_| panic!("nothing to open"));
+        let failed = top_up_reaches(&service, |m| m.checkout_failed && !m.pending).await;
+        assert_eq!(failed.top_up, TopUp::Idle);
+
+        // Signing out stops a watch.
+        *gw.checkout.lock().unwrap() = Ok(json!({
+            "purchase_id": PURCHASE,
+            "checkout_url": "https://sandbox.polar.sh/checkout/abc"
+        }));
+        service.checkout("pack-5".into(), |_| {});
+        top_up_reaches(&service, |m| m.top_up == TopUp::Waiting).await;
+        service.adopt_session(None);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(service.snapshot().managed.top_up, TopUp::Idle);
     });
 }
 

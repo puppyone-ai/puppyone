@@ -38,6 +38,21 @@ pub struct ConnectionCatalog {
     pub error_code: Option<String>,
 }
 
+/// Where the last top-up stands. The checkout opens in the browser; the
+/// service then watches the purchase until the payment lands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TopUp {
+    #[default]
+    Idle,
+    /// The checkout page is open; the payment has not landed yet.
+    Waiting,
+    /// The payment landed: this much credit was added.
+    Credited(i64),
+    /// No payment seen within the wait. A payment made later is still
+    /// credited by the server; the balance shows it.
+    NotYet,
+}
+
 /// Public snapshot of the PuppyOne managed compute wallet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManagedComputeSnapshot {
@@ -52,6 +67,7 @@ pub struct ManagedComputeSnapshot {
     pub trial_credit_micro_usd: i64,
     pub session_key: Option<String>,
     pub checkout_failed: bool,
+    pub top_up: TopUp,
 }
 impl ManagedComputeSnapshot {
     pub fn failed(&self) -> bool {
