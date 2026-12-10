@@ -11,8 +11,9 @@ use crate::workspace::hosts::identity::DeviceIdentity;
 use crate::workspace::hosts::process::state_dir;
 use crate::workspace::hosts::remote::runtime;
 use crate::workspace::hosts::service::{HostService, Keys};
-use po_providers::{GitPublisher, set_git_publisher};
+use po_providers::{GitPublisher, set_git_publisher_for_data_dir};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,12 +22,13 @@ pub const PUBLISH_SCOPE: &str = "workspace-publish";
 
 /// Restores the previous `GitPublisher` when the Host stops.
 pub struct PublisherGuard {
+    data_dir: PathBuf,
     previous: Option<GitPublisher>,
 }
 
 impl Drop for PublisherGuard {
     fn drop(&mut self) {
-        let _ = set_git_publisher(self.previous.take());
+        let _ = set_git_publisher_for_data_dir(self.data_dir.clone(), self.previous.take());
     }
 }
 
@@ -99,6 +101,9 @@ pub fn install_cloud_publisher(config: &HostConfig, keys: Keys) -> Option<Publis
         })
     });
 
-    let previous = set_git_publisher(Some(publisher));
-    Some(PublisherGuard { previous })
+    let previous = set_git_publisher_for_data_dir(config.data_dir.clone(), Some(publisher));
+    Some(PublisherGuard {
+        data_dir: config.data_dir.clone(),
+        previous,
+    })
 }

@@ -462,14 +462,15 @@ pub(super) async fn run(
                         details: json!({}),
                     },
                     Ok(()) => {
-                        let (root, name, arguments, cancel) = (
+                        let (root, profile, name, arguments, cancel) = (
                             cwd.clone(),
+                            kernel.launch.profile.clone(),
                             name.clone(),
                             arguments.clone(),
                             run.aborted.clone(),
                         );
                         tokio::task::spawn_blocking(move || {
-                            tools::execute(&root, &name, &arguments, &cancel)
+                            tools::execute(&root, Some(&profile), &name, &arguments, &cancel)
                         })
                         .await
                         .unwrap_or_else(|_| tools::ToolOutcome {

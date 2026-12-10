@@ -24,7 +24,9 @@ pub(crate) use po_workspace::{cloud, workspace};
 pub use agent::runtimes::catalog::{builtin_bundles, install};
 pub use agent::host::agent_host::{AgentHostHandle, RecordsLocation};
 pub use agent::runtimes::production_host::{AgentHostOptions, start_production_host};
-pub use agent::runtimes::puppyone_agent::native_kernel::{GitPublisher, set_git_publisher};
+pub use agent::runtimes::puppyone_agent::native_kernel::{
+    GitPublisher, set_git_publisher, set_git_publisher_for_data_dir,
+};
 
 /// A test binary that links the products installs them before any test
 /// runs, the way every composition root does first thing (`main`, the Host

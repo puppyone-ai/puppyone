@@ -8,6 +8,7 @@ use super::super::tools as workspace;
 use crate::text;
 use serde_json::{Map, Value, json};
 use sha2::Digest as _;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,8 @@ const PUBLISH_GIT_TOOL: &str = "publishtogit";
 pub type GitPublisher = Arc<dyn Fn(&Path, &Value) -> Result<(String, Value), String> + Send + Sync>;
 
 static GIT_PUBLISHER: LazyLock<Mutex<Option<GitPublisher>>> = LazyLock::new(Mutex::default);
+static SCOPED_GIT_PUBLISHERS: LazyLock<Mutex<HashMap<PathBuf, GitPublisher>>> =
+    LazyLock::new(Mutex::default);
 
 /// Installs (or clears) the process-wide `publish_to_git` handler and returns
 /// the previous handler.
@@ -31,7 +34,33 @@ pub fn set_git_publisher(publisher: Option<GitPublisher>) -> Option<GitPublisher
     std::mem::replace(&mut *slot, publisher)
 }
 
-fn current_git_publisher() -> Option<GitPublisher> {
+/// Installs (or clears) a `publish_to_git` handler scoped to a Host's
+/// `data_dir` (matched against the kernel's `PUPPYONE_AGENT_HOME` profile path),
+/// isolating concurrent Hosts in the same process.
+pub fn set_git_publisher_for_data_dir(
+    data_dir: PathBuf,
+    publisher: Option<GitPublisher>,
+) -> Option<GitPublisher> {
+    let key = crate::platform::paths::canonical_user_path_or_self(&data_dir);
+    let mut map = SCOPED_GIT_PUBLISHERS.lock().unwrap();
+    match publisher {
+        Some(handler) => map.insert(key, handler),
+        None => map.remove(&key),
+    }
+}
+
+fn current_git_publisher(profile: Option<&Path>) -> Option<GitPublisher> {
+    if let Some(profile) = profile {
+        let canonical = crate::platform::paths::canonical_user_path_or_self(profile);
+        let map = SCOPED_GIT_PUBLISHERS.lock().unwrap();
+        if let Some((_, publisher)) = map
+            .iter()
+            .filter(|(dir, _)| canonical.starts_with(dir) || profile.starts_with(dir))
+            .max_by_key(|(dir, _)| dir.components().count())
+        {
+            return Some(publisher.clone());
+        }
+    }
     GIT_PUBLISHER.lock().unwrap().clone()
 }
 
@@ -316,7 +345,13 @@ fn unified_patch(path: &str, before: &str, after: &str) -> String {
 }
 
 /// Runs one tool (blocking).
-pub fn execute(root: &Path, name: &str, input: &Value, cancel: &AtomicBool) -> ToolOutcome {
+pub fn execute(
+    root: &Path,
+    profile: Option<&Path>,
+    name: &str,
+    input: &Value,
+    cancel: &AtomicBool,
+) -> ToolOutcome {
     let tool = canonical_tool_name(name);
     let result = (|| -> Result<(String, Value), String> {
         match tool.as_str() {
@@ -413,7 +448,7 @@ pub fn execute(root: &Path, name: &str, input: &Value, cancel: &AtomicBool) -> T
                     json!({ "patch": unified_patch(&path, &before, &after) }),
                 ))
             }
-            PUBLISH_GIT_TOOL => publish_to_git(root, input, cancel),
+            PUBLISH_GIT_TOOL => publish_to_git(root, profile, input, cancel),
             _ => Err(format!("Unsupported tool: {name}")),
         }
     })();
@@ -452,6 +487,7 @@ fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
 
 fn publish_to_git(
     root: &Path,
+    profile: Option<&Path>,
     input: &Value,
     cancel: &AtomicBool,
 ) -> Result<(String, Value), String> {
@@ -459,8 +495,14 @@ fn publish_to_git(
     if cancel.load(Ordering::Relaxed) {
         return Err("Cancelled.".into());
     }
-    if let Some(publisher) = current_git_publisher() {
+    if let Some(publisher) = current_git_publisher(profile) {
         return publisher(root, input);
+    }
+    if remote.is_some() || branch.is_some() {
+        return Err(
+            "Local publish_to_git pushes the current branch to its configured remote; omit remote and branch."
+                .into(),
+        );
     }
     let inside = run_git_argv(root, &["rev-parse", "--is-inside-work-tree"])?;
     if inside != "true" {
@@ -480,22 +522,7 @@ fn publish_to_git(
     if cancel.load(Ordering::Relaxed) {
         return Err("Cancelled.".into());
     }
-    match (remote.as_deref(), branch.as_deref()) {
-        (Some(r), Some(b)) => {
-            let refspec = format!("HEAD:refs/heads/{b}");
-            run_git_argv(root, &["push", "--", r, &refspec])?;
-        }
-        (Some(r), None) => {
-            run_git_argv(root, &["push", "--", r])?;
-        }
-        (None, Some(b)) => {
-            let refspec = format!("HEAD:refs/heads/{b}");
-            run_git_argv(root, &["push", "--", "origin", &refspec])?;
-        }
-        (None, None) => {
-            run_git_argv(root, &["push"])?;
-        }
-    }
+    crate::platform::git::operate(root, &crate::platform::git::Operation::Push, cancel)?;
     Ok((
         format!("Published commit {commit} to Git."),
         json!({
