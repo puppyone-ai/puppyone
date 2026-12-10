@@ -82,6 +82,10 @@ struct Host {
 }
 #[derive(Default)]
 pub struct Runtime {
+    /// The newest link followed, and what probing its candidate paths
+    /// found ([`Runtime::open_found_reference`]).
+    reference_serial: u64,
+    found_reference: crate::documents::FoundReference,
     /// Running and unreconciled file operations, and those waiting for an
     /// overlapping one (`ResourceOperationQueue`).
     mutations: Vec<operations::Mutation>,

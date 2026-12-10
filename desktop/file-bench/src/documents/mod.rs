@@ -36,6 +36,7 @@ pub mod working_copy;
 pub mod workspace_pool;
 
 pub use working_copy::{SNAPSHOT_TIMEOUT, WorkingCopy};
+pub(crate) use working_copy::{FoundReference, first_existing_file, reference_paths};
 pub use workspace_pool::{AuthorityKey, WorkspacePool};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -692,6 +693,11 @@ impl Documents {
         {
             self.begin(intent, ctx);
         }
+        // A link whose candidates were probed opens the one that exists.
+        let folder_tx = self.folder_tx.clone();
+        self.copy.open_found_reference(ctx, move |copy, path, wake| {
+            Self::spawn_open_folder(copy, folder_tx, path, wake);
+        });
     }
 }
 

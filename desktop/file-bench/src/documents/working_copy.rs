@@ -206,6 +206,43 @@ pub struct WorkingCopy {
     /// A file chosen while another transition was under way; it opens once
     /// the copy is free, so the newest choice is the one that stays.
     pub(super) next_open: Option<Intent>,
+    /// The referenced path (and fragment) a background probe found to exist
+    /// among a link's candidates, tagged with the request it answers.
+    pub(super) found_reference: FoundReference,
+    reference_serial: u64,
+}
+
+/// What [`first_existing_file`] found for the newest link a document asked
+/// to open: `(serial, path, fragment)`.
+pub(crate) type FoundReference = Arc<std::sync::Mutex<Option<(u64, Option<PathBuf>, Option<String>)>>>;
+
+/// `resolveWorkspaceCandidatesOnOpen`: the first of a link's candidate paths
+/// that is a file in `workspace` (blocking: run it off the UI thread).
+pub(crate) fn first_existing_file(workspace: &Workspace, paths: &[PathBuf]) -> Option<PathBuf> {
+    paths
+        .iter()
+        .find(|path| match workspace.stat_entry(path) {
+            Ok(stat) => stat.is_file,
+            Err(error) if error.kind == workspace::ErrorKind::Unsupported => {
+                workspace.entry_exists(path).unwrap_or(false)
+            }
+            Err(_) => false,
+        })
+        .cloned()
+}
+
+/// A link's candidate paths as workspace-relative paths (`/x.md` is
+/// `x.md`); anything that is not a plain relative path is dropped.
+pub(crate) fn reference_paths(paths: &[String]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|p| PathBuf::from(p.trim_start_matches('/')))
+        .filter(|p| {
+            p.components().next().is_some()
+                && p.components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+        .collect()
 }
 
 impl Default for WorkingCopy {
@@ -263,6 +300,8 @@ impl Default for WorkingCopy {
             copy_tx,
             copy_rx,
             next_open: None,
+            found_reference: FoundReference::default(),
+            reference_serial: 0,
         }
     }
 }
@@ -1199,8 +1238,9 @@ impl WorkingCopy {
     }
 
     /// `openWorkspaceCandidates` / `openWorkspaceCandidateAt`: open the
-    /// first path a document referenced, then reveal `fragment` in it once
-    /// it is shown.
+    /// first of a link's candidate paths that exists (one candidate opens
+    /// at once; several are probed off the UI thread, [`Self::open_found_reference`]),
+    /// then reveal `fragment` in it once it is shown.
     fn open_reference<F>(
         &mut self,
         paths: &[String],
@@ -1210,22 +1250,54 @@ impl WorkingCopy {
     ) where
         F: FnOnce(&mut Self, Intent, &Wake),
     {
-        let (Some(path), Some(_)) = (paths.first(), &self.workspace) else {
+        let Some(workspace) = self.workspace.clone() else {
             return;
         };
-        let path = Path::new(path.trim_start_matches('/'));
-        if !path
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
-        {
-            return;
+        self.reference_serial += 1;
+        match reference_paths(paths).as_slice() {
+            [] => {}
+            [path] => self.open_reference_path(path.clone(), fragment, ctx, open_folder),
+            candidates => {
+                let (serial, candidates) = (self.reference_serial, candidates.to_vec());
+                let (found, ctx) = (self.found_reference.clone(), ctx.clone());
+                io::submit_serialized(None, IoLane::InteractiveOpen, move || {
+                    let path = first_existing_file(&workspace, &candidates);
+                    *found.lock().unwrap() = Some((serial, path, fragment));
+                    ctx.notify();
+                });
+            }
         }
-        self.begin_with(Intent::OpenFile(path.to_path_buf()), ctx, open_folder);
+    }
+
+    fn open_reference_path<F>(
+        &mut self,
+        path: PathBuf,
+        fragment: Option<String>,
+        ctx: &Wake,
+        open_folder: F,
+    ) where
+        F: FnOnce(&mut Self, Intent, &Wake),
+    {
+        self.begin_with(Intent::OpenFile(path.clone()), ctx, open_folder);
         if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
             self.outgoing.push(HostMessage::Reveal {
                 name: path.to_string_lossy().into_owned(),
                 fragment,
             });
+        }
+    }
+
+    /// The newest link's probe came back: open what it found (nothing when
+    /// no candidate exists, or a newer link superseded it).
+    pub(super) fn open_found_reference<F>(&mut self, ctx: &Wake, open_folder: F)
+    where
+        F: FnOnce(&mut Self, Intent, &Wake),
+    {
+        let found = self.found_reference.lock().unwrap().take();
+        if let Some((serial, Some(path), fragment)) = found
+            && serial == self.reference_serial
+        {
+            self.open_reference_path(path, fragment, ctx, open_folder);
         }
     }
 

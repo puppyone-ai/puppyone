@@ -1,5 +1,6 @@
-//! Metadata half of `markdownLinkGraph.ts`. The host supplies its hydrated
-//! Explorer tree, never disk paths or an unbounded recursive filesystem scan.
+//! Metadata half of `markdownLinkGraph.ts`. The host supplies workspace
+//! metadata — its bounded background listing ([`super::WorkspaceFiles`])
+//! merged with the hydrated Explorer tree — never disk paths.
 use super::Resolution;
 use std::{collections::HashMap, sync::Arc};
 
@@ -14,6 +15,9 @@ pub struct ReferenceIndex {
     documents: Vec<Document>,
     paths: HashMap<String, usize>,
     titles: HashMap<String, Vec<usize>>,
+    /// Built from the workspace's complete listing: a target it does not
+    /// know is missing, not merely unseen, so it offers no paths to try.
+    complete: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +39,26 @@ impl ReferenceContext {
     }
 }
 
+/// A Markdown link href as a reference target, whatever viewer hosts the
+/// link: [`markdown_target`]'s decoding (no query, `%20` decoded), and a
+/// fragment-only href (`#Intro`) as this document's fragment.
+pub(crate) fn markdown_reference_target(href: &str) -> Option<String> {
+    let value = href.trim();
+    if let Some(fragment) = value.strip_prefix('#') {
+        let fragment = decode(fragment);
+        return (!fragment.is_empty()).then(|| format!("#{fragment}"));
+    }
+    markdown_target(value)
+}
+
+/// The fragment a reference target names (`Note#Intro`, `data.csv#row=3`).
+pub fn target_fragment(target: &str) -> Option<&str> {
+    target
+        .split_once('#')
+        .map(|(_, fragment)| fragment.trim())
+        .filter(|fragment| !fragment.is_empty())
+}
+
 /// The graph normalizes hrefs differently from whole CSV reference values.
 pub(crate) fn markdown_target(href: &str) -> Option<String> {
     let value = href.trim();
@@ -45,8 +69,10 @@ pub(crate) fn markdown_target(href: &str) -> Option<String> {
     {
         return None;
     }
-    let without_query = value.split('?').next().unwrap_or(value);
-    let (path, heading) = without_query.split_once('#').unwrap_or((without_query, ""));
+    // A URL's query comes before its fragment (`a.md?x=1#Intro`): the
+    // fragment stays, the query goes.
+    let (path, heading) = value.split_once('#').unwrap_or((value, ""));
+    let path = path.split('?').next().unwrap_or(path);
     let path = decode(path);
     let heading = decode(heading);
     if path.is_empty() && heading.is_empty() {
@@ -60,7 +86,19 @@ pub(crate) fn markdown_target(href: &str) -> Option<String> {
 }
 
 impl ReferenceIndex {
+    /// An index over part of the workspace (the hydrated Explorer tree): a
+    /// target it does not know still offers the paths it could be.
     pub fn new(documents: Vec<Document>) -> Self {
+        Self::build(documents, false)
+    }
+
+    /// An index over the workspace's complete listing: a target it does
+    /// not know is missing.
+    pub fn complete(documents: Vec<Document>) -> Self {
+        Self::build(documents, true)
+    }
+
+    fn build(documents: Vec<Document>, complete: bool) -> Self {
         // JS localeCompare uses Unicode collation, not Rust's byte ordering.
         // Root ICU collation matches the product's default en-US oracle.
         let collator = icu_collator::Collator::try_new(Default::default(), Default::default())
@@ -88,7 +126,55 @@ impl ReferenceIndex {
             documents,
             paths,
             titles,
+            complete,
         }
+    }
+
+    /// This index with `extra` documents (files the Explorer shows that the
+    /// listing has not seen yet, such as one just created), without
+    /// re-sorting the documents it already has.
+    pub fn extended(&self, mut extra: Vec<Document>) -> Self {
+        let collator = icu_collator::Collator::try_new(Default::default(), Default::default())
+            .expect("compiled ICU collation data");
+        extra.sort_by(|a, b| collator.compare(&a.path, &b.path));
+        let mut next = Self {
+            documents: self.documents.clone(),
+            paths: self.paths.clone(),
+            titles: self.titles.clone(),
+            complete: self.complete,
+        };
+        for document in extra {
+            let i = next.documents.len();
+            let path = normalize(&document.path).to_lowercase();
+            if next.paths.contains_key(&path) {
+                continue;
+            }
+            next.paths.insert(path.clone(), i);
+            next.paths
+                .entry(strip_extension(&path).to_owned())
+                .or_insert(i);
+            let name = if document.name.is_empty() {
+                basename(&document.path)
+            } else {
+                &document.name
+            };
+            next.titles
+                .entry(normalize(strip_extension(name)).to_lowercase())
+                .or_default()
+                .push(i);
+            next.documents.push(document);
+        }
+        next
+    }
+
+    /// Every document the index knows, in the order it was given.
+    pub fn documents(&self) -> &[Document] {
+        &self.documents
+    }
+
+    /// Whether the index covers the whole workspace.
+    pub fn is_complete(&self) -> bool {
+        self.complete
     }
 
     /// Same metadata means no new context/cache invalidation on disclosure.
@@ -141,6 +227,9 @@ impl ReferenceIndex {
                 })
                 .unwrap();
             return resolved(i, matches.len() > 1);
+        }
+        if self.complete {
+            return Resolution::default();
         }
         Resolution {
             candidates: candidates(raw, folder, true),
@@ -286,6 +375,34 @@ mod unit_tests {
             }
         }
     }
+    /// The same name in several folders opens the one sharing the longest
+    /// folder prefix with the linking document (marked ambiguous).
+    #[test]
+    fn ambiguous_titles_open_the_nearest_match() {
+        let index = ReferenceIndex::complete(
+            ["a/Spec.md", "b/c/Spec.md", "b/Spec.md"]
+                .map(|path| Document {
+                    path: path.into(),
+                    name: "Spec.md".into(),
+                })
+                .to_vec(),
+        );
+        for (source, nearest) in [
+            ("b/c/d/note.md", "b/c/Spec.md"),
+            ("a/x/note.md", "a/Spec.md"),
+            // No shared folder: the first in path order.
+            ("z/note.md", "a/Spec.md"),
+        ] {
+            let found = index.resolve(source, "spec");
+            assert!(found.exists && found.ambiguous, "{source}");
+            assert_eq!(found.path.as_deref(), Some(nearest), "{source}");
+            assert_eq!(found.candidates, [nearest], "{source}");
+        }
+        // A path (or a sibling) is never ambiguous.
+        assert!(!index.resolve("a/note.md", "/b/Spec.md").ambiguous);
+        assert!(!index.resolve("b/note.md", "Spec").ambiguous);
+    }
+
     #[test]
     fn qualified_resources_never_fall_back_to_local_paths() {
         let index = ReferenceIndex::new(vec![Document {

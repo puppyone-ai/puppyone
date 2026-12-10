@@ -608,6 +608,71 @@ fn a_failed_read_stays_in_its_pane_and_reads_again_there() {
     assert_eq!(r.active_slot(), gone);
     assert!(r.error.is_none());
 }
+/// `resolveWorkspaceCandidatesOnOpen`: a link the metadata could not place
+/// (`./Roadmap` before the listing is read) offers its candidate paths in
+/// order; the first that exists opens (not the extension-less first one),
+/// at its fragment, and none existing opens nothing.
+#[test]
+fn a_link_opens_the_first_of_its_candidates_that_exists() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("a.md"), "# A\n").unwrap();
+    std::fs::create_dir(temp.path().join("notes")).unwrap();
+    std::fs::write(temp.path().join("notes/Roadmap.md"), "# Roadmap\n\n## Q3\n").unwrap();
+    let wake = Wake::default();
+    let mut r = Runtime::default();
+    workspace(&mut r, &wake, temp.path().into());
+    let a = open(&mut r, &wake, "a.md");
+    r.take_outgoing();
+    let candidates = [
+        "notes/Roadmap",
+        "notes/Roadmap.md",
+        "notes/Roadmap.markdown",
+        "Roadmap",
+    ]
+    .map(String::from)
+    .to_vec();
+    r.client_for(
+        a,
+        ClientMessage::OpenPathsAt {
+            paths: candidates,
+            fragment: "Q3".into(),
+        },
+        &wake,
+    );
+    wait(&mut r, &wake, |r| {
+        r.opened()
+            .is_some_and(|(_, p)| p == std::path::Path::new("notes/Roadmap.md"))
+    });
+    let roadmap = r.active_slot();
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let reveals: Vec<_> = r
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|(slot, m)| match m {
+            HostMessage::Reveal { name, fragment } => Some((slot, name, fragment)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reveals,
+        [(roadmap, "notes/Roadmap.md".to_string(), "Q3".to_string())]
+    );
+    // No candidate exists: nothing opens, nothing fails.
+    r.client_for(
+        roadmap,
+        ClientMessage::OpenPaths {
+            paths: vec!["Nowhere".into(), "Nowhere.md".into()],
+        },
+        &wake,
+    );
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        r.poll(&wake);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(r.active_slot(), roadmap);
+    assert!(r.error.is_none(), "{:?}", r.error);
+}
 /// `openWorkspaceCandidateAt` (`5a1d2b7b2`): a link to `b.md#Intro` opens
 /// `b.md`, and its pane is asked to reveal the heading once shown; a
 /// document already open is asked at once, without reading it again.

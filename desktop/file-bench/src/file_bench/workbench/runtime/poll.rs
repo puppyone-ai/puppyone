@@ -22,6 +22,7 @@ impl Runtime {
             self.resume_visible_cloud(wake);
         }
         self.poll_metadata();
+        self.open_found_reference(wake);
         self.open_starting_file(wake);
         self.rehydrate_visible_hibernated(wake);
         let scratch_notices = self.scratch.notice_state_key();

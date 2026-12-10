@@ -295,15 +295,49 @@ impl Runtime {
                 return;
             }
         };
-        if slot == self.active_slot()
-            && !self.file_window
-            && let Some(path) = paths.first()
-        {
-            let path = PathBuf::from(path.trim_start_matches('/'));
-            self.begin(Intent::OpenFile(path.clone()), wake);
-            if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
-                self.reveal(&path, fragment);
+        if slot != self.active_slot() || self.file_window {
+            return;
+        }
+        self.reference_serial += 1;
+        match crate::documents::reference_paths(&paths).as_slice() {
+            [] => {}
+            [path] => self.open_reference(path.clone(), fragment, wake),
+            // `resolveWorkspaceCandidatesOnOpen`: a link the metadata could
+            // not place offers several paths (`./Roadmap`: `Roadmap`,
+            // `Roadmap.md`, …); the first that exists opens, probed off the
+            // UI thread. None existing opens nothing.
+            candidates => {
+                let Some(workspace) = self.workspace.clone() else {
+                    return;
+                };
+                let (serial, candidates) = (self.reference_serial, candidates.to_vec());
+                let (found, wake) = (self.found_reference.clone(), wake.clone());
+                crate::documents::io::submit_serialized(
+                    None,
+                    crate::documents::io::IoLane::InteractiveOpen,
+                    move || {
+                        let path = crate::documents::first_existing_file(&workspace, &candidates);
+                        *found.lock().unwrap() = Some((serial, path, fragment));
+                        wake.notify();
+                    },
+                );
             }
+        }
+    }
+    fn open_reference(&mut self, path: PathBuf, fragment: Option<String>, wake: &Wake) {
+        self.begin(Intent::OpenFile(path.clone()), wake);
+        if let Some(fragment) = fragment.filter(|f| !f.is_empty()) {
+            self.reveal(&path, fragment);
+        }
+    }
+    /// The newest link's probe came back: its first existing candidate
+    /// opens, unless another link was followed since.
+    pub(super) fn open_found_reference(&mut self, wake: &Wake) {
+        let found = self.found_reference.lock().unwrap().take();
+        if let Some((serial, Some(path), fragment)) = found
+            && serial == self.reference_serial
+        {
+            self.open_reference(path, fragment, wake);
         }
     }
     /// `requestDocumentAnchorReveal`: the slot showing `path` reveals

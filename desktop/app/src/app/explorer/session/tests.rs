@@ -384,3 +384,96 @@ fn a_folder_being_read_shows_it_is_loading(cx: &mut TestAppContext) {
         assert!(!e.is_loading(Path::new("docs")));
     });
 }
+/// Links resolve against the workspace's complete listing, read in the
+/// background: a file in a folder the Explorer never opened is found; the
+/// heavy and hidden folders are not listed; a file created since the
+/// listing was read resolves at once; a project kept in the background goes
+/// on resolving against its own listing.
+#[gpui::test]
+fn links_resolve_against_the_whole_workspace_listing(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        ("a.md", "a"),
+        ("notes/deep/Roadmap.md", "# Roadmap"),
+        ("node_modules/pkg/Hidden.md", "x"),
+        (".git/Spec.md", "x"),
+    ] {
+        let path = first.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let a = Workspace::open(first.path()).unwrap();
+    let b = Workspace::open(second.path()).unwrap();
+    let preferences = cx.new(|_| PreferencesStore::memory());
+    let explorer = cx.new(|cx| ExplorerSession::new(false, preferences, cx));
+    let events = std::rc::Rc::new(std::cell::RefCell::new(0));
+    let sink = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&explorer, move |_, event: &SessionEvent, _| {
+            if matches!(event, SessionEvent::ReferencesChanged) {
+                *sink.borrow_mut() += 1;
+            }
+        })
+        .detach()
+    });
+    let resolve = |explorer: &Entity<ExplorerSession>, cx: &mut TestAppContext, target: &str| {
+        explorer.update(cx, |e, _| {
+            e.reference_context(&a, Path::new("a.md"))
+                .unwrap()
+                .resolve(target)
+        })
+    };
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(a.clone(), a.list(Path::new("")).unwrap(), cx);
+    });
+    // The tree alone does not know the unopened folder's file.
+    assert!(!resolve(&explorer, cx, "Roadmap").exists);
+    cx.run_until_parked();
+    assert!(*events.borrow() >= 1, "a read listing refreshes link contexts");
+    let found = resolve(&explorer, cx, "Roadmap");
+    assert_eq!(found.path.as_deref(), Some("notes/deep/Roadmap.md"));
+    // Skipped and hidden folders are not listed: their files are missing.
+    for target in ["Hidden", "Spec"] {
+        assert_eq!(
+            resolve(&explorer, cx, target),
+            crate::file_bench::navigation::Resolution::default(),
+            "{target}"
+        );
+    }
+    let listed = explorer.update(cx, |e, _| {
+        let files = e.workspace_files(&a).unwrap();
+        assert!(!files.truncated());
+        let mut paths: Vec<_> = files.documents().iter().map(|d| d.path.clone()).collect();
+        paths.sort();
+        paths
+    });
+    assert_eq!(listed, ["a.md", "notes/deep/Roadmap.md"]);
+
+    // A file created since: the tree shows it, and links find it before
+    // the listing is read again.
+    std::fs::write(first.path().join("Fresh.md"), "new").unwrap();
+    explorer.update(cx, |e, cx| {
+        e.entry_created(
+            Path::new(""),
+            Some(a.list(Path::new("")).unwrap()),
+            Path::new("Fresh.md"),
+            cx,
+        )
+    });
+    assert_eq!(
+        resolve(&explorer, cx, "Fresh").path.as_deref(),
+        Some("Fresh.md")
+    );
+
+    // Another project shown: this one's documents keep their listing.
+    explorer.update(cx, |e, cx| {
+        e.load_workspace(b.clone(), b.list(Path::new("")).unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        resolve(&explorer, cx, "Roadmap").path.as_deref(),
+        Some("notes/deep/Roadmap.md")
+    );
+}
