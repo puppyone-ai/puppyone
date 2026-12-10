@@ -21,14 +21,14 @@ use crate::agent::contract::protocol::{
     AgentEvent, AgentOperation, AgentRequest, AgentResponse, ApprovalDecision, CreateSession,
     FeedAck, InterruptTurn, ListSessions, OpenSession, ResolveApproval, ResolveQuestion,
     ResolveWorkspaceReferences, ResumeSession, RevokeReferences, RuntimeQuery, SessionTarget,
-    StageFile, StageReferences, StartTurn,
+    StageFile, StageReferences, StartTurn, SteerTurn,
 };
 use crate::agent::contract::session_port::{
     BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState, DurableRun,
     DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
-    IncrementalRunProjector, IncrementalStep, ModelConnectionsRead, ProviderAccountStatus,
-    ProviderCapability, ProviderModelInfo, SessionPortError, SessionPortErrorCode, SessionSummary,
-    StageReferenceInput, SubmitTurn,
+    IncrementalRunProjector, IncrementalStep, InputPart, ModelConnectionsRead,
+    ProviderAccountStatus, ProviderCapability, ProviderModelInfo, SessionPortError,
+    SessionPortErrorCode, SessionSummary, StageReferenceInput, SubmitTurn,
 };
 use crate::agent::model_connections::ModelConnectionService;
 use crate::platform::host_budget::{Budget, Cleanup, Row};
@@ -48,6 +48,11 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 /// Virtual window ID used by the Window process's Channel 1 remote proxy when
 /// operating on `po-agent`'s single `AgentHostHandle`.
 pub const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
+
+/// Principal window ID used by the local computer's Channel 1 socket server so
+/// local desktop conversations are never classified as remote-initiated (and
+/// distinct from legacy `HostServer`'s `0x504f_4c48_0000` during coexistence).
+pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 
 /// Abstract host-side runtime driver seam separating [`RuntimeHostAgentExecutor`]'s
 /// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
@@ -96,7 +101,32 @@ pub trait HostRuntimeDriver: Send + Sync {
         Ok(HostExecutionMode::Completed)
     }
 
+    /// Non-blocking streaming approval resolution with optional provider
+    /// decision (`"acceptForSession"`, `"cancel"`, etc.).
+    fn start_resolve_approval_with_decision(
+        &self,
+        root_path: &Path,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        _decision: Option<&str>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_approval(root_path, run_id, call_id, allow, sink)
+    }
+
     fn stop_run(&self, root_path: &Path, run_id: &str) -> Result<(), SessionPortError>;
+
+    /// Delivers a mid-turn steering prompt onto an active run.
+    fn steer_turn(
+        &self,
+        _root_path: &Path,
+        _run_id: &str,
+        _prompt: &str,
+        _sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        Ok(HostExecutionMode::Completed)
+    }
 
     fn list_sessions(
         &self,
@@ -133,6 +163,18 @@ pub trait HostRuntimeDriver: Send + Sync {
         _sink: HostRunSink,
     ) -> Result<HostExecutionMode, SessionPortError> {
         Ok(HostExecutionMode::Completed)
+    }
+
+    fn start_resolve_question_with_rejection(
+        &self,
+        root_path: &Path,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        _rejected: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_question(root_path, run_id, request_id, answers, sink)
     }
 
     // --- Channel 1 v2 driver extensions ---
@@ -258,6 +300,7 @@ pub trait HostRuntimeDriver: Send + Sync {
 /// existing directory before invoking [`HostRuntimeDriver`].
 pub struct RuntimeHostAgentExecutor {
     driver: Arc<dyn HostRuntimeDriver>,
+    forbid_home: bool,
     run_roots: Mutex<HashMap<String, PathBuf>>,
 }
 
@@ -265,11 +308,22 @@ impl RuntimeHostAgentExecutor {
     pub fn new(driver: Arc<dyn HostRuntimeDriver>) -> Self {
         Self {
             driver,
+            forbid_home: true,
             run_roots: Mutex::default(),
         }
     }
 
-    fn validate_root(root: Option<&Path>) -> Result<PathBuf, SessionPortError> {
+    /// Local-computer Channel 1 executor permitting any canonical existing
+    /// local directory on this machine (including `$HOME`).
+    pub fn new_local(driver: Arc<dyn HostRuntimeDriver>) -> Self {
+        Self {
+            driver,
+            forbid_home: false,
+            run_roots: Mutex::default(),
+        }
+    }
+
+    fn validate_root(&self, root: Option<&Path>) -> Result<PathBuf, SessionPortError> {
         let Some(root) = root else {
             return Err(SessionPortError::permission_denied(
                 "Folder is not shared or lacks folder.agent capability.",
@@ -283,7 +337,7 @@ impl RuntimeHostAgentExecutor {
                 "Shared folder root is not a directory.",
             ));
         }
-        if is_home_directory(&canonical) {
+        if self.forbid_home && is_home_directory(&canonical) {
             return Err(SessionPortError::permission_denied(
                 "Home directory sessions are not available remotely.",
             ));
@@ -295,7 +349,7 @@ impl RuntimeHostAgentExecutor {
         &self,
         ctx: &HostExecutionContext,
     ) -> Result<PathBuf, SessionPortError> {
-        let canonical = Self::validate_root(ctx.folder_root.as_deref())?;
+        let canonical = self.validate_root(ctx.folder_root.as_deref())?;
         self.run_roots
             .lock()
             .unwrap()
@@ -355,11 +409,44 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
             .start_resolve_approval(&root, run_id, call_id, allow, sink)
     }
 
+    fn start_resolve_approval_with_decision(
+        &self,
+        _folder_id: &str,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        decision: Option<&str>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
+            return Err(SessionPortError::not_found(
+                "Active host run not found for approval resolution.",
+            ));
+        };
+        self.driver
+            .start_resolve_approval_with_decision(&root, run_id, call_id, allow, decision, sink)
+    }
+
     fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
         let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
             return Ok(());
         };
         self.driver.stop_run(&root, run_id)
+    }
+
+    fn steer_turn(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        run_id: &str,
+        prompt: &str,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let root = match self.run_roots.lock().unwrap().get(run_id).cloned() {
+            Some(root) => root,
+            None => self.validate_root(folder_root)?,
+        };
+        self.driver.steer_turn(&root, run_id, prompt, sink)
     }
 
     fn list_sessions(
@@ -368,7 +455,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         limit: usize,
     ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.list_sessions(&canonical, limit)
     }
 
@@ -378,7 +465,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         session_id: &str,
     ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         let runs = self.driver.get_runs(&canonical, folder_id, session_id)?;
         if let Some(runs) = &runs {
             let mut roots = self.run_roots.lock().unwrap();
@@ -395,7 +482,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         turn: &SubmitTurn,
     ) -> Result<Option<String>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.prepare_session(&canonical, folder_id, turn)
     }
 
@@ -410,10 +497,29 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
     ) -> Result<HostExecutionMode, SessionPortError> {
         let root = match self.run_roots.lock().unwrap().get(run_id).cloned() {
             Some(root) => root,
-            None => Self::validate_root(folder_root)?,
+            None => self.validate_root(folder_root)?,
         };
         self.driver
             .start_resolve_question(&root, run_id, request_id, answers, sink)
+    }
+
+    fn start_resolve_question_with_rejection(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        rejected: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let root = match self.run_roots.lock().unwrap().get(run_id).cloned() {
+            Some(root) => root,
+            None => self.validate_root(folder_root)?,
+        };
+        self.driver.start_resolve_question_with_rejection(
+            &root, run_id, request_id, answers, rejected, sink,
+        )
     }
 
     fn list_sessions_with_options(
@@ -423,7 +529,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         limit: usize,
         include_archived: bool,
     ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .list_sessions_with_options(&canonical, limit, include_archived)
     }
@@ -435,7 +541,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         session_id: &str,
         message_id: Option<&str>,
     ) -> Result<Option<SessionSummary>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .fork_session(&canonical, folder_id, session_id, message_id)
     }
@@ -448,7 +554,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         archived: bool,
         archive_native: bool,
     ) -> Result<Option<bool>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .archive_session(&canonical, session_id, archived, archive_native)
     }
@@ -460,7 +566,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         session_id: &str,
         delete_native: bool,
     ) -> Result<Option<(bool, bool)>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .delete_session(&canonical, session_id, delete_native)
     }
@@ -471,7 +577,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         session_id: &str,
     ) -> Result<Option<bool>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.compact_session(&canonical, session_id)
     }
 
@@ -482,7 +588,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         epoch: &str,
         files: Vec<StageReferenceInput>,
     ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.stage_references(&canonical, epoch, files)
     }
 
@@ -492,7 +598,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         tokens: Vec<String>,
     ) -> Result<Option<usize>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.revoke_references(&canonical, tokens)
     }
 
@@ -502,7 +608,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         paths: Vec<String>,
     ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver.resolve_workspace_references(&canonical, paths)
     }
 
@@ -513,7 +619,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         refresh: bool,
     ) -> Result<Option<ModelConnectionsRead>, SessionPortError> {
         if let Some(root) = folder_root {
-            let _ = Self::validate_root(Some(root))?;
+            let _ = self.validate_root(Some(root))?;
         }
         self.driver.list_model_connections(refresh)
     }
@@ -526,7 +632,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         refresh: bool,
     ) -> Result<Option<ProviderAccountStatus>, SessionPortError> {
         let canonical = folder_root
-            .map(|root| Self::validate_root(Some(root)))
+            .map(|root| self.validate_root(Some(root)))
             .transpose()?;
         self.driver
             .read_account(canonical.as_deref(), runtime_id, refresh)
@@ -538,7 +644,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_root: Option<&Path>,
         session_id: Option<&str>,
     ) -> Result<Option<Vec<BackgroundProcessInfo>>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .list_background_processes(&canonical, session_id)
     }
@@ -551,7 +657,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         offset: u64,
         max_bytes: usize,
     ) -> Result<Option<BackgroundProcessOutput>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .read_background_process_output(&canonical, process_id, offset, max_bytes)
     }
@@ -563,7 +669,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         process_id: &str,
         force: bool,
     ) -> Result<Option<BackgroundProcessInfo>, SessionPortError> {
-        let canonical = Self::validate_root(folder_root)?;
+        let canonical = self.validate_root(folder_root)?;
         self.driver
             .stop_background_process(&canonical, process_id, force)
     }
@@ -925,13 +1031,14 @@ struct BoundRun {
 
 struct HandleFeedControl {
     handle: AgentHostHandle,
+    window_id: u64,
 }
 
 impl FeedControl for HandleFeedControl {
     fn acknowledge_feed(&self, ack: FeedAck) {
         let _ = runtime().block_on(
             self.handle
-                .request(HOST_VIRTUAL_WINDOW_ID, AgentRequest::AcknowledgeFeed(ack)),
+                .request(self.window_id, AgentRequest::AcknowledgeFeed(ack)),
         );
     }
 
@@ -942,7 +1049,7 @@ impl FeedControl for HandleFeedControl {
     ) -> Result<Box<SessionSnapshot>, SessionPortError> {
         let resp = runtime()
             .block_on(self.handle.request(
-                HOST_VIRTUAL_WINDOW_ID,
+                self.window_id,
                 AgentRequest::ResumeSession(ResumeSession {
                     root_path: root_path.to_owned(),
                     session_id: Some(session_id.to_owned()),
@@ -966,12 +1073,14 @@ impl FeedControl for HandleFeedControl {
 pub struct AgentHostRuntimeDriver {
     user_data_path: PathBuf,
     app_version: String,
+    window_id: u64,
     handle: OnceLock<Result<AgentHostHandle, String>>,
     model_connections: Option<Arc<ModelConnectionService>>,
     managed_guest_roots: bool,
     authorized_roots: Mutex<HashSet<String>>,
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
     runs: Mutex<HashMap<String, BoundRun>>,
+    staged_references: Mutex<HashMap<String, (Option<String>, DraftReference)>>,
     dispatcher: Arc<SessionFrameDispatcher>,
 }
 
@@ -981,12 +1090,14 @@ impl AgentHostRuntimeDriver {
         Self {
             user_data_path,
             app_version,
+            window_id: HOST_VIRTUAL_WINDOW_ID,
             handle: OnceLock::new(),
             model_connections: None,
             managed_guest_roots: false,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             runs: Mutex::default(),
+            staged_references: Mutex::default(),
             dispatcher: Arc::new(SessionFrameDispatcher::new()),
         }
     }
@@ -1006,28 +1117,58 @@ impl AgentHostRuntimeDriver {
         handle: AgentHostHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
+        Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, true)
+    }
+
+    /// Local-computer Channel 1 driver running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
+    /// and authorizing canonical local workspace roots directly on `handle`.
+    pub fn with_local_handle_and_models(
+        handle: AgentHostHandle,
+        model_connections: Option<Arc<ModelConnectionService>>,
+    ) -> Self {
+        Self::with_window_and_models(
+            handle,
+            model_connections,
+            LOCAL_HOST_PRINCIPAL_WINDOW,
+            false,
+        )
+    }
+
+    fn with_window_and_models(
+        handle: AgentHostHandle,
+        model_connections: Option<Arc<ModelConnectionService>>,
+        window_id: u64,
+        managed_guest_roots: bool,
+    ) -> Self {
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
-        Self::attach_virtual_window(&handle, &dispatcher);
+        Self::attach_virtual_window(&handle, window_id, &dispatcher);
         let cell = OnceLock::new();
         let _ = cell.set(Ok(handle));
         Self {
             user_data_path: PathBuf::new(),
             app_version: String::new(),
+            window_id,
             handle: cell,
             model_connections,
-            managed_guest_roots: true,
+            managed_guest_roots,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             runs: Mutex::default(),
+            staged_references: Mutex::default(),
             dispatcher,
         }
     }
 
-    fn attach_virtual_window(handle: &AgentHostHandle, dispatcher: &Arc<SessionFrameDispatcher>) {
+    fn attach_virtual_window(
+        handle: &AgentHostHandle,
+        window_id: u64,
+        dispatcher: &Arc<SessionFrameDispatcher>,
+    ) {
         let (tx, rx) = mpsc::channel::<SessionFrame>();
         let dispatcher = dispatcher.clone();
         let control = HandleFeedControl {
             handle: handle.clone(),
+            window_id,
         };
         let _ = std::thread::Builder::new()
             .name("puppyone-host-stream-dispatcher".into())
@@ -1037,7 +1178,7 @@ impl AgentHostRuntimeDriver {
                 }
             });
         handle.open_window(
-            HOST_VIRTUAL_WINDOW_ID,
+            window_id,
             Box::new(move |event: AgentEvent| {
                 let AgentEvent::SessionFrame(frame) = event;
                 let _ = tx.send(frame);
@@ -1056,7 +1197,7 @@ impl AgentHostRuntimeDriver {
                 ..AgentHostOptions::default()
             };
             let handle = start_production_host(options).map_err(|e| e.to_string())?;
-            Self::attach_virtual_window(&handle, &self.dispatcher);
+            Self::attach_virtual_window(&handle, self.window_id, &self.dispatcher);
             Ok(handle)
         });
         match result {
@@ -1069,7 +1210,7 @@ impl AgentHostRuntimeDriver {
 
     fn request(&self, req: AgentRequest) -> Result<AgentResponse, SessionPortError> {
         let handle = self.handle()?;
-        let reply = runtime().block_on(handle.request(HOST_VIRTUAL_WINDOW_ID, req));
+        let reply = runtime().block_on(handle.request(self.window_id, req));
         reply.map_err(engine_failure)
     }
 
@@ -1080,7 +1221,7 @@ impl AgentHostRuntimeDriver {
     ) -> Result<Value, SessionPortError> {
         let handle = self.handle()?;
         let reply = runtime().block_on(handle.request_transport(
-            HOST_VIRTUAL_WINDOW_ID,
+            self.window_id,
             operation,
             payload,
         ));
@@ -1113,7 +1254,7 @@ impl AgentHostRuntimeDriver {
         let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {
-            handle.authorize_roots(HOST_VIRTUAL_WINDOW_ID, set.iter().cloned());
+            handle.authorize_roots(self.window_id, set.iter().cloned());
         }
         Ok(root_str)
     }
@@ -1139,13 +1280,27 @@ impl AgentHostRuntimeDriver {
         };
         let baseline = receipt.snapshot.unwrap_or(snapshot);
         let subscription_id = receipt.subscription_id;
+        let baseline_instance = baseline.session.instance_id.clone().or(instance_id);
+        let baseline_stream_id = baseline.cursor.stream_id.clone();
+        let baseline_revision = baseline.cursor.revision;
         self.dispatcher.register_subscription(
             root_str.to_owned(),
             agent_session_id.clone(),
-            instance_id,
+            baseline_instance.clone(),
             subscription_id.clone(),
             &baseline,
         )?;
+        // Send the mandatory initial `AcknowledgeFeed` at the attached
+        // snapshot's revision so `AgentSessionFeed` flips `subscription.ready`
+        // to `true` and delivers live `SessionFrame::Delta` frames immediately.
+        let _ = self.request(AgentRequest::AcknowledgeFeed(FeedAck {
+            root_path: root_str.to_owned(),
+            session_id: agent_session_id.clone(),
+            instance_id: baseline_instance,
+            subscription_id: subscription_id.clone(),
+            stream_id: baseline_stream_id,
+            revision: baseline_revision,
+        }));
         let bound = BoundSession {
             root_path: root_str.to_owned(),
             agent_session_id: agent_session_id.clone(),
@@ -1222,6 +1377,55 @@ impl AgentHostRuntimeDriver {
         self.bind_snapshot(folder_id, host_session_id, root_str, created_snapshot)
     }
 
+    fn collect_turn_references(
+        &self,
+        root_path: &Path,
+        root_str: &str,
+        ctx: &HostExecutionContext,
+    ) -> Result<(Option<String>, Option<Vec<DraftReference>>), SessionPortError> {
+        let mut epoch: Option<String> = None;
+        let mut refs: Vec<DraftReference> = Vec::new();
+        let (img_epoch, img_refs) = self.stage_inline_images(root_str, ctx)?;
+        if let Some(e) = img_epoch {
+            epoch = Some(e);
+        }
+        if let Some(items) = img_refs {
+            refs.extend(items);
+        }
+        let mut workspace_paths = Vec::new();
+        for part in &ctx.turn.parts {
+            match part {
+                InputPart::StagedReference { id } => {
+                    if let Some((ref_epoch, draft)) =
+                        self.staged_references.lock().unwrap().get(id).cloned()
+                    {
+                        if epoch.is_none() {
+                            epoch = ref_epoch;
+                        }
+                        refs.push(draft);
+                    }
+                }
+                InputPart::WorkspaceMention { relative_path, .. } => {
+                    if !relative_path.trim().is_empty() {
+                        workspace_paths.push(relative_path.clone());
+                    }
+                }
+                InputPart::Text { .. } | InputPart::Attachment(_) => {}
+            }
+        }
+        if !workspace_paths.is_empty()
+            && let Some(resolved) =
+                self.resolve_workspace_references(root_path, workspace_paths)?
+        {
+            refs.extend(resolved);
+        }
+        if refs.is_empty() {
+            Ok((epoch, None))
+        } else {
+            Ok((epoch, Some(refs)))
+        }
+    }
+
     fn stage_inline_images(
         &self,
         root_str: &str,
@@ -1295,7 +1499,8 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
     ) -> Result<HostExecutionMode, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let bound = self.ensure_session(&ctx.folder_id, &ctx.session_id, &root_str, ctx)?;
-        let (reference_epoch, references) = self.stage_inline_images(&root_str, ctx)?;
+        let (reference_epoch, references) =
+            self.collect_turn_references(root_path, &root_str, ctx)?;
         let prompt = ctx.turn.prompt_text();
         let prompt = if prompt.trim().is_empty() && references.is_some() {
             "Inspect the attached image(s).".into()
@@ -1360,10 +1565,22 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
 
     fn start_resolve_approval(
         &self,
+        root_path: &Path,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_approval_with_decision(root_path, run_id, call_id, allow, None, sink)
+    }
+
+    fn start_resolve_approval_with_decision(
+        &self,
         _root_path: &Path,
         run_id: &str,
         call_id: &str,
         allow: bool,
+        decision: Option<&str>,
         sink: HostRunSink,
     ) -> Result<HostExecutionMode, SessionPortError> {
         let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
@@ -1371,11 +1588,11 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         };
         self.dispatcher
             .resume_after_approval(&bound.subscription_id, run_id, &bound.turn_id, sink);
-        let decision = if allow {
+        let decision = decision.and_then(ApprovalDecision::parse).unwrap_or(if allow {
             ApprovalDecision::Accept
         } else {
             ApprovalDecision::Decline
-        };
+        });
         self.request(AgentRequest::ResolveApproval(ResolveApproval {
             root_path: bound.root_path.clone(),
             session_id: bound.agent_session_id.clone(),
@@ -1401,6 +1618,32 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             preconditions: Default::default(),
         }))?;
         Ok(())
+    }
+
+    fn steer_turn(
+        &self,
+        _root_path: &Path,
+        run_id: &str,
+        prompt: &str,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
+            return Ok(HostExecutionMode::Completed);
+        };
+        self.dispatcher
+            .resume_after_approval(&bound.subscription_id, run_id, &bound.turn_id, sink);
+        self.request(AgentRequest::SteerTurn(SteerTurn {
+            root_path: bound.root_path.clone(),
+            session_id: bound.agent_session_id.clone(),
+            turn_id: bound.turn_id.clone(),
+            command_id: None,
+            preconditions: Default::default(),
+            message: prompt.to_owned(),
+            reference_epoch: None,
+            prompt_mentions: None,
+            references: None,
+        }))?;
+        Ok(HostExecutionMode::Streaming)
     }
 
     fn list_sessions(
@@ -1527,7 +1770,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                     .then(|| snapshot.session.provider.clone())
             });
         let real_session_id = snapshot.session.id.clone();
-        let runs = project_projection_to_durable_runs(
+        let mut runs = project_projection_to_durable_runs(
             &real_session_id,
             provider_id.as_deref(),
             &snapshot.session.updated_at,
@@ -1546,8 +1789,15 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         };
         {
             let mut run_map = self.runs.lock().unwrap();
-            for run in &runs {
-                if run.state.is_active() {
+            let turn_to_host: HashMap<String, String> = run_map
+                .iter()
+                .filter(|(_, b)| b.agent_session_id == bound.agent_session_id)
+                .map(|(host_id, b)| (b.turn_id.clone(), host_id.clone()))
+                .collect();
+            for run in &mut runs {
+                if let Some(host_id) = turn_to_host.get(&run.id) {
+                    run.id = host_id.clone();
+                } else if run.state.is_active() {
                     run_map.entry(run.id.clone()).or_insert_with(|| BoundRun {
                         root_path: bound.root_path.clone(),
                         agent_session_id: bound.agent_session_id.clone(),
@@ -1562,10 +1812,24 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
 
     fn start_resolve_question(
         &self,
+        root_path: &Path,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_question_with_rejection(
+            root_path, run_id, request_id, answers, false, sink,
+        )
+    }
+
+    fn start_resolve_question_with_rejection(
+        &self,
         _root_path: &Path,
         run_id: &str,
         request_id: &str,
         answers: Vec<Vec<String>>,
+        rejected: bool,
         sink: HostRunSink,
     ) -> Result<HostExecutionMode, SessionPortError> {
         let Some(bound) = self.runs.lock().unwrap().get(run_id).cloned() else {
@@ -1580,8 +1844,8 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             request_id: request_id.to_owned(),
             command_id: None,
             preconditions: Default::default(),
-            answers: Some(answers),
-            rejected: Some(false),
+            answers: (!rejected).then_some(answers),
+            rejected: Some(rejected),
         }))?;
         Ok(HostExecutionMode::Streaming)
     }
@@ -1797,13 +2061,25 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             };
             stage_files.push(stage_file);
         }
-        let resp = self.request(AgentRequest::StageReferences(StageReferences {
+        let resp = match self.request(AgentRequest::StageReferences(StageReferences {
             root_path: root_str,
             epoch: epoch.to_owned(),
             files: stage_files,
-        }))?;
+        })) {
+            Ok(resp) => resp,
+            Err(err) if err.message.contains("attachment staging is unavailable") => {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
         match resp {
-            AgentResponse::References(refs) => Ok(Some(refs)),
+            AgentResponse::References(refs) => {
+                let mut cache = self.staged_references.lock().unwrap();
+                for item in &refs {
+                    cache.insert(item.id.clone(), (Some(epoch.to_owned()), item.clone()));
+                }
+                Ok(Some(refs))
+            }
             _ => Err(SessionPortError::unavailable(
                 "Host Agent runtime returned unexpected stage-references response.",
             )),
@@ -1817,11 +2093,22 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
     ) -> Result<Option<usize>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let count = tokens.len();
-        let _ = self.request(AgentRequest::RevokeReferences(RevokeReferences {
+        {
+            let mut cache = self.staged_references.lock().unwrap();
+            cache.retain(|id, (_, r)| {
+                !tokens.iter().any(|t| {
+                    t == id || r.token.as_deref() == Some(t.as_str())
+                })
+            });
+        }
+        match self.request(AgentRequest::RevokeReferences(RevokeReferences {
             root_path: root_str,
             tokens,
-        }))?;
-        Ok(Some(count))
+        })) {
+            Ok(_) => Ok(Some(count)),
+            Err(err) if err.message.contains("attachment staging is unavailable") => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     fn resolve_workspace_references(
@@ -1832,7 +2119,20 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         let root_str = self.ensure_root_authorized(root_path)?;
         let mut normalized = Vec::with_capacity(paths.len());
         for raw in &paths {
-            let rel = relative_path(raw, false).map_err(|_| {
+            let candidate = Path::new(raw);
+            let rel_input = if candidate.is_absolute() {
+                let canonical = crate::platform::paths::canonical_user_path(candidate)
+                    .unwrap_or_else(|_| candidate.to_path_buf());
+                let stripped = canonical.strip_prefix(root_path).map_err(|_| {
+                    SessionPortError::invalid_input(format!(
+                        "Workspace reference path '{raw}' escapes the granted workspace."
+                    ))
+                })?;
+                stripped.to_string_lossy().replace('\\', "/")
+            } else {
+                raw.clone()
+            };
+            let rel = relative_path(&rel_input, false).map_err(|_| {
                 SessionPortError::invalid_input(format!(
                     "Workspace reference path '{raw}' escapes the granted workspace."
                 ))
@@ -1846,7 +2146,13 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             },
         ))?;
         match resp {
-            AgentResponse::References(refs) => Ok(Some(refs)),
+            AgentResponse::References(refs) => {
+                let mut cache = self.staged_references.lock().unwrap();
+                for item in &refs {
+                    cache.insert(item.id.clone(), (None, item.clone()));
+                }
+                Ok(Some(refs))
+            }
             _ => Err(SessionPortError::unavailable(
                 "Host Agent runtime returned unexpected resolve-workspace-references response.",
             )),
@@ -2361,6 +2667,20 @@ pub fn build_window_host_agent_executor_with_models(
         model_connections,
     ));
     Arc::new(RuntimeHostAgentExecutor::new(driver))
+}
+
+/// Local-computer Channel 1 executor backed by the shared [`AgentHostHandle`]
+/// and [`ModelConnectionService`], running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
+/// and permitting any canonical existing local directory.
+pub fn build_local_host_agent_executor_with_models(
+    handle: AgentHostHandle,
+    model_connections: Option<Arc<ModelConnectionService>>,
+) -> Arc<dyn HostAgentExecutor> {
+    let driver = Arc::new(AgentHostRuntimeDriver::with_local_handle_and_models(
+        handle,
+        model_connections,
+    ));
+    Arc::new(RuntimeHostAgentExecutor::new_local(driver))
 }
 
 #[cfg(test)]

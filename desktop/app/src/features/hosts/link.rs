@@ -158,22 +158,14 @@ async fn engine_current(dir: &std::path::Path) -> bool {
     let Some(data_dir) = dir.parent().map(std::path::Path::to_path_buf) else {
         return false;
     };
-    tokio::task::spawn_blocking(move || {
-        let connected = po_client::features::session_ports::local::HostConnection::connect(
-            &data_dir,
-            "puppyone-desktop-probe",
-        );
-        connected.is_ok_and(|connection| {
-            let current = super::host_engine::same_build(
-                &connection.welcome().host_version,
+    crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir)
+        .await
+        .is_ok_and(|welcome| {
+            super::host_engine::same_build(
+                &welcome.host_version,
                 &super::host_engine::app_version(),
-            );
-            connection.close();
-            current
+            )
         })
-    })
-    .await
-    .unwrap_or(false)
 }
 
 /// What the host asks of the App: who is signed in (never a credential)

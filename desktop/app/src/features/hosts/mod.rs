@@ -32,7 +32,8 @@ pub use status_reporter::{
 #[cfg(any(test, feature = "dev-capture"))]
 pub use host_engine::in_process as engine_in_process;
 pub use host_engine::{
-    connect_window as connect_host_window, run as run_host_engine, start as start_host,
+    LocalHostEndpoint, connect_window as connect_host_window, run as run_host_engine,
+    start as start_host,
 };
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]

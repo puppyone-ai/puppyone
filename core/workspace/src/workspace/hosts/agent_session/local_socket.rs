@@ -37,9 +37,17 @@ pub const LOCAL_CHANNEL1_SOCKET: &str = "channel1.sock";
 pub const LOCAL_CHANNEL1_TOKEN: &str = "channel1.token";
 
 const HELLO_TYPE: &str = "channel1_local_hello";
+const PROBE_FOLDER_ID: &str = "__probe__";
 const MAX_HELLO_BYTES: usize = 16 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Handshake metadata returned by a local [`LocalChannel1Server`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalWelcome {
+    pub protocol_version: u32,
+    pub host_version: String,
+}
 
 /// Local Channel 1 socket and token paths inside `dir`.
 pub fn paths(dir: &Path) -> (PathBuf, PathBuf) {
@@ -160,6 +168,25 @@ impl LocalChannel1Server {
         resolve_root: RootResolver,
         allow: Allow,
     ) -> io::Result<Self> {
+        Self::bind_with_version(
+            dir,
+            env!("CARGO_PKG_VERSION").to_owned(),
+            service,
+            resolve_root,
+            allow,
+        )
+        .await
+    }
+
+    /// Binds the local Channel 1 endpoint under `dir`, advertising `host_version`
+    /// in the `welcome` handshake so local desktop windows can verify build parity.
+    pub async fn bind_with_version(
+        dir: PathBuf,
+        host_version: String,
+        service: Arc<HostAgentSessionService>,
+        resolve_root: RootResolver,
+        allow: Allow,
+    ) -> io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         let _ = platform_fs::set_private_dir_permissions(&dir);
         let (socket, token_file) = paths(&dir);
@@ -170,6 +197,7 @@ impl LocalChannel1Server {
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let sock_cleanup = socket.clone();
         let tok_cleanup = token_file.clone();
+        let host_version = Arc::new(host_version);
         let task = tokio::spawn(async move {
             loop {
                 let mut stream = tokio::select! {
@@ -183,6 +211,7 @@ impl LocalChannel1Server {
                 let resolve_root = resolve_root.clone();
                 let allow = allow.clone();
                 let token = token.clone();
+                let host_version = host_version.clone();
                 let mut conn_shutdown = shutdown_rx.clone();
                 tokio::spawn(async move {
                     let mut raw = Vec::new();
@@ -211,12 +240,24 @@ impl LocalChannel1Server {
                         let _ = stream.flush().await;
                         return;
                     }
-                    let welcome = format!(
-                        "{{\"type\":\"welcome\",\"protocolVersion\":{AGENT_SESSION_PROTOCOL_VERSION}}}\n"
-                    );
+                    let mut welcome = serde_json::to_string(&serde_json::json!({
+                        "type": "welcome",
+                        "protocolVersion": AGENT_SESSION_PROTOCOL_VERSION,
+                        "hostVersion": host_version.as_str(),
+                    }))
+                    .unwrap_or_else(|_| {
+                        format!(
+                            "{{\"type\":\"welcome\",\"protocolVersion\":{AGENT_SESSION_PROTOCOL_VERSION}}}"
+                        )
+                    });
+                    welcome.push('\n');
                     if stream.write_all(welcome.as_bytes()).await.is_err()
                         || stream.flush().await.is_err()
                     {
+                        return;
+                    }
+                    if hello.folder_id == PROBE_FOLDER_ID {
+                        let _ = stream.shutdown().await;
                         return;
                     }
                     let prefixed = PrefixedStream::new(rest, stream);
@@ -280,6 +321,26 @@ pub async fn connect_local_socket(
     dir: &Path,
     folder_id: &str,
 ) -> Result<RemoteAgentSessionClient, SessionPortError> {
+    connect_local_socket_with_welcome(dir, folder_id)
+        .await
+        .map(|(client, _)| client)
+}
+
+/// Probes the local Channel 1 server under `dir` and returns its
+/// [`LocalWelcome`] metadata without opening a folder session.
+pub async fn probe_local_socket_version(dir: &Path) -> Result<LocalWelcome, SessionPortError> {
+    connect_local_socket_with_welcome(dir, PROBE_FOLDER_ID)
+        .await
+        .map(|(_, welcome)| welcome)
+}
+
+/// Connects a Channel 1 [`RemoteAgentSessionClient`] to a local
+/// [`LocalChannel1Server`] listening under `dir` and returns both the client
+/// and its [`LocalWelcome`] handshake metadata.
+pub async fn connect_local_socket_with_welcome(
+    dir: &Path,
+    folder_id: &str,
+) -> Result<(RemoteAgentSessionClient, LocalWelcome), SessionPortError> {
     let (socket, token_file) = paths(dir);
     let token = std::fs::read_to_string(&token_file)
         .map_err(|_| SessionPortError::unavailable("Local Host Channel 1 token is unavailable."))?;
@@ -328,8 +389,18 @@ pub async fn connect_local_socket(
     })?;
     match reply["type"].as_str() {
         Some("welcome") => {
+            let welcome = LocalWelcome {
+                protocol_version: reply["protocolVersion"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(AGENT_SESSION_PROTOCOL_VERSION),
+                host_version: reply["hostVersion"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            };
             let prefixed = PrefixedStream::new(rest, stream);
-            Ok(RemoteAgentSessionClient::new(prefixed))
+            Ok((RemoteAgentSessionClient::new(prefixed), welcome))
         }
         Some("reject") if reply["code"].as_str() == Some("permission_denied") => {
             Err(SessionPortError::permission_denied(

@@ -15,10 +15,10 @@ use crate::agent::contract::dto::{
 };
 use crate::agent::contract::session_port::{
     ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
-    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, ModelConnectionsRead,
-    ProviderAccountStatus, ProviderCapability, RunArtifact, RunEvent, RunEventKind,
-    SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput, SubmitTurn,
-    extract_explicit_markdown_artifact_paths,
+    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, MachineKind,
+    ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, RunArtifact, RunEvent,
+    RunEventKind, SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput,
+    SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, is_agent_launcher, relative_path};
@@ -419,8 +419,34 @@ pub trait HostAgentExecutor: Send + Sync {
         Ok(HostExecutionMode::Completed)
     }
 
+    /// Resolves a pending approval with optional provider decision hint
+    /// (`"acceptForSession"`, `"cancel"`, etc.). Defaults to [`Self::start_resolve_approval`].
+    fn start_resolve_approval_with_decision(
+        &self,
+        folder_id: &str,
+        run_id: &str,
+        call_id: &str,
+        allow: bool,
+        _decision: Option<&str>,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_approval(folder_id, run_id, call_id, allow, sink)
+    }
+
     fn stop(&self, _folder_id: &str, _run_id: &str) -> Result<(), SessionPortError> {
         Ok(())
+    }
+
+    /// Delivers a mid-turn steering prompt onto an active run.
+    fn steer_turn(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _run_id: &str,
+        _prompt: &str,
+        _sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        Ok(HostExecutionMode::Completed)
     }
 
     /// Optional authoritative session catalog for `folder_root` (backed by the
@@ -469,6 +495,21 @@ pub trait HostAgentExecutor: Send + Sync {
         _sink: HostRunSink,
     ) -> Result<HostExecutionMode, SessionPortError> {
         Ok(HostExecutionMode::Completed)
+    }
+
+    /// Resolves or declines a pending structured question on `run_id`.
+    /// Defaults to [`Self::start_resolve_question`].
+    fn start_resolve_question_with_rejection(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&std::path::Path>,
+        run_id: &str,
+        request_id: &str,
+        answers: Vec<Vec<String>>,
+        _rejected: bool,
+        sink: HostRunSink,
+    ) -> Result<HostExecutionMode, SessionPortError> {
+        self.start_resolve_question(folder_id, folder_root, run_id, request_id, answers, sink)
     }
 
     // --- Channel 1 v2 extensions ---
@@ -910,6 +951,7 @@ enum PollSnapshot {
 /// and [`super::local_socket::LocalChannel1Server`].
 pub struct HostAgentSessionService {
     executor: Arc<dyn HostAgentExecutor>,
+    machine_kind: MachineKind,
     folders: Arc<Mutex<HashMap<String, FolderStore>>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
     subscribers: SubscriberMap,
@@ -918,8 +960,23 @@ pub struct HostAgentSessionService {
 
 impl HostAgentSessionService {
     pub fn new(executor: Arc<dyn HostAgentExecutor>) -> Self {
+        Self::with_machine_kind(executor, MachineKind::RemoteHost)
+    }
+
+    /// Constructs a local-computer Channel 1 service advertising
+    /// [`MachineKind::Local`] capabilities (steering, staged references,
+    /// model connections, and confirm-while-running close policy).
+    pub fn new_local(executor: Arc<dyn HostAgentExecutor>) -> Self {
+        Self::with_machine_kind(executor, MachineKind::Local)
+    }
+
+    pub fn with_machine_kind(
+        executor: Arc<dyn HostAgentExecutor>,
+        machine_kind: MachineKind,
+    ) -> Self {
         Self {
             executor,
+            machine_kind,
             folders: Arc::new(Mutex::default()),
             signal: Arc::new((Mutex::new(0), Condvar::new())),
             subscribers: Arc::default(),
@@ -932,7 +989,22 @@ impl HostAgentSessionService {
     }
 
     pub fn capabilities(&self) -> MachineCapabilities {
-        let mut caps = MachineCapabilities::remote_host(self.executor.providers());
+        let providers = self.executor.providers();
+        let mut caps = match self.machine_kind {
+            MachineKind::Local => {
+                let mut caps = MachineCapabilities::local(providers, true, true);
+                caps.supports_model_connections = true;
+                caps.attachments.staging = true;
+                caps
+            }
+            MachineKind::Cloud => MachineCapabilities::cloud_computer(providers),
+            MachineKind::RemoteHost => {
+                let mut caps = MachineCapabilities::remote_host(providers);
+                caps.supports_steer = true;
+                caps.supports_questions = true;
+                caps
+            }
+        };
         caps.protocol_version = AGENT_SESSION_PROTOCOL_VERSION;
         caps.supported_ops = AGENT_SESSION_V2_OPS
             .iter()
@@ -1257,6 +1329,9 @@ impl HostAgentSessionService {
                             }
                             if !existing.request_id.is_empty() && run.request_id.is_empty() {
                                 run.request_id = existing.request_id.clone();
+                            }
+                            if !existing.prompt.is_empty() && run.prompt.is_empty() {
+                                run.prompt = existing.prompt.clone();
                             }
                         }
                         ids.push(run.id.clone());
@@ -2045,7 +2120,12 @@ impl HostAgentSessionService {
                 notify_signal(&self.signal);
                 Ok(run)
             }
-            SessionControlAction::ResolveApproval { call_id, allow, .. } => {
+            SessionControlAction::ResolveApproval {
+                call_id,
+                allow,
+                decision,
+                ..
+            } => {
                 {
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders
@@ -2060,9 +2140,14 @@ impl HostAgentSessionService {
                     }
                 }
                 let sink = self.sink_for(folder_id, run_id);
-                let mode = self
-                    .executor
-                    .start_resolve_approval(folder_id, run_id, &call_id, allow, sink)?;
+                let mode = self.executor.start_resolve_approval_with_decision(
+                    folder_id,
+                    run_id,
+                    &call_id,
+                    allow,
+                    decision.as_deref(),
+                    sink,
+                )?;
                 let run = {
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders
@@ -2104,25 +2189,51 @@ impl HostAgentSessionService {
                     run_id,
                     &request_id,
                     vec![vec![answer]],
+                    false,
                 ),
-            // Another computer's host takes answers only; declining a
-            // question is not forwarded yet.
             SessionControlAction::ResolveQuestion {
                 request_id,
                 answers,
-                ..
+                rejected,
             } => {
                 let answer_rows = answers.into_iter().map(|entry| entry.answers).collect();
-                self.resolve_question_run(folder_id, folder_root, run_id, &request_id, answer_rows)
+                self.resolve_question_run(
+                    folder_id,
+                    folder_root,
+                    run_id,
+                    &request_id,
+                    answer_rows,
+                    rejected,
+                )
             }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
                 Err(SessionPortError::unsupported(
                     "Remote Host folders do not support Cloud team visibility or takeover.",
                 ))
             }
-            SessionControlAction::Steer { .. }
-            | SessionControlAction::SetControls { .. }
-            | SessionControlAction::Retry => {
+            SessionControlAction::Steer { text } => {
+                {
+                    let folders = self.folders.lock().unwrap();
+                    if folders
+                        .get(folder_id)
+                        .and_then(|s| s.runs_by_id.get(run_id))
+                        .is_none()
+                    {
+                        return Err(SessionPortError::not_found("Run not found."));
+                    }
+                }
+                let sink = self.sink_for(folder_id, run_id);
+                let _ = self
+                    .executor
+                    .steer_turn(folder_id, folder_root, run_id, &text, sink)?;
+                let folders = self.folders.lock().unwrap();
+                folders
+                    .get(folder_id)
+                    .and_then(|s| s.runs_by_id.get(run_id))
+                    .cloned()
+                    .ok_or_else(|| SessionPortError::not_found("Run not found."))
+            }
+            SessionControlAction::SetControls { .. } | SessionControlAction::Retry => {
                 let folders = self.folders.lock().unwrap();
                 folders
                     .get(folder_id)
@@ -2140,6 +2251,7 @@ impl HostAgentSessionService {
         run_id: &str,
         request_id: &str,
         answers: Vec<Vec<String>>,
+        rejected: bool,
     ) -> Result<DurableRun, SessionPortError> {
         {
             let folders = self.folders.lock().unwrap();
@@ -2152,12 +2264,13 @@ impl HostAgentSessionService {
             }
         }
         let sink = self.sink_for(folder_id, run_id);
-        let mode = self.executor.start_resolve_question(
+        let mode = self.executor.start_resolve_question_with_rejection(
             folder_id,
             folder_root,
             run_id,
             request_id,
             answers,
+            rejected,
             sink,
         )?;
         let run = {

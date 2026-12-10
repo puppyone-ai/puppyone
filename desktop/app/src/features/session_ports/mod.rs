@@ -32,7 +32,12 @@ use po_client::features::session_ports::{local, memory, remote_host};
 #[allow(unused_imports)]
 pub use agent_host_global::install_for_test;
 #[cfg(any(test, feature = "dev-capture"))]
-pub use agent_host_global::{InProcessEngine, agent_host};
+#[allow(unused_imports)]
+pub use agent_host_global::{InProcessEngine, agent_host, in_process_channel1_service};
+#[allow(unused_imports)]
+pub use po_client::features::session_ports::host::{
+    HostClient, HostHistorySource, inspection_from_capabilities,
+};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub use local::{

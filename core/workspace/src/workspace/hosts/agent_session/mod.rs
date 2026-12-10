@@ -21,7 +21,8 @@ pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_art
 pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_window_bridge};
 pub use client::{AgentSessionClient, EventSubscription, RemoteAgentSessionClient};
 pub use local_socket::{
-    LOCAL_CHANNEL1_SOCKET, LOCAL_CHANNEL1_TOKEN, LocalChannel1Server, connect_local_socket,
+    LOCAL_CHANNEL1_SOCKET, LOCAL_CHANNEL1_TOKEN, LocalChannel1Server, LocalWelcome,
+    connect_local_socket, connect_local_socket_with_welcome, probe_local_socket_version,
 };
 pub use protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_SUBSYSTEM, AGENT_SESSION_V1_OPS,

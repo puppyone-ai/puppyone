@@ -14,7 +14,10 @@
 //!
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
-use super::agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor_with_models};
+use super::agent_executor::{
+    HOST_VIRTUAL_WINDOW_ID, build_local_host_agent_executor_with_models,
+    build_window_host_agent_executor_with_models,
+};
 use super::config::{HostConfig, KeyStorage};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
@@ -25,6 +28,7 @@ use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::host::host_server::HostServer;
 use crate::agent::model_connections::ModelConnectionService;
+use crate::workspace::hosts::agent_session::{HostAgentSessionService, LocalChannel1Server};
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
 use crate::workspace::hosts::remote::runtime;
 use crate::workspace::hosts::service::{Gateways, ProcessMethods};
@@ -93,6 +97,32 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             return 0;
         }
     };
+    let local_executor =
+        build_local_host_agent_executor_with_models(handle.clone(), Some(models.clone()));
+    let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
+    let local_root_resolver = Arc::new(|folder_id: &str| {
+        let candidate = PathBuf::from(folder_id);
+        if !candidate.is_absolute() {
+            return None;
+        }
+        let canonical = crate::platform::paths::canonical_user_path(&candidate).ok()?;
+        canonical.is_dir().then_some(canonical)
+    });
+    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_with_version(
+        config.data_dir.clone(),
+        config.version.clone(),
+        local_service,
+        local_root_resolver,
+        Arc::new(|_| true),
+    )) {
+        Ok(server) => server,
+        Err(error) => {
+            po_platform::diagnosticln!("PuppyOne Host local Channel 1 not started: {error}");
+            serving.stop();
+            drain(&handle);
+            return 1;
+        }
+    };
     if let Some(manifest) = config.cli_manifest.clone() {
         let (layout, runner) = seams.steward.unwrap_or_else(|| {
             let home = std::env::var_os("HOME").map_or_else(|| config.data_dir.clone(), Into::into);
@@ -129,6 +159,7 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             })),
         },
     );
+    runtime().block_on(local_channel1.stop());
     serving.stop();
     drain(&handle);
     code
@@ -215,3 +246,7 @@ mod integration_tests;
 #[cfg(test)]
 #[path = "serve_agent_tests.rs"]
 mod agent_tests;
+
+#[cfg(test)]
+#[path = "channel1_parity_tests.rs"]
+mod channel1_parity_tests;

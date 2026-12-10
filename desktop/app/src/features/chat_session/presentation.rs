@@ -123,6 +123,21 @@ fn agent_state_from_status(
         })
         .unwrap_or_default();
     let model_selection = !models.is_empty();
+    let selected_model = snapshot.selected_model_id.clone().or_else(|| {
+        models
+            .iter()
+            .find(|m| m.is_default)
+            .or_else(|| models.first())
+            .map(|m| m.model.clone())
+    });
+    let selected_effort = snapshot.selected_effort.clone().or_else(|| {
+        selected_model.as_deref().and_then(|mid| {
+            models
+                .iter()
+                .find(|m| m.model == mid || m.id == mid)
+                .and_then(|m| m.default_variant.clone())
+        })
+    });
     AgentControllerState {
         phase: if snapshot.running() {
             AgentControllerPhase::Running
@@ -157,8 +172,8 @@ fn agent_state_from_status(
             ..RuntimeInspection::default()
         }),
         selected_runtime_id: Some(runtime_id.clone()),
-        selected_model: snapshot.selected_model_id.clone(),
-        selected_effort: snapshot.selected_effort.clone(),
+        selected_model,
+        selected_effort,
         selected_mode: snapshot.selected_mode_id.clone(),
         session: snapshot.session_id.as_ref().map(|id| SessionMetadata {
             id: id.clone(),

@@ -90,11 +90,13 @@ pub mod features {
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_computer;
+        pub mod host;
         pub mod local;
         pub mod memory;
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
+        pub use host::{Channel1Connector, HostClient, HostHistorySource};
         pub use local::UiRuntime;
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,

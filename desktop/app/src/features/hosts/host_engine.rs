@@ -9,11 +9,18 @@
 //! Only tests and development captures run the engine in this process: a
 //! capture must leave no Host behind.
 use gpui::App;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The Host build this App expects: the one it ships.
 pub fn app_version() -> String {
     crate::platform::build_identity::current().version.clone()
+}
+
+/// Verified local PuppyOne Host Channel 1 endpoint (`channel1.sock`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalHostEndpoint {
+    pub data_dir: PathBuf,
+    pub host_version: String,
 }
 
 /// Whether a running Host is the build this App ships (an App update
@@ -48,12 +55,10 @@ pub fn start(cx: &mut App) {
 /// What a window says while it cannot reach the Host.
 pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.";
 
-/// This window's connection to the Host's engine. When no Host of this
-/// build answers, the App starts (or replaces) it and the window is told to
-/// try again.
-pub fn connect_window(
-    cx: &mut App,
-) -> Result<po_client::features::session_ports::local::HostConnection, String> {
+/// Verifies this window can reach the local Host's Channel 1 socket. When no
+/// Host of this build answers, the App starts (or replaces) it and the window
+/// is told to try again.
+pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
     let mut start = false;
     let connected = connect_at(&crate::platform::data_dir(), &app_version(), || {
         start = true
@@ -70,12 +75,16 @@ fn connect_at(
     data_dir: &Path,
     version: &str,
     start: impl FnOnce(),
-) -> Result<po_client::features::session_ports::local::HostConnection, String> {
-    let client = format!("puppyone-desktop/{}", env!("CARGO_PKG_VERSION"));
-    match po_client::features::session_ports::local::HostConnection::connect(data_dir, &client) {
-        Ok(connection) if same_build(&connection.welcome().host_version, version) => Ok(connection),
-        Ok(connection) => {
-            connection.close();
+) -> Result<LocalHostEndpoint, String> {
+    let probe = crate::workspace::hosts::remote::runtime().block_on(
+        crate::workspace::hosts::agent_session::probe_local_socket_version(data_dir),
+    );
+    match probe {
+        Ok(welcome) if same_build(&welcome.host_version, version) => Ok(LocalHostEndpoint {
+            data_dir: data_dir.to_path_buf(),
+            host_version: welcome.host_version,
+        }),
+        Ok(_) => {
             start();
             Err(UNAVAILABLE.into())
         }

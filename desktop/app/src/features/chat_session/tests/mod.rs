@@ -308,10 +308,13 @@ fn unified_controller_parity_across_local_remote_russh_and_cloud() {
         let caps = ctrl.capabilities();
         assert_eq!(caps.machine_kind, expected_kind, "{label}: machine_kind");
         assert!(caps.attachments.images, "{label}: supports image input");
-        assert_eq!(
-            caps.collaboration.team_visibility,
-            expected_kind == MachineKind::Cloud,
-            "{label}: team visibility driven strictly by capabilities"
+        assert!(
+            !caps.collaboration.team_visibility,
+            "{label}: team visibility retired (Step 17d)"
+        );
+        assert!(
+            !caps.collaboration.takeover,
+            "{label}: takeover retired (Step 17d)"
         );
 
         let req_id = ctrl

@@ -534,6 +534,8 @@ pub struct HarnessOptions {
     /// The provider answers each prompt and finishes its turn, except a
     /// prompt containing `endless`, which runs until it is interrupted.
     pub answer_turns: bool,
+    /// Optional callback invoked whenever a [`FakeAdapter`] is constructed.
+    pub on_adapter: Option<Rc<dyn Fn(&Rc<FakeAdapter>)>>,
 }
 
 pub struct Harness {
@@ -604,6 +606,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let historical_events = options.historical_events.clone();
     let default_provider_title = options.default_provider_title.clone();
     let answer_turns = options.answer_turns;
+    let on_adapter = options.on_adapter.clone();
     let definition = RuntimeDefinition {
         manifest: serde_json::from_str(CODEX_MANIFEST).expect("codex manifest"),
         discovery: Rc::new(ReadyDiscovery),
@@ -658,6 +661,9 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
             }
             if answer_turns {
                 answer_every_turn(&adapter);
+            }
+            if let Some(hook) = &on_adapter {
+                hook(&adapter);
             }
             factory_adapters.borrow_mut().push(adapter.clone());
             Ok(adapter as Rc<dyn AgentRuntimeAdapter>)

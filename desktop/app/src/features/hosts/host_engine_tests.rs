@@ -49,14 +49,14 @@ fn a_window_reaches_only_a_host_of_this_build() {
     };
     let running = std::thread::spawn(move || puppyone_host::run(&config));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let connection = loop {
-        if let Ok(connection) = connect_at(&data_dir, "0.6.0", || {}) {
-            break connection;
+    let endpoint = loop {
+        if let Ok(endpoint) = connect_at(&data_dir, "0.6.0", || {}) {
+            break endpoint;
         }
         assert!(std::time::Instant::now() < deadline, "the Host answers");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    connection.close();
+    assert_eq!(endpoint.host_version, "0.6.0");
     assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_err());
     assert_eq!(started, 2);
 
