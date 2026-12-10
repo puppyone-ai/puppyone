@@ -75,6 +75,8 @@ pub fn provider_spec() -> ProviderSpec {
         invitable_sort_order: 1,
         sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
         sign_in_args: &["auth", "login"],
+        // Prints a link; the code the browser shows is pasted back.
+        remote_sign_in_args: &["auth", "login"],
         ..Default::default()
     }
 }

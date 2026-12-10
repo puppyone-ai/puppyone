@@ -58,6 +58,9 @@ pub fn provider_spec() -> ProviderSpec {
         }),
         invitable: true,
         invitable_sort_order: 5,
+        // Its token lives in `~/.copilot/config.json`.
+        credential_dirs: Cow::Borrowed(&[Cow::Borrowed(".copilot")]),
+        remote_sign_in_args: &["login", "--device-code"],
         ..Default::default()
     }
 }

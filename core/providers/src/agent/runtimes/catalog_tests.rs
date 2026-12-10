@@ -302,3 +302,24 @@ fn the_local_inventory_is_every_product_entry_in_label_order() {
             .all(|a| a.runtime.canonical_id() != "puppyone-agent")
     );
 }
+
+/// The cloud computer's CLIs sign in where their person is not: each has a
+/// sign-in that needs no browser on that computer (a device code, or a link
+/// whose code is pasted back), and keeps what it signs in with in its own
+/// state, which its sandbox lets it write.
+#[test]
+fn the_cloud_clis_sign_in_from_another_computer() {
+    ensure_builtin_providers_registered();
+    use crate::agent::contract::provider_catalog::{credential_dirs, remote_sign_in_args};
+    assert_eq!(
+        remote_sign_in_args("codex"),
+        Some(&["login", "--device-auth"][..])
+    );
+    assert_eq!(remote_sign_in_args("claude"), Some(&["auth", "login"][..]));
+    assert_eq!(
+        remote_sign_in_args("copilot"),
+        Some(&["login", "--device-code"][..])
+    );
+    assert_eq!(remote_sign_in_args("opencode"), None);
+    assert_eq!(credential_dirs("github-copilot"), [".copilot"]);
+}

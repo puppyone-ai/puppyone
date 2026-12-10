@@ -52,7 +52,9 @@ impl super::exec::Execution for Plain {
             let args = match run {
                 super::exec::Run::Command(command) => vec!["/C".into(), command.clone()],
                 super::exec::Run::Shell => Vec::new(),
-                super::exec::Run::Agent(_) => return Err("launcher_unavailable"),
+                super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
+                    return Err("launcher_unavailable");
+                }
             };
             let program = std::env::var_os("COMSPEC")
                 .map(std::path::PathBuf::from)
@@ -66,7 +68,9 @@ impl super::exec::Execution for Plain {
         let args = match run {
             super::exec::Run::Command(command) => vec!["-c".into(), command.clone()],
             super::exec::Run::Shell => Vec::new(),
-            super::exec::Run::Agent(_) => return Err("launcher_unavailable"),
+            super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
+                return Err("launcher_unavailable");
+            }
         };
         Ok(super::exec::Prepared {
             program: "/bin/sh".into(),
@@ -230,7 +234,10 @@ pub fn install_fixture_providers() {
             ..Default::default()
         };
     register_providers(vec![
-        launcher("codex", 1, &[Cow::Borrowed(".codex")]),
+        ProviderSpec {
+            remote_sign_in_args: &["login", "--device-auth"],
+            ..launcher("codex", 1, &[Cow::Borrowed(".codex")])
+        },
         launcher("claude", 2, &[Cow::Borrowed(".claude")]),
         launcher("pi", 5, &[Cow::Borrowed(".pi")]),
     ]);

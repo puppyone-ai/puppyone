@@ -27,6 +27,10 @@ pub enum Run {
     Agent(String),
     /// One command for `/bin/sh -c`, binary safe, without a pty.
     Command(String),
+    /// `puppyone-agent <launcher> --sign-in`, with a pty: the Agent's own
+    /// sign-in for a person at another computer
+    /// ([`provider_catalog::remote_sign_in_args`](crate::agent::contract::provider_catalog::remote_sign_in_args)).
+    SignIn(String),
 }
 /// The terminal a client asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -375,6 +379,17 @@ impl Execution for FolderSandbox {
                 root,
                 &[],
             ),
+            Run::SignIn(launcher) => {
+                let args = crate::agent::contract::provider_catalog::remote_sign_in_args(launcher)
+                    .ok_or("launcher_unavailable")?;
+                let program = self.find(launcher).ok_or("launcher_unavailable")?;
+                let state: Vec<PathBuf> = agent_state_paths(launcher)
+                    .iter()
+                    .map(|p| self.home.join(p))
+                    .collect();
+                let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+                self.wrap(&program, args, root, &state)
+            }
         }
     }
 }
@@ -708,6 +723,56 @@ mod integration_tests {
         assert!(prepared.env.iter().any(|(k, v)| k == "HISTFILE"
             && v.ends_with(&format!("puppyone-host-{}.history", std::process::id()))));
         assert!(agent_state_paths("shell").is_empty());
+    }
+
+    /// A person at another computer signs this computer's Agent in: the
+    /// Agent's own sign-in that needs no browser here, in the folder's
+    /// sandbox with the Agent's own state writable (where it keeps what it
+    /// signs in with). An Agent without such a sign-in is not started.
+    #[test]
+    fn an_agent_signs_in_for_another_computer_in_its_sandbox() {
+        crate::workspace::hosts::testing::install_fixture_providers();
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+        let bin = home.join("bin");
+        for dir in [".codex", "Notes", "bin"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        for program in ["codex", "pi"] {
+            std::fs::write(bin.join(program), "#!/bin/sh\n").unwrap();
+        }
+        let root = home.join("Notes");
+        let sandbox = FolderSandbox {
+            mechanism: Some(Mechanism::Bubblewrap(PathBuf::from("/usr/bin/bwrap"))),
+            home: home.clone(),
+            app_data: vec![],
+            search_path: bin.to_string_lossy().into_owned(),
+            temp: vec![],
+        };
+        let prepared = sandbox
+            .prepare(&root, &Run::SignIn("codex".into()))
+            .unwrap();
+        let dash = prepared.args.iter().position(|a| a == "--").unwrap();
+        assert_eq!(
+            &prepared.args[dash + 1..],
+            [
+                bin.join("codex").to_string_lossy().into_owned(),
+                "login".into(),
+                "--device-auth".into(),
+            ]
+        );
+        let state = home.join(".codex").to_string_lossy().into_owned();
+        assert!(
+            prepared.args[..dash]
+                .join(" ")
+                .contains(&format!("--bind {state} {state}")),
+            "{:?}",
+            prepared.args
+        );
+        assert_eq!(
+            sandbox.prepare(&root, &Run::SignIn("pi".into())),
+            Err("launcher_unavailable")
+        );
     }
 }
 

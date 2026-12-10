@@ -73,6 +73,7 @@ pub fn provider_spec() -> ProviderSpec {
         invitable_sort_order: 2,
         sandbox_env_prefixes: Cow::Borrowed(SANDBOX_ENV_PREFIXES),
         sign_in_args: &["login"],
+        remote_sign_in_args: &["login", "--device-auth"],
         ..Default::default()
     }
 }
