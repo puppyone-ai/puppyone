@@ -161,6 +161,19 @@ impl WindowCloud {
         cx.notify();
     }
 
+    /// "Sign up": the same browser sign-in, opened on the web's sign-up page.
+    fn submit_sign_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = self.sign_in.as_mut() {
+            state.submitted = true;
+            state.submitted_epoch = account::snapshot(cx).map(|s| s.epoch);
+        }
+        if !account::sign_up(cx) {
+            self.close_sign_in(window, cx);
+            return;
+        }
+        cx.notify();
+    }
+
     pub(super) fn sign_in_dialog(
         &mut self,
         window: &mut Window,
@@ -306,6 +319,21 @@ impl WindowCloud {
                             .color(theme::on_solid()),
                     )
                     .on_click(cx.listener(|s, _, window, cx| s.submit_sign_in(window, cx))),
+            )
+            .child(
+                Button::new("cloud-sign-in-sign-up")
+                    .debug_selector(|| "cloud-sign-in-sign-up".into())
+                    .variant(ButtonVariant::Outline)
+                    .w_full()
+                    .mt(px(4.))
+                    .label(tr("cloud.auth.signUp"))
+                    .trailing(
+                        Icon::new("external-link")
+                            .with_size(px(14.))
+                            .stroke(1.8)
+                            .color(t.muted),
+                    )
+                    .on_click(cx.listener(|s, _, window, cx| s.submit_sign_up(window, cx))),
             )
             .child(
                 Button::new("cloud-sign-in-later")

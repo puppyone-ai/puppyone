@@ -285,7 +285,14 @@ impl Broker {
     pub fn sign_in(self: &Arc<Self>) {
         self.sign_in_until(Instant::now() + Duration::from_secs(600));
     }
+    /// The same browser sign-in, opened on the web's sign-up page.
+    pub fn sign_up(self: &Arc<Self>) {
+        self.start(Entry::SignUp, Instant::now() + Duration::from_secs(600));
+    }
     pub(super) fn sign_in_until(self: &Arc<Self>, deadline: Instant) {
+        self.start(Entry::SignIn, deadline);
+    }
+    fn start(self: &Arc<Self>, entry: Entry, deadline: Instant) {
         let Ok(fence) = self.begin(Status::SigningIn) else {
             return;
         };
@@ -303,7 +310,7 @@ impl Broker {
             let result = broker
                 .remote
                 .providers(&environment, &fence)
-                .and_then(|_| callback::run(&broker, environment, locale, &fence));
+                .and_then(|_| callback::run(&broker, environment, entry, locale, &fence));
             if let Err(error) = result {
                 broker.fail(&fence, error);
             }

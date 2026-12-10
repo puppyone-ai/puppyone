@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "好了会自动发出",
   "cloud.agentCompute.status.thenSignIn": "好了会自动打开登录页",
   "cloud.agentCompute.thisComputer": "这台云电脑",
+  "cloud.auth.signUp": "注册账号",
   "cloud.catalog.projectLimitReached": "当前空间已达到云电脑数量上限，请升级套餐或删除一台现有云电脑后再新建。",
   "cloud.personalAgent.cancelAuth": "取消",
   "cloud.personalAgent.copyCode": "复制",

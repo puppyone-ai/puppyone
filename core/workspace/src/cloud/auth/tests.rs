@@ -556,6 +556,38 @@ fn reopening_a_pending_sign_in_shows_the_same_page_of_the_same_attempt() {
     assert_eq!(snapshot(&broker).status, Status::SigningIn);
     broker.shutdown();
 }
+/// The App's "Sign up" opens the web's sign-up page (`/login?mode=signup`)
+/// with the same Desktop handoff; "Sign in" keeps the plain sign-in page.
+#[test]
+fn sign_up_opens_the_web_sign_up_page_with_the_same_handoff() {
+    let opened = |entry: Entry| {
+        let remote = Arc::new(FakeRemote::default());
+        let (broker, browser) = Broker::new(env(), remote, Arc::new(MemoryStore::default()));
+        match entry {
+            Entry::SignIn => broker.sign_in(),
+            Entry::SignUp => broker.sign_up(),
+        }
+        let mut event = None;
+        wait(|| {
+            event = browser.try_recv().ok();
+            event.is_some()
+        });
+        assert_eq!(snapshot(&broker).status, Status::SigningIn);
+        broker.shutdown();
+        url::Url::parse(&event.unwrap().url).unwrap()
+    };
+    let up = opened(Entry::SignUp);
+    let query = |url: &url::Url, key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    assert_eq!(up.path(), "/login");
+    assert_eq!(query(&up, "mode").as_deref(), Some("signup"));
+    assert_eq!(query(&up, "client").as_deref(), Some("desktop"));
+    assert!(query(&up, "desktop_state").is_some() && query(&up, "code_challenge").is_some());
+    assert_eq!(query(&opened(Entry::SignIn), "mode"), None);
+}
 #[test]
 fn retry_performs_network_validation_even_when_old_access_token_is_not_expired() {
     let (broker, remote, _) = setup();

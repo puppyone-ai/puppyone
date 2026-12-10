@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "Your message sends when it's ready",
   "cloud.agentCompute.status.thenSignIn": "The sign-in page opens when it's ready",
   "cloud.agentCompute.thisComputer": "this cloud computer",
+  "cloud.auth.signUp": "Sign up",
   "cloud.catalog.projectLimitReached": "This space has reached its Cloud machine limit. Upgrade your plan or remove an existing machine to create another.",
   "cloud.personalAgent.cancelAuth": "Cancel",
   "cloud.personalAgent.copyCode": "Copy",

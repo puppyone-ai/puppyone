@@ -10,7 +10,7 @@ mod transport;
 #[cfg(any(test, feature = "test-support"))]
 pub use http::connect_test_exec_websocket;
 pub use http::get_json;
-pub use model::{Environment, Error, Snapshot, Status};
+pub use model::{Entry, Environment, Error, Snapshot, Status};
 pub use service::{Broker, BrowserEvent};
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 mod fixtures;

@@ -177,6 +177,7 @@
   "cloud.agentCompute.status.thenSend": "準備ができたらメッセージを自動で送信します",
   "cloud.agentCompute.status.thenSignIn": "準備ができたらサインインページを自動で開きます",
   "cloud.agentCompute.thisComputer": "このクラウドコンピューター",
+  "cloud.auth.signUp": "新規登録",
   "cloud.catalog.projectLimitReached": "このスペースのクラウドマシン上限に達しました。別のマシンを作成するには、プランをアップグレードするか既存のマシンを削除してください。",
   "cloud.personalAgent.cancelAuth": "キャンセル",
   "cloud.personalAgent.copyCode": "コピー",

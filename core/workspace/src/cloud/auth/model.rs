@@ -432,6 +432,15 @@ impl Session {
         self.until > Instant::now() + Duration::from_secs(60)
     }
 }
+/// Which page of the web sign-in the browser opens; the attempt is the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Entry {
+    /// "Sign in to puppyone", which links to sign-up.
+    #[default]
+    SignIn,
+    /// "Create your account" (`/login?mode=signup`), Cursor's App "Sign Up".
+    SignUp,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     SignedOut,
