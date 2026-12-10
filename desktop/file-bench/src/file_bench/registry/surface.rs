@@ -23,7 +23,7 @@ use crate::{
 #[cfg(any(test, feature = "test-support"))]
 use gpui::SharedString;
 use gpui::{AnyElement, App, FocusHandle, Pixels, Point, Subscription, Window};
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 /// `DocumentDropTargetRegistration`: a document that takes a dropped image
 /// (window coordinates throughout). The pane routes the drag; the document
@@ -281,6 +281,12 @@ pub trait ViewerSurface {
     /// (`requestDocumentAnchorReveal`); `false` when the document has no
     /// such target or the viewer cannot reveal positions.
     fn reveal_fragment(&self, _fragment: &str, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
+    /// Scrolls the source byte `range` (a backlink's link) into view and
+    /// puts the caret at its start; `false` when the viewer has no text
+    /// positions.
+    fn reveal_text(&self, _range: Range<usize>, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
     /// Dispatches a typed host command (`RG-21`).

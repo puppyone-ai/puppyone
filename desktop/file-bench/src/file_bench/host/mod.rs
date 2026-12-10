@@ -227,14 +227,24 @@ pub struct DocumentEditor {
     opening_failure: Option<SharedString>,
     /// The pane's file is being read.
     loading: bool,
-    /// A link's fragment waiting for its document (`name`, `fragment`):
-    /// revealed when that document opens here.
-    pending_reveal: Option<(String, String)>,
-    /// The fragment revealed by the `Open` just received: the fresh open's
-    /// restored view state must not scroll it away.
-    revealed_on_open: Option<String>,
+    /// A link's fragment (or a backlink's source range) waiting for its
+    /// document (`name`, what to reveal): revealed when that document opens
+    /// here.
+    pending_reveal: Option<(String, Reveal)>,
+    /// What the `Open` just received revealed: the fresh open's restored
+    /// view state must not scroll it away.
+    revealed_on_open: Option<Reveal>,
     #[cfg(test)]
     custom_factory: Option<SurfaceFactory>,
+}
+
+/// What a document opened from a link or a backlink shows first.
+#[derive(Clone, Debug, PartialEq)]
+enum Reveal {
+    /// A heading, an element id or a CSV row anchor.
+    Fragment(String),
+    /// A source byte range.
+    Text(std::ops::Range<usize>),
 }
 
 impl EventEmitter<ClientMessage> for DocumentEditor {}
@@ -435,23 +445,40 @@ impl DocumentEditor {
         }
         // A link opened this document at a heading: the heading wins over
         // where the document was last left.
-        if let Some(fragment) = self.revealed_on_open.take() {
-            self.reveal(&fragment, window, cx);
+        if let Some(reveal) = self.revealed_on_open.take() {
+            self.reveal(&reveal, window, cx);
         }
     }
 
-    /// Reveal a link's fragment in the shown document.
-    fn reveal(&mut self, fragment: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Reveal a link's fragment, or a source range, in the shown document.
+    fn reveal(&mut self, reveal: &Reveal, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_faulted() {
             return false;
         }
         let Some(surface) = &self.surface else {
             return false;
         };
-        catch_unwind(AssertUnwindSafe(|| {
-            surface.reveal_fragment(fragment, window, cx)
+        catch_unwind(AssertUnwindSafe(|| match reveal {
+            Reveal::Fragment(fragment) => surface.reveal_fragment(fragment, window, cx),
+            Reveal::Text(range) => surface.reveal_text(range.clone(), window, cx),
         }))
         .unwrap_or(false)
+    }
+
+    /// A reveal for `name`: at once when it is shown, else when it opens.
+    fn receive_reveal(
+        &mut self,
+        name: &str,
+        reveal: Reveal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shows(name) {
+            self.pending_reveal = None;
+            self.reveal(&reveal, window, cx);
+        } else {
+            self.pending_reveal = Some((name.to_owned(), reveal));
+        }
     }
 
     /// Whether the shown document is `name` (a workspace path).
@@ -917,12 +944,10 @@ impl DocumentEditor {
         self.revealed_on_open = None;
         match message {
             HostMessage::Reveal { name, fragment } => {
-                if self.shows(name) {
-                    self.pending_reveal = None;
-                    self.reveal(fragment, window, cx);
-                } else {
-                    self.pending_reveal = Some((name.clone(), fragment.clone()));
-                }
+                self.receive_reveal(name, Reveal::Fragment(fragment.clone()), window, cx)
+            }
+            HostMessage::RevealText { name, range } => {
+                self.receive_reveal(name, Reveal::Text(range.clone()), window, cx)
             }
             HostMessage::Context { id, context } => {
                 self.active_context = Some((id.clone(), context.clone()));
@@ -1046,11 +1071,11 @@ impl DocumentEditor {
                 if let Some(msg) = factory_panic {
                     self.install_faulted_surface("open_surface", msg, cx);
                 }
-                if let Some((_, fragment)) = self.pending_reveal.take_if(|(target, _)| {
+                if let Some((_, reveal)) = self.pending_reveal.take_if(|(target, _)| {
                     target.trim_start_matches('/') == name.trim_start_matches('/')
-                }) && self.reveal(&fragment, window, cx)
+                }) && self.reveal(&reveal, window, cx)
                 {
-                    self.revealed_on_open = Some(fragment);
+                    self.revealed_on_open = Some(reveal);
                 }
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }

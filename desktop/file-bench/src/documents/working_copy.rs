@@ -178,6 +178,9 @@ pub struct WorkingCopy {
     inherited_models: Option<DocumentModels>,
 
     pub(super) deferred_document: Option<Document>,
+    /// How many writes of this copy's text completed: a workspace index of
+    /// document contents (backlinks) reads the saved text when it changes.
+    pub saves: u64,
     pub(super) saved_at: Option<Instant>,
     pub(super) saving_since: Option<Instant>,
     pub(super) save_announced: bool,
@@ -277,6 +280,7 @@ impl Default for WorkingCopy {
             models: None,
             inherited_models: None,
             deferred_document: None,
+            saves: 0,
             saved_at: None,
             saving_since: None,
             save_announced: false,
@@ -2451,6 +2455,7 @@ impl WorkingCopy {
                             let saved_doc = result.unwrap().document;
                             self.remove_draft_entry(&saved_doc);
                             self.document = Some(saved_doc);
+                            self.saves += 1;
                             self.deferred_document = None;
                             self.error = None;
                             self.save_error = None;

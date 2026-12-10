@@ -449,6 +449,17 @@ impl ViewerSurface for TextSurface {
         })
     }
 
+    /// A backlink's link: its block scrolls to the top, the caret to its start.
+    fn reveal_text(&self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut App) -> bool {
+        use super::core::interaction::outline::rail::JUMP_MARGIN;
+        self.editor.update(cx, |e, cx| {
+            let start = e.state().doc.clamp(range.start);
+            e.set_selection(Selection::cursor(start), cx);
+            e.scroll_to_top_of(start, JUMP_MARGIN, cx);
+            true
+        })
+    }
+
     fn command(&self, cmd: HostCommand, window: &mut Window, cx: &mut App) {
         match cmd {
             HostCommand::Source => {

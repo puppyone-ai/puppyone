@@ -340,6 +340,34 @@ impl Runtime {
             self.open_reference(path, fragment, wake);
         }
     }
+    /// Open a backlink's source (`path`, workspace-relative) where it links:
+    /// a Markdown link's source range, a CSV cell's row anchor.
+    pub fn open_backlink(
+        &mut self,
+        path: PathBuf,
+        location: &crate::file_bench::navigation::Location,
+        wake: &Wake,
+    ) {
+        use crate::file_bench::navigation::Location;
+        if self.file_window {
+            return;
+        }
+        // A link followed earlier and still being probed no longer opens.
+        self.reference_serial += 1;
+        self.begin(Intent::OpenFile(path.clone()), wake);
+        let name = path.to_string_lossy().into_owned();
+        let message = match location {
+            Location::Text { range, .. } => HostMessage::RevealText {
+                name,
+                range: range.clone(),
+            },
+            Location::Cell { .. } => HostMessage::Reveal {
+                name,
+                fragment: location.anchor().unwrap_or_default(),
+            },
+        };
+        self.deliver_reveal(&path, message);
+    }
     /// `requestDocumentAnchorReveal`: the slot showing `path` reveals
     /// `fragment` once its document is shown (at once when it already is).
     fn reveal(&mut self, path: &Path, fragment: String) {
@@ -347,6 +375,11 @@ impl Runtime {
             name: path.to_string_lossy().into_owned(),
             fragment,
         };
+        self.deliver_reveal(path, message);
+    }
+    /// A reveal goes to the slot showing `path`, or waits for the one that
+    /// will.
+    fn deliver_reveal(&mut self, path: &Path, message: HostMessage) {
         let key = self
             .workspace
             .as_ref()

@@ -64,6 +64,14 @@ pub enum HostMessage {
         name: String,
         fragment: String,
     },
+    /// Reveal a source range once the document is shown (a backlink's
+    /// link): the view scrolls to it and puts the caret there. One-shot,
+    /// like [`HostMessage::Reveal`].
+    RevealText {
+        /// The document's workspace path.
+        name: String,
+        range: std::ops::Range<usize>,
+    },
     /// Per-open-instance document context delivered before `Open` / `OpenResource` / `Oversized` (`RG-10`, `RG-11`, `RG-01`).
     Context {
         id: String,

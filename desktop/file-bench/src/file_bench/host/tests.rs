@@ -2239,3 +2239,71 @@ fn a_link_reveal_opens_a_table_at_its_cell(cx: &mut TestAppContext) {
         Some((60, 1, "item 60".to_string()))
     );
 }
+
+/// A backlink opens its Markdown source at the link: the source range waits
+/// for its document, then its block scrolls to the top and the caret sits
+/// at the link's start, over where the document was last left.
+#[gpui::test]
+fn a_backlink_reveal_opens_markdown_at_the_linking_text(cx: &mut TestAppContext) {
+    use crate::file_bench::workbench::view_state::SurfaceViewState;
+    let (view, _, cx) = setup(cx, "a.md", "# A\n");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    draw(cx);
+    let text = format!(
+        "# Top\n\n{}See [[Spec]] here.\n\n{}",
+        "Body.\n\n".repeat(80),
+        "More.\n\n".repeat(80)
+    );
+    let link = text.find("[[Spec]]").unwrap();
+    view.update_in(cx, |v, w, cx| {
+        v.receive(
+            &HostMessage::RevealText {
+                name: "notes/b.md".into(),
+                range: link..link + 8,
+            },
+            w,
+            cx,
+        );
+        v.receive(
+            &HostMessage::Open {
+                id: "doc-2".into(),
+                name: "notes/b.md".into(),
+                text: text.clone(),
+                revision: 0,
+                external: false,
+            },
+            w,
+            cx,
+        );
+        v.restore_view_state(
+            &SurfaceViewState {
+                scroll_y: 0.,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let editor = view.read_with(cx, |v, _| {
+        v.surface
+            .as_ref()
+            .and_then(|s| s.as_test_probe())
+            .and_then(|p| p.editor_view())
+            .unwrap()
+    });
+    let (caret, below_top) = editor.read_with(cx, |e, _| {
+        (
+            e.state().selection,
+            e.block_top_of(link).unwrap() - e.scroll_top(),
+        )
+    });
+    assert_eq!((caret.from(), caret.to()), (link, link));
+    assert!((below_top - 16.).abs() <= 1., "the link sits {below_top}px below the top");
+}

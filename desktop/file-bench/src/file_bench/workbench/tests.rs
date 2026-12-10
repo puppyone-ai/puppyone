@@ -735,3 +735,71 @@ fn a_link_at_a_heading_opens_its_document_and_asks_its_pane_to_reveal_it() {
     assert_eq!(r.active_slot(), b);
     assert!(reveal(&mut r).is_empty());
 }
+/// A backlink opens its source where it links: a Markdown source is asked
+/// to reveal the link's source range, a table the record's row anchor.
+#[test]
+fn a_backlink_opens_its_source_at_the_link() {
+    use crate::file_bench::navigation::Location;
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("a.md"), "# A\n").unwrap();
+    std::fs::create_dir(temp.path().join("notes")).unwrap();
+    std::fs::write(temp.path().join("notes/b.md"), "# B\n\nSee [[a]].\n").unwrap();
+    std::fs::write(temp.path().join("t.csv"), "Name,Link\nx,[[a]]\n").unwrap();
+    let wake = Wake::default();
+    let mut r = Runtime::default();
+    workspace(&mut r, &wake, temp.path().into());
+    let a = open(&mut r, &wake, "a.md");
+    r.take_outgoing();
+    let reveals = |r: &mut Runtime| {
+        r.take_outgoing()
+            .into_iter()
+            .filter_map(|(slot, m)| match m {
+                HostMessage::Reveal { name, fragment } => Some((slot, name, format!("#{fragment}"))),
+                HostMessage::RevealText { name, range } => {
+                    Some((slot, name, format!("{range:?}")))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    r.open_backlink(
+        "notes/b.md".into(),
+        &Location::Text {
+            line: 3,
+            range: 9..14,
+        },
+        &wake,
+    );
+    let asked = reveals(&mut r);
+    wait(&mut r, &wake, |r| {
+        r.opened()
+            .is_some_and(|(_, p)| p == std::path::Path::new("notes/b.md"))
+    });
+    let b = r.active_slot();
+    assert_ne!(a, b);
+    assert_eq!(asked, [(b, "notes/b.md".to_string(), "9..14".to_string())]);
+    r.take_outgoing();
+    r.open_backlink("t.csv".into(), &Location::Cell { row: 1, column: 2 }, &wake);
+    let asked = reveals(&mut r);
+    wait(&mut r, &wake, |r| {
+        r.opened()
+            .is_some_and(|(_, p)| p == std::path::Path::new("t.csv"))
+    });
+    let t = r.active_slot();
+    assert_eq!(asked, [(t, "t.csv".to_string(), "#row=1&col=2".to_string())]);
+    // Already open: its pane reveals at once.
+    r.take_outgoing();
+    r.open_backlink(
+        "notes/b.md".into(),
+        &Location::Text {
+            line: 3,
+            range: 9..14,
+        },
+        &wake,
+    );
+    assert_eq!(r.active_slot(), b);
+    assert_eq!(
+        reveals(&mut r),
+        [(b, "notes/b.md".to_string(), "9..14".to_string())]
+    );
+}
