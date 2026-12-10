@@ -1,6 +1,6 @@
 //! Cloud Agent Compute in the window: the person's own CLIs on their cloud
 //! computers. What they are and how they get ready lives in core
-//! (`po_session::…::cloud_byo::agent_compute`); here are the window's parts:
+//! (`po_client::…::cloud_byo::agent_compute`); here are the window's parts:
 //! - [`store`]: the GPUI entity that drives core's [`PersonalAgents`];
 //! - [`status_row`]: draws the one status line under the composer;
 //! - [`picker_rows`]: the Cloud model picker's rows, trigger summaries and the
@@ -18,7 +18,7 @@ pub use picker_rows::{
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use po_session::features::session_ports::cloud_byo::agent_compute::{
+pub use po_client::features::session_ports::cloud_byo::agent_compute::{
     ActiveOAuthFlow, CloudCliReadiness, CloudStatusRow, LoopbackOAuthRelay, LoopbackRelayError,
     OAuthFlowError, PersonalAgentSelection, PersonalAgents, PersonalVmState, ProjectPersonalAgent,
     StatusAction, StatusTone, cli_account_name, cli_plan_name, cloud_cli_readiness,
@@ -38,7 +38,7 @@ use std::path::PathBuf;
 
 // How the chat names the CLIs: core names them from po-agent's provider
 // catalog (the same names the session port records).
-pub use po_session::features::session_ports::cloud_byo::{
+pub use po_client::features::session_ports::cloud_byo::{
     cli_icon_key, cli_label, cloud_byo_agent_from_installation_id, cloud_byo_installation_id,
     default_cloud_byo_agent, default_cloud_byo_agents, reasoning_effort_as_str,
     reasoning_effort_from_str,

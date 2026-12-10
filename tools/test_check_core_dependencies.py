@@ -49,14 +49,14 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         found = self.scan(
             {
                 "core/contracts/Cargo.toml": crate("po-contracts", '[dependencies]\nserde = { workspace = true }\n'),
-                "core/session/Cargo.toml": crate(
-                    "po-session",
+                "core/client/Cargo.toml": crate(
+                    "po-client",
                     '[dependencies]\npo-contracts = { path = "../contracts" }\n'
                     'russh = { path = "../../vendor/russh" }\n'
                     'reqwest = { package = "zed-reqwest", version = "0.12" }\n',
                 ),
                 "mobile/bridge/Cargo.toml": crate(
-                    "po-mobile", '[dependencies]\npo-session = { path = "../../core/session" }\n'
+                    "po-mobile", '[dependencies]\npo-client = { path = "../../core/client" }\n'
                 ),
             }
         )
@@ -105,37 +105,37 @@ class CheckCoreDependenciesTests(unittest.TestCase):
     def test_core_may_not_reach_up_into_mobile(self) -> None:
         found = self.scan(
             {
-                "core/session/Cargo.toml": crate(
-                    "po-session", '[dev-dependencies]\npo-mobile = { path = "../../mobile/bridge" }\n'
+                "core/client/Cargo.toml": crate(
+                    "po-client", '[dev-dependencies]\npo-mobile = { path = "../../mobile/bridge" }\n'
                 ),
                 "mobile/bridge/Cargo.toml": crate("po-mobile"),
             }
         )
         self.assertEqual(
             found,
-            ["core/session/Cargo.toml [dev-dependencies] po-mobile: path ../../mobile/bridge leaves core/vendor"],
+            ["core/client/Cargo.toml [dev-dependencies] po-mobile: path ../../mobile/bridge leaves core/vendor"],
         )
 
 
     def test_the_host_program_composes_core_but_never_the_desktop_gpui_or_the_client(self) -> None:
         found = self.scan(
             {
-                "core/session/Cargo.toml": crate("po-session"),
+                "core/client/Cargo.toml": crate("po-client"),
                 "core/providers/Cargo.toml": crate("po-providers"),
                 "host/app/Cargo.toml": crate(
                     "puppyone-host",
                     '[dependencies]\npo-providers = { path = "../../core/providers" }\n'
-                    'po-session = { path = "../../core/session" }\n'
+                    'po-client = { path = "../../core/client" }\n'
                     'po-ui = { path = "../../desktop/ui" }\n'
                     'gpui = "0.2"\n'
-                    '[dev-dependencies]\npo-session = { path = "../../core/session" }\n',
+                    '[dev-dependencies]\npo-client = { path = "../../core/client" }\n',
                 ),
             }
         )
         self.assertEqual(
             found,
             [
-                "host/app/Cargo.toml [dependencies] po-session: the Host program may not depend on the client"
+                "host/app/Cargo.toml [dependencies] po-client: the Host program may not depend on the client"
                 " (only its tests may)",
                 "host/app/Cargo.toml [dependencies] po-ui: path ../../desktop/ui leaves core/host/vendor",
                 "host/app/Cargo.toml [dependencies] po-ui: desktop crate po-ui",
@@ -150,8 +150,8 @@ class CheckCoreDependenciesTests(unittest.TestCase):
             {
                 "core/agent/Cargo.toml": crate("po-agent"),
                 "core/providers/Cargo.toml": crate("po-providers"),
-                "core/session/Cargo.toml": crate(
-                    "po-session",
+                "core/client/Cargo.toml": crate(
+                    "po-client",
                     '[dependencies]\npo-agent = { path = "../agent" }\n'
                     'providers = { package = "po-providers", path = "../providers" }\n'
                     '[dev-dependencies]\npo-providers = { path = "../providers" }\n',
@@ -161,9 +161,9 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
-                "core/session/Cargo.toml [dependencies] po-agent: the client may not link the Agent engine"
+                "core/client/Cargo.toml [dependencies] po-agent: the client may not link the Agent engine"
                 " (only its tests may)",
-                "core/session/Cargo.toml [dependencies] providers: the client may not link the Agent engine"
+                "core/client/Cargo.toml [dependencies] providers: the client may not link the Agent engine"
                 " (only its tests may)",
             ],
         )
@@ -175,8 +175,8 @@ class CheckCoreDependenciesTests(unittest.TestCase):
             {
                 "core/agent/Cargo.toml": crate("po-agent"),
                 "core/providers/Cargo.toml": crate("po-providers"),
-                "core/session/Cargo.toml": crate(
-                    "po-session",
+                "core/client/Cargo.toml": crate(
+                    "po-client",
                     '[dependencies]\npo-agent = { path = "../agent", optional = true }\n'
                     'po-providers = { path = "../providers", optional = true }\n'
                     '[features]\ntest-support = ["dep:po-agent", "po-providers/test-support"]\n'
@@ -188,7 +188,7 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
-                "core/session/Cargo.toml [dependencies] po-providers: the client may not link the Agent engine"
+                "core/client/Cargo.toml [dependencies] po-providers: the client may not link the Agent engine"
                 " (only its tests may; feature engine turns it on)",
             ],
         )
@@ -196,15 +196,15 @@ class CheckCoreDependenciesTests(unittest.TestCase):
     def test_core_may_not_reach_up_into_the_host_program(self) -> None:
         found = self.scan(
             {
-                "core/session/Cargo.toml": crate(
-                    "po-session", '[dev-dependencies]\nhost = { package = "puppyone-host", path = "../../host/app" }\n'
+                "core/client/Cargo.toml": crate(
+                    "po-client", '[dev-dependencies]\nhost = { package = "puppyone-host", path = "../../host/app" }\n'
                 ),
                 "host/app/Cargo.toml": crate("puppyone-host"),
             }
         )
         self.assertEqual(
             found,
-            ["core/session/Cargo.toml [dev-dependencies] host: path ../../host/app leaves core/vendor"],
+            ["core/client/Cargo.toml [dev-dependencies] host: path ../../host/app leaves core/vendor"],
         )
 
 
@@ -272,8 +272,8 @@ class ClientEngineReferenceTests(unittest.TestCase):
     def test_contract_references_and_the_root_alias_are_not_engine_references(self) -> None:
         found = self.check(
             {
-                "core/session/src/lib.rs": "pub(crate) use po_agent::agent;\n",
-                "core/session/src/chat.rs": "use crate::agent::contract::protocol::AgentRequest;\n"
+                "core/client/src/lib.rs": "pub(crate) use po_agent::agent;\n",
+                "core/client/src/chat.rs": "use crate::agent::contract::protocol::AgentRequest;\n"
                 "use crate::agent::agent_error::AgentError;\n",
             }
         )
@@ -282,7 +282,7 @@ class ClientEngineReferenceTests(unittest.TestCase):
     def test_a_new_engine_reference_fails(self) -> None:
         found = self.check(
             {
-                "core/session/src/chat.rs": (
+                "core/client/src/chat.rs": (
                     "use crate::agent::application::agent_service::AgentService;\n"
                     "use crate::agent::{host, contract};\n"
                     "fn f() { po_agent::agent::host::start(); }\n"
@@ -292,23 +292,23 @@ class ClientEngineReferenceTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
-                "core/session/src/chat.rs: 3 Agent engine reference(s), baseline 0"
+                "core/client/src/chat.rs: 3 Agent engine reference(s), baseline 0"
                 " (reach the Agent host through the Host protocol)"
             ],
         )
 
     def test_baselined_references_may_only_shrink(self) -> None:
         files = {
-            "core/session/src/old.rs": "use crate::agent::host::AgentHostHandle;\nuse crate::agent::host::X;\n",
-            "core/client/src/renamed.rs": "use crate::agent::storage::Store;\n",
+            "core/client/src/old.rs": "use crate::agent::host::AgentHostHandle;\nuse crate::agent::host::X;\n",
+            "core/client/src/other.rs": "use crate::agent::storage::Store;\n",
         }
         self.assertEqual(
-            self.check(files, {"core/session/src/old.rs": 3, "core/client/src/renamed.rs": 1}), []
+            self.check(files, {"core/client/src/old.rs": 3, "core/client/src/other.rs": 1}), []
         )
         self.assertEqual(
-            self.check(files, {"core/session/src/old.rs": 1, "core/client/src/renamed.rs": 1}),
+            self.check(files, {"core/client/src/old.rs": 1, "core/client/src/other.rs": 1}),
             [
-                "core/session/src/old.rs: 2 Agent engine reference(s), baseline 1"
+                "core/client/src/old.rs: 2 Agent engine reference(s), baseline 1"
                 " (reach the Agent host through the Host protocol)"
             ],
         )

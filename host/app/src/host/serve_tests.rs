@@ -3,7 +3,7 @@ use crate::host::testing::{API, DEVICE, Relay, gateways, provision};
 use crate::workspace::hosts::control;
 use crate::workspace::hosts::process::state_dir;
 use crate::workspace::hosts::remote::runtime;
-use po_session::features::session_ports::local::HostConnection;
+use po_client::features::session_ports::local::HostConnection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

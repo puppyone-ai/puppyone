@@ -34,7 +34,7 @@ po-platform = { path = "../../core/platform", features = ["test-support"] }
 po-providers = { path = "../../core/providers", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
 # The Host's end-to-end tests drive it through the real client.
-po-session = { path = "../../core/session", features = ["test-support"] }
+po-client = { path = "../../core/client", features = ["test-support"] }
 futures-util = "0.3"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

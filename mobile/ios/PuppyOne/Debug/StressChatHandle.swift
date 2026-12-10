@@ -49,7 +49,7 @@ final class StressSource: Sendable {
         """
         ## Batch \(index + 1) Summary
 
-        Analyzed **\(40 + index)** records in `metrics/batch_\(index + 1).csv` and cross-checked `core/session/src/lib.rs:\(10 + index)`.
+        Analyzed **\(40 + index)** records in `metrics/batch_\(index + 1).csv` and cross-checked `core/client/src/lib.rs:\(10 + index)`.
 
         | Stage | p50 (ms) | p95 (ms) | Status |
         | :--- | ---: | ---: | :---: |

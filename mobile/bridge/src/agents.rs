@@ -15,12 +15,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use po_contracts::wake::Wake;
-use po_session::features::chat_session::domain::session_controls::AgentSessionControlId;
-use po_session::features::session_ports::cloud_byo::agent_compute::{
+use po_client::features::chat_session::domain::session_controls::AgentSessionControlId;
+use po_client::features::session_ports::cloud_byo::agent_compute::{
     Access, Job, Pace, PersonalAgentSelection, PersonalAgents, PersonalVmState, StatusAction,
     StatusTone, Step, cloud_status_row_model, starter,
 };
-use po_session::features::session_ports::cloud_byo::{
+use po_client::features::session_ports::cloud_byo::{
     ByoExecContext, cli_icon_key, cli_label, default_cloud_byo_agents, reasoning_effort_as_str,
 };
 use po_workspace::cloud::auth::Cancellation;
@@ -335,7 +335,7 @@ impl AgentsCore {
                 .filter(|d| !d.auth_methods.is_empty())
                 .map(|d| d.supports_device_code())
                 .unwrap_or_else(|| {
-                    po_session::features::session_ports::cloud_byo::agent_compute::preferred_auth_method(cli, None)
+                    po_client::features::session_ports::cloud_byo::agent_compute::preferred_auth_method(cli, None)
                         == agent_compute_api::CloudCliAuthMethod::DeviceCode
                 });
             clis.push(CliAgentInfo {

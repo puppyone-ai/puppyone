@@ -3,7 +3,7 @@
 # po-contracts ← po-platform ← po-workspace ← po-agent (the Agent engine:
 # sessions, turns, protocols, transports; it names no product) ←
 # po-providers (the Agent products: one folder per product, installed into
-# the engine's registries) ← po-session (the application layer: chats,
+# the engine's registries) ← po-client (the application layer: chats,
 # where they run, the Cloud stores, settings). desktop/ is the GPUI app: po-ui, po-file-bench
 # and po-app (the binary). tools/check-core-dependencies.py keeps GPUI and
 # desktop/ out of core/ and mobile/.

@@ -8,8 +8,8 @@ Every chat conversation surface in PuppyOne (**this computer**, **another comput
 - **ONE workbench tab**: `UnifiedChatItem`
 - **ONE reusable GPUI primitive library**: `features/chat_session/ui/`
 - **ONE GPUI-free presentation domain**: `features/chat_session/domain/`, with the session
-  client `session/` and every session port but `local`, in the `po-session` crate
-  (`core/session/src/features/…`) so other front ends share them; this folder holds the views
+  client `session/` and every session port but `local`, in the `po-client` crate
+  (`core/client/src/features/…`) so other front ends share them; this folder holds the views
 - **ONE Provider-scoped billing / compute dock**: `features/chat_session/compute_dock.rs`
 
 ---

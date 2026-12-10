@@ -14,25 +14,25 @@ use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part};
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::wake::Wake;
-use po_session::features::chat_session::domain::activity_presentation::{
+use po_client::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
 };
-use po_session::features::chat_session::domain::agent_tool_steps::{
+use po_client::features::chat_session::domain::agent_tool_steps::{
     AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
 };
-use po_session::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
-use po_session::features::chat_session::domain::stream_presentation::{
+use po_client::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
+use po_client::features::chat_session::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
 };
-use po_session::features::chat_session::domain::transcript_rows::{
+use po_client::features::chat_session::domain::transcript_rows::{
     STANDARD_CONTROL_SIZE, build_agent_timeline,
 };
-use po_session::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
-use po_session::features::chat_session::session::UnifiedSessionController;
-use po_session::features::session_ports::cloud_byo::{
+use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
+use po_client::features::chat_session::session::UnifiedSessionController;
+use po_client::features::session_ports::cloud_byo::{
     self as byo_store, CloudByoSessionPort, reasoning_effort_from_str,
 };
-use po_session::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub};
+use po_client::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub};
 use po_workspace::workspace::cloud::{agent, agent_compute_api};
 
 use crate::markdown::{self, MdBlockInfo};

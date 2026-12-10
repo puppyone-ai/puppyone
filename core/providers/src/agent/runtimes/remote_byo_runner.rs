@@ -41,7 +41,7 @@ use tokio::task::spawn_local;
 pub use crate::workspace::cloud::remote_byo::{RemoteByoInspection, RemoteByoTurnRequest};
 
 // The update vocabulary is part of the Agent contract: the session port
-// that reads these updates (po-session) does not depend on po-agent.
+// that reads these updates (po-client) does not depend on po-agent.
 pub use crate::agent::contract::remote_byo::RemoteByoUpdate;
 
 /// Terminal outcome returned when [`run_remote_byo_turn_local`] finishes.

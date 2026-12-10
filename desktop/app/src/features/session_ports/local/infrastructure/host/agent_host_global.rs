@@ -18,7 +18,7 @@ impl Global for AgentHostGlobal {}
 #[derive(Clone)]
 pub struct InProcessEngine(pub AgentHostHandle);
 
-impl po_session::features::session_ports::local::AgentHostLink for InProcessEngine {
+impl po_client::features::session_ports::local::AgentHostLink for InProcessEngine {
     fn open_window(&self, window: u64, sink: crate::agent::contract::protocol::EventSink) {
         self.0.open_window(window, sink);
     }
@@ -27,7 +27,7 @@ impl po_session::features::session_ports::local::AgentHostLink for InProcessEngi
         &self,
         window: u64,
         request: crate::agent::contract::protocol::AgentRequest,
-    ) -> po_session::features::session_ports::local::PendingReply {
+    ) -> po_client::features::session_ports::local::PendingReply {
         Box::pin(self.0.request(window, request))
     }
 

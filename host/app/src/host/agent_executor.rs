@@ -1676,7 +1676,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let caps = port.capabilities();
@@ -1723,7 +1723,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let waiting = port
@@ -2465,7 +2465,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port");
 
         let mut replica = port
@@ -2584,7 +2584,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let listed = port.list_sessions(10).expect("list");

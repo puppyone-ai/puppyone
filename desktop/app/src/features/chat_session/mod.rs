@@ -19,9 +19,9 @@ mod presentation;
 mod integration_tests;
 mod ui;
 
-// The chat's logic (domain, session controller) lives in po-session; the
+// The chat's logic (domain, session controller) lives in po-client; the
 // views here render it.
-use po_session::features::chat_session::{domain, session};
+use po_client::features::chat_session::{domain, session};
 
 use gpui::{App, KeyBinding, actions};
 

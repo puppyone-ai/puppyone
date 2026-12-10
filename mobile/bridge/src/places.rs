@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use po_platform::platform;
-use po_session::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_session::features::session_ports::cloud_byo::ByoSessionSummary;
-use po_session::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
+use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
+use po_client::features::session_ports::cloud_byo::ByoSessionSummary;
+use po_client::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{agent, catalog, machines, services};
 use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};

@@ -1,4 +1,4 @@
-//! The window's handle on [`PersonalAgents`] (po-session): every cloud
+//! The window's handle on [`PersonalAgents`] (po-client): every cloud
 //! computer's own CLIs and the steps that get one ready. Core decides; this
 //! GPUI entity supplies the signed-in Cloud access, runs each [`Job`] on the
 //! background executor, hands the result back, puts sign-in codes on the
@@ -15,7 +15,7 @@ use crate::workspace::cloud::agent_compute_api::{CliAgentId, Client, CloudCliAut
 #[cfg(any(test, feature = "dev-capture"))]
 use crate::workspace::cloud::agent_compute_api::{DiscoveredCloudCliAgent, PersonalAgentWorkbench};
 use gpui::*;
-use po_session::features::session_ports::cloud_byo::agent_compute::{
+use po_client::features::session_ports::cloud_byo::agent_compute::{
     Access, Pace, PersonalAgents, Step, UrlOpener,
 };
 use std::ops::{Deref, DerefMut};

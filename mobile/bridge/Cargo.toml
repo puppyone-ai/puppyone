@@ -15,7 +15,7 @@ doctest = false
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace" }
-po-session = { path = "../../core/session" }
+po-client = { path = "../../core/client" }
 # The phone's composition root installs the Agent products: their names and
 # the Personal BYO driver the client runs cloud computers' CLIs with.
 po-providers = { path = "../../core/providers" }

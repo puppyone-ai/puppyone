@@ -1,4 +1,4 @@
-//! Pure preference contracts shared between `po-session` (`settings::preference_types`)
+//! Pure preference contracts shared between `po-client` (`settings::preference_types`)
 //! and `po-ui` (theme & typography): default theme pack id, sidebar pane bounds,
 //! text scale preset, and font selection models. Zero UI framework dependency.
 use serde::{Deserialize, Serialize};

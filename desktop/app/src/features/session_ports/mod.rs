@@ -15,14 +15,14 @@
 //! The contract's `session_port::conformance` suite runs against `memory`,
 //! `local` and `remote_host` (in `workspace/hosts/agent_session/tests.rs`);
 //! the two Cloud ports join it next, over a scripted Cloud.
-// All five session ports live in po-session; desktop only keeps the two
+// All five session ports live in po-client; desktop only keeps the two
 // GPUI adapters for the local host (the process-wide AgentHost global and
 // the window's UiRuntime executor).
 #[path = "local/infrastructure/host/agent_host_global.rs"]
 mod agent_host_global;
 #[path = "local/infrastructure/host/window_runtime.rs"]
 mod window_runtime;
-use po_session::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
+use po_client::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
 
 #[allow(unused_imports)]
 pub use agent_host_global::{InProcessEngine, agent_host};

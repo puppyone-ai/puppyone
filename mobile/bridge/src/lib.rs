@@ -25,7 +25,7 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_session::features::session_ports::cloud_byo::agent_compute::Pace;
+use po_client::features::session_ports::cloud_byo::agent_compute::Pace;
 use po_workspace::cloud::auth::{self, Broker};
 
 pub use account::{AccountState, AccountInfo};
@@ -89,7 +89,7 @@ pub(crate) struct Shared {
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
     /// Core's warm Hubs: one per computer and sign-in, shared by its chats and its chat list.
-    pub hubs: Mutex<po_session::features::session_ports::cloud_hosted::HubPool>,
+    pub hubs: Mutex<po_client::features::session_ports::cloud_hosted::HubPool>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
     /// Personal BYO CLIs (Claude Code, Codex, Copilot, …) on each cloud computer.
@@ -228,7 +228,7 @@ impl Mobile {
         files::open(
             &self.shared,
             computer_id,
-            po_session::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
+            po_client::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }

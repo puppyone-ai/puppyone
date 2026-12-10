@@ -1,6 +1,6 @@
 //! The live updates of one Personal BYO turn: the user's own CLI Agent on
 //! their cloud computer. po-agent's remote runner emits them; the Cloud BYO
-//! session port (po-session) turns them into the chat's runs.
+//! session port (po-client) turns them into the chat's runs.
 use serde_json::Value;
 
 /// Live streaming update emitted during a remote Personal BYO Agent turn.

@@ -19,9 +19,9 @@ pulled GPUI in would pass here; CI's phone-targets job reads the resolved
 tree (`cargo tree -p po-mobile --target …`) for that, and builds the core and
 the bridge for Android and the iOS simulator.
 
-It also keeps the client off the Agent engine. The client crate (po-session,
-to become po-client) speaks to the Agent host through the Host protocol; it
-still reaches into po-agent today, and those references are baselined in
+It also keeps the client off the Agent engine. The client crate (po-client)
+speaks to the Agent host through the Host protocol; its tests still stand an
+engine up, and those references are baselined in
 tools/client-engine-baseline.json. A file may only lose engine references:
 a new file that reaches the engine, or more references in a baselined one,
 fails. `crate::agent::contract` is the shared contract, not the engine.
@@ -53,10 +53,9 @@ REACH = {
     "host": ("core", "host", "vendor"),
     "mobile": ("core", "mobile", "vendor"),
 }
-# The client crate (po-session today, po-client after the rename). The Host
-# program serves clients and never links one; only its tests drive it
-# through the real client.
-CLIENT_PACKAGES = {"po-session", "po-client"}
+# The client crate. The Host program serves clients and never links one;
+# only its tests drive it through the real client.
+CLIENT_PACKAGES = {"po-client"}
 # The Agent engine and the crate that adds the products to it: a client
 # reaches them only through the Host protocol (its tests may link them to
 # stand a Host up).
@@ -77,8 +76,8 @@ def features_enabling(manifest: dict, key: str) -> list[str]:
                 names.append(feature)
                 break
     return names
-# The client crate's sources (po-session today, po-client after the rename).
-CLIENT_SOURCES = ("core/session/src", "core/client/src")
+# The client crate's sources.
+CLIENT_SOURCES = ("core/client/src",)
 ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
 # `crate::agent::<module>` (the engine's tree, aliased in the client's
 # lib.rs), a grouped `crate::agent::{…}` import, or `po_agent::` /

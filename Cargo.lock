@@ -7148,11 +7148,11 @@ dependencies = [
  "objc2-core-video",
  "pdfium-render",
  "po-agent",
+ "po-client",
  "po-contracts",
  "po-file-bench",
  "po-platform",
  "po-providers",
- "po-session",
  "po-ui",
  "po-workspace",
  "portable-pty",
@@ -7181,6 +7181,31 @@ dependencies = [
  "vte",
  "zed-reqwest",
  "zeroize",
+]
+
+[[package]]
+name = "po-client"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64",
+ "blake3",
+ "futures-util",
+ "getrandom 0.3.4",
+ "po-agent",
+ "po-contracts",
+ "po-platform",
+ "po-providers",
+ "po-workspace",
+ "pulldown-cmark",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -7246,10 +7271,10 @@ name = "po-mobile"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "po-client",
  "po-contracts",
  "po-platform",
  "po-providers",
- "po-session",
  "po-workspace",
  "serde_json",
  "tokio",
@@ -7341,31 +7366,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "unicode-normalization",
- "url",
- "uuid",
- "zed-reqwest",
-]
-
-[[package]]
-name = "po-session"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "base64",
- "blake3",
- "futures-util",
- "getrandom 0.3.4",
- "po-agent",
- "po-contracts",
- "po-platform",
- "po-providers",
- "po-workspace",
- "pulldown-cmark",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
  "url",
  "uuid",
  "zed-reqwest",
@@ -7833,10 +7833,10 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "futures-util",
+ "po-client",
  "po-contracts",
  "po-platform",
  "po-providers",
- "po-session",
  "po-workspace",
  "serde",
  "serde_json",

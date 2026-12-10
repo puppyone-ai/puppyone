@@ -13,7 +13,7 @@ path = "src/main.rs"
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
-po-session = { path = "../../core/session" }
+po-client = { path = "../../core/client" }
 po-agent = { path = "../../core/agent" }
 po-providers = { path = "../../core/providers" }
 puppyone-host = { path = "../../host/app" }
@@ -98,7 +98,7 @@ po-platform = { path = "../../core/platform", features = ["test-support"] }
 po-agent = { path = "../../core/agent", features = ["test-support"] }
 po-providers = { path = "../../core/providers", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
-po-session = { path = "../../core/session", features = ["test-support"] }
+po-client = { path = "../../core/client", features = ["test-support"] }
 po-file-bench = { path = "../file-bench", features = ["test-support"] }
 po-ui = { path = "../ui", features = ["test-support"] }
 tempfile = "3"
@@ -114,7 +114,7 @@ dev-capture = [
     "gpui-kit/test-support",
     "po-platform/dev-capture",
     "po-workspace/dev-capture",
-    "po-session/dev-capture",
+    "po-client/dev-capture",
     "po-agent/dev-capture",
     "po-providers/dev-capture",
     "po-ui/dev-capture",

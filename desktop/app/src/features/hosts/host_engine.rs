@@ -22,12 +22,12 @@ fn switched_on(value: Option<&str>) -> bool {
 
 /// This window's connection to the Host's engine, when the switch is on and
 /// a Host answers.
-pub fn connect_window() -> Option<po_session::features::session_ports::local::HostConnection> {
+pub fn connect_window() -> Option<po_client::features::session_ports::local::HostConnection> {
     if !enabled() {
         return None;
     }
     let client = format!("puppyone-desktop/{}", env!("CARGO_PKG_VERSION"));
-    match po_session::features::session_ports::local::HostConnection::connect(
+    match po_client::features::session_ports::local::HostConnection::connect(
         &crate::platform::data_dir(),
         &client,
     ) {

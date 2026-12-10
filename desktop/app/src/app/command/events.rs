@@ -1,7 +1,7 @@
 //! What the window's owners ask of it: their events routed to the window
 //! and to each other.
 use super::super::*;
-pub(in crate::app) use po_session::features::cloud::wake_policy::{
+pub(in crate::app) use po_client::features::cloud::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,
 };
 

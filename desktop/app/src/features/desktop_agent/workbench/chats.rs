@@ -41,7 +41,7 @@ struct WindowAgent {
 /// its turns outlive the window.
 enum WindowLink {
     InProcess(AgentHostHandle),
-    Host(po_session::features::session_ports::local::HostConnection),
+    Host(po_client::features::session_ports::local::HostConnection),
 }
 
 impl WindowAgent {

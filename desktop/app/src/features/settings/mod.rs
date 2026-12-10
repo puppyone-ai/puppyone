@@ -1,8 +1,8 @@
 //! Settings: the preference store and its typed slices, the preference
 //! types, and the Settings page. Other features and the window reach it
 //! through these exports.
-// The preference models, routing preferences, and workspace config live in po-session.
-use po_session::features::settings::{
+// The preference models, routing preferences, and workspace config live in po-client.
+use po_client::features::settings::{
     agent_routing_preferences, preference_types, workspace_config,
 };
 mod electron_preferences;
