@@ -160,3 +160,61 @@ fn a_host_that_cannot_reach_its_cloud_records_does_not_start() {
     assert_eq!(run_with(&config, Seams::default()), 1);
     assert!(HostConnection::connect(&data_dir, "late").is_err());
 }
+
+/// The desktop's Host (gated) runs this computer's Agents whether or not
+/// this build shares folders: its engine answers this computer's windows,
+/// and outside the rollout it refuses every sharing method and never
+/// connects to the relay. It stops when the App asks.
+#[test]
+fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let config = HostConfig {
+        data_dir: data_dir.clone(),
+        version: "0.6.0".into(),
+        deployment: None,
+        // The keychain is the desktop's; a test keeps keys in files.
+        keys: crate::host::config::KeyStorage::Files,
+        records: crate::host::config::Records::Local,
+        gated: true,
+    };
+    let relay = Relay::default();
+    let seams = Seams {
+        gateways: Some(gateways(&relay)),
+    };
+    let running = std::thread::spawn(move || run_with(&config, seams));
+
+    let mut connection = None;
+    wait_until("the Host socket answers", || {
+        connection = HostConnection::connect(&data_dir, "desktop-test").ok();
+        connection.is_some()
+    });
+    assert_eq!(connection.as_ref().unwrap().welcome().host_version, "0.6.0");
+
+    let dir = state_dir(&data_dir);
+    let mut app = None;
+    wait_until("the control channel opens", || {
+        app = runtime()
+            .block_on(control::connect(
+                &dir,
+                "desktop",
+                Arc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_, _| {}),
+                || {},
+            ))
+            .ok();
+        app.is_some()
+    });
+    let app = app.unwrap();
+    let registered = runtime().block_on(app.call("identityRegister", json!({"name": "Mac"})));
+    if !crate::workspace::hosts::AVAILABLE {
+        assert_eq!(
+            registered,
+            Err(crate::workspace::hosts::service::SHARING_UNAVAILABLE.to_owned())
+        );
+        assert!(relay.0.lock().unwrap().is_empty(), "never reaches the relay");
+    }
+    connection.unwrap().close();
+    let _ = runtime().block_on(app.call("shutdown", json!({})));
+    assert_eq!(running.join().unwrap(), 0);
+}

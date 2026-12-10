@@ -28,31 +28,6 @@ pub fn keys() -> Keys {
     Arc::new(|| Box::new(super::identity::Keychain) as Box<dyn KeyStore>)
 }
 
-/// Runs the host for the App whose data is at `app_data` until it is asked
-/// to shut down; a second host for the same state leaves at once, and so
-/// does any host while the release gate is closed (a login entry an earlier
-/// build wrote keeps starting it).
-pub fn run(app_data: &Path, app_version: &str) -> i32 {
-    run_with_agent_executor(app_data, app_version, None)
-}
-
-/// Runs PuppyOne Host with an optional composition-root Channel 1
-/// [`super::agent_session::HostAgentExecutor`] (driving `po-agent` runtimes).
-pub fn run_with_agent_executor(
-    app_data: &Path,
-    app_version: &str,
-    executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
-) -> i32 {
-    run_host(
-        app_data,
-        app_version,
-        HostProcessOptions {
-            executor,
-            ..HostProcessOptions::default()
-        },
-    )
-}
-
 /// How a Host process is put together. The desktop's Host keeps its device
 /// keys in the system keychain and learns its Cloud from the App; a
 /// headless Host (a cloud computer) keeps them in files and is told its
@@ -89,10 +64,10 @@ impl Default for HostProcessOptions {
 
 /// Runs a Host process for `app_data` until it is asked to shut down (over
 /// its control socket); a second Host for the same state leaves at once.
+/// Without the release gate ([`super::AVAILABLE`]) a gated Host still runs
+/// (it serves this computer's own Agents), but never shares a folder.
 pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
-    if options.gated && !super::AVAILABLE {
-        return 0;
-    }
+    let sharing = shares(options.gated, super::AVAILABLE);
     let dir = state_dir(app_data);
     let runtime = super::remote::runtime();
     runtime.block_on(async move {
@@ -115,6 +90,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             options.keys,
             Mechanism::detect(),
         );
+        host.set_sharing_available(sharing);
         if let Some(executor) = options.executor {
             host.set_agent_executor(executor);
         }
@@ -122,7 +98,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             started(&host);
         }
         let starting = host.clone();
-        let deployment = options.deployment;
+        let deployment = options.deployment.filter(|_| sharing);
         let _ = tokio::task::spawn_blocking(move || {
             starting.start();
             if let Some(api) = deployment
@@ -160,6 +136,12 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         let _ = std::fs::remove_file(token);
         0
     })
+}
+
+/// Whether a Host shares folders: a gated one (the desktop's) only inside
+/// the rollout.
+fn shares(gated: bool, available: bool) -> bool {
+    !gated || available
 }
 
 /// `launchAgentPlist`: run this program as the host at login.
@@ -262,47 +244,62 @@ mod integration_tests {
         assert_eq!(state_dir(Path::new("/d")), Path::new("/d/host-service"));
     }
 
-    /// The release gate as `available` says, whatever this build's is.
-    fn run_gated(
-        app_data: &Path,
-        app_version: &str,
-        available: bool,
-        executor: Option<Arc<dyn super::super::agent_session::HostAgentExecutor>>,
-    ) -> i32 {
-        if !available {
-            return 0;
-        }
-        run_host(
-            app_data,
-            app_version,
-            HostProcessOptions {
-                executor,
-                gated: false,
-                ..HostProcessOptions::default()
-            },
-        )
+    fn memory_keys() -> super::super::service::Keys {
+        Arc::new(|| {
+            Box::new(super::super::identity::MemoryKeys::default())
+                as Box<dyn super::super::identity::KeyStore>
+        })
     }
 
-    /// Outside the rollout a login entry an earlier build wrote starts
-    /// nothing; inside it, a second host for the same App leaves the one
-    /// already serving alone.
+    /// The desktop's Host shares folders only inside the rollout; a
+    /// headless one is started on purpose and always does.
     #[test]
-    fn a_host_starts_only_in_the_rollout_and_only_once() {
+    fn a_host_shares_only_inside_the_rollout() {
+        assert!(!shares(true, false));
+        assert!(shares(true, true));
+        assert!(shares(false, false));
+    }
+
+    /// Outside the rollout the Host still runs (this computer's Agents live
+    /// in it) but shares nothing: it answers its status, takes pausing and
+    /// stopping, ignores the Cloud it is told, refuses every sharing method,
+    /// and never connects; the Host process's own methods still answer.
+    #[test]
+    fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
         let temp = tempfile::tempdir().unwrap();
-        assert_eq!(run_gated(temp.path(), "0.4.0", false, None), 0);
-        assert!(!state_dir(temp.path()).exists());
-        let dir = state_dir(temp.path());
-        let host = HostService::new(
-            dir.clone(),
-            vec![],
-            "0.4.0",
-            None,
-            Arc::new(|| {
-                Box::new(super::super::identity::MemoryKeys::default())
-                    as Box<dyn super::super::identity::KeyStore>
-            }),
-            None,
+        let host = HostService::new(state_dir(temp.path()), vec![], "0.6.0", None, memory_keys(), None);
+        host.set_sharing_available(false);
+        host.add_methods(Arc::new(|method, _| {
+            (method == "modelConnectionsChanged").then(|| Ok(serde_json::json!(true)))
+        }));
+        let call = |method: &str, params: serde_json::Value| host.call(method, &params);
+        assert!(call("status", serde_json::json!({})).is_ok());
+        assert_eq!(
+            call("configure", serde_json::json!({"apiBase": "https://api.puppyone.ai/api/v1"})),
+            Ok(serde_json::Value::Null)
         );
+        assert!(call("status", serde_json::json!({})).unwrap()["deployment"].is_null());
+        for method in ["identityRegister", "registryRegister", "connect", "stopSharing"] {
+            assert_eq!(
+                call(method, serde_json::json!({})),
+                Err(super::super::service::SHARING_UNAVAILABLE.to_owned()),
+                "{method}"
+            );
+        }
+        assert!(call("setPaused", serde_json::json!({"paused": true})).is_ok());
+        assert!(call("execStopAll", serde_json::json!({})).is_ok());
+        assert_eq!(call("modelConnectionsChanged", serde_json::json!({})), Ok(serde_json::json!(true)));
+        host.start();
+        assert_eq!(call("status", serde_json::json!({})).unwrap()["state"], "off");
+        host.dispose();
+    }
+
+    /// A second Host for the same App leaves the one already serving alone.
+    #[test]
+    fn a_second_host_leaves_the_serving_one_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = state_dir(temp.path());
+        let host = HostService::new(dir.clone(), vec![], "0.4.0", None, memory_keys(), None);
         let runtime = super::super::remote::runtime();
         let (stop, _stopped) = tokio::sync::mpsc::unbounded_channel();
         runtime.spawn(control::serve(dir.clone(), host, stop));
@@ -313,7 +310,12 @@ mod integration_tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let token = std::fs::read_to_string(control::paths(&dir).1).unwrap();
-        assert_eq!(run_gated(temp.path(), "0.4.0", true, None), 0);
+        let second = HostProcessOptions {
+            gated: false,
+            keys: memory_keys(),
+            ..HostProcessOptions::default()
+        };
+        assert_eq!(run_host(temp.path(), "0.4.0", second), 0);
         // The serving host kept its token: nothing replaced it.
         assert_eq!(
             std::fs::read_to_string(control::paths(&dir).1).unwrap(),

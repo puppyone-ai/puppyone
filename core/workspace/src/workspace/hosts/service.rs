@@ -129,6 +129,13 @@ struct Services {
 }
 
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
+/// Control-channel methods the Host process adds beside the host's own
+/// (`modelConnectionsChanged`, `sessionStatuses`): `None` for a method it
+/// does not answer.
+pub type ProcessMethods =
+    Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
+/// What the host answers about sharing where this build does not offer it.
+pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this build.";
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
 pub type Keys = Arc<dyn Fn() -> Box<dyn KeyStore> + Send + Sync>;
 
@@ -145,6 +152,10 @@ pub struct HostService {
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
     serial: Mutex<()>,
+    /// Whether this build shares folders with other computers (the release
+    /// gate): without it the Host still runs this computer's Agents.
+    sharing_available: std::sync::atomic::AtomicBool,
+    methods: Mutex<Option<ProcessMethods>>,
 }
 
 /// The search path a login shell would have, for Agents' launchers.
@@ -187,6 +198,8 @@ impl HostService {
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
             serial: Mutex::new(()),
+            sharing_available: std::sync::atomic::AtomicBool::new(true),
+            methods: Mutex::new(None),
         })
     }
     /// Attaches a host-side Channel 1 [`super::agent_session::HostAgentExecutor`]
@@ -200,6 +213,26 @@ impl HostService {
     /// The App connected (or left): the person it lends, if any.
     pub fn set_person(&self, person: Option<Arc<dyn Person>>) {
         *self.person.lock().unwrap() = person;
+    }
+    /// Whether this build shares folders (`false`: the release gate is
+    /// closed). Without it the host never connects to the Cloud as a device
+    /// and refuses every sharing method; it still answers `status`, pausing
+    /// and stopping what an earlier build left running.
+    pub fn set_sharing_available(&self, available: bool) {
+        self.sharing_available
+            .store(available, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn sharing_available(&self) -> bool {
+        self.sharing_available
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Adds the Host process's own control-channel methods.
+    pub fn add_methods(&self, methods: ProcessMethods) {
+        *self.methods.lock().unwrap() = Some(methods);
+    }
+    /// Tells every connected App `event` (the Host process's own events).
+    pub fn publish(&self, event: &str, data: Value) {
+        self.emit(event, data);
     }
     fn emit(&self, event: &str, data: Value) {
         let notify = self.notify.lock().unwrap().clone();
@@ -390,6 +423,9 @@ impl HostService {
     // ------------------------------------------------------------ methods
     /// On launch: resume sharing if it was sharing and not paused.
     pub fn start(self: &Arc<Self>) {
+        if !self.sharing_available() {
+            return;
+        }
         let _serial = self.serial.lock().unwrap();
         if let Some(deployment) = self.sharing().deployment {
             let services = self.build(&deployment);
@@ -654,6 +690,21 @@ impl HostService {
         let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        let methods = self.methods.lock().unwrap().clone();
+        if let Some(answer) = methods.and_then(|methods| methods(method, params)) {
+            return answer;
+        }
+        if !self.sharing_available() {
+            return match method {
+                "status" => Ok(self.status()),
+                // Pausing and stopping are always allowed: they only take away.
+                "setPaused" => self.set_paused(params["paused"] == true),
+                "execStopAll" => Ok(json!(self.exec_stop_all())),
+                // The App tells every host its Cloud; one that does not share ignores it.
+                "configure" => Ok(Value::Null),
+                _ => Err(SHARING_UNAVAILABLE.into()),
+            };
         }
         match method {
             "configure" => self.configure(&text("apiBase")),

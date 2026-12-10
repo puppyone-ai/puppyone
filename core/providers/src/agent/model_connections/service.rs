@@ -94,6 +94,9 @@ pub struct ModelConnectionService {
     state: Mutex<ServiceState>,
     leases: Mutex<HashMap<String, ActiveLease>>,
     tx: watch::Sender<Arc<ModelConnectionSnapshot>>,
+    /// Counts what a Host reading the same data directory must read again:
+    /// saved connections, their verifications, and the Payments setting.
+    host_changes: watch::Sender<u64>,
 }
 
 impl ModelConnectionService {
@@ -236,6 +239,7 @@ impl ModelConnectionService {
             state: Mutex::new(state),
             leases: Mutex::new(HashMap::new()),
             tx,
+            host_changes: watch::channel(0).0,
         })
     }
 
@@ -247,6 +251,80 @@ impl ModelConnectionService {
     /// Watch stream of every snapshot revision.
     pub fn subscribe(&self) -> watch::Receiver<Arc<ModelConnectionSnapshot>> {
         self.tx.subscribe()
+    }
+
+    /// Ticks whenever a Host reading the same data directory must read it
+    /// again ([`Self::reread`]): a connection saved, removed or verified
+    /// here, or Payments switched.
+    pub fn host_changes(&self) -> watch::Receiver<u64> {
+        self.host_changes.subscribe()
+    }
+
+    fn changed_for_hosts(&self) {
+        self.host_changes.send_modify(|count| *count += 1);
+    }
+
+    /// Reads the saved connections again (the App changed them): a
+    /// connection that is new, or whose security changed, loses its catalog
+    /// and leases and is probed again; one that is gone loses its leases.
+    /// Then whom a Host bills is read again too.
+    pub async fn reread(self: &Arc<Self>) -> Result<(), String> {
+        let loaded = configuration::load_at(&self.data_dir)?;
+        let (revoked, probe) = {
+            let mut state = self.state.lock().unwrap();
+            let before: HashMap<String, (String, String)> = state
+                .connections
+                .iter()
+                .map(|c| (c.id.clone(), (c.generation.clone(), c.security_gen().to_owned())))
+                .collect();
+            let mut revoked = Vec::new();
+            let mut probe = Vec::new();
+            for connection in &loaded {
+                match before.get(&connection.id) {
+                    Some((_, security)) if security == connection.security_gen() => {
+                        if let Some(catalog) = state.catalogs.get_mut(&connection.id) {
+                            catalog.config_generation = connection.generation.clone();
+                        }
+                    }
+                    known => {
+                        if known.is_some() {
+                            revoked.push(connection.id.clone());
+                        }
+                        state.catalogs.remove(&connection.id);
+                        probe.push(connection.id.clone());
+                    }
+                }
+            }
+            for id in before.keys() {
+                if !loaded.iter().any(|c| &c.id == id) {
+                    state.catalogs.remove(id);
+                    revoked.push(id.clone());
+                }
+            }
+            state.connections = loaded;
+            self.publish_locked(&mut state);
+            (revoked, probe)
+        };
+        for id in revoked {
+            self.revoke_connection_leases(&id);
+        }
+        for id in probe {
+            self.spawn_refresh_connection(id);
+        }
+        self.reload_host().await;
+        Ok(())
+    }
+
+    /// [`Self::reread`] from a thread outside any runtime (a Host's control
+    /// call), waiting at most `wait` for it.
+    pub fn reread_blocking(self: &Arc<Self>, wait: Duration) -> Result<(), String> {
+        let (sender, done) = std::sync::mpsc::channel();
+        let service = self.clone();
+        background_runtime().spawn(async move {
+            let _ = sender.send(service.reread().await);
+        });
+        done.recv_timeout(wait)
+            .map_err(|_| "Model connections were not read again in time.".to_owned())?
     }
 
     fn publish_locked(&self, state: &mut ServiceState) -> Arc<ModelConnectionSnapshot> {
@@ -272,6 +350,7 @@ impl ModelConnectionService {
         if !changed {
             return;
         }
+        self.changed_for_hosts();
         if !enabled {
             self.revoke_managed_leases();
         } else {
@@ -505,6 +584,7 @@ impl ModelConnectionService {
         if security_changed {
             self.revoke_connection_leases(&id);
         }
+        self.changed_for_hosts();
         self.spawn_refresh_connection(id);
         Ok(all)
     }
@@ -520,6 +600,7 @@ impl ModelConnectionService {
             self.publish_locked(&mut state);
         }
         self.revoke_connection_leases(id);
+        self.changed_for_hosts();
         Ok(all)
     }
 
@@ -636,6 +717,8 @@ impl ModelConnectionService {
             *slot = updated;
         }
         self.publish_locked(&mut state);
+        drop(state);
+        self.changed_for_hosts();
         Ok(())
     }
 

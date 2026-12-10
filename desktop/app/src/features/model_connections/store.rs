@@ -98,7 +98,9 @@ pub fn global(cx: &mut App) -> Entity<ModelConnectionsStore> {
     install(broker, cx)
 }
 
-/// Shared handle to the underlying `po-agent` [`ModelConnectionService`].
+/// Shared handle to the underlying `po-agent` [`ModelConnectionService`]
+/// (an engine in this process: tests and captures).
+#[cfg(any(test, feature = "dev-capture"))]
 pub fn service(cx: &mut App) -> Arc<ModelConnectionService> {
     global(cx).read(cx).service()
 }

@@ -1,42 +1,88 @@
-//! The Agent engine in the PuppyOne Host process (Host migration step 4),
-//! switched on with `PUPPYONE_HOST_ENGINE=1` and off by default.
+//! This computer's Agent engine lives in the PuppyOne Host process
+//! (ADR-025, decision B): the App starts the Host when it launches, every
+//! window reaches the one engine over the local Host socket (so all windows
+//! see the same conversations, and turns outlive a window), and the Host
+//! answers other computers (Channel 1) from the same engine. A window never
+//! starts an engine of its own; when the Host is not there yet it says so
+//! and the next try connects.
 //!
-//! When it is on, the Host process (`--puppyone-host`) owns this computer's
-//! only Agent engine: it serves the windows over the local Host socket and
-//! answers other computers (Channel 1) from the same engine. A window
-//! connects to that socket first and falls back to its own in-process engine
-//! only when no Host answers.
+//! Only tests and development captures run the engine in this process: a
+//! capture must leave no Host behind.
+use gpui::App;
 use std::path::Path;
 
-/// The switch (`1` turns it on).
-pub const HOST_ENGINE_ENV: &str = "PUPPYONE_HOST_ENGINE";
-
-/// Whether the Host process owns the Agent engine.
-pub fn enabled() -> bool {
-    switched_on(std::env::var(HOST_ENGINE_ENV).ok().as_deref())
+/// The Host build this App expects: the one it ships.
+pub fn app_version() -> String {
+    crate::platform::build_identity::current().version.clone()
 }
 
-fn switched_on(value: Option<&str>) -> bool {
-    value.is_some_and(|value| value.trim() == "1")
+/// Whether a running Host is the build this App ships (an App update
+/// replaces an older Host).
+pub fn same_build(host_version: &str, app_version: &str) -> bool {
+    host_version.trim() == app_version.trim()
 }
 
-/// This window's connection to the Host's engine, when the switch is on and
-/// a Host answers.
-pub fn connect_window() -> Option<po_client::features::session_ports::local::HostConnection> {
-    if !enabled() {
-        return None;
+/// Whether this process runs the engine itself: tests and development
+/// captures only.
+pub fn in_process() -> bool {
+    cfg!(test) || capture_run()
+}
+
+#[cfg(feature = "dev-capture")]
+fn capture_run() -> bool {
+    std::env::var_os("PUPPYONE_SCREENSHOT").is_some()
+}
+#[cfg(not(feature = "dev-capture"))]
+fn capture_run() -> bool {
+    false
+}
+
+/// Starts (or finds) this computer's Host when the App launches.
+pub fn start(cx: &mut App) {
+    if in_process() {
+        return;
     }
+    super::host_link(cx).update(cx, |link, cx| link.ensure(true, cx));
+}
+
+/// What a window says while it cannot reach the Host.
+pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.";
+
+/// This window's connection to the Host's engine. When no Host of this
+/// build answers, the App starts (or replaces) it and the window is told to
+/// try again.
+pub fn connect_window(
+    cx: &mut App,
+) -> Result<po_client::features::session_ports::local::HostConnection, String> {
+    let mut start = false;
+    let connected = connect_at(&crate::platform::data_dir(), &app_version(), || {
+        start = true
+    });
+    if start {
+        super::host_link(cx).update(cx, |link, cx| link.ensure(true, cx));
+    }
+    connected
+}
+
+/// [`connect_window`] for the Host serving `data_dir`, expected at
+/// `version`; `start` is called when the App must start (or replace) it.
+fn connect_at(
+    data_dir: &Path,
+    version: &str,
+    start: impl FnOnce(),
+) -> Result<po_client::features::session_ports::local::HostConnection, String> {
     let client = format!("puppyone-desktop/{}", env!("CARGO_PKG_VERSION"));
-    match po_client::features::session_ports::local::HostConnection::connect(
-        &crate::platform::data_dir(),
-        &client,
-    ) {
-        Ok(connection) => Some(connection),
+    match po_client::features::session_ports::local::HostConnection::connect(data_dir, &client) {
+        Ok(connection) if same_build(&connection.welcome().host_version, version) => Ok(connection),
+        Ok(connection) => {
+            connection.close();
+            start();
+            Err(UNAVAILABLE.into())
+        }
         Err(error) => {
-            po_platform::diagnosticln!(
-                "PuppyOne Host engine unavailable, using this window's own engine: {error}"
-            );
-            None
+            po_platform::diagnosticln!("PuppyOne Host engine unavailable: {error}");
+            start();
+            Err(UNAVAILABLE.into())
         }
     }
 }
@@ -44,7 +90,8 @@ pub fn connect_window() -> Option<po_client::features::session_ports::local::Hos
 /// Runs the Host process with the engine: the same composition as the
 /// headless `puppyone-host` (the engine with the products, the local Host
 /// socket, Channel 1 on the same engine), with this app's data, the
-/// keychain and the release gate. Returns the Host's exit code.
+/// keychain and the release gate (which decides only whether it shares
+/// folders). Returns the Host's exit code.
 pub fn run(data_dir: &Path, version: &str) -> i32 {
     puppyone_host::run(&puppyone_host::HostConfig {
         data_dir: data_dir.to_path_buf(),
@@ -58,4 +105,4 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
 
 #[cfg(test)]
 #[path = "host_engine_tests.rs"]
-mod unit_tests;
+mod integration_tests;

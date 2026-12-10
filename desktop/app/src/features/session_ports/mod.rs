@@ -18,13 +18,16 @@
 // All five session ports live in po-client; desktop only keeps the two
 // GPUI adapters for the local host (the process-wide AgentHost global and
 // the window's UiRuntime executor).
+// The engine in this process: tests and development captures only; every
+// window of the App reaches the Host's engine (`hosts::connect_host_window`).
+#[cfg(any(test, feature = "dev-capture"))]
 #[path = "local/infrastructure/host/agent_host_global.rs"]
 mod agent_host_global;
 #[path = "local/infrastructure/host/window_runtime.rs"]
 mod window_runtime;
 use po_client::features::session_ports::{cloud_byo, cloud_hosted, local, memory, remote_host};
 
-#[allow(unused_imports)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub use agent_host_global::{InProcessEngine, agent_host};
 #[cfg(test)]
 #[allow(unused_imports)]

@@ -20,7 +20,8 @@ use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::host::host_server::HostServer;
 use crate::agent::model_connections::ModelConnectionService;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
-use crate::workspace::hosts::service::Gateways;
+use crate::workspace::hosts::service::{Gateways, ProcessMethods};
+use std::sync::Arc;
 use po_providers::{AgentHostOptions, start_production_host};
 use std::time::Duration;
 
@@ -55,9 +56,10 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     };
     let host: HostSlot = HostSlot::default();
     let access = host_access(config, keys.clone(), host.clone());
+    let models = ModelConnectionService::for_host(config.data_dir.clone(), access);
     let handle = match start_production_host(AgentHostOptions {
         records,
-        model_connections: Some(ModelConnectionService::for_host(config.data_dir.clone(), access)),
+        model_connections: Some(models.clone()),
         user_data_path: config.data_dir.clone(),
         app_version: config.version.clone(),
         executable_path: std::env::current_exe()
@@ -80,6 +82,7 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             return 0;
         }
     };
+    let engine = handle.clone();
     let code = run_host(
         &config.data_dir,
         &config.version,
@@ -91,12 +94,33 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             gated: config.gated,
             started: Some(Box::new(move |service| {
                 *host.lock().unwrap() = std::sync::Arc::downgrade(service);
+                if service.sharing_available() {
+                    super::session_statuses::forward(&engine, service);
+                }
+                service.add_methods(process_methods(models, engine));
             })),
         },
     );
     serving.stop();
     drain(&handle);
     code
+}
+
+/// What the App may ask of this Host process beside sharing.
+fn process_methods(models: Arc<ModelConnectionService>, engine: AgentHostHandle) -> ProcessMethods {
+    Arc::new(move |method, _params| match method {
+        super::session_statuses::STATUSES_METHOD => {
+            Some(super::session_statuses::snapshot(&engine))
+        }
+        // The App saved, removed or verified a model connection, or
+        // switched Payments: read them again.
+        "modelConnectionsChanged" => Some(
+            models
+                .reread_blocking(Duration::from_secs(10))
+                .map(|()| serde_json::json!(true)),
+        ),
+        _ => None,
+    })
 }
 
 fn drain(handle: &AgentHostHandle) {

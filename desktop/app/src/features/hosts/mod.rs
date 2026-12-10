@@ -5,6 +5,7 @@
 //! account. Opening another computer's folder needs no device key, so it
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
+mod agent_scope;
 mod computer_access;
 mod host_engine;
 mod link;
@@ -12,7 +13,6 @@ mod recents;
 mod status_feed;
 mod status_reporter;
 mod tools;
-mod window_bridge;
 use puppyone_host::host::agent_executor;
 #[allow(unused_imports)]
 pub use agent_executor::{
@@ -29,18 +29,15 @@ pub use status_reporter::{
     local_remote_sessions, remote_initiated_sessions, request_status_snapshot,
     sync_status_reporter_account,
 };
-#[allow(unused_imports)]
+#[cfg(any(test, feature = "dev-capture"))]
+pub use host_engine::in_process as engine_in_process;
 pub use host_engine::{
-    connect_window as connect_host_window, enabled as host_engine_enabled, run as run_host_engine,
+    connect_window as connect_host_window, run as run_host_engine, start as start_host,
 };
-pub use window_bridge::{SharedAgentScope, shared_agent_scope, start_window_agent_bridge};
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]
 pub use link::HostStatus;
-pub use link::{
-    HostLink, SharedFolder, global as host_link, read as read_link, start_at_login,
-    suspend_leftover,
-};
+pub use link::{HostLink, SharedFolder, global as host_link, read as read_link, start_at_login};
 pub use recents::Recent;
 pub use tools::{HostTools, Target, Tool};
 

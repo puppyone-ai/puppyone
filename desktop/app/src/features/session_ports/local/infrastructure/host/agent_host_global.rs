@@ -1,6 +1,7 @@
-//! The process's Agent host (`electron/main.mjs`'s Agent services): started
-//! when a window first needs it, and drained before the app quits
-//! (`agent-shutdown.mjs` holds quit until sessions and processes end).
+//! An Agent engine in the App's own process, for tests and development
+//! captures only (a capture must leave no Host behind): started when a
+//! window first needs it, and drained before the app quits. The App itself
+//! reaches the PuppyOne Host's engine (`hosts::connect_host_window`).
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use gpui::{App, Global};
 use std::time::Duration;
@@ -12,9 +13,8 @@ struct AgentHostGlobal(AgentHostHandle);
 
 impl Global for AgentHostGlobal {}
 
-/// The window's link to the engine thread in this process, for when no Host
-/// process serves this computer: the client reaches an engine only through
-/// a link, and only the app, which starts the engine, can make this one.
+/// A window's link to the engine thread in this process (tests and
+/// captures): the client reaches an engine only through a link.
 #[derive(Clone)]
 pub struct InProcessEngine(pub AgentHostHandle);
 

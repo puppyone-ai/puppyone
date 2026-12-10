@@ -1,7 +1,8 @@
-//! Window-process coarse session status reporter (P4 + P6).
+//! The App's coarse session status reporter (P4 + P6).
 //!
-//! Subscribes to the Window's single `AgentHostHandle::subscribe_session_statuses()`
-//! stream and reports ONLY coarse opaque status transitions
+//! Hears the engine's session statuses from this computer's Host (over its
+//! control channel, [`StatusSource`]) and reports ONLY coarse opaque status
+//! transitions
 //! (`running | needs_approval | needs_answer | finished | failed | closed`) for
 //! sessions whose `workspace_root` lies inside an active, writable,
 //! `folder.agent`-enabled shared folder (never `$HOME`, never unshared).
@@ -9,8 +10,8 @@
 //! Also sends a full `complete: true` snapshot on startup, sharing-scope
 //! changes, Cloud sign-in/account refresh, and after any transient upload
 //! failure.
-use super::{agent_executor::HOST_VIRTUAL_WINDOW_ID, window_bridge::SharedAgentScope};
-use crate::agent::host::{HostSessionState, SessionStatusObservation, agent_host::AgentHostHandle};
+use super::{agent_executor::HOST_VIRTUAL_WINDOW_ID, agent_scope::SharedAgentScope};
+use crate::agent::host::{HostSessionState, SessionStatusObservation};
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
     process::state_dir,
@@ -31,6 +32,15 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 type SharedAccount = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
+
+/// Where the reporter hears the engine's session statuses: this computer's
+/// Host, which tells them over its control channel.
+pub trait StatusSource: Send + Sync + 'static {
+    /// Each status as it is observed.
+    fn subscribe(&self) -> mpsc::UnboundedReceiver<SessionStatusObservation>;
+    /// Every session's current status.
+    fn snapshot(&self) -> futures_util::future::BoxFuture<'static, Vec<SessionStatusObservation>>;
+}
 
 #[derive(Clone, Copy, Debug)]
 enum ReporterTrigger {
@@ -195,12 +205,8 @@ fn to_local_observation(obs: &SessionStatusObservation) -> LocalSessionObservati
     }
 }
 
-/// Starts the Window's background coarse session status reporter (P4).
-pub fn start_window_status_reporter(
-    cx: &mut App,
-    handle: AgentHostHandle,
-    scope: SharedAgentScope,
-) {
+/// Starts the App's background coarse session status reporter (P4), once.
+pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope: SharedAgentScope) {
     if !crate::workspace::hosts::AVAILABLE || cfg!(test) {
         return;
     }
@@ -226,13 +232,13 @@ pub fn start_window_status_reporter(
     })
     .detach();
 
-    let mut obs_rx = handle.subscribe_session_statuses();
+    let mut obs_rx = source.subscribe();
     let mut scope_rx = scope.subscribe();
 
     let worker_account = account.clone();
     let worker_cancel = cancel.clone();
     let worker_remote = remote_sessions.clone();
-    let worker_handle = handle.clone();
+    let worker_handle = source.clone();
     let worker_scope = scope.clone();
 
     let generation = next_status_generation(&state_dir(&crate::platform::paths::data_dir()));
@@ -249,7 +255,7 @@ pub fn start_window_status_reporter(
 
         let run_full_snapshot = {
             let remote_ui_tx_snap = remote_ui_tx.clone();
-            move |handle: AgentHostHandle,
+            move |handle: Arc<dyn StatusSource>,
                   scope: SharedAgentScope,
                   core: Arc<Mutex<StatusReporterCore>>,
                   transport: Arc<BrokerStatusTransport>,
@@ -262,7 +268,7 @@ pub fn start_window_status_reporter(
                     if transport.account.lock().unwrap().is_none() {
                         return;
                     }
-                    let raw = handle.snapshot_session_statuses().await;
+                    let raw = handle.snapshot().await;
                     let mut remote_changed = false;
                     for obs in &raw {
                         if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {

@@ -1,19 +1,11 @@
-//! Window-process Channel 1 bridge host (`agent-bridge.sock`).
-//!
-//! Runs `HostAgentSessionService` inside the Window process backed by the
-//! Window's single `AgentHostHandle` (never starting a second Agent runtime)
-//! and enforces P6 folder visibility (`shared + writable + execution.agent`,
-//! never `$HOME`) on every incoming connection and request.
-use super::{
-    agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor},
-    link::{HostStatus, global as host_link},
-};
-use crate::agent::host::agent_host::AgentHostHandle;
+//! This computer's shared-with-Agent folders as the App last heard them
+//! from its Host (`shared + writable + execution.agent`, never `$HOME`):
+//! the scope the status reporter reports in. The Host answers other
+//! computers' Agents (Channel 1) from its own engine and enforces the same
+//! scope there.
+use super::link::HostStatus;
 use crate::workspace::hosts::{
-    agent_session::{BridgeAllow, HostAgentSessionService, is_home_directory, serve_window_bridge},
-    process::state_dir,
-    registry::Row as RegistryRow,
-    remote::runtime,
+    agent_session::is_home_directory, process::state_dir, registry::Row as RegistryRow,
 };
 use gpui::{App, Global};
 use serde::Deserialize;
@@ -22,7 +14,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
-use tokio::sync::watch;
 
 #[derive(Default)]
 struct ScopeState {
@@ -31,8 +22,6 @@ struct ScopeState {
     device_id: Option<String>,
     /// `folder_id -> canonical root_path` for active, writable, agent-enabled folders.
     folders: HashMap<String, PathBuf>,
-    /// Window process's single `AgentHostHandle`, synced whenever shared folders change.
-    agent_host: Option<AgentHostHandle>,
     /// Subscribers notified whenever sharing status, device_id, or allowed folders change.
     watchers: Vec<tokio::sync::mpsc::UnboundedSender<()>>,
 }
@@ -61,21 +50,9 @@ impl SharedAgentScope {
         }
     }
 
-    /// Attaches the Window process's single [`AgentHostHandle`] and immediately
-    /// registers `HOST_VIRTUAL_WINDOW_ID` as a remote guest scoped strictly to
-    /// the currently allowed shared-with-agent folders.
-    pub fn attach_agent_host(&self, handle: AgentHostHandle) {
-        let roots = {
-            let mut guard = self.inner.write().unwrap();
-            guard.agent_host = Some(handle.clone());
-            Self::compute_allowed_roots(&self.state_dir, &guard)
-        };
-        handle.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, roots);
-    }
-
     /// Updates the live shared-agent folder map from `HostLink`'s latest status.
     pub fn sync_from_status(&self, status: Option<&HostStatus>) {
-        let sync_target = {
+        {
             let mut guard = self.inner.write().unwrap();
             if let Some(status) = status {
                 guard.hydrated = true;
@@ -106,13 +83,6 @@ impl SharedAgentScope {
                 guard.folders.clear();
             }
             guard.watchers.retain(|tx| tx.send(()).is_ok());
-            guard.agent_host.clone().map(|handle| {
-                let roots = Self::compute_allowed_roots(&self.state_dir, &guard);
-                (handle, roots)
-            })
-        };
-        if let Some((handle, roots)) = sync_target {
-            handle.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, roots);
         }
     }
 
@@ -131,26 +101,6 @@ impl SharedAgentScope {
             return None;
         }
         guard.device_id.clone()
-    }
-
-    /// Returns `true` iff `(folder_id, folder_root)` is a real, non-`$HOME`
-    /// directory currently shared with `folder.agent` enabled.
-    pub fn allows(&self, folder_id: &str, folder_root: &Path) -> bool {
-        if folder_id.trim().is_empty() || !folder_root.is_dir() || is_home_directory(folder_root) {
-            return false;
-        }
-        let Ok(canonical) = crate::platform::paths::canonical_user_path(folder_root) else {
-            return false;
-        };
-        if is_home_directory(&canonical) {
-            return false;
-        }
-        let guard = self.inner.read().unwrap();
-        if guard.hydrated {
-            return !guard.paused && guard.folders.get(folder_id) == Some(&canonical);
-        }
-        drop(guard);
-        self.allows_from_persisted_registry(folder_id, &canonical)
     }
 
     /// Resolves `(device_id, folder_id)` for a session's `workspace_root` when
@@ -235,46 +185,10 @@ impl SharedAgentScope {
             })
             .collect()
     }
-
-    fn allows_from_persisted_registry(&self, folder_id: &str, canonical_root: &Path) -> bool {
-        let Ok(sharing_bytes) = std::fs::read(self.state_dir.join("sharing.json")) else {
-            return false;
-        };
-        let Ok(sharing) = serde_json::from_slice::<PersistedSharing>(&sharing_bytes) else {
-            return false;
-        };
-        if sharing.paused {
-            return false;
-        }
-        let Some(active) = sharing.active else {
-            return false;
-        };
-        let Ok(reg_bytes) = std::fs::read(self.state_dir.join("host-folder-registry.json")) else {
-            return false;
-        };
-        let Ok(rows) = serde_json::from_slice::<Vec<RegistryRow>>(&reg_bytes) else {
-            return false;
-        };
-        rows.into_iter().any(|row| {
-            row.state == "active"
-                && row.account_id == active.account_id
-                && row.device_id == active.device_id
-                && row.folder_id == folder_id
-                && row.writable
-                && row.execution.agent
-                && crate::platform::paths::canonical_user_path(&row.root_path)
-                    .is_ok_and(|r| r == canonical_root && !is_home_directory(&r))
-        })
-    }
 }
 
 struct ScopeGlobal(SharedAgentScope);
 impl Global for ScopeGlobal {}
-
-struct BridgeGlobal {
-    _shutdown: watch::Sender<bool>,
-}
-impl Global for BridgeGlobal {}
 
 /// Process-wide [`SharedAgentScope`] synced by [`HostLink`].
 pub fn shared_agent_scope(cx: &mut App) -> SharedAgentScope {
@@ -289,62 +203,4 @@ pub fn shared_agent_scope(cx: &mut App) -> SharedAgentScope {
     let scope = SharedAgentScope::new(dir);
     cx.set_global(ScopeGlobal(scope.clone()));
     scope
-}
-
-/// Starts the Window process's local Channel 1 bridge (`agent-bridge.sock`)
-/// backed by the Window's single `AgentHostHandle`.
-pub fn start_window_agent_bridge(cx: &mut App) {
-    if !crate::workspace::hosts::AVAILABLE || cfg!(test) {
-        return;
-    }
-    // The Host process answers Channel 1 from its own engine.
-    if super::host_engine::enabled() {
-        return;
-    }
-    if cx.try_global::<BridgeGlobal>().is_some() {
-        return;
-    }
-    let scope = shared_agent_scope(cx);
-    let handle = match crate::features::session_ports::agent_host(cx) {
-        Ok(handle) => handle,
-        Err(error) => {
-            po_platform::diagnosticln!("Unable to start Window Agent bridge: {error}");
-            return;
-        }
-    };
-    let executor = build_window_host_agent_executor(handle.clone());
-    scope.attach_agent_host(handle.clone());
-    super::status_reporter::start_window_status_reporter(cx, handle, scope.clone());
-    let service = Arc::new(HostAgentSessionService::new(executor));
-    let dir = state_dir(&crate::platform::data_dir());
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let allow: BridgeAllow = {
-        let scope = scope.clone();
-        Arc::new(move |folder_id, folder_root| scope.allows(folder_id, folder_root))
-    };
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let done_rx = Arc::new(std::sync::Mutex::new(Some(done_rx)));
-    runtime().spawn(async move {
-        if let Err(error) = serve_window_bridge(dir, service, allow, shutdown_rx).await {
-            po_platform::diagnosticln!("Window Agent bridge stopped with error: {error}");
-        }
-        let _ = done_tx.send(());
-    });
-    let quit_tx = shutdown_tx.clone();
-    let quit_rx = done_rx.clone();
-    cx.on_app_quit(move |_| {
-        let _ = quit_tx.send(true);
-        if let Some(rx) = quit_rx.lock().unwrap().take() {
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
-        }
-        async {}
-    })
-    .detach();
-    cx.set_global(BridgeGlobal {
-        _shutdown: shutdown_tx,
-    });
-    // Ensure `HostLink` connects to any already-running Host so `SharedAgentScope`
-    // hydrates promptly.
-    let link = host_link(cx);
-    link.update(cx, |s, cx| s.ensure(false, cx));
 }

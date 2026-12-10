@@ -386,3 +386,109 @@ fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
     shut_down(&data_dir);
     assert_eq!(running.join().unwrap(), 0);
 }
+
+/// The App and its Host share one data directory. A model connection the
+/// App saves after the Host started is offered by the Host's Built-in
+/// Agent as soon as the App says so (`modelConnectionsChanged`), without a
+/// restart.
+#[test]
+fn a_model_the_app_saves_later_is_offered_once_the_app_says_so() {
+    let cloud = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let records: SharedRecords = Arc::default();
+    let api = format!(
+        "{}/api/v1",
+        cloud.block_on(fake_records_cloud::serve(records.clone()))
+    );
+    let (endpoint, _) = model_gateway();
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let workspace = data_dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    provision_at(&data_dir, &workspace, &api);
+    let root = workspace.to_string_lossy().into_owned();
+    let running = start_headless(&data_dir, &api);
+    let connection = connect(&data_dir, &root);
+
+    // Saved after the Host read its connections.
+    let route = give_model(&data_dir, &endpoint);
+    let dir = state_dir(&data_dir);
+    let mut app = None;
+    wait_until("the control channel opens", || {
+        app = runtime()
+            .block_on(control::connect(
+                &dir,
+                "desktop",
+                Arc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_, _| {}),
+                || {},
+            ))
+            .ok();
+        app.is_some()
+    });
+    let app = app.unwrap();
+    assert_eq!(
+        runtime().block_on(app.call("modelConnectionsChanged", json!({}))),
+        Ok(json!(true))
+    );
+    assert_eq!(offered(&connection, &root, |id| id == route), route);
+
+    connection.close();
+    let _ = runtime().block_on(app.call("shutdown", json!({})));
+    assert_eq!(running.join().unwrap(), 0);
+}
+
+/// Every window of the App reaches the one engine in the Host: a
+/// conversation one window starts is in the other's list, and its turn
+/// goes on after the window that started it closes.
+#[test]
+fn two_windows_of_one_host_see_the_same_conversations() {
+    let cloud = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let records: SharedRecords = Arc::default();
+    let api = format!(
+        "{}/api/v1",
+        cloud.block_on(fake_records_cloud::serve(records.clone()))
+    );
+    let (endpoint, _) = model_gateway();
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let workspace = data_dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    provision_at(&data_dir, &workspace, &api);
+    let route = give_model(&data_dir, &endpoint);
+    let root = workspace.to_string_lossy().into_owned();
+    let running = start_headless(&data_dir, &api);
+
+    let first = connect(&data_dir, &root);
+    let second = connect(&data_dir, &root);
+    offered(&first, &root, |id| id == route);
+    let session = one_turn(&first, &root, &route);
+    // The window that started it leaves; the turn still ends.
+    first.close();
+    wait_until("the turn ends without its window", || completed(&records, &session));
+
+    let mut listed = Vec::new();
+    wait_until("the other window lists the conversation", || {
+        let page = runtime().block_on(second.request(AgentRequest::ListSessions(
+            crate::agent::contract::protocol::ListSessions {
+                root_path: root.clone(),
+                ..Default::default()
+            },
+        )));
+        if let Ok(AgentResponse::Sessions(page)) = page {
+            listed = page.sessions.iter().map(|s| s.id.clone()).collect();
+        }
+        listed.contains(&session)
+    });
+
+    second.close();
+    shut_down(&data_dir);
+    assert_eq!(running.join().unwrap(), 0);
+}

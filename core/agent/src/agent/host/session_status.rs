@@ -31,9 +31,9 @@ impl HostSessionState {
     }
 }
 
-/// One opaque session status observation emitted by the Window's single
-/// `AgentHostHandle`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One opaque session status observation emitted by the engine's
+/// `AgentHostHandle` (told to the App over the Host's control channel).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStatusObservation {
     pub session_id: String,
     pub workspace_root: String,

@@ -53,6 +53,51 @@ pub struct HostStatus {
 }
 
 type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
+
+/// The Host engine's session statuses as its control channel tells them,
+/// for the status reporter.
+#[derive(Default)]
+pub struct HostStatuses {
+    peer: Mutex<Option<Peer>>,
+    subscribers: Mutex<
+        Vec<tokio::sync::mpsc::UnboundedSender<crate::agent::host::SessionStatusObservation>>,
+    >,
+}
+impl HostStatuses {
+    fn heard(&self, data: Value) {
+        if let Ok(observation) = serde_json::from_value(data) {
+            self.subscribers
+                .lock()
+                .unwrap()
+                .retain(|subscriber| subscriber.send(Clone::clone(&observation)).is_ok());
+        }
+    }
+}
+impl super::status_reporter::StatusSource for HostStatuses {
+    fn subscribe(
+        &self,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::agent::host::SessionStatusObservation> {
+        let (sender, received) = tokio::sync::mpsc::unbounded_channel();
+        self.subscribers.lock().unwrap().push(sender);
+        received
+    }
+    fn snapshot(
+        &self,
+    ) -> futures_util::future::BoxFuture<'static, Vec<crate::agent::host::SessionStatusObservation>>
+    {
+        let peer = self.peer.lock().unwrap().clone();
+        Box::pin(async move {
+            let Some(peer) = peer else {
+                return Vec::new();
+            };
+            peer.call("sessionStatuses", json!({}))
+                .await
+                .ok()
+                .and_then(|statuses| serde_json::from_value(statuses).ok())
+                .unwrap_or_default()
+        })
+    }
+}
 /// Whether the person lets PuppyOne compute bill them (`experimental.payments`).
 type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -69,8 +114,13 @@ pub struct HostLink {
     pub marks: Vec<(PathBuf, Option<String>)>,
     /// The person last signed in here, once known.
     last_user: Option<Option<String>>,
+    /// The sign-in the Host last heard of (`api`, user, epoch): another one
+    /// changes whom its PuppyOne compute bills.
+    lent: Option<Option<(String, String, u64)>>,
     /// The host's state, beside the App's.
     dir: PathBuf,
+    /// Its engine's session statuses, for the status reporter.
+    statuses: Arc<HostStatuses>,
 }
 
 struct Service(Entity<HostLink>);
@@ -87,6 +137,8 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
         status_events: 0,
         marks: Vec::new(),
         last_user: None,
+        lent: None,
+        statuses: Arc::default(),
         // Tests bring a host of their own, never this user's.
         dir: if cfg!(test) {
             std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
@@ -101,36 +153,27 @@ pub fn read(cx: &App) -> Option<&HostLink> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
-/// `registerHostIpcHandlers` with the release gate closed: a host an
-/// earlier build left running is paused, its executions stopped and then
-/// shut down, without starting one, deleting registrations or touching
-/// files.
-pub fn suspend_leftover(cx: &App) {
-    if crate::workspace::hosts::AVAILABLE || cfg!(test) {
-        return;
-    }
-    let dir = state_dir(&crate::platform::data_dir());
-    cx.background_executor()
-        .spawn(async move {
-            runtime().block_on(async move {
-                let unavailable: Handler = Arc::new(|_, _| {
-                    Box::pin(async { Err("Other computers is unavailable in this build.".into()) })
-                });
-                let Ok(peer) =
-                    control::connect(&dir, "desktop", unavailable, Arc::new(|_, _| {}), || {})
-                        .await
-                else {
-                    return;
-                };
-                let paused = peer.call("setPaused", json!({"paused": true})).await;
-                let stopped = peer.call("execStopAll", json!({})).await;
-                let shut = peer.call("shutdown", json!({})).await;
-                if let Some(error) = [paused, stopped, shut].into_iter().find_map(Result::err) {
-                    po_platform::diagnosticln!("Unable to suspend Host during rollout: {error}");
-                }
-            })
+/// Whether the Host's engine for the state in `dir` is this App's build.
+async fn engine_current(dir: &std::path::Path) -> bool {
+    let Some(data_dir) = dir.parent().map(std::path::Path::to_path_buf) else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || {
+        let connected = po_client::features::session_ports::local::HostConnection::connect(
+            &data_dir,
+            "puppyone-desktop-probe",
+        );
+        connected.is_ok_and(|connection| {
+            let current = super::host_engine::same_build(
+                &connection.welcome().host_version,
+                &super::host_engine::app_version(),
+            );
+            connection.close();
+            current
         })
-        .detach();
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// What the host asks of the App: who is signed in (never a credential)
@@ -219,7 +262,13 @@ impl HostLink {
         super::status_reporter::sync_status_reporter_account(cx);
         let next = crate::features::cloud::account::broker_and_binding(cx);
         let user = next.as_ref().map(|(_, b)| b.user.clone());
+        let sign_in = next
+            .as_ref()
+            .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
         *self.account.lock().unwrap() = next;
+        if self.lent.replace(sign_in.clone()).is_some_and(|lent| lent != sign_in) {
+            self.models_changed();
+        }
         let previous = self.last_user.replace(user.clone());
         if previous.is_none() || previous.as_ref() == Some(&user) {
             return;
@@ -233,16 +282,23 @@ impl HostLink {
             self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
         }
     }
-    /// Finds the host (starting it when `start`) and tells it its Cloud.
+    /// Tells the Host to read this App's model connections and sign-in
+    /// again (it bills PuppyOne compute to the person signed in here).
+    fn models_changed(&self) {
+        if let Some(peer) = self.peer.clone().filter(|p| !p.is_closed()) {
+            runtime().spawn(async move {
+                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+            });
+        }
+    }
+    /// Finds this computer's Host (starting it when `start`, and replacing
+    /// one of another build), lends it the signed-in person, tells it its
+    /// Cloud, and from then on when the App's model connections change.
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
             return;
         }
-        let Some(api) =
-            crate::features::cloud::account::environment(cx).map(|e| e.api().to_owned())
-        else {
-            return;
-        };
+        let api = crate::features::cloud::account::environment(cx).map(|e| e.api().to_owned());
         // A computer that shares something restarts its host when the App opens.
         let start = start || crate::workspace::hosts::service::HostService::has_state(&self.dir);
         if !start {
@@ -257,7 +313,13 @@ impl HostLink {
             Arc::new(move || models.as_ref().is_some_and(|m| m.snapshot().payments_enabled));
         // The host's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
+        let statuses = self.statuses.clone();
         let events: control::Events = Arc::new(move |event, data| {
+            // Statuses go to the reporter, off the window's thread.
+            if event == puppyone_host::host::session_statuses::STATUS_EVENT {
+                statuses.heard(data);
+                return;
+            }
             let _ = sender.try_send((event, data));
         });
         cx.spawn(async move |this, cx| {
@@ -280,7 +342,21 @@ impl HostLink {
                         || {},
                     )
                 };
-                let peer = match connect().await {
+                let found = match connect().await {
+                    // Another build's Host (an App update): it leaves, this one starts.
+                    Ok(peer) if start && !cfg!(test) && !engine_current(&path).await => {
+                        let _ = peer.call("shutdown", json!({})).await;
+                        for _ in 0..150 {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                            if connect().await.is_err() {
+                                break;
+                            }
+                        }
+                        Err("replaced".to_owned())
+                    }
+                    found => found,
+                };
+                let peer = match found {
                     Ok(peer) => peer,
                     Err(_) if start && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -303,7 +379,11 @@ impl HostLink {
                     }
                     Err(error) => return Err(error),
                 };
-                peer.call("configure", json!({"apiBase": api})).await?;
+                if let Some(api) = api {
+                    peer.call("configure", json!({"apiBase": api})).await?;
+                }
+                // It reads whom it bills now that the person is lent.
+                let _ = peer.call("modelConnectionsChanged", json!({})).await;
                 let status = peer.call("status", json!({})).await?;
                 Ok::<_, String>((peer, status))
             })
@@ -313,9 +393,23 @@ impl HostLink {
             let _ = this.update(cx, |s, cx| {
                 s.connecting = false;
                 if let Ok((peer, status)) = result {
+                    if let Some(models) = crate::features::model_connections::installed(cx) {
+                        let mut changes = models.host_changes();
+                        let peer = peer.clone();
+                        runtime().spawn(async move {
+                            while changes.changed().await.is_ok() && !peer.is_closed() {
+                                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+                            }
+                        });
+                    }
+                    *s.statuses.peer.lock().unwrap() = Some(peer.clone());
+                    if crate::workspace::hosts::AVAILABLE {
+                        let scope = super::agent_scope::shared_agent_scope(cx);
+                        super::status_reporter::start_status_reporter(cx, s.statuses.clone(), scope);
+                    }
                     s.peer = Some(peer);
                     s.status = serde_json::from_value(status).ok();
-                    super::window_bridge::shared_agent_scope(cx)
+                    super::agent_scope::shared_agent_scope(cx)
                         .sync_from_status(s.status.as_ref());
                 }
                 cx.notify();
@@ -336,7 +430,7 @@ impl HostLink {
                         status.folders = folders;
                     }
                     self.status = Some(status);
-                    super::window_bridge::shared_agent_scope(cx)
+                    super::agent_scope::shared_agent_scope(cx)
                         .sync_from_status(self.status.as_ref());
                 }
                 self.refresh(cx);
@@ -385,7 +479,7 @@ impl HostLink {
                 result.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
             {
                 s.read_status(since, status);
-                super::window_bridge::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
+                super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
             }
         });
     }

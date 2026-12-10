@@ -5,6 +5,7 @@ pub mod file_keys;
 pub mod model_access;
 pub mod records;
 pub mod serve;
+pub mod session_statuses;
 pub mod steward;
 #[cfg(test)]
 pub(crate) mod testing;

@@ -782,3 +782,79 @@ fn metadata_requests_run_two_at_a_time_and_a_waiting_one_can_be_cancelled() {
         "the cancelled request never reached the service"
     );
 }
+
+/// The App and its Host read the same data directory: what the App saves,
+/// removes or verifies, and switching Payments, tick its Host changes; the
+/// Host reads them again. A connection whose security changed loses its
+/// catalog there, and one removed is gone.
+#[test]
+fn a_host_reads_again_what_the_app_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = ModelConnectionService::with_gateway(dir.path().to_path_buf(), None, None, Duration::from_secs(5));
+    let host = ModelConnectionService::with_gateway(dir.path().to_path_buf(), None, None, Duration::from_secs(5));
+    let changes = app.host_changes();
+    let ticks = || *changes.borrow();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let saved = app
+        .save(
+            ModelConnection {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: "Local Ollama".into(),
+                endpoint: "http://127.0.0.1:9/v1".into(),
+                source_kind: SourceKind::Local,
+                driver: Driver::Ollama,
+                auth: Auth::None,
+                manual_context_window: Some(32768),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(ticks(), 1);
+    assert!(host.snapshot().connections.is_empty());
+    rt.block_on(host.reread()).unwrap();
+    assert_eq!(host.snapshot().connections.len(), 1);
+
+    // A renamed connection keeps its catalog; a new endpoint (security) does not.
+    host.set_catalog_for_test(ConnectionCatalog {
+        connection_id: saved.id.clone(),
+        config_generation: saved.generation.clone(),
+        status: CatalogStatus::Ready,
+        models: vec![],
+        error_code: None,
+    });
+    let renamed = app
+        .save(ModelConnection { name: "Ollama".into(), ..saved.clone() }, None)
+        .unwrap()
+        .remove(0);
+    rt.block_on(host.reread()).unwrap();
+    let snapshot = host.snapshot();
+    assert_eq!(snapshot.connections[0].name, "Ollama");
+    assert_eq!(snapshot.catalogs[&saved.id].config_generation, renamed.generation);
+    app.save(
+        ModelConnection { endpoint: "http://127.0.0.1:10/v1".into(), ..renamed.clone() },
+        None,
+    )
+    .unwrap();
+    rt.block_on(host.reread()).unwrap();
+    assert_eq!(host.snapshot().connections[0].endpoint, "http://127.0.0.1:10/v1");
+    assert!(
+        host.snapshot().catalogs.get(&saved.id).is_none_or(|c| c.status != CatalogStatus::Ready)
+    );
+
+    let current = app.snapshot().connections[0].clone();
+    app.remove(&current.id, &current.generation).unwrap();
+    rt.block_on(host.reread()).unwrap();
+    assert!(host.snapshot().connections.is_empty());
+
+    let before = ticks();
+    app.set_payments(true);
+    app.set_payments(true);
+    assert_eq!(ticks(), before + 1);
+}

@@ -4,6 +4,7 @@
 //! follows. The hosted Agent's chats are the Cloud feature's.
 use crate::agent::contract::dto::RuntimeInspection;
 use crate::agent::contract::protocol::RuntimeQuery;
+#[cfg(any(test, feature = "dev-capture"))]
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::features::chat_session::{
     AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
@@ -15,7 +16,7 @@ use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::session_ports::{
     AgentClient as _, AgentClientPort, AgentControllerRegistry, AgentHostClient,
     AgentSessionController, ConversationHistoryController, LocalHostSessionPort, UiRuntime,
-    WindowUiRuntime, agent_host, create_project_agent_client_provider,
+    WindowUiRuntime, create_project_agent_client_provider,
 };
 use crate::features::settings::AgentRoutingPreferences;
 use crate::features::settings::PreferencesStore;
@@ -31,15 +32,17 @@ use std::sync::Arc;
 /// sessions and staged attachments on the host.
 struct WindowAgent {
     link: WindowLink,
+    #[cfg(any(test, feature = "dev-capture"))]
     window: u64,
     client: Rc<AgentHostClient>,
     runtime: Rc<dyn UiRuntime>,
 }
 
-/// Where this window's engine runs: in this process, or in the Host
-/// process behind the local Host socket (`PUPPYONE_HOST_ENGINE=1`), where
-/// its turns outlive the window.
+/// Where this window's engine runs: in the PuppyOne Host process behind
+/// the local Host socket, shared by every window, where turns outlive the
+/// window; in this process only for tests and development captures.
 enum WindowLink {
+    #[cfg(any(test, feature = "dev-capture"))]
     InProcess(AgentHostHandle),
     Host(po_client::features::session_ports::local::HostConnection),
 }
@@ -47,6 +50,7 @@ enum WindowLink {
 impl WindowAgent {
     fn authorize_roots(&self, roots: Vec<String>) {
         match &self.link {
+            #[cfg(any(test, feature = "dev-capture"))]
             WindowLink::InProcess(handle) => handle.authorize_roots(self.window, roots),
             WindowLink::Host(connection) => connection.authorize_roots(roots),
         }
@@ -56,10 +60,33 @@ impl WindowAgent {
 impl Drop for WindowAgent {
     fn drop(&mut self) {
         match &self.link {
+            #[cfg(any(test, feature = "dev-capture"))]
             WindowLink::InProcess(handle) => handle.close_window(self.window),
             WindowLink::Host(connection) => connection.close(),
         }
     }
+}
+
+/// This window's link to the engine: the Host's (a window never starts its
+/// own), or this process's in tests and captures.
+fn engine_link(
+    window: u64,
+    runtime: &Rc<dyn UiRuntime>,
+    cx: &mut App,
+) -> Result<(WindowLink, Rc<AgentHostClient>), String> {
+    #[cfg(any(test, feature = "dev-capture"))]
+    if crate::features::hosts::engine_in_process() {
+        let handle = crate::features::session_ports::agent_host(cx)?;
+        let client = AgentHostClient::connect(
+            crate::features::session_ports::InProcessEngine(handle.clone()),
+            window,
+            runtime,
+        );
+        return Ok((WindowLink::InProcess(handle), client));
+    }
+    let connection = crate::features::hosts::connect_host_window(cx)?;
+    let client = AgentHostClient::connect(connection.clone(), window, runtime);
+    Ok((WindowLink::Host(connection), client))
 }
 
 /// `projectAgentControllers(project)`: one registry per open project, and
@@ -291,25 +318,11 @@ impl AgentChats {
     fn agent_window(&mut self, cx: &mut App) -> Result<&WindowAgent, String> {
         if self.window.is_none() {
             let runtime = WindowUiRuntime::create(cx);
-            let host = crate::features::hosts::connect_host_window();
-            let (link, client) = match host {
-                Some(connection) => {
-                    let client =
-                        AgentHostClient::connect(connection.clone(), self.window_id, &runtime);
-                    (WindowLink::Host(connection), client)
-                }
-                None => {
-                    let handle = agent_host(cx)?;
-                    let client = AgentHostClient::connect(
-                        crate::features::session_ports::InProcessEngine(handle.clone()),
-                        self.window_id,
-                        &runtime,
-                    );
-                    (WindowLink::InProcess(handle), client)
-                }
-            };
+            // Not connected yet: the next use tries again.
+            let (link, client) = engine_link(self.window_id, &runtime, cx)?;
             self.window = Some(WindowAgent {
                 link,
+                #[cfg(any(test, feature = "dev-capture"))]
                 window: self.window_id,
                 client,
                 runtime,
