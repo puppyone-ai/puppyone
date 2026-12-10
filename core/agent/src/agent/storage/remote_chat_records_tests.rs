@@ -210,7 +210,7 @@ fn the_cloud_keeps_a_cloud_computers_records_with_the_local_stores_rules() {
             .unwrap();
         assert_eq!(
             ids(store.list_sessions(ListChatSessionsQuery::default()).await.unwrap()),
-            [first.id.clone()]
+            std::slice::from_ref(&first.id)
         );
         assert_eq!(
             ids(store

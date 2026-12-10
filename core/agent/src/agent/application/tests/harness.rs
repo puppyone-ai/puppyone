@@ -535,8 +535,10 @@ pub struct HarnessOptions {
     /// prompt containing `endless`, which runs until it is interrupted.
     pub answer_turns: bool,
     /// Optional callback invoked whenever a [`FakeAdapter`] is constructed.
-    pub on_adapter: Option<Rc<dyn Fn(&Rc<FakeAdapter>)>>,
+    pub on_adapter: Option<AdapterHook>,
 }
+
+pub type AdapterHook = Rc<dyn Fn(&Rc<FakeAdapter>)>;
 
 pub struct Harness {
     pub service: AgentService,

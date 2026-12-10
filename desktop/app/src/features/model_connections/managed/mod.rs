@@ -203,7 +203,7 @@ pub fn global(cx: &mut App) -> Entity<ManagedCompute> {
 }
 
 /// Tests: the app's wallet, on `hooks`.
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-capture"))]
 pub(crate) fn install(hooks: Hooks, cx: &mut App) -> Entity<ManagedCompute> {
     let entity = cx.new(|_| ManagedCompute::new(hooks));
     cx.set_global(Service(entity.clone()));

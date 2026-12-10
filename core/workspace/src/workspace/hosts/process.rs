@@ -28,6 +28,9 @@ pub fn keys() -> Keys {
     Arc::new(|| Box::new(super::identity::Keychain) as Box<dyn KeyStore>)
 }
 
+/// Callback invoked once a [`HostService`] has been created (before it starts).
+pub type HostStartedCallback = Box<dyn FnOnce(&Arc<HostService>) + Send>;
+
 /// How a Host process is put together. The desktop's Host keeps its device
 /// keys in the system keychain and learns its Cloud from the App; a
 /// headless Host (a cloud computer) keeps them in files and is told its
@@ -46,7 +49,7 @@ pub struct HostProcessOptions {
     pub gated: bool,
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
-    pub started: Option<Box<dyn FnOnce(&Arc<HostService>) + Send>>,
+    pub started: Option<HostStartedCallback>,
 }
 
 impl Default for HostProcessOptions {

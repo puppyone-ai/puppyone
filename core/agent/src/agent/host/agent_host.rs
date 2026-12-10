@@ -194,7 +194,7 @@ impl AgentHostHandle {
                                 });
                             }
                             Command::OpenTransportWindow { window, sink } => {
-                                let sender = Sender::new(window, Rc::new(move |frame| sink(frame)));
+                                let sender = Sender::new(window, Rc::new(sink));
                                 if let Some(previous) = windows.borrow_mut().insert(window, sender) {
                                     previous.destroy();
                                 }
