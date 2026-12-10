@@ -7,7 +7,7 @@
 //! connections, and the runtime registry over every installed product.
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::host::agent_host::{
-    AgentHostHandle, EngineOptions, EngineRuntimes, engine_services,
+    AgentHostHandle, EngineOptions, EngineRuntimes, RecordsLocation, engine_services,
 };
 use crate::agent::host::create_agent_runtime_host::{
     DefaultRuntimeHostOptions, create_default_agent_runtime_host,
@@ -33,6 +33,9 @@ pub struct AgentHostOptions {
     pub app_version: String,
     pub app_path: Option<String>,
     pub executable_path: Option<String>,
+    /// Where chat records are kept (this computer's, unless it is a cloud
+    /// computer).
+    pub records: RecordsLocation,
 }
 
 /// Installs the products and starts the engine with them.
@@ -43,6 +46,7 @@ pub fn start_production_host(options: AgentHostOptions) -> AgentResult<AgentHost
         let engine = EngineOptions {
             user_data_path: options.user_data_path.clone(),
             app_version: options.app_version.clone(),
+            records: options.records.clone(),
         };
         engine_services(engine, |environment| product_runtimes(options, environment), roots)
     }))?;

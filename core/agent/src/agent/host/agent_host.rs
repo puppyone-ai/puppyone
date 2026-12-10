@@ -458,6 +458,18 @@ pub fn window_root_authorizer(roots: WindowRoots) -> AuthorizeWorkspaceRoot {
 pub struct EngineOptions {
     pub user_data_path: PathBuf,
     pub app_version: String,
+    pub records: RecordsLocation,
+}
+
+/// Where the engine keeps its chat records (ADR-026: a record lives where
+/// its Agent runs).
+#[derive(Clone, Default)]
+pub enum RecordsLocation {
+    /// This computer's `agent-runtime/chats.sqlite`.
+    #[default]
+    Local,
+    /// The Cloud's records, for a cloud computer.
+    Cloud(crate::agent::storage::remote_chat_records::RemoteRecordsEndpoint),
 }
 
 /// What the installed products add to the engine: the runtime registry and
@@ -485,7 +497,12 @@ pub fn engine_services(
         file_path: runtime_data.join("conversations.json"),
         ..Default::default()
     })?;
-    let chat_records = ChatRecordStore::open(runtime_data.join("chats.sqlite"));
+    let chat_records: Rc<dyn crate::agent::application::ports::ChatRecords> = match options.records {
+        RecordsLocation::Local => Rc::new(ChatRecordStore::open(runtime_data.join("chats.sqlite"))),
+        RecordsLocation::Cloud(endpoint) => Rc::new(
+            crate::agent::storage::remote_chat_records::RemoteChatRecords::new(endpoint),
+        ),
+    };
     let repository = AgentSessionRepository::new(event_cache, catalog.clone());
     let EngineRuntimes {
         registry,
@@ -524,7 +541,7 @@ pub fn engine_services(
             runtime_registry: registry,
             session_cache: Rc::new(repository),
             conversation_catalog: Some(Rc::new(catalog)),
-            chat_records: Some(Rc::new(chat_records)),
+            chat_records: Some(chat_records),
             logger: None,
             attachment_store: Some(Rc::new(attachment_store.clone())),
             process_supervisor: Some(AgentProcessSupervisor::new(Some(2))),

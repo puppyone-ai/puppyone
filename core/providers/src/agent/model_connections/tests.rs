@@ -315,6 +315,7 @@ fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_re
         executable_path: std::env::current_exe()
             .ok()
             .map(|p| p.to_string_lossy().into_owned()),
+        records: Default::default(),
     })
     .unwrap();
     host.open_window(1, Box::new(|_| {}));

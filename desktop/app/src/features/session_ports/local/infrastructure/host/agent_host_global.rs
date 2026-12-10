@@ -28,6 +28,7 @@ pub fn agent_host(cx: &mut App) -> Result<AgentHostHandle, String> {
         executable_path: std::env::current_exe()
             .ok()
             .map(|path| path.to_string_lossy().into_owned()),
+        records: Default::default(),
     })
     .map_err(|error| error.to_string())?;
     let drain = handle.clone();

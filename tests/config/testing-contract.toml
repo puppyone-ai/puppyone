@@ -106,6 +106,7 @@ canonical = [
 "core/contracts/" = "workspace"
 "core/agent/" = "agent"
 "core/providers/" = "agent"
+"host/" = "agent"
 
 [layers.unit]
 module_segment = "unit_tests"

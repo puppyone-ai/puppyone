@@ -16,6 +16,7 @@ po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
 po-session = { path = "../../core/session" }
 po-agent = { path = "../../core/agent" }
 po-providers = { path = "../../core/providers" }
+puppyone-host = { path = "../../host/app" }
 po-ui = { path = "../ui" }
 po-file-bench = { path = "../file-bench" }
 url = "2.5"

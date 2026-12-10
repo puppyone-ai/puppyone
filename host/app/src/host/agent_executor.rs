@@ -1,8 +1,9 @@
 //! Composition-root implementation of `po-workspace`'s [`HostAgentExecutor`]
 //! backed by `po-agent`'s real [`AgentHostHandle`].
 //!
-//! Keeps the crate DAG strictly downward (`po-session` composes `po-agent` and
-//! `po-workspace`; `po-workspace` never depends on `po-agent`).
+//! Keeps the crate DAG strictly downward (the Host program composes the
+//! engine, the products and `po-workspace`; `po-workspace` never depends on
+//! `po-agent`).
 //!
 //! Security boundary:
 //! - Every turn execution requires an authoritative `folder_root` resolved by
@@ -1675,7 +1676,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let caps = port.capabilities();
@@ -1722,7 +1723,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let waiting = port
@@ -2464,7 +2465,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port");
 
         let mut replica = port
@@ -2583,7 +2584,7 @@ mod integration_tests {
         let hosts = Hosts::new(cloud);
         let port = runtime()
             .block_on(hosts.agent_session(FOLDER))
-            .map(crate::features::session_ports::RemoteAgentSessionPort::new)
+            .map(po_session::features::session_ports::RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh");
 
         let listed = port.list_sessions(10).expect("list");

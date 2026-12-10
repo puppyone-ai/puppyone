@@ -8,7 +8,11 @@ mobile/ may depend on:
   - anything else outside its own layer by path. A core crate may reach only
     core/ and vendor/; a mobile crate may also reach mobile/.
 
-Reads every core/*/Cargo.toml and mobile/*/Cargo.toml (all dependency tables,
+The Host program (host/app, `puppyone-host`, headless on a cloud computer)
+follows the same rules with host/ added to its reach, and never links the
+client crate: it serves clients, and only its tests drive it through one.
+
+Reads every core/*/, host/*/ and mobile/*/Cargo.toml (all dependency tables,
 target-specific ones too, and the root [workspace.dependencies] they inherit),
 so it needs no network and runs in the fast gate. A third-party crate that
 pulled GPUI in would pass here; CI's phone-targets job reads the resolved
@@ -44,7 +48,15 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # The layers each guarded tree may reach by path.
-REACH = {"core": ("core", "vendor"), "mobile": ("core", "mobile", "vendor")}
+REACH = {
+    "core": ("core", "vendor"),
+    "host": ("core", "host", "vendor"),
+    "mobile": ("core", "mobile", "vendor"),
+}
+# The client crate (po-session today, po-client after the rename). The Host
+# program serves clients and never links one; only its tests drive it
+# through the real client.
+CLIENT_PACKAGES = {"po-session", "po-client"}
 # The client crate's sources (po-session today, po-client after the rename).
 CLIENT_SOURCES = ("core/session/src", "core/client/src")
 ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
@@ -120,6 +132,10 @@ def scan(root: Path = ROOT) -> list[str]:
                     spec = {"version": spec}
                 package = spec.get("package", key)
                 where = f"{rel} [{table}] {key}"
+                if layer == "host" and not table.endswith("dev-dependencies") and package in CLIENT_PACKAGES:
+                    problems.append(
+                        f"{where}: the Host program may not depend on the client (only its tests may)"
+                    )
                 if "path" in spec:
                     target = base / spec["path"]
                     package = package_name(target / "Cargo.toml") or package

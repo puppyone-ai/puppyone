@@ -23,7 +23,7 @@ pub(crate) use po_platform::{localization, platform};
 pub(crate) use po_workspace::{cloud, workspace};
 
 pub use agent::runtimes::catalog::{builtin_bundles, install};
-pub use agent::host::agent_host::AgentHostHandle;
+pub use agent::host::agent_host::{AgentHostHandle, RecordsLocation};
 pub use agent::runtimes::production_host::{AgentHostOptions, start_production_host};
 
 /// A test binary that links the products installs them before any test

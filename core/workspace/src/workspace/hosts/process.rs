@@ -43,15 +43,50 @@ pub fn run_with_agent_executor(
     app_version: &str,
     executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
 ) -> i32 {
-    run_gated(app_data, app_version, super::AVAILABLE, executor)
+    run_host(
+        app_data,
+        app_version,
+        HostProcessOptions {
+            executor,
+            ..HostProcessOptions::default()
+        },
+    )
 }
-fn run_gated(
-    app_data: &Path,
-    app_version: &str,
-    available: bool,
-    executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
-) -> i32 {
-    if !available {
+
+/// How a Host process is put together. The desktop's Host keeps its device
+/// keys in the system keychain and learns its Cloud from the App; a
+/// headless Host (a cloud computer) keeps them in files and is told its
+/// Cloud when it starts.
+pub struct HostProcessOptions {
+    /// Where device keys live.
+    pub keys: Keys,
+    /// Channel 1's Agent executor (the Agent engine in this process).
+    pub executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
+    /// The Cloud deployment to configure at start (`configure(apiBase)`).
+    pub deployment: Option<String>,
+    /// The Cloud's device gateway (tests pass their own).
+    pub gateways: Option<super::service::Gateways>,
+    /// Whether the release gate ([`super::AVAILABLE`]) decides: the desktop's
+    /// Host obeys it; a headless Host is started on purpose.
+    pub gated: bool,
+}
+
+impl Default for HostProcessOptions {
+    fn default() -> Self {
+        Self {
+            keys: keys(),
+            executor: None,
+            deployment: None,
+            gateways: None,
+            gated: true,
+        }
+    }
+}
+
+/// Runs a Host process for `app_data` until it is asked to shut down (over
+/// its control socket); a second Host for the same state leaves at once.
+pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
+    if options.gated && !super::AVAILABLE {
         return 0;
     }
     let dir = state_dir(app_data);
@@ -72,15 +107,24 @@ fn run_gated(
             dir.clone(),
             vec![app_data.to_path_buf()],
             app_version,
-            None,
-            keys(),
+            options.gateways,
+            options.keys,
             Mechanism::detect(),
         );
-        if let Some(executor) = executor {
+        if let Some(executor) = options.executor {
             host.set_agent_executor(executor);
         }
         let starting = host.clone();
-        let _ = tokio::task::spawn_blocking(move || starting.start()).await;
+        let deployment = options.deployment;
+        let _ = tokio::task::spawn_blocking(move || {
+            starting.start();
+            if let Some(api) = deployment
+                && let Err(error) = starting.configure(&api)
+            {
+                po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
+            }
+        })
+        .await;
         // `powerMonitor`: sleep drops the device connection, waking
         // reconnects at once.
         let power = Arc::downgrade(&host);
@@ -209,6 +253,27 @@ mod integration_tests {
             assert!(!start.set(false));
         }
         assert_eq!(state_dir(Path::new("/d")), Path::new("/d/host-service"));
+    }
+
+    /// The release gate as `available` says, whatever this build's is.
+    fn run_gated(
+        app_data: &Path,
+        app_version: &str,
+        available: bool,
+        executor: Option<Arc<dyn super::super::agent_session::HostAgentExecutor>>,
+    ) -> i32 {
+        if !available {
+            return 0;
+        }
+        run_host(
+            app_data,
+            app_version,
+            HostProcessOptions {
+                executor,
+                gated: false,
+                ..HostProcessOptions::default()
+            },
+        )
     }
 
     /// Outside the rollout a login entry an earlier build wrote starts

@@ -26,8 +26,6 @@
 //!   sans-IO Cloud stores (`machines_store`, `home_details_store`,
 //!   `billing_store`, `appearance_outbox`, `workspace_agents_store`,
 //!   `chat_apps_store`).
-//! - `features::hosts::agent_executor`: runs Agents for another computer,
-//!   bridging `po-workspace`'s `HostAgentExecutor` to `po-agent`.
 //! - `features::settings` and `features::create_new`: persisted
 //!   `Preferences`, `workspace_config`, `AgentRoutePreference`, and the
 //!   create menu's settings and drafts.
@@ -90,17 +88,6 @@ pub mod features {
         mod menu_preferences;
 
         pub use create_entry_menu_registry::{Entry, MenuSettings, Placement};
-    }
-
-    /// `crate::features::hosts` (`src/features/hosts`): remote-host agent
-    /// executor wiring `po-workspace`'s `HostAgentExecutor` to `po-agent`.
-    pub mod hosts {
-        pub mod agent_executor;
-
-        pub use agent_executor::{
-            HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,
-            build_runtime_host_agent_executor, build_window_host_agent_executor,
-        };
     }
 
     /// `crate::features::session_ports` (`src/features/session_ports`).

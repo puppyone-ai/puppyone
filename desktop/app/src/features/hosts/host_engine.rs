@@ -6,15 +6,10 @@
 //! answers other computers (Channel 1) from the same engine. A window
 //! connects to that socket first and falls back to its own in-process engine
 //! only when no Host answers.
-use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use std::path::Path;
-use std::time::Duration;
 
 /// The switch (`1` turns it on).
 pub const HOST_ENGINE_ENV: &str = "PUPPYONE_HOST_ENGINE";
-
-/// How long quitting the Host waits for sessions and processes to drain.
-const QUIT_DRAIN: Duration = Duration::from_secs(10);
 
 /// Whether the Host process owns the Agent engine.
 pub fn enabled() -> bool {
@@ -46,52 +41,19 @@ pub fn connect_window() -> Option<po_session::features::session_ports::local::Ho
     }
 }
 
-/// Runs the Host process with the engine: the engine starts, the Host
-/// socket opens, and Channel 1 drives the same engine. Returns the Host's
-/// exit code.
+/// Runs the Host process with the engine: the same composition as the
+/// headless `puppyone-host` (the engine with the products, the local Host
+/// socket, Channel 1 on the same engine), with this app's data, the
+/// keychain and the release gate. Returns the Host's exit code.
 pub fn run(data_dir: &Path, version: &str) -> i32 {
-    let handle = match start_production_host(AgentHostOptions {
-        user_data_path: data_dir.to_path_buf(),
-        app_version: version.to_string(),
-        executable_path: std::env::current_exe()
-            .ok()
-            .map(|path| path.to_string_lossy().into_owned()),
-        ..AgentHostOptions::default()
-    }) {
-        Ok(handle) => handle,
-        Err(error) => {
-            po_platform::diagnosticln!("PuppyOne Host could not start its Agent engine: {error}");
-            return 1;
-        }
-    };
-    let serving = match crate::agent::host::host_server::HostServer::new(handle.clone(), version)
-        .listen(data_dir)
-    {
-        Ok(serving) => serving,
-        Err(error) => {
-            // Another Host already serves this data directory.
-            po_platform::diagnosticln!("PuppyOne Host engine not started: {error}");
-            return 0;
-        }
-    };
-    let executor = super::build_window_host_agent_executor(handle.clone());
-    let code =
-        crate::workspace::hosts::process::run_with_agent_executor(data_dir, version, Some(executor));
-    serving.stop();
-    drain(&handle);
-    code
-}
-
-fn drain(handle: &AgentHostHandle) {
-    let done = handle.shutdown();
-    let (sender, drained) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() {
-            runtime.block_on(done);
-        }
-        let _ = sender.send(());
-    });
-    let _ = drained.recv_timeout(QUIT_DRAIN);
+    puppyone_host::run(&puppyone_host::HostConfig {
+        data_dir: data_dir.to_path_buf(),
+        version: version.to_string(),
+        deployment: None,
+        keys: puppyone_host::KeyStorage::System,
+        records: puppyone_host::Records::Local,
+        gated: true,
+    })
 }
 
 #[cfg(test)]

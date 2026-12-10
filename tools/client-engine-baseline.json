@@ -1,5 +1,4 @@
 {
-  "core/session/src/features/hosts/agent_executor.rs": 6,
   "core/session/src/features/session_ports/cloud_byo/agent_compute/lifecycle.rs": 2,
   "core/session/src/features/session_ports/cloud_byo/agent_compute/readiness.rs": 3,
   "core/session/src/features/session_ports/cloud_byo/agent_compute/runner.rs": 2,

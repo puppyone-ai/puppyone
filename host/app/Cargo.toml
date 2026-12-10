@@ -1,0 +1,43 @@
+[package]
+name = "puppyone-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "PuppyOne Host: one per computer, owns the Agent engine and the products"
+
+[lib]
+name = "puppyone_host"
+doctest = false
+
+# The headless Host (a cloud computer, or any computer without the app).
+# The desktop app runs the same composition from its `--puppyone-host`
+# branch.
+[[bin]]
+name = "puppyone-host"
+path = "bin/puppyone-host.rs"
+
+[dependencies]
+po-contracts = { path = "../../core/contracts" }
+po-platform = { path = "../../core/platform" }
+po-providers = { path = "../../core/providers" }
+po-workspace = { path = "../../core/workspace" }
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+url = "2.5"
+
+[dev-dependencies]
+po-platform = { path = "../../core/platform", features = ["test-support"] }
+po-providers = { path = "../../core/providers", features = ["test-support"] }
+po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+# The Host's end-to-end tests drive it through the real client.
+po-session = { path = "../../core/session", features = ["test-support"] }
+futures-util = "0.3"
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+
+[features]
+test-support = ["po-providers/test-support", "po-workspace/test-support"]

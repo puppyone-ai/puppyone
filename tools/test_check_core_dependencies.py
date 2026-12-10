@@ -117,6 +117,47 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
 
 
+    def test_the_host_program_composes_core_but_never_the_desktop_gpui_or_the_client(self) -> None:
+        found = self.scan(
+            {
+                "core/session/Cargo.toml": crate("po-session"),
+                "core/providers/Cargo.toml": crate("po-providers"),
+                "host/app/Cargo.toml": crate(
+                    "puppyone-host",
+                    '[dependencies]\npo-providers = { path = "../../core/providers" }\n'
+                    'po-session = { path = "../../core/session" }\n'
+                    'po-ui = { path = "../../desktop/ui" }\n'
+                    'gpui = "0.2"\n'
+                    '[dev-dependencies]\npo-session = { path = "../../core/session" }\n',
+                ),
+            }
+        )
+        self.assertEqual(
+            found,
+            [
+                "host/app/Cargo.toml [dependencies] po-session: the Host program may not depend on the client"
+                " (only its tests may)",
+                "host/app/Cargo.toml [dependencies] po-ui: path ../../desktop/ui leaves core/host/vendor",
+                "host/app/Cargo.toml [dependencies] po-ui: desktop crate po-ui",
+                "host/app/Cargo.toml [dependencies] gpui: GPUI crate gpui",
+            ],
+        )
+
+    def test_core_may_not_reach_up_into_the_host_program(self) -> None:
+        found = self.scan(
+            {
+                "core/session/Cargo.toml": crate(
+                    "po-session", '[dev-dependencies]\nhost = { package = "puppyone-host", path = "../../host/app" }\n'
+                ),
+                "host/app/Cargo.toml": crate("puppyone-host"),
+            }
+        )
+        self.assertEqual(
+            found,
+            ["core/session/Cargo.toml [dev-dependencies] host: path ../../host/app leaves core/vendor"],
+        )
+
+
 class EngineHasNoProductsTests(unittest.TestCase):
     def check(self, files: dict[str, str]) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:

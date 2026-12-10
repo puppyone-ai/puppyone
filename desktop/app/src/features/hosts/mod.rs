@@ -13,7 +13,7 @@ mod status_feed;
 mod status_reporter;
 mod tools;
 mod window_bridge;
-use po_session::features::hosts::agent_executor;
+use puppyone_host::host::agent_executor;
 #[allow(unused_imports)]
 pub use agent_executor::{
     HOST_VIRTUAL_WINDOW_ID, HostRuntimeDriver, RuntimeHostAgentExecutor,

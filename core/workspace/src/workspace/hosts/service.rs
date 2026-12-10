@@ -198,6 +198,18 @@ impl HostService {
     fn sharing_file(&self) -> PathBuf {
         self.dir.join("host-sharing.json")
     }
+    /// The Cloud deployment and the device this Host serves as, from the
+    /// state in `dir`, when it is sharing (a provisioned cloud computer
+    /// always is).
+    pub fn active_device(dir: &Path) -> Option<(String, Owner)> {
+        let sharing: Sharing = std::fs::read(dir.join("host-sharing.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+        if sharing.paused {
+            return None;
+        }
+        Some((sharing.deployment?, sharing.active?))
+    }
     /// True once this computer has shared something.
     pub fn has_state(dir: &Path) -> bool {
         dir.join("host-sharing.json").exists()
