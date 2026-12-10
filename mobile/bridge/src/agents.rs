@@ -1143,6 +1143,7 @@ mod unit_tests {
                     host_workbench_id: None,
                     collaboration_mode: None,
                     internet_access: true,
+                    host_device_id: None,
                 },
                 vec![DiscoveredCloudCliAgent {
                     id: "claude".into(),

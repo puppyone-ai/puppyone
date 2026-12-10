@@ -178,6 +178,8 @@
   "cloud.agentCompute.status.thenSignIn": "La page de connexion s'ouvrira dès que tout sera prêt",
   "cloud.agentCompute.thisComputer": "cet ordinateur cloud",
   "cloud.catalog.projectLimitReached": "Cet espace a atteint sa limite de machines Cloud. Mettez votre forfait à niveau ou supprimez une machine existante pour en créer une autre.",
+  "cloud.computer.hostNotAnswering": "Cet ordinateur cloud n’est pas encore prêt pour les Agents. Réessayez dans une minute.",
+  "cloud.computer.noHost": "Cet ordinateur cloud a été configuré avant que des Agents puissent y tourner. Prenez un nouvel ordinateur cloud pour y utiliser des Agents.",
   "cloud.personalAgent.cancelAuth": "Annuler",
   "cloud.personalAgent.copyCode": "Copier",
   "cloud.personalAgent.hostedDescription": "Utilise les crédits Cloud gérés par PuppyOne.",

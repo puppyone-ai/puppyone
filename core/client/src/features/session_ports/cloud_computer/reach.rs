@@ -1,0 +1,99 @@
+//! Waking the person's cloud computer and finding its PuppyOne Host.
+use super::Pace;
+use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
+use crate::features::session_ports::cloud_byo::agent_compute::errors::format_wake_error;
+use crate::features::session_ports::cloud_byo::agent_compute::open_and_wait_until_running_detailed;
+use crate::localization::t;
+use crate::workspace::cloud::agent_compute_api::Client;
+use crate::workspace::hosts::remote::{Device, Hosts, runtime};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Where a cloud computer's Host shares its workspace for Agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudComputerHost {
+    pub device_id: String,
+    pub folder_id: String,
+    /// What the computer is called among the person's computers.
+    pub name: String,
+}
+
+/// Wakes a cloud computer and finds its Host (it blocks: off the UI thread).
+pub type Reach = Arc<dyn Fn() -> Result<CloudComputerHost, SessionPortError> + Send + Sync>;
+
+/// Wakes `project_id`'s cloud computer, then waits (up to
+/// [`Pace::host_wait`]) until its Host has enrolled and answers among the
+/// person's computers in `hosts`.
+pub fn reach(
+    client: &Client,
+    hosts: &Hosts,
+    project_id: &str,
+    pace: Pace,
+) -> Result<CloudComputerHost, SessionPortError> {
+    let computer = open_and_wait_until_running_detailed(client, project_id, pace, |_| {}).map_err(
+        |error| {
+            SessionPortError::new(
+                SessionPortErrorCode::Unavailable,
+                format_wake_error(error),
+                true,
+            )
+        },
+    )?;
+    let deadline = Instant::now() + pace.host_wait;
+    let mut device = computer.host_device_id;
+    loop {
+        if let Some(id) = device.as_deref() {
+            match blocking(hosts.catalog()) {
+                Ok(devices) => {
+                    if let Some(found) = answering(&devices, id) {
+                        return Ok(found);
+                    }
+                }
+                Err(error) if matches!(error.status, 401 | 403) => {
+                    return Err(SessionPortError::new(
+                        SessionPortErrorCode::PermissionDenied,
+                        t("hosts.folder.denied"),
+                        false,
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        if Instant::now() >= deadline {
+            let message = if device.is_some() {
+                t("cloud.computer.hostNotAnswering")
+            } else {
+                t("cloud.computer.noHost")
+            };
+            return Err(SessionPortError::new(
+                SessionPortErrorCode::Unavailable,
+                message,
+                device.is_some(),
+            ));
+        }
+        std::thread::sleep(pace.wake_poll);
+        if device.is_none()
+            && let Ok(Some(status)) = client.status(project_id)
+        {
+            device = status.host_device_id;
+        }
+    }
+}
+
+/// The device `id` once it is online with a folder to share.
+fn answering(devices: &[Device], id: &str) -> Option<CloudComputerHost> {
+    let device = devices.iter().find(|d| d.id == id && d.online)?;
+    let folder = device.folders.first()?;
+    Some(CloudComputerHost {
+        device_id: device.id.clone(),
+        folder_id: folder.id.clone(),
+        name: device.name.clone(),
+    })
+}
+
+fn blocking<T>(future: impl std::future::Future<Output = T>) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
+        Err(_) => runtime().block_on(future),
+    }
+}

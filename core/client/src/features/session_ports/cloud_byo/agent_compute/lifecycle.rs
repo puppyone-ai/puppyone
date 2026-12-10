@@ -39,6 +39,9 @@ pub struct Pace {
     pub device_timeout: Duration,
     /// How long a browser sign-in may wait for its redirect.
     pub oauth_timeout: Duration,
+    /// How long a running cloud computer's Host may take to enroll and
+    /// answer.
+    pub host_wait: Duration,
 }
 
 impl Pace {
@@ -49,12 +52,14 @@ impl Pace {
         device_poll: Duration::from_secs(2),
         device_timeout: Duration::from_secs(900),
         oauth_timeout: Duration::from_secs(180),
+        host_wait: Duration::from_secs(120),
     };
     /// The same steps with millisecond waits, for scripted tests.
     pub const FAST: Self = Self {
         retry: Duration::from_millis(1),
         wake_poll: Duration::from_millis(10),
         device_poll: Duration::from_millis(20),
+        host_wait: Duration::from_millis(300),
         ..Self::REAL
     };
 }

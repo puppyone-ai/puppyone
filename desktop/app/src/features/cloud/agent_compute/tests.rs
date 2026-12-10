@@ -23,6 +23,7 @@ fn sample_running_wb() -> PersonalAgentWorkbench {
         host_workbench_id: Some("wb-host-1".into()),
         collaboration_mode: Some("personal_byo".into()),
         internet_access: true,
+        host_device_id: None,
     }
 }
 

@@ -162,6 +162,10 @@ pub struct PersonalAgentWorkbench {
     pub collaboration_mode: Option<String>,
     #[serde(default)]
     pub internet_access: bool,
+    /// The PuppyOne Host the computer enrolled as its owner's device, once
+    /// it has (ADR-025 decision A).
+    #[serde(default)]
+    pub host_device_id: Option<String>,
 }
 
 impl PersonalAgentWorkbench {

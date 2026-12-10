@@ -178,6 +178,8 @@
   "cloud.agentCompute.status.thenSignIn": "好了会自动打开登录页",
   "cloud.agentCompute.thisComputer": "这台云电脑",
   "cloud.catalog.projectLimitReached": "当前空间已达到云电脑数量上限，请升级套餐或删除一台现有云电脑后再新建。",
+  "cloud.computer.hostNotAnswering": "这台云电脑还没准备好跑 Agent，请过一分钟再试。",
+  "cloud.computer.noHost": "这台云电脑是在能跑 Agent 之前开的。要在云电脑上用 Agent，请新开一台。",
   "cloud.personalAgent.cancelAuth": "取消",
   "cloud.personalAgent.copyCode": "复制",
   "cloud.personalAgent.hostedDescription": "使用 PuppyOne 云端托管额度。",

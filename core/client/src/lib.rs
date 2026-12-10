@@ -93,6 +93,7 @@ pub mod features {
     /// `crate::features::session_ports` (`src/features/session_ports`).
     pub mod session_ports {
         pub mod cloud_byo;
+        pub mod cloud_computer;
         pub mod cloud_hosted;
         pub mod local;
         pub mod memory;

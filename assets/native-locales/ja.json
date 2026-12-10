@@ -178,6 +178,8 @@
   "cloud.agentCompute.status.thenSignIn": "準備ができたらサインインページを自動で開きます",
   "cloud.agentCompute.thisComputer": "このクラウドコンピューター",
   "cloud.catalog.projectLimitReached": "このスペースのクラウドマシン上限に達しました。別のマシンを作成するには、プランをアップグレードするか既存のマシンを削除してください。",
+  "cloud.computer.hostNotAnswering": "このクラウドコンピューターはまだ Agent の準備ができていません。1 分ほどしてからもう一度お試しください。",
+  "cloud.computer.noHost": "このクラウドコンピューターは Agent を実行できるようになる前に作成されました。Agent を使うには新しいクラウドコンピューターを用意してください。",
   "cloud.personalAgent.cancelAuth": "キャンセル",
   "cloud.personalAgent.copyCode": "コピー",
   "cloud.personalAgent.hostedDescription": "PuppyOne のマネージドクラウドクレジットを使用します。",

@@ -178,6 +178,8 @@
   "cloud.agentCompute.status.thenSignIn": "The sign-in page opens when it's ready",
   "cloud.agentCompute.thisComputer": "this cloud computer",
   "cloud.catalog.projectLimitReached": "This space has reached its Cloud machine limit. Upgrade your plan or remove an existing machine to create another.",
+  "cloud.computer.hostNotAnswering": "This cloud computer isn’t ready for Agents yet. Try again in a minute.",
+  "cloud.computer.noHost": "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there.",
   "cloud.personalAgent.cancelAuth": "Cancel",
   "cloud.personalAgent.copyCode": "Copy",
   "cloud.personalAgent.hostedDescription": "Uses PuppyOne managed cloud credits.",
