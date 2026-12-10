@@ -1,5 +1,9 @@
 pub mod configuration;
 pub mod drivers;
+/// The Cloud's PuppyOne compute for a Host, in memory, for tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake_managed_cloud;
+pub mod host_access;
 pub mod managed;
 /// The port the runtimes lease through lives in the engine.
 pub use crate::agent::runtime::model_connection_port as port;
@@ -43,6 +47,18 @@ pub trait ComputeAccount: Send + Sync {
     /// Invoked once a managed inference stream ends so the wallet refreshes
     /// balance & usage receipts promptly.
     fn on_inference_finished(&self) {}
+
+    /// A PuppyOne Host's own access and the binding it bills, when this
+    /// account is a Host's: no person is signed in here, and the Host
+    /// streams with a model token instead (ADR-025 C).
+    fn host(
+        &self,
+    ) -> Option<(
+        std::sync::Arc<host_access::HostAccess>,
+        crate::cloud::auth::model::Binding,
+    )> {
+        None
+    }
 }
 /// A shared [`ComputeAccount`].
 pub type ComputeAccountRef = std::sync::Arc<dyn ComputeAccount>;

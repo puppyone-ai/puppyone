@@ -53,6 +53,8 @@ pub struct HostStatus {
 }
 
 type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
+/// Whether the person lets PuppyOne compute bill them (`experimental.payments`).
+type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct HostLink {
     peer: Option<Peer>,
@@ -131,11 +133,14 @@ pub fn suspend_leftover(cx: &App) {
         .detach();
 }
 
-/// What the host asks of the App: who is signed in (never a credential),
-/// and its own routes, as that person.
-fn desktop(account: Account) -> Handler {
+/// What the host asks of the App: who is signed in (never a credential)
+/// and whether they let PuppyOne compute bill them, its own routes as that
+/// person, and a short-lived model token for its PuppyOne compute
+/// (ADR-025 C), asked for as that person while they allow it.
+fn desktop(account: Account, payments: Payments) -> Handler {
     Arc::new(move |method, params| {
         let account = account.lock().unwrap().clone();
+        let payments = payments();
         Box::pin(async move {
             let Some((broker, binding)) = account else {
                 return match method.as_str() {
@@ -148,7 +153,31 @@ fn desktop(account: Account) -> Handler {
                     "user_id": binding.user,
                     "session_generation": format!("{}:{}", binding.instance, binding.epoch),
                     "api_base_url": binding.environment.api(),
+                    "payments": payments,
                 })),
+                "modelToken" => {
+                    if !payments {
+                        return Err("PuppyOne compute is off in this App's settings.".into());
+                    }
+                    // Only for the person still signed in.
+                    if params["user_id"].as_str() != Some(binding.user.as_str()) {
+                        return Err("Another person is signed in to PuppyOne now.".into());
+                    }
+                    let request = ApiRequest {
+                        idempotency_key: None,
+                        method: reqwest::Method::POST,
+                        path: "/ai/model-tokens".into(),
+                        query: vec![],
+                        body: None,
+                    };
+                    tokio::task::spawn_blocking(move || {
+                        broker
+                            .request_scoped(&binding, &request, &Cancellation::default())
+                            .map_err(|e| format!("{e:?}"))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                }
                 "api" => {
                     let route = params["route"].as_str().unwrap_or_default().to_owned();
                     let method = params["init"]["method"]
@@ -223,6 +252,9 @@ impl HostLink {
         self.connecting = true;
         let state = self.dir.clone();
         let account = self.account.clone();
+        let models = crate::features::model_connections::installed(cx);
+        let payments: Payments =
+            Arc::new(move || models.as_ref().is_some_and(|m| m.snapshot().payments_enabled));
         // The host's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
         let events: control::Events = Arc::new(move |event, data| {
@@ -243,7 +275,7 @@ impl HostLink {
                     control::connect(
                         &path,
                         "desktop",
-                        desktop(account.clone()),
+                        desktop(account.clone(), payments.clone()),
                         events.clone(),
                         || {},
                     )
@@ -721,6 +753,45 @@ mod integration_tests {
             crate::localization::t(failure),
             "Unable to change this setting."
         );
+    }
+
+    /// The Host borrows the person only as far as they allow: it hears
+    /// whether PuppyOne compute may bill them, and a model token is asked
+    /// for as that person (their credential stays in the App) only while
+    /// Payments is on, and only for the person still signed in.
+    #[test]
+    fn the_host_gets_a_model_token_for_the_signed_in_person_only_as_they_allow() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let (broker, _) =
+            crate::cloud::auth::responding_account_fixture(Arc::new(move |request| {
+                seen.lock()
+                    .unwrap()
+                    .push(format!("{} {}", request.method, request.path));
+                Ok(json!({"token": "pmt1.person", "expires_at": 4_000_000_000u64}))
+            }));
+        let binding = broker.signed_in_binding().unwrap();
+        let account: Account = Arc::new(Mutex::new(Some((broker, binding.clone()))));
+        let payments = Arc::new(AtomicBool::new(false));
+        let allowed = payments.clone();
+        let handler = desktop(account.clone(), Arc::new(move || allowed.load(SeqCst)));
+        let ask = |method: &str, params: Value| runtime().block_on(handler(method.into(), params));
+        let user = json!({"user_id": binding.user});
+
+        assert_eq!(ask("session", json!({})).unwrap()["payments"], false);
+        assert!(ask("modelToken", user.clone()).is_err());
+        assert!(asked.lock().unwrap().is_empty());
+
+        payments.store(true, SeqCst);
+        assert_eq!(ask("session", json!({})).unwrap()["payments"], true);
+        assert_eq!(ask("modelToken", user.clone()).unwrap()["token"], "pmt1.person");
+        assert_eq!(*asked.lock().unwrap(), vec!["POST /ai/model-tokens".to_owned()]);
+        // Never for someone else, and never once signed out.
+        assert!(ask("modelToken", json!({"user_id": "someone-else"})).is_err());
+        *account.lock().unwrap() = None;
+        assert!(ask("modelToken", user).is_err());
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     /// A status read answered after a newer status event never takes its

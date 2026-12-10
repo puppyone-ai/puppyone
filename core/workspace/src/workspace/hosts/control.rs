@@ -176,6 +176,9 @@ impl Person for AppPerson {
             json!({"route": route, "init": {"method": method, "body": body}}),
         ))
     }
+    fn model_token(&self, user_id: &str) -> Result<Value, String> {
+        block(self.0.call("modelToken", json!({"user_id": user_id})))
+    }
 }
 /// Waits for `future` from a host method's blocking thread.
 fn block<T>(future: impl std::future::Future<Output = T>) -> T {

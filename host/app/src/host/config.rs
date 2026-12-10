@@ -92,6 +92,12 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl HostConfig {
+    /// A Host with no App beside it (a cloud computer): no one signs in
+    /// here, so it answers as the device its owner provisioned.
+    pub fn headless(&self) -> bool {
+        !self.gated
+    }
+
     /// Reads `args` (without the program name), falling back to `env` and
     /// then to `default_data_dir`.
     pub fn from_args(

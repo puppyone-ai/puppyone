@@ -23,11 +23,13 @@ po-platform = { path = "../../core/platform" }
 po-providers = { path = "../../core/providers" }
 po-workspace = { path = "../../core/workspace" }
 base64 = "0.22"
+reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "rustls-tls", "macos-system-configuration"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 url = "2.5"
+uuid = "1"
 
 [dev-dependencies]
 po-platform = { path = "../../core/platform", features = ["test-support"] }

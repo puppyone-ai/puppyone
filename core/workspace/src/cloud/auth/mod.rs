@@ -20,6 +20,16 @@ pub use fixtures::{
     refresh_token_broker, relogin, responding_account_fixture, responding_live_account_fixture,
     responding_screen_account_fixture, sign_in_again, sign_in_fixture,
 };
+/// A refused managed inference read as the product reads one (its
+/// reviewed `ai_*` code and request id survive, never the service's prose):
+/// for a PuppyOne Host, which streams with its own model token.
+pub fn completion_refusal(
+    status: u16,
+    value: &serde_json::Value,
+    request_id: Option<&str>,
+) -> Error {
+    transport::completion_error(status, value, request_id)
+}
 pub use transport::{
     BILLING_DISABLED, Cancellation, HostTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
     ScreenSender, ScreenSocket, ServiceCode, StreamEvent,

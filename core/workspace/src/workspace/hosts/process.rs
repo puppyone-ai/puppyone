@@ -69,6 +69,9 @@ pub struct HostProcessOptions {
     /// Whether the release gate ([`super::AVAILABLE`]) decides: the desktop's
     /// Host obeys it; a headless Host is started on purpose.
     pub gated: bool,
+    /// Told the Host's service once it exists (before it starts), for the
+    /// parts of the process that ask it who is signed in.
+    pub started: Option<Box<dyn FnOnce(&Arc<HostService>) + Send>>,
 }
 
 impl Default for HostProcessOptions {
@@ -79,6 +82,7 @@ impl Default for HostProcessOptions {
             deployment: None,
             gateways: None,
             gated: true,
+            started: None,
         }
     }
 }
@@ -113,6 +117,9 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         );
         if let Some(executor) = options.executor {
             host.set_agent_executor(executor);
+        }
+        if let Some(started) = options.started {
+            started(&host);
         }
         let starting = host.clone();
         let deployment = options.deployment;

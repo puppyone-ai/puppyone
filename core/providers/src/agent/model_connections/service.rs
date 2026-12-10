@@ -15,9 +15,10 @@
 //!   disabling Payments immediately interrupts in-flight inference.
 use super::configuration::{self, ModelConnection};
 use super::drivers::{self, Candidate, CatalogModel};
+use super::host_access::{HostAccess, HostManagedGateway, HostSession};
 use super::managed::{
-    BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, run_checkout, run_receipt,
-    run_refresh,
+    BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, REFRESH_INTERVAL,
+    run_checkout, run_receipt, run_refresh,
 };
 use super::schema::{connection_error, model_route, parse_model_route};
 use super::snapshot::{CatalogStatus, ConnectionCatalog, ModelConnectionSnapshot};
@@ -87,6 +88,9 @@ pub struct ModelConnectionService {
     data_dir: PathBuf,
     broker: Option<Arc<Broker>>,
     gateway: Option<Arc<dyn ManagedGateway>>,
+    /// A PuppyOne Host's own access: it bills with model tokens, never a
+    /// person's credential.
+    host: Option<Arc<HostAccess>>,
     state: Mutex<ServiceState>,
     leases: Mutex<HashMap<String, ActiveLease>>,
     tx: watch::Sender<Arc<ModelConnectionSnapshot>>,
@@ -130,9 +134,56 @@ impl ModelConnectionService {
             // until Preferences are hydrated via `set_payments(...)`, which triggers
             // `refresh_managed(false)` only when Payments is enabled.
         }
-        // Warm custom connection catalogs off-thread so Ollama/LM Studio
-        // tool-capable models become available immediately on startup.
-        let ids: Vec<String> = service
+        service.warm_saved();
+        service
+    }
+
+    /// A PuppyOne Host's authority: its saved connections, and PuppyOne
+    /// compute for whomever `access` bills (the App's signed-in person, or
+    /// a cloud computer's owner), spent with model tokens. Whom it bills
+    /// and whether they allow it are read again every
+    /// [`REFRESH_INTERVAL`] and on [`Self::reload_host`].
+    pub fn for_host(data_dir: PathBuf, access: Arc<HostAccess>) -> Arc<Self> {
+        let gateway: Arc<dyn ManagedGateway> = Arc::new(HostManagedGateway::new(access.clone()));
+        let service = Self::build(data_dir, None, Some(gateway), managed_deadline(), Some(access));
+        service.warm_saved();
+        let weak = Arc::downgrade(&service);
+        background_runtime().spawn(async move {
+            loop {
+                let Some(service) = weak.upgrade() else {
+                    break;
+                };
+                service.reload_host().await;
+                drop(service);
+                tokio::time::sleep(REFRESH_INTERVAL).await;
+            }
+        });
+        service
+    }
+
+    /// Reads whom this Host bills again, and adopts it: another account or
+    /// sign-in revokes managed leases, Payments follows the account's own
+    /// setting, and a wallet that could not be read is read again.
+    pub async fn reload_host(self: &Arc<Self>) {
+        let Some(access) = self.host.clone() else {
+            return;
+        };
+        let session: Option<HostSession> = tokio::task::spawn_blocking(move || access.reload())
+            .await
+            .unwrap_or(None);
+        let payments = session.as_ref().is_some_and(|s| s.payments);
+        self.adopt_session(session.map(|s| ManagedSession::of(s.binding)));
+        self.set_payments(payments);
+        let snapshot = self.snapshot();
+        if payments && !snapshot.managed.available && !snapshot.managed.pending {
+            self.refresh_managed(false);
+        }
+    }
+
+    /// Warms saved connection catalogs off-thread so Ollama/LM Studio
+    /// tool-capable models become available immediately on startup.
+    fn warm_saved(self: &Arc<Self>) {
+        let ids: Vec<String> = self
             .state
             .lock()
             .unwrap()
@@ -141,9 +192,8 @@ impl ModelConnectionService {
             .map(|c| c.id.clone())
             .collect();
         for id in ids {
-            service.spawn_refresh_connection(id);
+            self.spawn_refresh_connection(id);
         }
-        service
     }
 
     /// Headless constructor (used by `new` and pure-Rust unit tests with a
@@ -153,6 +203,16 @@ impl ModelConnectionService {
         broker: Option<Arc<Broker>>,
         gateway: Option<Arc<dyn ManagedGateway>>,
         deadline: Duration,
+    ) -> Arc<Self> {
+        Self::build(data_dir, broker, gateway, deadline, None)
+    }
+
+    fn build(
+        data_dir: PathBuf,
+        broker: Option<Arc<Broker>>,
+        gateway: Option<Arc<dyn ManagedGateway>>,
+        deadline: Duration,
+        host: Option<Arc<HostAccess>>,
     ) -> Arc<Self> {
         let connections = configuration::load_at(&data_dir).unwrap_or_default();
         let managed = ManagedCore {
@@ -172,6 +232,7 @@ impl ModelConnectionService {
             data_dir,
             broker,
             gateway,
+            host,
             state: Mutex::new(state),
             leases: Mutex::new(HashMap::new()),
             tx,
@@ -746,6 +807,16 @@ impl super::ComputeAccount for ModelConnectionService {
     fn note_reservation(&self, binding: &Binding, reservation_id: &str, model_id: &str) {
         self.note_managed_reservation(binding, reservation_id, model_id);
     }
+
+    fn host(&self) -> Option<(Arc<HostAccess>, Binding)> {
+        let access = self.host.clone()?;
+        let state = self.state.lock().unwrap();
+        if !state.payments_enabled {
+            return None;
+        }
+        let binding = state.managed.session.as_ref()?.binding.clone()?;
+        Some((access, binding))
+    }
 }
 
 fn managed_deadline() -> Duration {
@@ -776,6 +847,9 @@ impl super::ComputeAccount for ServiceComputeAccount {
     }
     fn on_inference_finished(&self) {
         self.0.on_managed_inference_finished();
+    }
+    fn host(&self) -> Option<(Arc<HostAccess>, Binding)> {
+        super::ComputeAccount::host(self.0.as_ref())
     }
 }
 

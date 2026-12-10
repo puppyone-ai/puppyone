@@ -103,6 +103,12 @@ pub fn service(cx: &mut App) -> Arc<ModelConnectionService> {
     global(cx).read(cx).service()
 }
 
+/// The authority, if the store is installed (never installs it).
+pub fn installed(cx: &App) -> Option<Arc<ModelConnectionService>> {
+    cx.try_global::<StoreGlobal>()
+        .map(|store| store.0.read(cx).service())
+}
+
 /// Current snapshot if the store is installed.
 pub fn snapshot(cx: &App) -> Option<Arc<ModelConnectionSnapshot>> {
     cx.try_global::<StoreGlobal>()

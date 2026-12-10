@@ -4,14 +4,17 @@
 //!
 //! The Built-in Agent's model connections are this computer's: the ones
 //! saved in the Host's data directory (`model-connections.json`), read when
-//! the Host starts. PuppyOne's managed compute needs a signed-in person and
-//! is not offered by a Host on its own.
+//! the Host starts, and PuppyOne compute for whomever the Host bills (the
+//! App's signed-in person, or a cloud computer's owner), spent with
+//! short-lived model tokens, never a person's credential
+//! ([`super::model_access`]).
 //!
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::build_window_host_agent_executor;
 use super::config::{HostConfig, KeyStorage};
 use super::file_keys::{FileKeys, key_dir};
+use super::model_access::{HostSlot, host_access};
 use super::records::records_location;
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::host::host_server::HostServer;
@@ -50,9 +53,11 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             return 1;
         }
     };
+    let host: HostSlot = HostSlot::default();
+    let access = host_access(config, keys.clone(), host.clone());
     let handle = match start_production_host(AgentHostOptions {
         records,
-        model_connections: Some(ModelConnectionService::new(config.data_dir.clone(), None)),
+        model_connections: Some(ModelConnectionService::for_host(config.data_dir.clone(), access)),
         user_data_path: config.data_dir.clone(),
         app_version: config.version.clone(),
         executable_path: std::env::current_exe()
@@ -84,6 +89,9 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
+            started: Some(Box::new(move |service| {
+                *host.lock().unwrap() = std::sync::Arc::downgrade(service);
+            })),
         },
     );
     serving.stop();

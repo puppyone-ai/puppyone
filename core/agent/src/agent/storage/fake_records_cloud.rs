@@ -80,8 +80,9 @@ fn apply_patch(row: &mut Value, patch: &Value) {
     }
 }
 
-/// One request against the records, as the Cloud answers it.
-fn handle(records: &SharedRecords, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
+/// One request against the records, as the Cloud answers it (also for a
+/// fake Cloud that serves other routes beside them).
+pub fn handle(records: &SharedRecords, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
     let (path, query) = query_of(target);
     let parts: Vec<&str> = path.split('\n').collect();
     let base = parts.iter().position(|p| *p == "chat-records").unwrap() + 1;

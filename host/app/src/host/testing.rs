@@ -23,6 +23,7 @@ impl Person for Provisioner {
             user_id: ACCOUNT.into(),
             session_generation: "g1".into(),
             api_base_url: self.0.clone(),
+            payments: false,
         })
     }
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {

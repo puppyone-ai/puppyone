@@ -10,6 +10,7 @@ pub(crate) use managed::{install as install_compute, test_support as compute_sup
 #[cfg(test)]
 pub(crate) use store::install_service as install_model_connections_service;
 pub use store::{
-    global as global_store, install, refresh_managed, reload_saved, service, set_payments, snapshot,
+    global as global_store, install, installed, refresh_managed, reload_saved, service,
+    set_payments, snapshot,
 };
 pub use ui::{ModelConnections, Saved};

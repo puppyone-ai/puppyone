@@ -2,6 +2,7 @@
 pub mod agent_executor;
 pub mod config;
 pub mod file_keys;
+pub mod model_access;
 pub mod records;
 pub mod serve;
 pub mod steward;

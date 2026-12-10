@@ -8,6 +8,7 @@ use crate::agent::contract::protocol::{
 use crate::agent::model_connections::configuration::{
     self, Auth, Driver, ModelConnection, SourceKind,
 };
+use crate::agent::model_connections::fake_managed_cloud::{self, ManagedCloud, SharedCloud};
 use crate::agent::storage::fake_records_cloud::{self, SharedRecords};
 use crate::host::testing::{ACCOUNT, DEVICE, Relay, gateways, provision_at};
 use crate::workspace::hosts::control;
@@ -118,6 +119,100 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// A headless Host for the provisioned cloud computer at `data_dir`, on the
+/// Cloud at `api`, keeping its chats in the Cloud.
+fn start_headless(data_dir: &Path, api: &str) -> std::thread::JoinHandle<i32> {
+    let config = HostConfig::from_args(
+        [
+            "--headless".to_string(),
+            "--data-dir".to_string(),
+            data_dir.to_string_lossy().into_owned(),
+            "--deployment".to_string(),
+            api.to_string(),
+            "--records".to_string(),
+            "cloud".to_string(),
+        ],
+        |_| None,
+        || PathBuf::from("/unused"),
+        "0.6.0",
+    )
+    .unwrap();
+    let seams = Seams {
+        gateways: Some(gateways(&Relay::default())),
+    };
+    std::thread::spawn(move || run_with(&config, seams))
+}
+
+/// This computer's client, allowed `root`.
+fn connect(data_dir: &Path, root: &str) -> HostConnection {
+    let mut connection = None;
+    wait_until("the Host socket answers", || {
+        connection = HostConnection::connect(data_dir, "agent-test").ok();
+        connection.is_some()
+    });
+    let connection = connection.unwrap();
+    connection.authorize_roots(vec![root.to_string()]);
+    connection
+}
+
+/// Waits until the Built-in Agent offers a model `chosen` picks; returns its route.
+fn offered(connection: &HostConnection, root: &str, chosen: impl Fn(&str) -> bool) -> String {
+    let mut found = None;
+    wait_until("the Built-in Agent offers the model", || {
+        let inspection = runtime().block_on(connection.request(AgentRequest::DiscoverRuntimes(
+            RuntimeQuery {
+                root_path: Some(root.to_string()),
+                runtime_id: Some("puppyone-agent".into()),
+                refresh: Some(true),
+            },
+        )));
+        if let Ok(AgentResponse::Inspection(inspection)) = inspection {
+            found = inspection.models.iter().map(|m| m.id.clone()).find(|id| chosen(id));
+        }
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// Starts one turn saying "Say hello" on `route`; returns its session id.
+fn one_turn(connection: &HostConnection, root: &str, route: &str) -> String {
+    let created = runtime().block_on(connection.request(AgentRequest::CreateSession(
+        CreateSession {
+            root_path: root.to_string(),
+            runtime_id: Some("puppyone-agent".into()),
+            model: Some(route.to_string()),
+            ..Default::default()
+        },
+    )));
+    let Ok(AgentResponse::Snapshot(snapshot)) = created else {
+        panic!("a session: {created:?}");
+    };
+    let session = snapshot.session.clone();
+    let started = runtime().block_on(connection.request(AgentRequest::StartTurn(StartTurn {
+        root_path: root.to_string(),
+        session_id: session.id.clone(),
+        preconditions: CommandPreconditions {
+            instance_id: session.instance_id.clone(),
+            ..Default::default()
+        },
+        prompt: "Say hello".into(),
+        model: Some(route.to_string()),
+        ..Default::default()
+    })));
+    assert!(started.is_ok(), "{started:?}");
+    session.id
+}
+
+/// Whether the session's turn has ended in the Cloud's records.
+fn completed(records: &SharedRecords, session: &str) -> bool {
+    records
+        .lock()
+        .unwrap()
+        .sessions
+        .get(session)
+        .is_some_and(|(_, events)| events.iter().any(|event| event["kind"] == "turn.completed"))
+}
+
 fn shut_down(data_dir: &Path) {
     let dir = state_dir(data_dir);
     let mut app = None;
@@ -165,90 +260,18 @@ fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_clou
     provision_at(&data_dir, &workspace, &api);
     let route = give_model(&data_dir, &endpoint);
     let root = workspace.to_string_lossy().into_owned();
+    let running = start_headless(&data_dir, &api);
+    let connection = connect(&data_dir, &root);
 
-    let config = HostConfig::from_args(
-        [
-            "--headless".to_string(),
-            "--data-dir".to_string(),
-            data_dir.to_string_lossy().into_owned(),
-            "--deployment".to_string(),
-            api.clone(),
-            "--records".to_string(),
-            "cloud".to_string(),
-        ],
-        |_| None,
-        || PathBuf::from("/unused"),
-        "0.6.0",
-    )
-    .unwrap();
-    let seams = Seams {
-        gateways: Some(gateways(&Relay::default())),
-    };
-    let running = std::thread::spawn(move || run_with(&config, seams));
-
-    let mut connection = None;
-    wait_until("the Host socket answers", || {
-        connection = HostConnection::connect(&data_dir, "agent-test").ok();
-        connection.is_some()
-    });
-    let connection = connection.unwrap();
-    connection.authorize_roots(vec![root.clone()]);
-
-    // The computer's model is offered for the Built-in Agent.
-    let mut offered = Vec::new();
-    wait_until("the Built-in Agent offers the computer's model", || {
-        let inspection = runtime().block_on(connection.request(AgentRequest::DiscoverRuntimes(
-            RuntimeQuery {
-                root_path: Some(root.clone()),
-                runtime_id: Some("puppyone-agent".into()),
-                refresh: Some(true),
-            },
-        )));
-        if let Ok(AgentResponse::Inspection(inspection)) = inspection {
-            offered = inspection.models.iter().map(|model| model.id.clone()).collect();
-        }
-        offered.contains(&route)
-    });
-
-    // One turn.
-    let created = runtime().block_on(connection.request(AgentRequest::CreateSession(
-        CreateSession {
-            root_path: root.clone(),
-            runtime_id: Some("puppyone-agent".into()),
-            model: Some(route.clone()),
-            ..Default::default()
-        },
-    )));
-    let Ok(AgentResponse::Snapshot(snapshot)) = created else {
-        panic!("a session: {created:?}");
-    };
-    let session = snapshot.session.clone();
-    let started = runtime().block_on(connection.request(AgentRequest::StartTurn(StartTurn {
-        root_path: root.clone(),
-        session_id: session.id.clone(),
-        preconditions: CommandPreconditions {
-            instance_id: session.instance_id.clone(),
-            ..Default::default()
-        },
-        prompt: "Say hello".into(),
-        model: Some(route.clone()),
-        ..Default::default()
-    })));
-    assert!(started.is_ok(), "{started:?}");
+    // The computer's model is offered for the Built-in Agent; one turn.
+    assert_eq!(offered(&connection, &root, |id| id == route), route);
+    let session = one_turn(&connection, &root, &route);
 
     // The turn ends, and its record is in the Cloud.
-    let completed = || {
-        records
-            .lock()
-            .unwrap()
-            .sessions
-            .get(&session.id)
-            .is_some_and(|(_, events)| events.iter().any(|event| event["kind"] == "turn.completed"))
-    };
-    wait_until("the turn's events reach the Cloud's records", completed);
+    wait_until("the turn's events reach the Cloud's records", || completed(&records, &session));
     {
         let records = records.lock().unwrap();
-        let (row, events) = &records.sessions[&session.id];
+        let (row, events) = &records.sessions[&session];
         assert_eq!(row["provider_id"], "puppyone-agent");
         assert_eq!(row["workspace_root"], json!(root));
         let stored = serde_json::to_string(events).unwrap();
@@ -289,6 +312,75 @@ fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_clou
         "the turn reached the computer's model gateway: {asked:?}"
     );
     drop(asked);
+
+    connection.close();
+    shut_down(&data_dir);
+    assert_eq!(running.join().unwrap(), 0);
+}
+
+/// PuppyOne compute in a cloud computer's Host: no one is signed in there
+/// and it was given no model. The Host asks the Cloud for its own model
+/// token, signed with its device key for its owner; the Built-in Agent
+/// offers PuppyOne's model; a turn is streamed on the token route, billed
+/// to the owner, and its record is kept in the Cloud. No person's
+/// credential is ever sent.
+#[test]
+fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
+    let cloud = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let records: SharedRecords = Arc::default();
+    let managed: SharedCloud = Arc::new(Mutex::new(ManagedCloud {
+        records: Some(records.clone()),
+        ..ManagedCloud::default()
+    }));
+    let api = format!(
+        "{}/api/v1",
+        cloud.block_on(fake_managed_cloud::serve(managed.clone()))
+    );
+
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let workspace = data_dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    provision_at(&data_dir, &workspace, &api);
+    let root = workspace.to_string_lossy().into_owned();
+    let running = start_headless(&data_dir, &api);
+    let connection = connect(&data_dir, &root);
+
+    let route = offered(&connection, &root, |id| id.ends_with(fake_managed_cloud::MODEL));
+    let session = one_turn(&connection, &root, &route);
+    wait_until("the turn's events reach the Cloud's records", || completed(&records, &session));
+    {
+        let records = records.lock().unwrap();
+        let stored = serde_json::to_string(&records.sessions[&session].1).unwrap();
+        assert!(stored.contains(fake_managed_cloud::REPLY), "the reply is kept: {stored}");
+    }
+
+    let managed = managed.lock().unwrap();
+    let asked = managed.to("POST", &format!("/api/v1/hosts/devices/{DEVICE}/model-token"));
+    assert!(!asked.is_empty());
+    assert!(asked.iter().all(|r| r.header(CALLER_DEVICE_HEADER) == Some(DEVICE)
+        && r.header(super::super::records::OWNER_HEADER) == Some(ACCOUNT)));
+    let sent = managed.to("POST", "/api/v1/ai/host/chat/completions");
+    assert!(!sent.is_empty());
+    for request in &sent {
+        assert!(request.header("authorization").is_some_and(|v| v.starts_with("Bearer pmt1.")));
+        assert_eq!(request.body["model"], fake_managed_cloud::MODEL);
+    }
+    assert!(sent.iter().any(|r| r.body.to_string().contains("Say hello")));
+    // Never a person's routes or credential.
+    for request in &managed.requests {
+        let path = request.target.split('?').next().unwrap_or_default();
+        assert!(
+            !["/api/v1/ai/chat/completions", "/api/v1/ai/balance", "/api/v1/ai/model-tokens"]
+                .contains(&path),
+            "{path}"
+        );
+    }
+    drop(managed);
 
     connection.close();
     shut_down(&data_dir);

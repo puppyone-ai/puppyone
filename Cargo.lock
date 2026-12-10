@@ -7844,6 +7844,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "uuid",
+ "zed-reqwest",
 ]
 
 [[package]]

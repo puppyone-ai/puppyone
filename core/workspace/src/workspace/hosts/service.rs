@@ -28,12 +28,24 @@ pub struct PersonSession {
     pub user_id: String,
     pub session_generation: String,
     pub api_base_url: String,
+    /// Whether the person lets PuppyOne compute bill them (the App's
+    /// Payments setting); an App that does not say has it off.
+    #[serde(default)]
+    pub payments: bool,
 }
 /// What the host asks of the App for the signed-in person.
 pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
+    /// A short-lived model token for this computer's Host, issued to the
+    /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Host
+    /// spends PuppyOne compute with it and never holds their credential.
+    /// Refused unless `user_id` is still the one signed in.
+    fn model_token(&self, user_id: &str) -> Result<Value, String> {
+        let _ = user_id;
+        Err("PuppyOne compute is not available to this computer's Host.".into())
+    }
 }
 /// `process.platform`, as the Cloud names it.
 pub fn platform() -> &'static str {
@@ -234,6 +246,10 @@ impl HostService {
         )?;
         *self.sharing.lock().unwrap() = Some(current.clone());
         Ok(current)
+    }
+    /// The App's signed-in person this Host borrows, while an App is connected.
+    pub fn signed_in(&self) -> Option<Arc<dyn Person>> {
+        self.person.lock().unwrap().clone()
     }
     fn person(&self) -> Result<Arc<dyn Person>, String> {
         self.person
@@ -706,6 +722,7 @@ mod integration_tests {
                 user_id: ACCOUNT.into(),
                 session_generation: "g1".into(),
                 api_base_url: API.into(),
+                payments: false,
             })
         }
         fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {

@@ -216,6 +216,9 @@ async fn complete_managed(
             "This conversation is too large. Start a new conversation. Reference: {request_id}"
         ));
     }
+    if let Some((access, binding)) = account.host() {
+        return complete_host(account, access, binding, body, request_id, lease_cancel, delta).await;
+    }
     let (broker, binding) = account.current().ok_or_else(|| {
         crate::localization::t("settings.account.signedOutDetailCompute").to_owned()
     })?;
@@ -305,6 +308,123 @@ async fn complete_managed(
                     break;
                 }
             }
+        }
+    }
+    parser.finish()
+}
+
+/// The most of a refusal's body that is read.
+const REFUSAL_BYTES: usize = 64 * 1024;
+
+/// A PuppyOne Host's turn (ADR-025 C): the same request on the token
+/// route, sent with the Host's model token, never a person's credential. A
+/// refused token is replaced once (a request refused for its token was
+/// never charged); nothing else is replayed.
+async fn complete_host(
+    account: &dyn crate::agent::model_connections::ComputeAccount,
+    access: std::sync::Arc<crate::agent::model_connections::host_access::HostAccess>,
+    binding: crate::cloud::auth::model::Binding,
+    body: Value,
+    request_id: String,
+    lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    mut delta: impl FnMut(&str, &str),
+) -> Result<Completion, String> {
+    use std::time::Duration;
+    // However the turn ends, the wallet reads the balance and receipt again.
+    struct Finished<'a>(&'a dyn crate::agent::model_connections::ComputeAccount);
+    impl Drop for Finished<'_> {
+        fn drop(&mut self) {
+            self.0.on_inference_finished();
+        }
+    }
+    let revoked = || "Model connection: LEASE_REVOKED".to_owned();
+    let unfinished =
+        || "PuppyOne compute did not complete the request; it was not replayed".to_owned();
+    let url = format!("{}/ai/host/chat/completions", binding.environment.api());
+    let model = body["model"].as_str().unwrap_or_default().to_owned();
+    let _finished = Finished(account);
+    let send = async {
+        let mut renewed = false;
+        loop {
+            let token = access.token(&binding).await.map_err(|_| {
+                crate::localization::t("settings.account.signedOutDetailCompute").to_owned()
+            })?;
+            let request = access
+                .client()
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Idempotency-Key", &request_id)
+                .header("X-Request-Id", &request_id)
+                .json(&body)
+                .timeout(Duration::from_secs(210));
+            let response = tokio::time::timeout(Duration::from_secs(30), request.send())
+                .await
+                .map_err(|_| unfinished())?
+                .map_err(|_| unfinished())?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED && !renewed {
+                access.forget(&token).await;
+                renewed = true;
+                continue;
+            }
+            return Ok::<_, String>(response);
+        }
+    };
+    let response = match lease_cancel.as_ref() {
+        Some(lease) => tokio::select! {
+            _ = lease.cancelled() => return Err(revoked()),
+            response = send => response,
+        },
+        None => send.await,
+    }?;
+    let status = response.status().as_u16();
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| v.len() <= 128)
+            .map(str::to_owned)
+    };
+    let (reference, reservation) = (header("x-request-id"), header("x-puppyone-reservation-id"));
+    let mut stream = response.bytes_stream();
+    if status != 200 {
+        // The refusal's reviewed code and reference say why.
+        let mut bytes = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(part)) = stream.next().await {
+                bytes.extend_from_slice(&part);
+                if bytes.len() > REFUSAL_BYTES {
+                    bytes.clear();
+                    break;
+                }
+            }
+        })
+        .await;
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        return Err(managed_refusal(crate::cloud::auth::completion_refusal(
+            status,
+            &value,
+            reference.as_deref(),
+        )));
+    }
+    if let Some(reservation) = reservation {
+        account.note_reservation(&binding, &reservation, &model);
+    }
+    let mut parser = Parser::default();
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(120), stream.next());
+        let item = match lease_cancel.as_ref() {
+            Some(lease) => tokio::select! {
+                _ = lease.cancelled() => return Err(revoked()),
+                item = next => item,
+            },
+            None => next.await,
+        };
+        let Some(chunk) = item.map_err(|_| unfinished())? else {
+            break;
+        };
+        if parser.feed(&chunk.map_err(|_| unfinished())?, &mut delta)? {
+            break;
         }
     }
     parser.finish()
