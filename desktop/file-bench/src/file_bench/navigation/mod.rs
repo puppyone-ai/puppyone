@@ -5,11 +5,13 @@
 //! stays text. Workspace targets are resolved by the host.
 use crate::file_bench::viewers::markdown::{find_links, find_wiki_links};
 
+pub mod backlinks;
 mod index;
 mod listing;
+pub use backlinks::{Backlink, BacklinkIndex, Location};
 pub use index::{Document, ReferenceContext, ReferenceIndex, target_fragment};
 pub(crate) use index::{markdown_target, percent_decode};
-pub use listing::{MAX_LISTED_ENTRIES, SKIPPED_FOLDERS, WorkspaceFiles};
+pub use listing::{FileStamp, MAX_LISTED_ENTRIES, SKIPPED_FOLDERS, WorkspaceFiles};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {

@@ -24,6 +24,7 @@ mod drop_target;
 mod extension;
 pub mod features;
 mod pipeline;
+mod workspace_scan;
 pub mod platform;
 pub mod shared;
 mod shortcuts;
@@ -41,13 +42,17 @@ pub use self::{
     core::{
         commands::{FormatCommand, block_move::set_enabled as set_block_drag_enabled},
         interaction::outline::set_enabled as set_heading_outline_enabled,
-        links::{find_links, find_wiki_links},
+        links::{
+            OutgoingLink, OutlineHeading, find_links, find_wiki_links,
+            interaction::workspace_destination,
+        },
         presentation::{
             content_language::resolve as resolve_content_language,
             source_highlight::source_highlights,
         },
     },
     extension::MarkdownExtension,
+    workspace_scan::{MarkdownScan, scan},
     shortcuts::{MarkdownShortcut, SHORTCUTS as MARKDOWN_SHORTCUTS},
     features::image::drop::is_drop_image_name,
     viewer::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID, open_markdown},

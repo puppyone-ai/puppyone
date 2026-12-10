@@ -18,7 +18,9 @@ src/file_bench/
 │                     against it, the ViewerSurface contract, external viewer packs
 ├── document_session/ Persistence, autosave, external-change reconciliation, model leases
 ├── navigation/       Cross-file document references, the workspace file listing
-│                     (`listing.rs`, read by the host off the UI thread) and link index
+│                     (`listing.rs`, read by the host off the UI thread), link index
+│                     and the backlink index (`backlinks.rs`: Markdown/CSV sources,
+│                     parsed once per content, re-resolved on every listing)
 │
 ├── viewers/          Horizontal format extension slot (1 format = 1 self-contained folder):
 │   ├── markdown/     Markdown / MDX live-preview editor (core, features, platform, shared,

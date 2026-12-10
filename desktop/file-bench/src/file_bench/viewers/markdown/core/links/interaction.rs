@@ -3,10 +3,10 @@
 use super::{model::find_links, references::resolve_reference, wiki::find_wiki_links};
 use crate::file_bench::{
     viewers::markdown::{
-        core::syntax::{Kind, Syntax},
+        core::syntax::{Element, Kind, Syntax},
         platform::brokers::link::safe_href,
     },
-    navigation::{self, ReferenceContext},
+    navigation::{self, ReferenceContext, Resolution},
     engines::text::buffer::Buffer,
     engines::view::extension::{LinkAction, LinkActivation},
 };
@@ -48,6 +48,21 @@ pub fn link_activation(
                 .is_some_and(|range| range.contains(&offset))
             && (release || reveal != Some(&element.range))
     })?;
+    let (target, wiki) = link_target(doc, element)?;
+    let target = target.trim();
+    let key = format!("{}:{target}", if wiki { "wiki" } else { "href" });
+    Some(LinkActivation {
+        key,
+        action: resolve_link_action(references, target, wiki, &mut heading_position)?,
+        label: element.content.clone()?,
+    })
+}
+
+/// The target a link element names as written — a wiki link's target, an
+/// inline or reference link's href, an autolink's address, an inline HTML
+/// anchor's `href` — and whether it is a wiki link. Navigation and the
+/// backlink index read links through this one place.
+pub fn link_target(doc: &Buffer, element: &Element) -> Option<(String, bool)> {
     let source_cow = doc.slice_cow(element.range.clone());
     let source = source_cow.as_ref();
     let wiki = element.kind == Kind::WikiLink;
@@ -69,13 +84,48 @@ pub fn link_activation(
             // A bare URL, or a reference link's definition.
             .or_else(|| element.href.clone())?
     };
+    Some((target, wiki))
+}
+
+/// Where an authored link target leads in the workspace: the host's
+/// resolution and the fragment it names (`note.md#Intro`). `None` for an
+/// in-document fragment, an external URL, an unsafe href, or a target the
+/// metadata neither finds nor offers paths for.
+pub fn workspace_destination(
+    context: &ReferenceContext,
+    target: &str,
+    wiki: bool,
+) -> Option<(Resolution, Option<String>)> {
     let target = target.trim();
-    let key = format!("{}:{target}", if wiki { "wiki" } else { "href" });
-    Some(LinkActivation {
-        key,
-        action: resolve_link_action(references, target, wiki, &mut heading_position)?,
-        label: element.content.clone()?,
-    })
+    let href = if wiki {
+        target.to_owned()
+    } else {
+        safe_href(target)?
+    };
+    if href.starts_with('#') || !wiki && url::Url::parse(&href).is_ok() {
+        return None;
+    }
+    resolve_workspace(context, &href, wiki)
+}
+
+fn resolve_workspace(
+    context: &ReferenceContext,
+    href: &str,
+    wiki: bool,
+) -> Option<(Resolution, Option<String>)> {
+    let resolved = resolve_reference(context, href, wiki)?;
+    // Missing: nothing to open.
+    if !resolved.exists && resolved.candidates.is_empty() {
+        return None;
+    }
+    // The heading a link names (`note.md#Intro`, `[[Note#Intro]]`).
+    let target = if wiki {
+        href.to_owned()
+    } else {
+        navigation::markdown_target(href)?
+    };
+    let fragment = navigation::target_fragment(&target).map(str::to_owned);
+    Some((resolved, fragment))
 }
 
 /// Classify where an authored link target leads (in-document heading,
@@ -97,27 +147,18 @@ pub fn resolve_link_action(
         LinkAction::External(href)
     } else {
         let context = references?;
-        let resolved = resolve_reference(context, &href, wiki)?;
-        // Missing: nothing to open. Not in an index that covers only part
-        // of the workspace: its paths are tried in order, as a CSV cell's
-        // are (`resolveWorkspaceCandidatesOnOpen`).
-        if !resolved.exists && resolved.candidates.is_empty() {
-            return None;
-        }
-        // The heading a link names (`note.md#Intro`, `[[Note#Intro]]`).
-        let target = if wiki {
-            href.clone()
-        } else {
-            navigation::markdown_target(&href)?
-        };
+        // Not in an index that covers only part of the workspace: its paths
+        // are tried in order, as a CSV cell's are
+        // (`resolveWorkspaceCandidatesOnOpen`).
+        let (resolved, fragment) = resolve_workspace(context, &href, wiki)?;
         let own = resolved.exists && resolved.path.as_deref() == Some(&context.source);
-        match navigation::target_fragment(&target) {
+        match fragment {
             // This document's own heading: a jump, whatever the syntax.
-            Some(fragment) if own => LinkAction::Position(heading_position(fragment)?),
+            Some(fragment) if own => LinkAction::Position(heading_position(&fragment)?),
             // `openWorkspaceCandidateAt`: the document opens, then reveals it.
             Some(fragment) => LinkAction::WorkspaceAt {
                 paths: resolved.candidates,
-                fragment: fragment.to_owned(),
+                fragment,
             },
             None => LinkAction::Workspace(resolved.candidates),
         }

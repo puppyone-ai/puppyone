@@ -7,11 +7,12 @@
 //!
 //! Reading is the host's job, off the UI thread; this module is the pure
 //! walk and the index it yields. Later consumers (backlinks, `[[`
-//! completion) read [`WorkspaceFiles::documents`].
+//! completion) read [`WorkspaceFiles::documents`] and each file's
+//! [`FileStamp`].
 use super::{Document, ReferenceIndex};
 use crate::model::Node;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -27,11 +28,28 @@ pub const MAX_LISTED_ENTRIES: usize = 50_000;
 pub const SKIPPED_FOLDERS: [&str; 6] =
     [".git", ".hg", ".svn", ".puppyone", "node_modules", "target"];
 
+/// What the provider said about a listed file when it was listed: what a
+/// later listing compares to tell a changed file from an unchanged one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FileStamp {
+    pub size: Option<u64>,
+    pub modified_ms: Option<i64>,
+}
+
+impl FileStamp {
+    /// Whether the provider reported enough to compare: without a
+    /// modification time an unchanged stamp proves nothing.
+    pub fn known(&self) -> bool {
+        self.modified_ms.is_some()
+    }
+}
+
 /// A workspace's files, and the reference index built from them.
 #[derive(Debug)]
 pub struct WorkspaceFiles {
     documents: Vec<Document>,
     paths: HashSet<String>,
+    stamps: HashMap<String, FileStamp>,
     truncated: bool,
     index: Arc<ReferenceIndex>,
 }
@@ -48,6 +66,7 @@ impl WorkspaceFiles {
         cancelled: impl Fn() -> bool,
     ) -> Option<Self> {
         let mut documents = Vec::new();
+        let mut stamps = HashMap::new();
         let mut truncated = false;
         let mut seen = 0usize;
         let mut queue: VecDeque<PathBuf> = VecDeque::from([PathBuf::new()]);
@@ -76,14 +95,24 @@ impl WorkspaceFiles {
                 if node.folder {
                     queue.push_back(node.path);
                 } else {
+                    let path = node.path.to_string_lossy().replace('\\', "/");
+                    stamps.insert(
+                        path.clone(),
+                        FileStamp {
+                            size: node.size,
+                            modified_ms: node.modified_ms,
+                        },
+                    );
                     documents.push(Document {
-                        path: node.path.to_string_lossy().replace('\\', "/"),
+                        path,
                         name: node.name,
                     });
                 }
             }
         }
-        Some(Self::new(documents, truncated))
+        let mut files = Self::new(documents, truncated);
+        files.stamps = stamps;
+        Some(files)
     }
 
     /// A listing of `documents`; `truncated` when it may be missing some.
@@ -97,9 +126,22 @@ impl WorkspaceFiles {
         Self {
             documents,
             paths,
+            stamps: HashMap::new(),
             truncated,
             index,
         }
+    }
+
+    /// This listing with the stamps the provider reported for its files.
+    pub fn with_stamps(mut self, stamps: HashMap<String, FileStamp>) -> Self {
+        self.stamps = stamps;
+        self
+    }
+
+    /// What the provider reported for `path` when it was listed (unknown
+    /// when it reported nothing, or `path` was not listed).
+    pub fn stamp(&self, path: &str) -> FileStamp {
+        self.stamps.get(path).copied().unwrap_or_default()
     }
 
     /// Every listed file (workspace-relative, `/`-separated), in walk order.
@@ -265,6 +307,37 @@ mod unit_tests {
             WorkspaceFiles::crawl(|_| Ok::<_, ()>(many.clone()), |_| false, || false).unwrap();
         assert!(files.truncated());
         assert_eq!(files.documents().len(), MAX_LISTED_ENTRIES);
+    }
+
+    /// The listing keeps what the provider said about each file, so the
+    /// next one can tell which changed.
+    #[test]
+    fn the_walk_keeps_each_files_stamp() {
+        let mut entry = node("notes/a.md", false);
+        entry.size = Some(12);
+        entry.modified_ms = Some(1_700);
+        let files = WorkspaceFiles::crawl(
+            |folder: &Path| {
+                Ok::<_, ()>(if folder.as_os_str().is_empty() {
+                    vec![node("notes", true), node("b.md", false)]
+                } else {
+                    vec![entry.clone()]
+                })
+            },
+            |_| false,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(
+            files.stamp("notes/a.md"),
+            FileStamp {
+                size: Some(12),
+                modified_ms: Some(1_700)
+            }
+        );
+        assert!(files.stamp("notes/a.md").known());
+        assert!(!files.stamp("b.md").known());
+        assert_eq!(files.stamp("elsewhere.md"), FileStamp::default());
     }
 
     #[test]
