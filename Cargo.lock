@@ -7277,6 +7277,7 @@ dependencies = [
  "po-providers",
  "po-workspace",
  "serde_json",
+ "tempfile",
  "tokio",
  "uniffi",
 ]

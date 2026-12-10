@@ -25,13 +25,13 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_client::features::session_ports::cloud_byo::agent_compute::Pace;
+use po_client::features::session_ports::cloud_computer::Pace;
 use po_workspace::cloud::auth::{self, Broker};
 
 pub use account::{AccountState, AccountInfo};
 pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
-    CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_byo_demo_agents,
+    CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
 pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
@@ -92,7 +92,8 @@ pub(crate) struct Shared {
     pub hubs: Mutex<po_client::features::session_ports::cloud_hosted::HubPool>,
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
-    /// Personal BYO CLIs (Claude Code, Codex, Copilot, …) on each cloud computer.
+    /// The own CLIs (Claude Code, Codex, GitHub Copilot) on each cloud
+    /// computer, run by its PuppyOne Host.
     pub agents: Arc<agents::AgentsCore>,
 }
 
@@ -193,10 +194,9 @@ impl Mobile {
         places::sessions(&self.shared, &computer_id)
     }
 
-    // MARK: personal BYO agents
+    // MARK: the cloud computers' own CLIs
 
-    /// Attaches the app's listener for Personal BYO CLI state changes, device
-    /// codes, and sign-in URLs.
+    /// Attaches the app's listener for the CLIs' state on each cloud computer.
     pub fn agents(&self, events: Arc<dyn AgentsEvents>) -> Arc<MobileAgents> {
         agents::open(&self.shared, events)
     }
@@ -205,8 +205,9 @@ impl Mobile {
 
     /// Opens a chat on a computer: the saved session `session_id`, or a new
     /// one when `None` (it exists once its first message is sent). When
-    /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), opens a
-    /// Personal BYO session over core's `CloudByoSessionPort`.
+    /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), the chat
+    /// is with that CLI on the computer's PuppyOne Host (core's
+    /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,
         computer_id: String,

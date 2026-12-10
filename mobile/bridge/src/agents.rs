@@ -1,42 +1,48 @@
-//! The user's own CLIs (Claude Code, Codex, GitHub Copilot, …) on each cloud
-//! computer, driven by core's sans-IO [`PersonalAgents`] state machine.
+//! The user's own CLIs (Claude Code, Codex, GitHub Copilot) on each cloud
+//! computer, driven by core's [`ComputerAgents`], as on desktop: every new
+//! cloud computer runs a PuppyOne Host that keeps the CLIs installed and runs
+//! them; the phone reaches that Host to learn which are signed in there and
+//! what models they offer, and its chats with them run there.
 //!
-//! Every action mutates [`PersonalAgents`], emits a change wakeup through
-//! `Wake::channel()`, hands any one-time device code to the app to display and
-//! copy, and runs blocking [`Job`]s on background threads (ticking every second
-//! during long wake / install jobs so the UI can show elapsed time).
+//! A CLI signs in once, in a terminal on its computer. A phone has no
+//! terminal, so the status row says where to sign in (PuppyOne on a
+//! computer), and Retry asks the computer's Host again.
 //!
-//! Mobile currently enables **device-code** sign-in only; browser loopback
-//! (`127.0.0.1`) redirects remain disabled until verified on physical devices.
+//! Every action changes [`ComputerAgents`], wakes the app's listener, and runs
+//! blocking [`Job`]s on background threads (ticking every second while the
+//! computer wakes so the app can show the elapsed time).
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::session_controls::AgentSessionControlId;
-use po_client::features::session_ports::cloud_byo::agent_compute::{
-    Access, Job, Pace, PersonalAgentSelection, PersonalAgents, PersonalVmState, StatusAction,
-    StatusTone, Step, cloud_status_row_model, starter,
+use po_client::features::session_ports::cloud_computer::{
+    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Job, Pace, Reach,
+    Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
+    cloud_agents, reach, status_row_for,
 };
-use po_client::features::session_ports::cloud_byo::{
-    ByoExecContext, cli_icon_key, cli_label, default_cloud_byo_agents, reasoning_effort_as_str,
-};
+use po_contracts::agent::contract::session_port::SessionSummary;
+use po_contracts::wake::Wake;
+use po_platform::localization::{Arg, tf};
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::{agent_compute_api, services};
+use po_workspace::workspace::hosts::remote::{BrokerCloud, Hosts};
 
 use crate::Shared;
 
-/// The app's listener for Personal BYO CLI state changes, clipboard codes, and
-/// browser URLs; called on background threads.
+/// The app's listener for the CLIs' state on each computer; called on
+/// background threads.
 #[uniffi::export(with_foreign)]
 pub trait AgentsEvents: Send + Sync {
     /// State for `computer_id` changed: read [`MobileAgents::computer_info`].
     fn changed(&self, computer_id: String);
-    /// Put `code` on the device clipboard and show it to the user.
+    /// Put `code` on the device clipboard and show it to the user. (No sign-in
+    /// hands the phone a code any more: CLIs sign in on their computer.)
     fn copy_code(&self, computer_id: String, code: String);
-    /// Open `url` in the system browser (`UIApplication.open` / `Intent.ACTION_VIEW`).
+    /// Open `url` in the system browser. (Not used by the CLIs' sign-in any
+    /// more: it happens on their computer.)
     fn open_url(&self, url: String);
 }
 
@@ -49,24 +55,30 @@ pub enum AgentStatusTone {
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum AgentStatusAction {
+    /// Not offered on a phone (no terminal); kept for the apps' switch.
     SignIn { label: String },
+    /// Not offered any more (no device codes); kept for the apps' switch.
     Copy,
+    /// Not offered any more (no sign-in page); kept for the apps' switch.
     Reopen,
+    /// Ask the computer's Host again.
     Retry,
 }
 
-/// Core's [`CloudStatusRow`] projected for SwiftUI / Compose, together with
-/// elapsed seconds for long wake / install jobs and any waiting sign-in URL.
+/// Core's status row projected for SwiftUI / Compose, with the elapsed
+/// seconds while the computer wakes.
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct AgentStatusInfo {
     pub cli_id: String,
     pub tone: AgentStatusTone,
     pub text: String,
     pub hint: Option<String>,
+    /// Always `None`: no sign-in hands the phone a code.
     pub code: Option<String>,
+    /// Always `None`: no sign-in opens a page on the phone.
     pub auth_url: Option<String>,
     pub actions: Vec<AgentStatusAction>,
-    /// Elapsed seconds while waking the computer or installing the CLI.
+    /// Elapsed seconds while the computer wakes and its Host answers.
     pub elapsed_secs: Option<u64>,
 }
 
@@ -81,13 +93,16 @@ pub struct AgentModelInfo {
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct CliAgentInfo {
-    /// Canonical id (`"claude"`, `"codex"`, `"copilot"`, …).
+    /// The apps' id (`"claude"`, `"codex"`, `"copilot"`).
     pub id: String,
     pub label: String,
     pub icon_key: String,
+    /// The computer's Host keeps every CLI installed.
     pub installed: bool,
     pub installable: bool,
+    /// Signed in on the computer: its Host offers it.
     pub logged_in: bool,
+    /// Always `false`: CLIs sign in in a terminal on their computer.
     pub supports_device_code: bool,
     pub selected: bool,
     pub selected_model: Option<String>,
@@ -98,21 +113,32 @@ pub struct CliAgentInfo {
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct ComputerAgentsInfo {
     pub computer_id: String,
-    /// `None` = Hosted Puppyone Agent; `Some(cli_id)` = Personal BYO CLI.
+    /// `None` = the hosted PuppyOne Agent; `Some(cli_id)` = one of the
+    /// computer's CLIs.
     pub selected_cli: Option<String>,
     pub unsupported: bool,
+    /// The computer is being woken and its Host reached.
     pub busy: bool,
+    /// The computer was reached: its Host answered.
     pub vm_running: bool,
-    /// Elapsed seconds for any active wake or install job on this computer.
+    /// Elapsed seconds while the computer wakes and its Host answers.
     pub elapsed_secs: Option<u64>,
     pub clis: Vec<CliAgentInfo>,
     pub status: Option<AgentStatusInfo>,
 }
 
+/// The apps name GitHub Copilot `copilot`; core names it `github-copilot`.
+fn app_id(agent: &str) -> String {
+    if agent == "github-copilot" {
+        "copilot".to_owned()
+    } else {
+        agent.to_owned()
+    }
+}
+
 type AccessProvider = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
 
 struct ListenerHandle {
-    events: Arc<dyn AgentsEvents>,
     wake: Wake,
     dirty: Arc<Mutex<HashSet<String>>>,
     closed: Arc<AtomicBool>,
@@ -125,7 +151,6 @@ impl ListenerHandle {
         let closed = Arc::new(AtomicBool::new(false));
         let stop = closed.clone();
         let dirty_thread = dirty.clone();
-        let events_thread = events.clone();
         std::thread::spawn(move || {
             while changes.recv_blocking().is_ok() {
                 if stop.load(Ordering::SeqCst) {
@@ -136,12 +161,11 @@ impl ListenerHandle {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
-                    events_thread.changed(id);
+                    events.changed(id);
                 }
             }
         });
         Arc::new(Self {
-            events,
             wake,
             dirty,
             closed,
@@ -162,24 +186,23 @@ impl ListenerHandle {
     }
 }
 
-/// Shared BYO CLI state owned by [`Shared`] (or a test harness) and exposed to
-/// the mobile UI through [`MobileAgents`].
+/// The CLIs' state owned by [`Shared`] (or a test harness), shown to the
+/// app through [`MobileAgents`] and used by its chats with them.
 pub(crate) struct AgentsCore {
-    agents: Mutex<PersonalAgents>,
+    agents: Mutex<ComputerAgents>,
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
+    /// The signed-in account's way to its computers' Hosts, and whose it is.
+    hosts: Mutex<Option<(String, Arc<Hosts>)>>,
 }
 
 impl AgentsCore {
     pub(crate) fn new(pace: Pace) -> Arc<Self> {
-        let mut inner = PersonalAgents::new(pace, Arc::new(|_| Ok(())));
-        // Mobile currently enables device-code sign-in only; browser loopback
-        // (127.0.0.1) redirects require physical-device validation first.
-        inner.set_allow_loopback(false);
         Arc::new(Self {
-            agents: Mutex::new(inner),
+            agents: Mutex::new(ComputerAgents::new(pace)),
             access: Mutex::new(None),
             listener: Mutex::new(None),
+            hosts: Mutex::new(None),
         })
     }
 
@@ -188,15 +211,10 @@ impl AgentsCore {
     }
 
     fn attach_events(self: &Arc<Self>, events: Arc<dyn AgentsEvents>) -> Arc<ListenerHandle> {
-        let handle = ListenerHandle::new(events.clone());
+        let handle = ListenerHandle::new(events);
         if let Some(prev) = self.listener.lock().unwrap().replace(handle.clone()) {
             prev.close();
         }
-        let opener_events = events;
-        self.agents.lock().unwrap().set_opener(Arc::new(move |url| {
-            opener_events.open_url(url.to_owned());
-            Ok(())
-        }));
         handle
     }
 
@@ -219,39 +237,86 @@ impl AgentsCore {
         }
     }
 
-    fn copy_code(&self, computer_id: &str, code: String) {
-        if let Some(handle) = self.listener.lock().unwrap().clone()
-            && !handle.closed.load(Ordering::SeqCst)
-        {
-            handle.events.copy_code(computer_id.to_owned(), code);
-        }
-    }
-
+    /// Drops everything known (sign-out or another account) and ends the
+    /// connections to the account's computers.
     pub(crate) fn clear_all(&self) {
         let ids: Vec<String> = {
             let mut agents = self.agents.lock().unwrap();
-            let ids = agents.projects.keys().cloned().collect();
+            let ids = agents.projects().map(str::to_owned).collect();
             agents.clear_all();
             ids
         };
+        if let Some((_, hosts)) = self.hosts.lock().unwrap().take() {
+            hosts.close_all();
+        }
         for id in ids {
             self.notify(&id);
         }
     }
 
-    pub(crate) fn is_vm_running(&self, project_id: &str) -> bool {
-        self.agents.lock().unwrap().is_vm_running(project_id)
+    /// The chats the computer's Host keeps, as of the last time it was
+    /// reached (reading them wakes nothing).
+    pub(crate) fn chats(&self, computer_id: &str) -> Vec<SessionSummary> {
+        self.agents
+            .lock()
+            .unwrap()
+            .project(computer_id)
+            .map(|p| p.chats.clone())
+            .unwrap_or_default()
     }
 
-    pub(crate) fn active_selection(&self, project_id: &str) -> Option<PersonalAgentSelection> {
-        self.agents.lock().unwrap().active_selection(project_id)
+    /// The model and reasoning effort chosen for `agent` on the computer.
+    pub(crate) fn chosen(
+        &self,
+        computer_id: &str,
+        agent: &str,
+    ) -> (Option<String>, Option<String>) {
+        let agents = self.agents.lock().unwrap();
+        let Some(project) = agents.project(computer_id) else {
+            return (None, None);
+        };
+        (
+            project.models.get(agent).cloned(),
+            project.efforts.get(agent).cloned(),
+        )
+    }
+
+    /// A chat of `choice` on the computer: showing it wakes nothing; its first
+    /// turn (or reading its saved conversation) reaches the computer's Host.
+    /// A turn the Host refuses for the sign-in marks the CLI signed out.
+    pub(crate) fn computer_port(
+        self: &Arc<Self>,
+        computer_id: &str,
+        choice: AgentChoice,
+    ) -> Result<Arc<CloudComputerSessionPort>, String> {
+        let access = self
+            .current_access()
+            .ok_or_else(|| "Not signed in.".to_owned())?;
+        let pace = self.agents.lock().unwrap().pace();
+        let reach: Reach = {
+            let Access { client, hosts } = access.clone();
+            let project = computer_id.to_owned();
+            Arc::new(move || reach(&client, &hosts, &project, pace))
+        };
+        let core = Arc::downgrade(self);
+        let project = computer_id.to_owned();
+        Ok(Arc::new(
+            CloudComputerSessionPort::new(access.hosts, reach, choice).on_signed_out(Arc::new(
+                move |agent: &str| {
+                    if let Some(core) = core.upgrade() {
+                        core.agents.lock().unwrap().signed_out(&project, agent);
+                        core.notify(&project);
+                    }
+                },
+            )),
+        ))
     }
 
     fn drive(self: &Arc<Self>, computer_id: &str, step: Step) {
         self.notify(computer_id);
-        if let Some(code) = step.copy {
-            self.copy_code(computer_id, code);
-        }
+        // A phone has no terminal to open a sign-in in: its status row says
+        // where to sign in instead.
+        drop(step.sign_in);
         for job in step.jobs {
             self.spawn_job(job);
         }
@@ -287,156 +352,151 @@ impl AgentsCore {
 
     fn snapshot(&self, computer_id: &str, computer_name: &str) -> ComputerAgentsInfo {
         let agents = self.agents.lock().unwrap();
-        let default_project = Default::default();
-        let project = agents.project(computer_id).unwrap_or(&default_project);
+        let project = agents.project(computer_id);
         let elapsed_secs = project
-            .wake_started_at
-            .or(project.install_started_at)
+            .and_then(|p| p.reach_started_at)
+            .filter(|_| project.is_some_and(|p| p.is_reaching()))
             .map(|t| t.elapsed().as_secs());
+        let selected = agents.selected_agent(computer_id);
 
-        let mut clis = Vec::new();
-        for cli in default_cloud_byo_agents() {
-            let discovered = project.discovered_cli(cli);
-            let controls = project.controls_for(cli);
-            let selected_model = controls
-                .iter()
-                .find(|c| c.id == AgentSessionControlId::Model)
-                .and_then(|c| c.value.clone())
-                .or_else(|| project.selected_models.get(&cli).cloned());
-            let selected_effort = controls
-                .iter()
-                .find(|c| c.id == AgentSessionControlId::Effort)
-                .and_then(|c| c.value.clone())
-                .or_else(|| {
-                    project
-                        .selected_efforts
-                        .get(&cli)
-                        .map(|e| reasoning_effort_as_str(*e).to_owned())
-                });
-            let models: Vec<AgentModelInfo> = discovered
-                .map(|d| {
-                    d.models
-                        .iter()
-                        .map(|m| AgentModelInfo {
-                            id: m.id.clone(),
-                            label: if m.label.trim().is_empty() {
-                                m.id.clone()
-                            } else {
-                                m.label.clone()
-                            },
-                            efforts: m.reasoning.clone(),
-                            default_effort: m.default_reasoning.clone(),
-                            is_default: m.is_default,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let supports_device_code = discovered
-                .filter(|d| !d.auth_methods.is_empty())
-                .map(|d| d.supports_device_code())
-                .unwrap_or_else(|| {
-                    po_client::features::session_ports::cloud_byo::agent_compute::preferred_auth_method(cli, None)
-                        == agent_compute_api::CloudCliAuthMethod::DeviceCode
-                });
-            clis.push(CliAgentInfo {
-                id: cli.as_str().to_owned(),
-                label: cli_label(cli),
-                icon_key: cli_icon_key(cli),
-                installed: discovered.is_some_and(|d| d.installed),
-                installable: discovered.is_none_or(|d| d.installable),
-                logged_in: discovered.is_some_and(|d| d.is_logged_in()),
-                supports_device_code,
-                selected: project.selected_agent == Some(cli),
-                selected_model,
-                selected_effort,
-                models,
-            });
-        }
-
-        let status =
-            cloud_status_row_model(&agents, computer_id, computer_name, false).map(|row| {
-                let auth_url = project
-                    .auth_in_flight
-                    .as_ref()
-                    .filter(|a| a.cli == row.cli)
-                    .and_then(|a| a.auth_url.clone())
-                    .filter(|u| !u.trim().is_empty());
-                AgentStatusInfo {
-                    cli_id: row.cli.as_str().to_owned(),
-                    tone: match row.tone {
-                        StatusTone::Busy => AgentStatusTone::Busy,
-                        StatusTone::Waiting => AgentStatusTone::Waiting,
-                        StatusTone::Failed => AgentStatusTone::Failed,
-                    },
-                    text: row.text,
-                    hint: row.hint,
-                    code: row.code,
-                    auth_url,
-                    actions: row
-                        .actions
+        let clis = cloud_agents()
+            .into_iter()
+            .map(|agent| {
+                let models: Vec<AgentModelInfo> = project
+                    .and_then(|p| p.offered(&agent))
+                    .map(|offered| {
+                        offered
+                            .models
+                            .iter()
+                            .enumerate()
+                            .map(|(index, id)| AgentModelInfo {
+                                id: id.clone(),
+                                label: id.clone(),
+                                efforts: Vec::new(),
+                                default_effort: None,
+                                is_default: index == 0,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let selected_model = project.and_then(|p| {
+                    p.controls_for(&agent, None)
                         .into_iter()
-                        .map(|a| match a {
-                            StatusAction::SignIn { label } => AgentStatusAction::SignIn { label },
-                            StatusAction::Copy => AgentStatusAction::Copy,
-                            StatusAction::Reopen => AgentStatusAction::Reopen,
-                            StatusAction::Retry => AgentStatusAction::Retry,
-                        })
-                        .collect(),
-                    elapsed_secs: (row.tone == StatusTone::Busy)
-                        .then_some(elapsed_secs)
-                        .flatten(),
+                        .find(|c| c.id == AgentSessionControlId::Model)
+                        .and_then(|c| c.value)
+                        .or_else(|| p.models.get(&agent).cloned())
+                });
+                CliAgentInfo {
+                    id: app_id(&agent),
+                    label: agent_label(&agent),
+                    icon_key: agent_icon_key(&agent),
+                    installed: true,
+                    installable: true,
+                    logged_in: agents.readiness(computer_id, &agent) == Readiness::Ready,
+                    supports_device_code: false,
+                    selected: selected.as_deref() == Some(agent.as_str()),
+                    selected_model,
+                    selected_effort: project.and_then(|p| p.efforts.get(&agent).cloned()),
+                    models,
                 }
-            });
+            })
+            .collect();
+
+        let status = selected.as_deref().and_then(|agent| {
+            let row = status_row_for(&agents, computer_id, agent, computer_name, false)?;
+            let readiness = agents.readiness(computer_id, agent);
+            let tone = match row.tone {
+                StatusTone::Busy => AgentStatusTone::Busy,
+                StatusTone::Waiting => AgentStatusTone::Waiting,
+                StatusTone::Failed => AgentStatusTone::Failed,
+            };
+            // No terminal here: sign in from PuppyOne on a computer, then
+            // Retry asks the computer's Host again.
+            let hint = match readiness {
+                Readiness::NeedsSignIn | Readiness::SigningIn => Some(tf(
+                    "cloud.computer.signInOnComputer",
+                    &[
+                        ("agent", Arg::Text(agent_label(agent))),
+                        ("computer", Arg::Text(computer_name.to_owned())),
+                        ("account", Arg::Text(account_name(agent))),
+                    ],
+                )),
+                _ => row.hint,
+            };
+            let actions = if row.tone == StatusTone::Busy {
+                Vec::new()
+            } else {
+                vec![AgentStatusAction::Retry]
+            };
+            Some(AgentStatusInfo {
+                cli_id: app_id(agent),
+                tone,
+                text: row.text,
+                hint,
+                code: None,
+                auth_url: None,
+                actions,
+                elapsed_secs: (row.tone == StatusTone::Busy)
+                    .then_some(elapsed_secs)
+                    .flatten(),
+            })
+        });
 
         ComputerAgentsInfo {
             computer_id: computer_id.to_owned(),
-            selected_cli: project.selected_agent.map(|c| c.as_str().to_owned()),
-            unsupported: matches!(project.vm_state, PersonalVmState::Unsupported),
-            busy: project.is_busy_loading() || project.installing.is_some(),
-            vm_running: project.is_vm_running(),
+            selected_cli: selected.as_deref().map(app_id),
+            unsupported: project.is_some_and(|p| p.state == ComputerState::Unsupported),
+            busy: project.is_some_and(|p| p.is_reaching()),
+            vm_running: project.is_some_and(|p| matches!(p.state, ComputerState::Reached(_))),
             elapsed_secs,
             clis,
             status,
         }
     }
-}
 
-fn client_for_binding(
-    shared: &Shared,
-    binding: po_workspace::cloud::auth::model::Binding,
-) -> agent_compute_api::Client {
-    agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
-        broker: shared.broker.clone(),
-        binding,
-        cancel: Cancellation::default(),
-    }))
-}
-
-/// Captures [`Access`] for [`PersonalAgents`] jobs from `shared`.
-pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
-    let binding = shared.broker.signed_in_binding()?;
-    let client = client_for_binding(shared, binding.clone());
-    Some(Access {
-        client,
-        broker_and_binding: Some((shared.broker.clone(), binding)),
-    })
-}
-
-/// Captures [`ByoExecContext`] for [`CloudByoSessionPort`], mirroring desktop's
-/// `capture_byo_exec_context`.
-pub(crate) fn capture_byo_exec_context(shared: &Shared, computer_id: &str) -> ByoExecContext {
-    let binding = shared.broker.signed_in_binding();
-    let broker_and_binding = binding.as_ref().map(|b| (shared.broker.clone(), b.clone()));
-    let client = binding.map(|b| client_for_binding(shared, b));
-    ByoExecContext {
-        broker_and_binding,
-        client,
-        vm_known_running: shared.agents.is_vm_running(computer_id),
-        start_turn: starter(),
+    /// The account's way to its computers' Hosts (one pool per sign-in).
+    fn hosts_for(
+        &self,
+        shared: &Shared,
+        binding: &po_workspace::cloud::auth::model::Binding,
+    ) -> Arc<Hosts> {
+        let authority = format!(
+            "{}|{}|{}",
+            binding.environment.api(),
+            binding.user,
+            binding.epoch
+        );
+        let mut slot = self.hosts.lock().unwrap();
+        if let Some((current, hosts)) = slot.as_ref() {
+            if *current == authority {
+                return hosts.clone();
+            }
+            hosts.close_all();
+        }
+        let hosts = Hosts::new(Arc::new(BrokerCloud {
+            broker: shared.broker.clone(),
+            binding: binding.clone(),
+            cancel: Cancellation::default(),
+        }));
+        *slot = Some((authority, hosts.clone()));
+        hosts
     }
 }
 
-/// UniFFI handle to core's [`PersonalAgents`] controller for the phone apps.
+/// The signed-in account's [`Access`] to its cloud computers: their Cloud
+/// status and the way to their Hosts.
+pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
+    let binding = shared.broker.signed_in_binding()?;
+    let client = agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
+        broker: shared.broker.clone(),
+        binding: binding.clone(),
+        cancel: Cancellation::default(),
+    }));
+    let hosts = shared.agents.hosts_for(shared, &binding);
+    Some(Access { client, hosts })
+}
+
+/// UniFFI handle on the computers' CLIs for the phone apps.
 #[derive(uniffi::Object)]
 pub struct MobileAgents {
     core: Arc<AgentsCore>,
@@ -451,16 +511,30 @@ pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<M
     })
 }
 
+impl MobileAgents {
+    /// Asks the computer's Host again whether `agent` is signed in there.
+    fn check_again(&self, computer_id: &str, agent: &str) {
+        let access = self.core.current_access();
+        let step = self
+            .core
+            .agents
+            .lock()
+            .unwrap()
+            .sign_in_ended(computer_id, agent, access);
+        self.core.drive(computer_id, step);
+    }
+}
+
 #[uniffi::export]
 impl MobileAgents {
-    /// Snapshot of one cloud computer's CLIs, selected agent/model/effort,
-    /// long-job elapsed time, and status row.
+    /// One cloud computer's CLIs, the chosen one with its model, the elapsed
+    /// time while it wakes, and its status row.
     pub fn computer_info(&self, computer_id: String, computer_name: String) -> ComputerAgentsInfo {
         self.core.snapshot(&computer_id, &computer_name)
     }
 
-    /// Reads whether the computer's Personal Agent VM is running (no wake);
-    /// when already running, discovers its CLIs.
+    /// Reads whether the computer runs (no wake); asks its Host which CLIs
+    /// are signed in there if it does.
     pub fn probe_status(&self, computer_id: String) {
         let access = self.core.current_access();
         let step = self
@@ -472,8 +546,9 @@ impl MobileAgents {
         self.core.drive(&computer_id, step);
     }
 
-    /// Chooses Hosted (`cli_id = None`) or a Personal BYO CLI (`Some("codex")`),
-    /// optionally updating its model and reasoning effort.
+    /// Chooses the hosted Agent (`cli_id = None`) or one of the computer's
+    /// CLIs (`Some("codex")`), whose computer starts getting ready, with its
+    /// model and reasoning effort.
     pub fn select_agent(
         &self,
         computer_id: String,
@@ -481,26 +556,24 @@ impl MobileAgents {
         model: Option<String>,
         effort: Option<String>,
     ) {
-        let parsed = cli_id
-            .as_deref()
-            .and_then(agent_compute_api::CliAgentId::parse);
+        let agent = cli_id.as_deref().and_then(cloud_agent);
         let access = self.core.current_access();
         let step = {
             let mut agents = self.core.agents.lock().unwrap();
-            let step = agents.select_agent(&computer_id, parsed, access);
-            if let Some(cli) = parsed {
+            let step = agents.select_agent(&computer_id, agent.clone(), access);
+            if let Some(agent) = agent {
                 if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
-                    agents.select_control_for_cli(
+                    agents.select_control_for(
                         &computer_id,
-                        cli,
+                        &agent,
                         AgentSessionControlId::Model,
                         model,
                     );
                 }
                 if let Some(effort) = effort.filter(|e| !e.trim().is_empty()) {
-                    agents.select_control_for_cli(
+                    agents.select_control_for(
                         &computer_id,
-                        cli,
+                        &agent,
                         AgentSessionControlId::Effort,
                         effort,
                     );
@@ -511,68 +584,36 @@ impl MobileAgents {
         self.core.drive(&computer_id, step);
     }
 
-    /// Starts the one-click setup & device-code sign-in flow for `cli_id`.
+    /// A phone has no terminal to sign `cli_id` in with: after signing in from
+    /// PuppyOne on a computer, this asks the computer's Host again.
     pub fn request_sign_in(&self, computer_id: String, cli_id: String) {
-        let Some(cli) = agent_compute_api::CliAgentId::parse(&cli_id) else {
-            return;
-        };
-        let access = self.core.current_access();
-        let step = {
-            let mut agents = self.core.agents.lock().unwrap();
-            agents.request_sign_in(&computer_id, cli, access)
-        };
-        self.core.drive(&computer_id, step);
+        if let Some(agent) = cloud_agent(&cli_id) {
+            self.check_again(&computer_id, &agent);
+        }
     }
 
-    /// Opens the waiting sign-in page again and re-copies the device code.
+    /// Nothing to reopen: CLIs sign in on their computer.
     pub fn reopen_sign_in(&self, computer_id: String) {
-        let step = self
-            .core
-            .agents
-            .lock()
-            .unwrap()
-            .reopen_sign_in_page(&computer_id);
-        self.core.drive(&computer_id, step);
-    }
-
-    /// Retries a failed setup / sign-in or refreshes models for `cli_id`.
-    pub fn retry(&self, computer_id: String, cli_id: String) {
-        let Some(cli) = agent_compute_api::CliAgentId::parse(&cli_id) else {
-            return;
-        };
-        let access = self.core.current_access();
-        let step = self
-            .core
-            .agents
-            .lock()
-            .unwrap()
-            .retry_setup(&computer_id, cli, access);
-        self.core.drive(&computer_id, step);
-    }
-
-    /// Cancels an in-flight sign-in on `computer_id`.
-    pub fn cancel_sign_in(&self, computer_id: String) {
-        self.core
-            .agents
-            .lock()
-            .unwrap()
-            .cancel_sign_in(&computer_id);
         self.core.notify(&computer_id);
     }
 
-    /// Signs `cli_id` out on `computer_id`.
+    /// Asks the computer's Host again (after a failure or a sign-in elsewhere).
+    pub fn retry(&self, computer_id: String, cli_id: String) {
+        if let Some(agent) = cloud_agent(&cli_id) {
+            self.check_again(&computer_id, &agent);
+        }
+    }
+
+    /// Nothing to cancel: CLIs sign in on their computer.
+    pub fn cancel_sign_in(&self, computer_id: String) {
+        self.core.notify(&computer_id);
+    }
+
+    /// A CLI signs out on its computer (in a terminal there), not from a
+    /// phone: this only redraws.
     pub fn logout(&self, computer_id: String, cli_id: String) {
-        let Some(cli) = agent_compute_api::CliAgentId::parse(&cli_id) else {
-            return;
-        };
-        let access = self.core.current_access();
-        let step = self
-            .core
-            .agents
-            .lock()
-            .unwrap()
-            .logout_cli(&computer_id, cli, access);
-        self.core.drive(&computer_id, step);
+        let _ = cli_id;
+        self.core.notify(&computer_id);
     }
 
     /// Detaches the listener (Kotlin owns `close()`).
@@ -587,329 +628,122 @@ impl Drop for MobileAgents {
     }
 }
 
-#[cfg(debug_assertions)]
-mod byo_demo {
-    use super::*;
-    use po_workspace::cloud::auth::model::ApiRequest;
-    use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
-    use serde_json::{Value, json};
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Mode {
-        Menu,
-        Waking,
-        DeviceCode,
-    }
-
-    impl Mode {
-        fn parse(raw: &str) -> Self {
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "waking" | "installing" | "preparing" => Self::Waking,
-                "device-code" | "device_code" | "devicecode" => Self::DeviceCode,
-                _ => Self::Menu,
-            }
-        }
-    }
-
-    struct DemoTransport {
-        mode: Mode,
-        closed: Arc<AtomicBool>,
-    }
-
-    impl DemoTransport {
-        fn running_wb() -> Value {
-            json!({
-                "personal_agent": {
-                    "id": "wb-demo",
-                    "state": "running",
-                    "internet_access": true
-                }
-            })
-        }
-
-        fn waking_wb() -> Value {
-            json!({
-                "personal_agent": {
-                    "id": "wb-demo",
-                    "state": "starting",
-                    "operation": {
-                        "id": "op-demo-wake",
-                        "pending": true,
-                        "phase": "booting"
-                    },
-                    "internet_access": true
-                }
-            })
-        }
-
-        fn codex_logged_in() -> Value {
-            json!({
-                "id": "codex",
-                "name": "Codex",
-                "tier": 1,
-                "installed": true,
-                "installable": true,
-                "binary_path": "/home/node/.local/bin/codex",
-                "installed_version": "0.174.0",
-                "wanted_version": "0.174.0",
-                "auth_state": "logged_in",
-                "auth_methods": ["device_code", "loopback"],
-                "models": [
-                    {
-                        "id": "gpt-5.4",
-                        "label": "GPT-5.4",
-                        "reasoning": ["low", "medium", "high"],
-                        "default_reasoning": "medium",
-                        "is_default": true
-                    },
-                    {
-                        "id": "gpt-5.3-codex",
-                        "label": "GPT-5.3 Codex",
-                        "reasoning": ["medium", "high"],
-                        "default_reasoning": "high",
-                        "is_default": false
-                    }
-                ]
-            })
-        }
-
-        fn claude_logged_in() -> Value {
-            json!({
-                "id": "claude",
-                "name": "Claude Code",
-                "tier": 1,
-                "installed": true,
-                "installable": true,
-                "binary_path": "/home/node/.local/bin/claude",
-                "installed_version": "2.1.0",
-                "wanted_version": "2.1.0",
-                "auth_state": "logged_in",
-                "auth_methods": ["device_code", "loopback"],
-                "models": [
-                    {
-                        "id": "claude-opus-4-6",
-                        "label": "Claude Opus 4.6",
-                        "reasoning": ["medium", "high"],
-                        "default_reasoning": "high",
-                        "is_default": true
-                    },
-                    {
-                        "id": "claude-sonnet-4-6",
-                        "label": "Claude Sonnet 4.6",
-                        "reasoning": ["low", "medium"],
-                        "default_reasoning": "medium",
-                        "is_default": false
-                    }
-                ]
-            })
-        }
-
-        fn copilot_uninstalled() -> Value {
-            json!({
-                "id": "copilot",
-                "name": "GitHub Copilot",
-                "tier": 1,
-                "installed": false,
-                "installable": true,
-                "auth_state": "needs_auth",
-                "auth_methods": ["device_code"],
-                "models": []
-            })
-        }
-
-        fn codex_needs_auth() -> Value {
-            json!({
-                "id": "codex",
-                "name": "Codex",
-                "tier": 1,
-                "installed": true,
-                "installable": true,
-                "binary_path": "/home/node/.local/bin/codex",
-                "installed_version": "0.174.0",
-                "wanted_version": "0.174.0",
-                "auth_state": "needs_auth",
-                "auth_methods": ["device_code", "loopback"],
-                "models": []
-            })
-        }
-    }
-
-    impl Transport for DemoTransport {
-        fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(ServiceError::Unavailable);
-            }
-            let path = request.path.as_str();
-            match self.mode {
-                Mode::Menu => {
-                    if path.ends_with("/workbench/personal-agent")
-                        || path.ends_with("/workbench/personal-agent/open")
-                    {
-                        Ok(Self::running_wb())
-                    } else if path.ends_with("/workbench/personal-agent/agents") {
-                        Ok(json!({
-                            "agents": [
-                                Self::claude_logged_in(),
-                                Self::codex_logged_in(),
-                                Self::copilot_uninstalled(),
-                            ]
-                        }))
-                    } else if path.ends_with("/workbench/personal-agent/agents/codex") {
-                        Ok(Self::codex_logged_in())
-                    } else if path.ends_with("/workbench/personal-agent/agents/claude") {
-                        Ok(Self::claude_logged_in())
-                    } else {
-                        Err(ServiceError::Unavailable)
-                    }
-                }
-                Mode::Waking => {
-                    if path.ends_with("/workbench/personal-agent/open")
-                        || path.ends_with("/workbench/personal-agent")
-                    {
-                        Ok(Self::waking_wb())
-                    } else {
-                        Err(ServiceError::Unavailable)
-                    }
-                }
-                Mode::DeviceCode => {
-                    if path.ends_with("/workbench/personal-agent")
-                        || path.ends_with("/workbench/personal-agent/open")
-                    {
-                        Ok(Self::running_wb())
-                    } else if path.ends_with("/workbench/personal-agent/agents") {
-                        Ok(json!({
-                            "agents": [
-                                Self::codex_needs_auth(),
-                                Self::copilot_uninstalled(),
-                            ]
-                        }))
-                    } else if path.ends_with("/workbench/personal-agent/agents/codex/auth/start") {
-                        Ok(json!({
-                            "session_id": "demo-auth-1",
-                            "agent_id": "codex",
-                            "mode": "device_code",
-                            "auth_url": "https://auth.openai.com/codex/device",
-                            "user_code": "WXYZ-9876",
-                            "callback_port": null,
-                            "expires_at": "2099-01-01T00:00:00Z"
-                        }))
-                    } else if path.ends_with("/workbench/personal-agent/agents/codex/auth/status") {
-                        Ok(json!({
-                            "status": "pending",
-                            "agent_id": "codex",
-                            "mode": "device_code",
-                            "auth_state": "needs_auth"
-                        }))
-                    } else {
-                        Err(ServiceError::Unavailable)
-                    }
-                }
-            }
-        }
-    }
-
-    pub(super) fn build(
-        mode: &str,
-        computer_id: String,
-        events: Arc<dyn AgentsEvents>,
-    ) -> Arc<MobileAgents> {
-        let parsed_mode = Mode::parse(mode);
-        let core = AgentsCore::new(Pace::REAL);
-        let handle = core.attach_events(events);
-        let transport = Arc::new(DemoTransport {
-            mode: parsed_mode,
-            closed: handle.closed.clone(),
-        });
-        let client = agent_compute_api::Client::new(transport);
-        core.set_access_provider(Arc::new(move || {
-            Some(Access {
-                client: client.clone(),
-                broker_and_binding: None,
-            })
-        }));
-        let mobile = Arc::new(MobileAgents { core, handle });
-        match parsed_mode {
-            Mode::Menu => {
-                mobile.select_agent(
-                    computer_id,
-                    Some("codex".into()),
-                    Some("gpt-5.4".into()),
-                    Some("medium".into()),
-                );
-            }
-            Mode::Waking | Mode::DeviceCode => {
-                mobile.select_agent(computer_id.clone(), Some("codex".into()), None, None);
-                mobile.request_sign_in(computer_id, "codex".into());
-            }
-        }
-        mobile
-    }
-}
-
-/// Debug-only helper that drives a real [`MobileAgents`] controller through a
-/// scripted fake [`agent_compute_api::Client`] (`"menu"`, `"waking"`, or
-/// `"device-code"`). In release builds, returns an inert controller with no
-/// transport attached.
+/// Debug previews: a real [`MobileAgents`] whose computer stands at `mode`
+/// without any network: `"menu"` (Claude Code and Codex signed in there,
+/// Codex chosen), `"waking"` (the computer waking for Codex) or `"needs"` /
+/// `"device-code"` (Codex not signed in there). In release builds, an inert
+/// controller.
 #[uniffi::export]
-pub fn debug_byo_demo_agents(
+pub fn debug_demo_agents(
     mode: String,
     computer_id: String,
     events: Arc<dyn AgentsEvents>,
 ) -> Arc<MobileAgents> {
+    let core = AgentsCore::new(Pace::REAL);
+    let handle = core.attach_events(events);
     #[cfg(debug_assertions)]
     {
-        byo_demo::build(&mode, computer_id, events)
+        use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+        use po_contracts::agent::contract::session_port::ProviderCapability;
+        let offered = |id: &str, models: &[&str]| ProviderCapability {
+            id: id.into(),
+            display_name: agent_label(id),
+            icon_key: Some(agent_icon_key(id)),
+            models: models.iter().map(|m| (*m).to_owned()).collect(),
+            ..ProviderCapability::default()
+        };
+        let mut agents = core.agents.lock().unwrap();
+        let mut signed_in = vec![offered("claude", &["claude-opus-4-6", "claude-sonnet-4-6"])];
+        // (`device-code`: the apps' older name for the sign-in state.)
+        let needs = matches!(mode.as_str(), "needs" | "device-code");
+        if !needs {
+            signed_in.push(offered("codex", &["gpt-5.4", "gpt-5.3-codex"]));
+        }
+        agents.seed_reached(
+            &computer_id,
+            CloudComputerHost {
+                device_id: "00000000-0000-4000-8000-00000000c0de".into(),
+                folder_id: "00000000-0000-4000-8000-0000000f01de".into(),
+                name: "Cloud computer".into(),
+            },
+            signed_in,
+        );
+        let _ = agents.select_agent(&computer_id, Some("codex".into()), None);
+        if mode == "waking" {
+            agents.lab_set_state(&computer_id, ComputerState::Reaching);
+        }
     }
     #[cfg(not(debug_assertions))]
-    {
-        let _ = (mode, computer_id);
-        let core = AgentsCore::new(Pace::REAL);
-        let handle = core.attach_events(events);
-        Arc::new(MobileAgents { core, handle })
-    }
+    let _ = (mode, computer_id);
+    Arc::new(MobileAgents { core, handle })
 }
 
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use po_workspace::cloud::auth::model::ApiRequest;
-    use po_workspace::workspace::cloud::agent_compute_api::{
-        Client, CloudCliModel, DiscoveredCloudCliAgent, PersonalAgentWorkbench,
+    use po_contracts::agent::contract::session_port::{
+        AgentSessionPort, DurableRunState, InputPart, ProviderCapability, SessionPortError,
+        SessionPortErrorCode, SubmitTurn,
     };
+    use po_workspace::cloud::auth::model::ApiRequest;
     use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
-    use std::collections::VecDeque;
+    use po_workspace::workspace::hosts::agent_session::{
+        HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
+    };
+    use po_workspace::workspace::hosts::testing::{DEVICE, fake_with_agent_executor};
+    use serde_json::{Value, json};
     use std::sync::Condvar;
     use std::time::Instant;
 
-    struct ScriptedTransport {
-        responses: Mutex<VecDeque<Result<serde_json::Value, ServiceError>>>,
-        paths: Mutex<Vec<String>>,
-    }
-
-    impl ScriptedTransport {
-        fn new(responses: Vec<Result<serde_json::Value, ServiceError>>) -> Arc<Self> {
-            Arc::new(Self {
-                responses: Mutex::new(responses.into()),
-                paths: Mutex::new(Vec::new()),
-            })
+    /// The Cloud: the computer runs, its Host enrolled.
+    struct Cloud;
+    impl Transport for Cloud {
+        fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
+            if request.path.ends_with("/personal-agent")
+                || request.path.ends_with("/personal-agent/open")
+            {
+                return Ok(json!({"personal_agent": {
+                    "id": "wb-1", "state": "running", "host_device_id": DEVICE,
+                }}));
+            }
+            Err(ServiceError::Status(404))
         }
     }
 
-    impl Transport for ScriptedTransport {
-        fn request(&self, request: ApiRequest) -> Result<serde_json::Value, ServiceError> {
-            self.paths.lock().unwrap().push(request.path);
-            self.responses
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Err(ServiceError::Unavailable))
+    /// The computer's Host: Codex signed in there, the others not.
+    struct CloudHost;
+    impl HostAgentExecutor for CloudHost {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability {
+                id: "codex".into(),
+                display_name: "Codex".into(),
+                icon_key: Some("codex".into()),
+                models: vec!["gpt-5.4".into(), "gpt-5.3-codex".into()],
+                ..ProviderCapability::default()
+            }]
+        }
+        fn execute(
+            &self,
+            ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            if ctx.turn.provider_id.as_deref() != Some("codex") {
+                return Err(SessionPortError::new(
+                    SessionPortErrorCode::Unauthorized,
+                    "not signed in",
+                    false,
+                ));
+            }
+            Ok(HostExecutionOutput {
+                assistant_text: format!("codex ran {}", ctx.turn.prompt_text()),
+                tools: Vec::new(),
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
         }
     }
 
     struct RecordingEvents {
         changed: Mutex<Vec<String>>,
-        copied: Mutex<Vec<(String, String)>>,
-        opened: Mutex<Vec<String>>,
         cond: Condvar,
     }
 
@@ -917,8 +751,6 @@ mod unit_tests {
         fn new() -> Arc<Self> {
             Arc::new(Self {
                 changed: Mutex::new(Vec::new()),
-                copied: Mutex::new(Vec::new()),
-                opened: Mutex::new(Vec::new()),
                 cond: Condvar::new(),
             })
         }
@@ -931,7 +763,10 @@ mod unit_tests {
                 if remaining.is_zero() {
                     return false;
                 }
-                let (next, _) = self.cond.wait_timeout(guard, remaining).unwrap();
+                let (next, _) = self
+                    .cond
+                    .wait_timeout(guard, remaining.min(Duration::from_millis(50)))
+                    .unwrap();
                 guard = next;
             }
             true
@@ -943,315 +778,184 @@ mod unit_tests {
             self.changed.lock().unwrap().push(computer_id);
             self.cond.notify_all();
         }
-        fn copy_code(&self, computer_id: String, code: String) {
-            self.copied.lock().unwrap().push((computer_id, code));
-            self.cond.notify_all();
-        }
-        fn open_url(&self, url: String) {
-            self.opened.lock().unwrap().push(url);
-            self.cond.notify_all();
-        }
+        fn copy_code(&self, _: String, _: String) {}
+        fn open_url(&self, _: String) {}
     }
 
-    fn new_test_agents(
-        responses: Vec<Result<serde_json::Value, ServiceError>>,
-    ) -> (
-        Arc<MobileAgents>,
-        Arc<RecordingEvents>,
-        Arc<ScriptedTransport>,
-    ) {
-        let transport = ScriptedTransport::new(responses);
-        let client = Client::new(transport.clone());
+    fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile::TempDir) {
+        po_providers::install();
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
+        let access = Access {
+            client: agent_compute_api::Client::new(Arc::new(Cloud)),
+            hosts: Hosts::new(fake_with_agent_executor(root, Arc::new(CloudHost))),
+        };
         let core = AgentsCore::new(Pace::FAST);
-        core.set_access_provider(Arc::new(move || {
-            Some(Access {
-                client: client.clone(),
-                broker_and_binding: None,
-            })
-        }));
+        core.set_access_provider(Arc::new(move || Some(access.clone())));
         let events = RecordingEvents::new();
         let handle = core.attach_events(events.clone());
-        let mobile = Arc::new(MobileAgents { core, handle });
-        (mobile, events, transport)
+        (Arc::new(MobileAgents { core, handle }), events, root_dir)
     }
 
     #[test]
-    fn request_sign_in_walks_wake_install_device_code_and_models() {
-        let running_wb = serde_json::json!({
-            "personal_agent": {
-                "id": "wb-1",
-                "state": "running",
-                "internet_access": true
-            }
-        });
-        let codex_uninstalled = serde_json::json!({
-            "agents": [{
-                "id": "codex",
-                "name": "Codex",
-                "tier": 1,
-                "installed": false,
-                "installable": true,
-                "auth_state": "needs_auth",
-                "auth_methods": ["device_code", "loopback"],
-                "models": []
-            }]
-        });
-        let codex_installed = serde_json::json!({
-            "id": "codex",
-            "name": "Codex",
-            "tier": 1,
-            "installed": true,
-            "installable": true,
-            "binary_path": "/home/node/.local/bin/codex",
-            "installed_version": "0.174.0",
-            "wanted_version": "0.174.0",
-            "auth_state": "needs_auth",
-            "auth_methods": ["device_code", "loopback"],
-            "models": []
-        });
-        let codex_installed_list = serde_json::json!({
-            "agents": [codex_installed]
-        });
-        let auth_start = serde_json::json!({
-            "session_id": "auth-sess-1",
-            "agent_id": "codex",
-            "mode": "device_code",
-            "auth_url": "https://auth.openai.com/codex/device",
-            "user_code": "WXYZ-9876",
-            "callback_port": null,
-            "expires_at": "2099-01-01T00:00:00Z"
-        });
-        let auth_done = serde_json::json!({
-            "status": "logged_in",
-            "agent_id": "codex",
-            "mode": "device_code",
-            "auth_state": "logged_in"
-        });
-        let codex_logged_in_list = serde_json::json!({
-            "agents": [{
-                "id": "codex",
-                "name": "Codex",
-                "tier": 1,
-                "installed": true,
-                "installable": true,
-                "auth_state": "logged_in",
-                "auth_methods": ["device_code", "loopback"],
-                "models": []
-            }]
-        });
-        let codex_inspected = serde_json::json!({
-            "id": "codex",
-            "name": "Codex",
-            "tier": 1,
-            "installed": true,
-            "installable": true,
-            "auth_state": "logged_in",
-            "auth_methods": ["device_code", "loopback"],
-            "models": [
-                {
-                    "id": "gpt-5.4",
-                    "label": "GPT-5.4",
-                    "reasoning": ["low", "medium", "high"],
-                    "default_reasoning": "medium",
-                    "is_default": true
-                },
-                {
-                    "id": "gpt-5.3-codex",
-                    "label": "GPT-5.3 Codex",
-                    "reasoning": ["medium", "high"],
-                    "default_reasoning": "high",
-                    "is_default": false
-                }
-            ]
-        });
-
-        let (agents, events, _transport) = new_test_agents(vec![
-            Ok(running_wb),
-            Ok(codex_uninstalled),
-            Ok(codex_installed),
-            Ok(codex_installed_list),
-            Ok(auth_start),
-            Ok(auth_done),
-            Ok(codex_logged_in_list),
-            Ok(codex_inspected),
-        ]);
-
-        // Select codex first, then trigger one-click request_sign_in (wakes -> installs -> device code -> polls -> lists models).
+    fn choosing_a_cli_reaches_its_computer_and_lists_the_hosts_models() {
+        let (agents, events, _root) = agents_on_a_computer();
         agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
-        agents.request_sign_in("proj-1".into(), "codex".into());
-
-        let settled = events.wait_until(Duration::from_secs(5), || {
+        let ready = events.wait_until(Duration::from_secs(20), || {
             let info = agents.computer_info("proj-1".into(), "Studio".into());
-            info.clis
-                .iter()
-                .any(|c| c.id == "codex" && c.logged_in && c.models.len() == 2)
+            info.clis.iter().any(|c| c.id == "codex" && c.logged_in)
         });
-        assert!(settled, "sign-in flow did not reach logged_in + models");
+        assert!(ready, "Codex never became ready");
 
         let info = agents.computer_info("proj-1".into(), "Studio".into());
         assert!(info.vm_running);
+        assert!(!info.busy);
         assert_eq!(info.selected_cli.as_deref(), Some("codex"));
-        assert!(
-            info.status.is_none(),
-            "ready CLI should clear status row, got {:?}",
-            info.status
-        );
+        assert!(info.status.is_none(), "a ready CLI has no status row");
+        let ids: Vec<&str> = info.clis.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["codex", "claude", "copilot"]);
         let codex = info.clis.iter().find(|c| c.id == "codex").unwrap();
-        assert!(codex.installed);
-        assert!(codex.logged_in);
-        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.4"));
-        assert_eq!(codex.selected_effort.as_deref(), Some("medium"));
         assert_eq!(codex.models.len(), 2);
+        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.4"));
+        let claude = info.clis.iter().find(|c| c.id == "claude").unwrap();
+        assert!(!claude.logged_in);
 
-        assert_eq!(
-            events.copied.lock().unwrap().as_slice(),
-            &[("proj-1".to_owned(), "WXYZ-9876".to_owned())]
-        );
-        assert_eq!(
-            events.opened.lock().unwrap().as_slice(),
-            &["https://auth.openai.com/codex/device".to_owned()]
-        );
-
-        // Selecting a different model & effort updates the projection immediately.
+        // Choosing another model shows at once.
         agents.select_agent(
             "proj-1".into(),
             Some("codex".into()),
             Some("gpt-5.3-codex".into()),
-            Some("high".into()),
+            None,
         );
-        let updated = agents.computer_info("proj-1".into(), "Studio".into());
-        let codex = updated.clis.iter().find(|c| c.id == "codex").unwrap();
-        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.3-codex"));
-        assert_eq!(codex.selected_effort.as_deref(), Some("high"));
-
-        agents.leave();
-    }
-
-    #[test]
-    fn loopback_only_cli_is_rejected_on_mobile_without_opening_browser() {
-        let (agents, events, _transport) = new_test_agents(vec![]);
-        {
-            let mut inner = agents.core.agents.lock().unwrap();
-            inner.seed_running(
-                "proj-1",
-                PersonalAgentWorkbench {
-                    id: "wb-1".into(),
-                    state: "running".into(),
-                    operation: None,
-                    profile: None,
-                    workbench_kind: None,
-                    host_workbench_id: None,
-                    collaboration_mode: None,
-                    internet_access: true,
-                    host_device_id: None,
-                },
-                vec![DiscoveredCloudCliAgent {
-                    id: "claude".into(),
-                    name: "Claude Code".into(),
-                    tier: 1,
-                    installed: true,
-                    installable: true,
-                    binary_path: Some("/home/node/.local/bin/claude".into()),
-                    version: Some("2.0.0".into()),
-                    installed_version: Some("2.0.0".into()),
-                    wanted_version: Some("2.0.0".into()),
-                    needs_update: false,
-                    auth_state: "logged_out".into(),
-                    auth_methods: vec!["loopback".into()],
-                    account: None,
-                    models: vec![CloudCliModel {
-                        id: "claude-opus-4-6".into(),
-                        label: "Opus".into(),
-                        reasoning: vec![],
-                        default_reasoning: None,
-                        is_default: true,
-                        provider_id: None,
-                    }],
-                    modes: vec![],
-                }],
-            );
-        }
-
-        agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
-        agents.request_sign_in("proj-1".into(), "claude".into());
-
         let info = agents.computer_info("proj-1".into(), "Studio".into());
-        assert!(
-            events.opened.lock().unwrap().is_empty(),
-            "loopback URL must not be opened on mobile"
-        );
-        let status = info.status.expect("expected failed status row");
-        assert_eq!(status.tone, AgentStatusTone::Failed);
+        let codex = info.clis.iter().find(|c| c.id == "codex").unwrap();
+        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.3-codex"));
         agents.leave();
     }
 
     #[test]
-    fn debug_byo_demo_agents_drives_menu_waking_and_device_code_states() {
-        // (a) Menu: core discovers logged-in CLIs with live models and unauthenticated Copilot.
-        let events = RecordingEvents::new();
-        let menu = debug_byo_demo_agents("menu".into(), "demo-studio".into(), events.clone());
-        let menu_ready = events.wait_until(Duration::from_secs(5), || {
-            let info = menu.computer_info("demo-studio".into(), "Studio (Demo)".into());
-            info.clis
-                .iter()
-                .any(|c| c.id == "codex" && c.logged_in && c.models.len() == 2)
-                && info
-                    .clis
-                    .iter()
-                    .any(|c| c.id == "claude" && c.logged_in && c.models.len() == 2)
-        });
-        assert!(menu_ready, "menu demo did not discover CLI models");
-        let menu_info = menu.computer_info("demo-studio".into(), "Studio (Demo)".into());
-        assert_eq!(menu_info.selected_cli.as_deref(), Some("codex"));
-        assert!(menu_info.status.is_none());
-        let codex = menu_info.clis.iter().find(|c| c.id == "codex").unwrap();
-        assert_eq!(codex.selected_model.as_deref(), Some("gpt-5.4"));
-        assert_eq!(codex.models[0].label, "GPT-5.4");
-        assert_eq!(codex.models[1].label, "GPT-5.3 Codex");
-        let claude = menu_info.clis.iter().find(|c| c.id == "claude").unwrap();
-        assert_eq!(claude.models[0].label, "Claude Opus 4.6");
-        let copilot = menu_info.clis.iter().find(|c| c.id == "copilot").unwrap();
-        assert!(!copilot.logged_in);
-        menu.leave();
-
-        // (b) Waking / preparing: long job ticks elapsed_secs while waiting for VM boot.
-        let events = RecordingEvents::new();
-        let waking = debug_byo_demo_agents("waking".into(), "demo-studio".into(), events.clone());
-        let waking_ticked = events.wait_until(Duration::from_secs(5), || {
-            let info = waking.computer_info("demo-studio".into(), "Studio (Demo)".into());
-            info.status.as_ref().is_some_and(|s| {
-                s.tone == AgentStatusTone::Busy && s.elapsed_secs.unwrap_or(0) >= 1
-            })
-        });
-        assert!(waking_ticked, "waking demo did not tick elapsed_secs");
-        let waking_info = waking.computer_info("demo-studio".into(), "Studio (Demo)".into());
-        let waking_status = waking_info.status.expect("expected waking status row");
-        assert_eq!(waking_status.tone, AgentStatusTone::Busy);
-        assert!(waking_status.elapsed_secs.unwrap_or(0) >= 1);
-        assert!(waking_status.hint.is_some());
-        waking.leave();
-
-        // (c) Device-code card: displays one-time code, auth_url, Copy and Reopen actions.
-        let events = RecordingEvents::new();
-        let device =
-            debug_byo_demo_agents("device-code".into(), "demo-studio".into(), events.clone());
-        let device_ready = events.wait_until(Duration::from_secs(5), || {
-            let info = device.computer_info("demo-studio".into(), "Studio (Demo)".into());
+    fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
+        let (agents, events, _root) = agents_on_a_computer();
+        agents.select_agent("proj-1".into(), Some("copilot".into()), None, None);
+        let waiting = events.wait_until(Duration::from_secs(20), || {
+            let info = agents.computer_info("proj-1".into(), "Studio".into());
             info.status
                 .as_ref()
-                .and_then(|s| s.code.as_deref())
-                == Some("WXYZ-9876")
+                .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
         });
-        assert!(device_ready, "device-code demo did not reach code card");
-        let device_info = device.computer_info("demo-studio".into(), "Studio (Demo)".into());
-        let device_status = device_info.status.expect("expected device-code status");
-        assert_eq!(device_status.code.as_deref(), Some("WXYZ-9876"));
+        assert!(waiting, "no sign-in row");
+        let status = agents
+            .computer_info("proj-1".into(), "Studio".into())
+            .status
+            .unwrap();
+        assert_eq!(status.cli_id, "copilot");
         assert_eq!(
-            device_status.auth_url.as_deref(),
-            Some("https://auth.openai.com/codex/device")
+            status.hint.as_deref(),
+            Some(
+                tf(
+                    "cloud.computer.signInOnComputer",
+                    &[
+                        ("agent", Arg::Text(agent_label("github-copilot"))),
+                        ("computer", Arg::Text("Studio".into())),
+                        ("account", Arg::Text(account_name("github-copilot"))),
+                    ],
+                )
+                .as_str()
+            )
         );
-        assert!(device_status.actions.contains(&AgentStatusAction::Copy));
-        assert!(device_status.actions.contains(&AgentStatusAction::Reopen));
-        device.leave();
+        assert_eq!(status.actions, vec![AgentStatusAction::Retry]);
+        assert_eq!(status.code, None);
+        assert_eq!(status.auth_url, None);
+
+        // Retry asks the computer's Host again: still not signed in there.
+        agents.retry("proj-1".into(), "copilot".into());
+        let asked = events.wait_until(Duration::from_secs(20), || {
+            let info = agents.computer_info("proj-1".into(), "Studio".into());
+            !info.busy && info.status.is_some()
+        });
+        assert!(asked);
+        agents.leave();
+    }
+
+    #[test]
+    fn a_chat_runs_on_the_computers_host_and_a_refused_turn_asks_for_the_sign_in() {
+        let (agents, events, _root) = agents_on_a_computer();
+        let choice = |agent: &str| AgentChoice {
+            agent: agent.into(),
+            model: None,
+            effort: None,
+        };
+        let turn = |id: &str| SubmitTurn {
+            request_id: id.into(),
+            parts: vec![InputPart::Text {
+                text: "hello".into(),
+            }],
+            ..SubmitTurn::default()
+        };
+
+        let codex = agents
+            .core
+            .computer_port("proj-1", choice("codex"))
+            .unwrap();
+        let run = codex.submit(turn("turn-1")).expect("Codex runs there");
+        assert_eq!(run.provider_id.as_deref(), Some("codex"));
+
+        let claude = agents
+            .core
+            .computer_port("proj-1", choice("claude"))
+            .unwrap();
+        let refused = claude
+            .submit(turn("turn-2"))
+            .expect_err("not signed in there");
+        assert_eq!(refused.code, SessionPortErrorCode::Unauthorized);
+        assert!(events.wait_until(Duration::from_secs(5), || {
+            agents
+                .core
+                .agents
+                .lock()
+                .unwrap()
+                .readiness("proj-1", "claude")
+                == Readiness::NeedsSignIn
+        }));
+        agents.leave();
+    }
+
+    #[test]
+    fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
+        po_providers::install();
+        let events = RecordingEvents::new();
+        let menu = debug_demo_agents("menu".into(), "demo".into(), events.clone());
+        let info = menu.computer_info("demo".into(), "Studio (Demo)".into());
+        assert_eq!(info.selected_cli.as_deref(), Some("codex"));
+        assert!(info.status.is_none());
+        let codex = info.clis.iter().find(|c| c.id == "codex").unwrap();
+        assert!(codex.logged_in);
+        assert_eq!(codex.models.len(), 2);
+        assert!(
+            !info
+                .clis
+                .iter()
+                .find(|c| c.id == "copilot")
+                .unwrap()
+                .logged_in
+        );
+        menu.leave();
+
+        let waking = debug_demo_agents("waking".into(), "demo".into(), events.clone());
+        let status = waking
+            .computer_info("demo".into(), "Studio (Demo)".into())
+            .status
+            .expect("a waking row");
+        assert_eq!(status.tone, AgentStatusTone::Busy);
+        waking.leave();
+
+        let needs = debug_demo_agents("needs".into(), "demo".into(), events);
+        let status = needs
+            .computer_info("demo".into(), "Studio (Demo)".into())
+            .status
+            .expect("a sign-in row");
+        assert_eq!(status.tone, AgentStatusTone::Waiting);
+        assert!(status.hint.is_some());
+        needs.leave();
     }
 }

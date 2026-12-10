@@ -338,6 +338,11 @@ impl ComputerAgents {
         self.projects.clear();
     }
 
+    /// The cloud computers (Cloud Projects) known so far.
+    pub fn projects(&self) -> impl Iterator<Item = &str> {
+        self.projects.keys().map(String::as_str)
+    }
+
     pub fn project(&self, project_id: &str) -> Option<&Computer> {
         self.projects.get(project_id)
     }

@@ -16,10 +16,14 @@ po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-workspace = { path = "../../core/workspace" }
 po-client = { path = "../../core/client" }
-# The phone's composition root installs the Agent products: their names and
-# the Personal BYO driver the client runs cloud computers' CLIs with.
+# The phone's composition root installs the Agent products (their names,
+# icons and the cloud computers' CLIs).
 po-providers = { path = "../../core/providers" }
 async-channel = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 uniffi = "0.33"
+
+[dev-dependencies]
+po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+tempfile = "3"

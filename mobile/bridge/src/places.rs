@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use po_platform::platform;
 use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_byo::ByoSessionSummary;
 use po_client::features::session_ports::cloud_hosted::{ComputerChat, computer_chats};
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{agent, catalog, machines, services};
@@ -222,8 +221,8 @@ fn build_computers(
 
 /// Reads the computer's chat list again through its Hub: core's
 /// `Hub::refresh_history`, the same read desktop's History makes (hosted
-/// chats, and the own CLIs' chats synced from the account). The app hears
-/// `Change::Sessions` as it starts and lands.
+/// chats; the own CLIs' chats come from the computer's Host whenever it is
+/// reached). The app hears `Change::Sessions` as it starts and lands.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     let Some(binding) = binding(shared) else { return };
     let Some(target) = agent::AgentTarget::control_plane(shared.broker.clone(), binding, computer_id) else {
@@ -232,29 +231,50 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     crate::chat::hub(shared, &target).refresh_history();
 }
 
-/// The computer's chat list as core's `computer_chats` merges it: one row per
-/// chat, newest first.
+/// The computer's chat list, newest first: its hosted chats (core's
+/// `computer_chats`) and the chats its Host keeps for its own CLIs, as of the
+/// last time the computer was reached (reading them wakes nothing).
 pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    let Some(hub) = shared.hubs.lock().unwrap().hub_for(computer_id) else { return Vec::new() };
-    computer_chats(&hub)
-        .iter()
-        .map(|chat| match chat {
-            ComputerChat::Hosted(r) => session_info(computer_id, r),
-            ComputerChat::Byo(r) => byo_session_info(computer_id, r),
-        })
-        .collect()
+    let hosted = shared.hubs.lock().unwrap().hub_for(computer_id).map(|hub| {
+        computer_chats(&hub)
+            .iter()
+            .filter_map(|chat| match chat {
+                ComputerChat::Hosted(r) => Some(session_info(computer_id, r)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut rows = hosted.unwrap_or_default();
+    rows.extend(
+        shared
+            .agents
+            .chats(computer_id)
+            .iter()
+            .filter_map(|chat| cli_session_info(computer_id, chat)),
+    );
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    rows
 }
 
-pub(crate) fn byo_session_info(computer_id: &str, r: &ByoSessionSummary) -> SessionInfo {
-    SessionInfo {
+/// A chat of one of the computer's CLIs, as its Host lists it.
+pub(crate) fn cli_session_info(
+    computer_id: &str,
+    chat: &po_contracts::agent::contract::session_port::SessionSummary,
+) -> Option<SessionInfo> {
+    let agent = chat
+        .provider_id
+        .as_deref()
+        .and_then(po_client::features::session_ports::cloud_computer::cloud_agent)?;
+    let title = chat.title.clone().filter(|t| !t.trim().is_empty());
+    Some(SessionInfo {
         shared: false,
-        id: r.session_id.clone(),
+        id: chat.id.clone(),
         computer_id: computer_id.to_owned(),
-        title: if r.title.trim().is_empty() { "New chat".into() } else { r.title.clone() },
-        agent_id: r.runtime_id.clone(),
+        title: title.unwrap_or_else(|| "New chat".into()),
+        agent_id: agent,
         owner_name: None,
-        updated_at: r.updated_at.clone(),
-    }
+        updated_at: chat.updated_at.clone(),
+    })
 }
 
 pub(crate) fn session_info(computer_id: &str, r: &agent::Session) -> SessionInfo {

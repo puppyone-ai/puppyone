@@ -1,10 +1,11 @@
 //! One open chat, run by desktop's own session client
 //! ([`UnifiedSessionController`]) over the Cloud's hosted Agent
-//! ([`CloudHostedSessionPort`] on a per-computer [`Hub`]): history, the
-//! running turn as it streams, send, stop and approvals all go over the
-//! Control Plane, without waking the computer until a turn needs it. What the
-//! phone shows is the session's display projected per turn, with the same
-//! step labels and lanes desktop's chat uses.
+//! ([`CloudHostedSessionPort`] on a per-computer [`Hub`]) or over one of the
+//! computer's own CLIs on its PuppyOne Host (core's `CloudComputerSessionPort`):
+//! history, the running turn as it streams, send, stop and approvals, without
+//! waking the computer until a turn (or a CLI chat's saved conversation)
+//! needs it. What the phone shows is the session's display projected per
+//! turn, with the same step labels and lanes desktop's chat uses.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -29,11 +30,9 @@ use po_client::features::chat_session::domain::transcript_rows::{
 };
 use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::features::chat_session::session::UnifiedSessionController;
-use po_client::features::session_ports::cloud_byo::{
-    self as byo_store, CloudByoSessionPort, reasoning_effort_from_str,
-};
+use po_client::features::session_ports::cloud_computer::{AgentChoice, cloud_agent};
 use po_client::features::session_ports::cloud_hosted::{CloudHostedSessionPort, Hub};
-use po_workspace::workspace::cloud::{agent, agent_compute_api};
+use po_workspace::workspace::cloud::agent;
 
 use crate::markdown::{self, MdBlockInfo};
 use crate::{MobileError, Shared};
@@ -125,13 +124,9 @@ pub struct ChatInfo {
     pub teammate: bool,
 }
 
-/// A chat with one of the user's own CLIs: the app, its computer, and its port.
-type ByoChat = (Arc<Shared>, String, Arc<CloudByoSessionPort>);
-
 #[derive(uniffi::Object)]
 pub struct LiveChat {
     controller: UnifiedSessionController,
-    byo: Option<ByoChat>,
     closed: Arc<AtomicBool>,
 }
 
@@ -147,47 +142,31 @@ pub(crate) fn open(
     let binding = shared.broker.signed_in_binding().ok_or(MobileError::Failed { reason: "Not signed in.".into() })?;
     let target = agent::AgentTarget::control_plane(shared.broker.clone(), binding.clone(), computer_id.clone())
         .ok_or(MobileError::Failed { reason: "This computer can’t be reached.".into() })?;
-    let hub = hub(shared, &target);
-    let parsed_cli = cli_id.as_deref().and_then(agent_compute_api::CliAgentId::parse);
-    let parsed_effort = effort.as_deref().and_then(reasoning_effort_from_str);
-    let is_byo_restore = session_id.as_deref().is_some_and(byo_store::is_byo_session_id);
-
-    let (port, byo): (Arc<dyn AgentSessionPort>, Option<ByoChat>) =
-        if is_byo_restore {
-            let sid = session_id.as_deref().unwrap();
-            let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
-            let (record, needs_cloud_hydrate) = byo_store::restore_record(
-                hub.dir(),
-                hub.storage(),
-                &computer_id,
-                sid,
-                parsed_cli,
-                None,
-            );
-            let byo_port = Arc::new(
-                CloudByoSessionPort::from_restored(hub, record, exec_ctx, needs_cloud_hydrate)
-                    .map_err(|reason| MobileError::Failed { reason })?,
-            );
-            (byo_port.clone(), Some((shared.clone(), computer_id, byo_port)))
-        } else if session_id.is_none() && let Some(cli) = parsed_cli {
-            let exec_ctx = crate::agents::capture_byo_exec_context(shared, &computer_id);
-            let sel = shared.agents.active_selection(&computer_id).filter(|s| s.agent_id == cli);
-            let chosen_model = model.filter(|m| !m.trim().is_empty()).or_else(|| sel.as_ref().and_then(|s| s.model.clone()));
-            let chosen_effort = parsed_effort.or_else(|| sel.as_ref().and_then(|s| s.reasoning_effort));
-            let byo_port = Arc::new(
-                CloudByoSessionPort::new_fresh(hub, cli, chosen_model, chosen_effort, exec_ctx)
-                    .map_err(|reason| MobileError::Failed { reason })?,
-            );
-            (byo_port.clone(), Some((shared.clone(), computer_id, byo_port)))
+    let port: Arc<dyn AgentSessionPort> =
+        if let Some(agent) = cli_id.as_deref().and_then(cloud_agent) {
+            // One of the computer's own CLIs: new, or its saved chat on the
+            // computer's Host.
+            let (saved_model, saved_effort) = shared.agents.chosen(&computer_id, &agent);
+            let choice = AgentChoice {
+                agent,
+                model: model.filter(|m| !m.trim().is_empty()).or(saved_model),
+                effort: effort.filter(|e| !e.trim().is_empty()).or(saved_effort),
+            };
+            shared
+                .agents
+                .computer_port(&computer_id, choice)
+                .map_err(|reason| MobileError::Failed { reason })?
         } else {
-            let saved =
-                session_id.as_ref().and_then(|id| hub.history().sessions.into_iter().find(|s| &s.id == id));
+            let hub = hub(shared, &target);
+            let saved = session_id
+                .as_ref()
+                .and_then(|id| hub.history().sessions.into_iter().find(|s| &s.id == id));
             let shared_session = saved.as_ref().is_some_and(|s| s.is_shared());
             // Receipts of messages on their way out persist per chat, as desktop's tabs do.
             let key = format!("mobile:{}", session_id.clone().unwrap_or_else(uuid_like));
             let port = CloudHostedSessionPort::new(hub, &key, saved, shared_session)
                 .map_err(|reason| MobileError::Failed { reason })?;
-            (Arc::new(port), None)
+            Arc::new(port)
         };
 
     let (wake, changes) = Wake::channel();
@@ -202,7 +181,7 @@ pub(crate) fn open(
             events.changed();
         }
     });
-    Ok(Arc::new(LiveChat { controller, byo, closed }))
+    Ok(Arc::new(LiveChat { controller, closed }))
 }
 
 /// The computer's Hub for this sign-in, from core's `HubPool` (desktop's
@@ -280,9 +259,6 @@ impl LiveChat {
 
     /// Sends a message (a new chat's first message creates its session).
     pub fn send(&self, text: String) -> Result<(), MobileError> {
-        if let Some((shared, computer_id, byo_port)) = &self.byo {
-            byo_port.update_exec_context(crate::agents::capture_byo_exec_context(shared, computer_id));
-        }
         self.controller.set_draft(text);
         self.controller.submit_draft().map(|_| ()).map_err(|e| MobileError::Failed { reason: e.message })
     }
