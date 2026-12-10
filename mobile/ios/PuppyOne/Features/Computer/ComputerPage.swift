@@ -47,7 +47,15 @@ struct ComputerPage: View {
         }
         .navigationTitle(here?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        // Sideways swipes belong to the pager; Home is only ever this button.
+        .navigationBarBackButtonHidden(true)
+        .noSwipeBack()
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { store.navigator.path.removeAll() } label: { Image(systemName: "chevron.backward") }
+                    .accessibilityLabel("Computers")
+                    .accessibilityIdentifier("home")
+            }
             ToolbarItem(placement: .principal) {
                 ComputersCarousel(pos: pos ?? CGFloat(store.directory.computers.firstIndex { $0.id == sel } ?? 0), current: sel) { id in
                     withAnimation(.snappy) { current = id }

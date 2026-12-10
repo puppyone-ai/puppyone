@@ -111,6 +111,7 @@ private struct ComputerTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(TileStyle())
+        .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
             Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
             Button { store.navigator.openComputerDetails(c.id, tab: .files) } label: { Label("Files", systemImage: "folder") }
