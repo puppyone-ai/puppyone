@@ -142,6 +142,8 @@ private struct IslandPanel: View {
 struct ScreenWithControl: View {
     @Environment(AppStore.self) private var store
     var cid: String
+    /// The corners of whatever clips it, for the ring shown while you're in control.
+    var radius: CGFloat = 18
     @State private var pointer: CGPoint?
 
     var body: some View {
@@ -150,7 +152,7 @@ struct ScreenWithControl: View {
         } else {
             LiveScreenView(cid: cid, interactive: store.navigator.tookOver.contains(cid))
                 .overlay {
-                    if store.navigator.tookOver.contains(cid) { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
+                    if store.navigator.tookOver.contains(cid) { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
                 }
         }
     }
@@ -160,7 +162,7 @@ struct ScreenWithControl: View {
         let mine = store.navigator.tookOver.contains(cid)
         return RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
             .overlay {
-                if mine { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange, lineWidth: 3) }
+                if mine { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
             }
             .overlay {
                 GeometryReader { g in

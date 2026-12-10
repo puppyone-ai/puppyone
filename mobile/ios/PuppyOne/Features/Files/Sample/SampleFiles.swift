@@ -1,102 +1,6 @@
 import SwiftUI
 import WebKit
 
-struct FilesTab: View {
-    @Environment(AppStore.self) private var store
-    var c: Computer
-    @State private var opened: Set<String> = []
-    @State private var closed: Set<String> = []
-
-    var body: some View {
-        if c.status == .offline {
-            Section { ContentUnavailableView("\(c.name) is offline", systemImage: "wifi.slash", description: Text("Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")) }
-        } else if c.status == .creating {
-            Section { ProgressView(value: store.createProgress(c.id) ?? 0) { Text("Setting up \(c.name)…") } }
-        } else {
-            Section {
-                let roots = store.rootFolders(c.id)
-                ForEach(roots) { top in
-                    let isOpen = opened.contains(top.n) || (top.n == roots.first?.n && !closed.contains(top.n))
-                    Button {
-                        withAnimation {
-                            if isOpen {
-                                opened.remove(top.n)
-                                closed.insert(top.n)
-                            } else {
-                                opened.insert(top.n)
-                                closed.remove(top.n)
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "folder.fill").font(.system(size: 20)).foregroundStyle(Color.accentColor).frame(width: 26)
-                            Text(top.n).foregroundStyle(.primary)
-                            Spacer()
-                            Text(top.itemCount).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        }
-                    }
-                    if isOpen {
-                        ForEach(top.kids ?? []) { n in
-                            NavigationLink(value: n.isFolder ? Route.folder(c.id, [top.n, n.n]) : Route.file(c.id, [top.n, n.n])) {
-                                FileRow(node: n)
-                            }
-                            .padding(.leading, 36)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct FileRow: View {
-    var node: FileNode
-    var body: some View {
-        HStack(spacing: 12) {
-            FileIcon(node: node)
-            Text(node.n).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(node.isFolder ? node.itemCount : node.sz ?? "").foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// A folder anywhere below a computer's top folders.
-struct FolderView: View {
-    @Environment(AppStore.self) private var store
-    var cid: String
-    var path: [String]
-
-    var body: some View {
-        let n = store.fileNode(cid, path: path)
-        List {
-            if let kids = n?.kids, !kids.isEmpty {
-                ForEach(kids) { k in
-                    NavigationLink(value: k.isFolder ? Route.folder(cid, path + [k.n]) : Route.file(cid, path + [k.n])) { FileRow(node: k) }
-                }
-            } else {
-                ContentUnavailableView("Empty folder", systemImage: "folder")
-            }
-        }
-        .navigationTitle(path.last ?? "")
-        .navigationSubtitle(store.directory.computer(cid)?.name ?? "")
-        .toolbar {
-            if store.capabilities.terminal {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { store.navigator.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
-                }
-            }
-            ToolbarItem(placement: .bottomBar) {
-                Button { store.navigator.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
-                    Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
-                }
-            }
-        }
-    }
-}
-
 /// A file: web pages render, Markdown reads, code shows its lines.
 struct FileView: View {
     @Environment(AppStore.self) private var store
@@ -110,7 +14,18 @@ struct FileView: View {
             switch body?.kind {
             case "html": WebPage(html: FitnessPage.html).ignoresSafeArea(edges: .bottom)
             case "md":
-                ScrollView { BlocksView(blocks: body?.blocks ?? []).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        HStack(spacing: 8) {
+                            FileTile(kind: "markdown", size: 20)
+                            Text("Edited \(node?.d ?? "")").foregroundStyle(PO.subtle)
+                        }
+                        .font(PO.text)
+                        BlocksView(blocks: body?.blocks ?? [])
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                }
             case "code":
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -125,15 +40,13 @@ struct FileView: View {
                     .padding(16)
                 }
             default:
-                ContentUnavailableView {
-                    Label(node?.n ?? "File", systemImage: node.map(fileSymbol) ?? "doc")
-                } description: {
-                    Text("\(node?.sz ?? "") · Edited \(node?.d ?? "")\nNo preview on the phone. Ask an Agent about it.")
-                } actions: {
-                    Button("Ask About This File") { askAbout(node) }.buttonStyle(.glassProminent)
-                }
+                NoPreview(name: node?.n ?? "", kind: node.map { FileItem(sample: $0).kind } ?? "file",
+                          detail: "\(node?.sz ?? "") · Edited \(node?.d ?? "")")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PO.canvas)
+        .safeAreaInset(edge: .bottom) { AskAboutBar(name: path.last ?? "") { askAbout(node) } }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

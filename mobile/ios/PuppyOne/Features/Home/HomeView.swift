@@ -246,7 +246,7 @@ private struct SearchResults: View {
             ForEach(files, id: \.key) { f in
                 NavigationLink(value: f.node.isFolder ? Route.folder(f.cid, f.path) : Route.file(f.cid, f.path)) {
                     HStack(spacing: 12) {
-                        FileIcon(node: f.node)
+                        FileTile(kind: FileItem(sample: f.node).kind, size: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.node.n)
                             Text("\(store.directory.computer(f.cid)?.name ?? "") · \(f.path.dropLast().joined(separator: "/"))").font(.footnote).foregroundStyle(.secondary)

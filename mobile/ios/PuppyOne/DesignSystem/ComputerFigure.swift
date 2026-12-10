@@ -56,7 +56,7 @@ struct ComputerFigure<Screen: View>: View {
             if badge && p.tone == .need {
                 let d = max(8, size / 16)
                 let at = scr.map { CGPoint(x: $0.maxX, y: $0.minY) } ?? CGPoint(x: 20, y: 3)
-                Circle().fill(Color.accentColor).frame(width: d, height: d)
+                Circle().fill(PO.amber).frame(width: d, height: d)
                     .overlay(Circle().strokeBorder(.white, lineWidth: max(1.5, d / 5)).padding(-max(1.5, d / 5)))
                     .offset(x: at.x * k - d / 2, y: at.y * k - d / 2)
             }

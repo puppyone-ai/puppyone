@@ -8,11 +8,14 @@ Inputs:
   assets/agents/*                the product's Agent marks
   assets/release/puppy-app-image.png
   mobile/shared/codex-clear.png  codex-dark.png with its opaque square keyed out
+  assets/library/file-tiles/*    the desktop's file icons
+  core/workspace/src/workspace/computer_identity.rs  each Hall-of-Fame computer's real name and year, and the
+                                 order a new cloud computer is offered in (CLOUD_PICKER_ORDER)
   Material Symbols (Outlined, 24 px), downloaded into mobile/tools/.cache/ms
 
 Outputs:
   mobile/shared/sample-data.json, copied to the Android assets and the iOS bundle
-  iOS: mobile/ios/Shared/Marks.xcassets (computer marks, Agent marks) and the app icon
+  iOS: mobile/ios/Shared/Marks.xcassets (computer marks and their drawings, Agent marks, file icons) and the app icon
   Android: res/drawable (marks, Agent marks, Material Symbols), mipmap icons
 """
 import json
@@ -39,6 +42,20 @@ arrow_drop_down mic pan_tool open_in_full close_fullscreen keyboard refresh bedt
 history photo_camera image attach_file content_copy restart_alt power_settings_new schedule public settings
 desktop_windows laptop_mac cloud_upload check_circle error radio_button_checked radio_button_unchecked person mail
 lock arrow_forward visibility undo palette storage location_on sync screenshot_monitor play_arrow'''.split()
+
+
+def hall_of_fame():
+    """Each shape's real name and year, and CLOUD_PICKER_ORDER, as core's ComputerShape says them."""
+    src = (REPO / 'core/workspace/src/workspace/computer_identity.rs').read_text()
+
+    def match_block(fn):
+        body = re.search(rf'pub const fn {fn}\(self\)[^{{]*\{{\s*match self \{{(.*?)\n        \}}', src, re.S).group(1)
+        return dict(re.findall(r'Self::(\w+) => "?([^",\n]+)"?,', body))
+
+    ids, real, year = match_block('id'), match_block('real_name'), match_block('year')
+    order = re.search(r'CLOUD_PICKER_ORDER: \[Self; \d+\] = \[(.*?)\];', src, re.S).group(1)
+    picker = [ids[v] for v in re.findall(r'Self::(\w+)', order)]
+    return {ids[v]: {'real': real[v], 'year': int(year[v])} for v in ids}, picker
 
 
 def run_js():
@@ -74,7 +91,7 @@ def blocks(html):
     return out
 
 
-def sample_data(d):
+def sample_data(d, fame, picker):
     comps = d['COMPS0']
     # The user's own main computer is a Windows laptop (2026-12-09).
     comps['mac'].update(name='ThinkPad', shape='thinkpad', hw='Windows 11')
@@ -110,8 +127,9 @@ def sample_data(d):
         'user': {'name': 'G', 'email': 'you@example.com'},
         'plan': {'name': 'Pro', 'used': 0.62, 'resets': 'Dec 28'},
         'agents': agents,
-        'shapes': {k: {'nick': s['nick'], 'screen': s['screen'], 'led': s['led']} for k, s in d['SHAPES'].items()},
+        'shapes': {k: {'nick': s['nick'], 'screen': s['screen'], 'led': s['led'], **fame[k]} for k, s in d['SHAPES'].items()},
         'shapeOrder': d['SHAPE_ORDER'],
+        'pickerOrder': picker,
         'quietColors': d['QUIET'],
         'computers': computers,
         'fs': {cid: [node(n) for n in roots.values()] for cid, roots in d['FS'].items()},
@@ -180,6 +198,25 @@ def svg_layer(parts):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{"".join(body)}</svg>\n'
 
 
+def ghost_layer(body, white, screen):
+    """The computer as a line drawing (a new cloud computer before it is yours): every part of its body outlined
+    over a faint fill, its screen (or, without one, its face) dashed and kept inside the body."""
+    line = 'stroke="#000" stroke-width="0.12" stroke-linejoin="round"'
+    parts = []
+    for d, _alpha, stroke in body:
+        parts.append(f'<path d="{d}" fill="none" {line} stroke-linecap="round"/>' if stroke
+                     else f'<path d="{d}" fill="#000" fill-opacity="0.05" {line}/>')
+    dash = 'fill="none" stroke="#000" stroke-width="0.1" stroke-dasharray="0.33 0.33" stroke-opacity="0.8"'
+    if screen:
+        x, y, w, h = screen
+        face = [f'<rect x="{g(x)}" y="{g(y)}" width="{g(w)}" height="{g(h)}" rx="0.8" {dash}/>']
+    else:
+        face = [f'<path d="{d}" {dash}/>' for d, _a, _s in white]
+    clip = ''.join(f'<path d="{d}"/>' for d, _a, stroke in body if not stroke)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+            f'<defs><clipPath id="body">{clip}</clipPath></defs>{"".join(parts)}<g clip-path="url(#body)">{"".join(face)}</g></svg>\n')
+
+
 def vd(paths, size=24, viewport=24, translate_y=0):
     """An Android VectorDrawable from (d, fill, alpha, stroke, evenodd) tuples."""
     out = [f'<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="{size}dp" android:height="{size}dp" '
@@ -230,7 +267,8 @@ def svg_to_vd_paths(svg):
 
 def main():
     d = run_js()
-    data = sample_data(d)
+    fame, picker = hall_of_fame()
+    data = sample_data(d, fame, picker)
     text = json.dumps(data, ensure_ascii=False, indent=1)
     (MOBILE / 'shared/sample-data.json').write_text(text + '\n')
     for dest in [MOBILE / 'android/app/src/main/assets/sample-data.json', MOBILE / 'ios/PuppyOne/Resources/sample-data.json']:
@@ -251,6 +289,11 @@ def main():
         for role, parts in layers.items():
             imageset(f'mark-{shape}-{role}', f'{role}.svg', svg_layer(parts), template=True)
             (drawable / f'mark_{shape}_{role}.xml').write_text(vd([(p, '#FF000000', a, st, False) for p, a, st in parts]))
+        imageset(f'mark-{shape}-ghost', 'ghost.svg', ghost_layer(layers['body'], layers['white'], s['screen']), template=True)
+
+    # file icons: the desktop's, as they are (iOS only for now)
+    for tile in sorted((REPO / 'assets/library/file-tiles').glob('*.svg')):
+        imageset(f'file-{tile.stem}', tile.name, tile.read_text())
 
     # Agent marks
     agents = REPO / 'assets/agents'
