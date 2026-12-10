@@ -8,6 +8,9 @@
 pub mod artifact_discovery;
 pub mod bridge;
 pub mod client;
+/// Channel 1 golden contract shared with the Cloud's Python client.
+#[cfg(test)]
+mod contract;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
