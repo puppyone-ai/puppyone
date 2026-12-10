@@ -859,3 +859,78 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
         "PuppyOne isn’t open on Mac Studio"
     );
 }
+
+#[test]
+fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
+    use crate::agent::contract::session_port::{
+        ProviderCapability, ProviderModelInfo, SessionControlKind,
+    };
+    use crate::workspace::hosts::agent_session::{
+        HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionOutput,
+    };
+    use crate::workspace::hosts::remote::{Hosts, runtime};
+    use crate::workspace::hosts::testing::{FOLDER as TEST_FOLDER, fake_with_agent_executor};
+
+    struct EffortExecutor;
+    impl HostAgentExecutor for EffortExecutor {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability::from_catalog_with_models(
+                "codex",
+                "Codex",
+                Some("codex".into()),
+                vec![ProviderModelInfo {
+                    id: "gpt-5.4".into(),
+                    display_name: Some("GPT-5.4".into()),
+                    is_default: true,
+                    reasoning_efforts: vec!["low".into(), "medium".into(), "high".into()],
+                    default_reasoning_effort: Some("medium".into()),
+                    ..Default::default()
+                }],
+                vec!["agent".into()],
+            )]
+        }
+
+        fn execute(
+            &self,
+            _ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            Ok(HostExecutionOutput {
+                assistant_text: "ok".into(),
+                tools: vec![],
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let cloud = fake_with_agent_executor(root, Arc::new(EffortExecutor));
+    let hosts = Hosts::new(cloud);
+    let port = runtime()
+        .block_on(hosts.agent_session(TEST_FOLDER))
+        .map(RemoteAgentSessionPort::new)
+        .expect("open remote session port");
+
+    let caps = port.capabilities();
+    assert_eq!(
+        caps.providers[0].efforts_for_model("gpt-5.4"),
+        vec!["low", "medium", "high"]
+    );
+    let status = port.status(None);
+    let effort = status
+        .controls
+        .iter()
+        .find(|c| c.kind == SessionControlKind::Effort)
+        .expect("RemoteAgentSessionPort surfaces Effort control");
+    assert_eq!(effort.selected.as_deref(), Some("medium"));
+    assert_eq!(
+        effort
+            .options
+            .iter()
+            .map(|o| o.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["low", "medium", "high"]
+    );
+    let _ = HostAgentSessionService::with_default_executor();
+}

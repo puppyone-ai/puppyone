@@ -14,7 +14,7 @@
 //!
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
-use super::agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor};
+use super::agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor_with_models};
 use super::config::{HostConfig, KeyStorage};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
@@ -108,7 +108,10 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            executor: Some(build_window_host_agent_executor(handle.clone())),
+            executor: Some(build_window_host_agent_executor_with_models(
+                handle.clone(),
+                Some(models.clone()),
+            )),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,

@@ -10,6 +10,14 @@ use crate::workspace::hosts::agent_session::RemoteAgentSessionClient;
 use crate::workspace::hosts::remote::runtime;
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Default)]
+struct SelectedControls {
+    provider_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+}
+
 /// Synchronous [`AgentSessionPort`] adapter over [`RemoteAgentSessionClient`],
 /// letting shared chat controllers talk to Machine B (`RemoteHost`) through
 /// the exact same trait as Local and Cloud.
@@ -17,6 +25,7 @@ use std::sync::{Arc, Mutex};
 pub struct RemoteAgentSessionPort {
     client: RemoteAgentSessionClient,
     cached_capabilities: Arc<Mutex<Option<MachineCapabilities>>>,
+    selected_controls: Arc<Mutex<SelectedControls>>,
     sessions: Arc<RunSessions>,
 }
 
@@ -25,6 +34,7 @@ impl RemoteAgentSessionPort {
         Self {
             client,
             cached_capabilities: Arc::default(),
+            selected_controls: Arc::default(),
             sessions: Arc::new(RunSessions::new(None)),
         }
     }
@@ -59,6 +69,21 @@ impl AgentSessionPort for RemoteAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        {
+            let mut selected = self.selected_controls.lock().unwrap();
+            if turn.provider_id.is_some() {
+                selected.provider_id = turn.provider_id.clone();
+            }
+            if turn.model_id.is_some() {
+                selected.model = turn.model_id.clone();
+            }
+            if turn.effort.is_some() {
+                selected.effort = turn.effort.clone();
+            }
+            if turn.mode_id.is_some() {
+                selected.mode = turn.mode_id.clone();
+            }
+        }
         let run = self.run_async(self.client.submit(turn))?;
         self.sessions.track(&run);
         Ok(run)
@@ -69,13 +94,48 @@ impl AgentSessionPort for RemoteAgentSessionPort {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
+        if let SessionControlAction::SetControls {
+            model,
+            effort,
+            mode,
+        } = &action
+        {
+            let mut selected = self.selected_controls.lock().unwrap();
+            if model.is_some() {
+                selected.model = model.clone();
+            }
+            if effort.is_some() {
+                selected.effort = effort.clone();
+            }
+            if mode.is_some() {
+                selected.mode = mode.clone();
+            }
+        }
         let run = self.run_async(self.client.control(run_id.to_owned(), action))?;
         self.sessions.track(&run);
         Ok(run)
     }
 
     fn status(&self, session_id: Option<&str>) -> SessionStatus {
-        self.sessions.status(session_id)
+        let mut status = self.sessions.status(session_id);
+        if status.controls.is_empty()
+            && let Some(caps) = self.cached_capabilities.lock().unwrap().clone()
+        {
+            let selected = self.selected_controls.lock().unwrap().clone();
+            let provider = selected
+                .provider_id
+                .as_deref()
+                .and_then(|pid| caps.providers.iter().find(|p| p.id == pid))
+                .or_else(|| caps.providers.first());
+            if let Some(provider) = provider {
+                status.controls = provider.session_controls(
+                    selected.model.as_deref(),
+                    selected.effort.as_deref(),
+                    selected.mode.as_deref(),
+                );
+            }
+        }
+        status
     }
 
     fn read_display(

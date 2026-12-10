@@ -13,23 +13,31 @@
 //! - Only canonicalized granted folder roots are authorized on the host's
 //!   internal `AgentHostHandle`.
 use crate::agent::contract::dto::{
-    AgentProjection, DraftReference, OperationFailure, RuntimeInspection, SessionFrame,
-    SessionOpenResult, SessionSnapshot,
+    AccountState, AgentProjection, DraftReference, LocalConnectionsSnapshot, OperationFailure,
+    RuntimeInspection, SessionFrame, SessionOpenResult, SessionSnapshot,
 };
+use crate::agent::contract::operation_error::read_agent_operation_failure;
 use crate::agent::contract::protocol::{
-    AgentEvent, AgentRequest, AgentResponse, ApprovalDecision, CreateSession, FeedAck,
-    InterruptTurn, ListSessions, OpenSession, ResolveApproval, ResolveQuestion, ResumeSession,
-    RuntimeQuery, SessionTarget, StageFile, StageReferences, StartTurn,
+    AgentEvent, AgentOperation, AgentRequest, AgentResponse, ApprovalDecision, CreateSession,
+    FeedAck, InterruptTurn, ListSessions, OpenSession, ResolveApproval, ResolveQuestion,
+    ResolveWorkspaceReferences, ResumeSession, RevokeReferences, RuntimeQuery, SessionTarget,
+    StageFile, StageReferences, StartTurn,
 };
 use crate::agent::contract::session_port::{
-    DurableRun, DurableRunState, DurableToolCall, IncrementalRunProjector, IncrementalStep,
-    ProviderCapability, SessionPortError, SessionPortErrorCode, SessionSummary, SubmitTurn,
+    BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState, DurableRun,
+    DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
+    IncrementalRunProjector, IncrementalStep, ModelConnectionsRead, ProviderAccountStatus,
+    ProviderCapability, ProviderModelInfo, SessionPortError, SessionPortErrorCode, SessionSummary,
+    StageReferenceInput, SubmitTurn,
 };
+use crate::agent::model_connections::ModelConnectionService;
+use crate::platform::host_budget::{Budget, Cleanup, Row};
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use crate::workspace::hosts::agent_session::{
     HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
     is_home_directory,
 };
+use crate::workspace::hosts::protocol::relative_path;
 use crate::workspace::hosts::remote::runtime;
 use base64::Engine as _;
 use serde_json::Value;
@@ -125,6 +133,122 @@ pub trait HostRuntimeDriver: Send + Sync {
         _sink: HostRunSink,
     ) -> Result<HostExecutionMode, SessionPortError> {
         Ok(HostExecutionMode::Completed)
+    }
+
+    // --- Channel 1 v2 driver extensions ---
+
+    fn list_sessions_with_options(
+        &self,
+        root_path: &Path,
+        limit: usize,
+        _include_archived: bool,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        self.list_sessions(root_path, limit)
+    }
+
+    fn fork_session(
+        &self,
+        _root_path: &Path,
+        _folder_id: &str,
+        _session_id: &str,
+        _message_id: Option<&str>,
+    ) -> Result<Option<SessionSummary>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn archive_session(
+        &self,
+        _root_path: &Path,
+        _session_id: &str,
+        _archived: bool,
+        _archive_native: bool,
+    ) -> Result<Option<bool>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn delete_session(
+        &self,
+        _root_path: &Path,
+        _session_id: &str,
+        _delete_native: bool,
+    ) -> Result<Option<(bool, bool)>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn compact_session(
+        &self,
+        _root_path: &Path,
+        _session_id: &str,
+    ) -> Result<Option<bool>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn stage_references(
+        &self,
+        _root_path: &Path,
+        _epoch: &str,
+        _files: Vec<StageReferenceInput>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn revoke_references(
+        &self,
+        _root_path: &Path,
+        _tokens: Vec<String>,
+    ) -> Result<Option<usize>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn resolve_workspace_references(
+        &self,
+        _root_path: &Path,
+        _paths: Vec<String>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn list_model_connections(
+        &self,
+        _refresh: bool,
+    ) -> Result<Option<ModelConnectionsRead>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn read_account(
+        &self,
+        _root_path: Option<&Path>,
+        _runtime_id: Option<&str>,
+        _refresh: bool,
+    ) -> Result<Option<ProviderAccountStatus>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn list_background_processes(
+        &self,
+        _root_path: &Path,
+        _session_id: Option<&str>,
+    ) -> Result<Option<Vec<BackgroundProcessInfo>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn read_background_process_output(
+        &self,
+        _root_path: &Path,
+        _process_id: &str,
+        _offset: u64,
+        _max_bytes: usize,
+    ) -> Result<Option<BackgroundProcessOutput>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn stop_background_process(
+        &self,
+        _root_path: &Path,
+        _process_id: &str,
+        _force: bool,
+    ) -> Result<Option<BackgroundProcessInfo>, SessionPortError> {
+        Ok(None)
     }
 }
 
@@ -290,6 +414,158 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         };
         self.driver
             .start_resolve_question(&root, run_id, request_id, answers, sink)
+    }
+
+    fn list_sessions_with_options(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        limit: usize,
+        include_archived: bool,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .list_sessions_with_options(&canonical, limit, include_archived)
+    }
+
+    fn fork_session(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: &str,
+        message_id: Option<&str>,
+    ) -> Result<Option<SessionSummary>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .fork_session(&canonical, folder_id, session_id, message_id)
+    }
+
+    fn archive_session(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: &str,
+        archived: bool,
+        archive_native: bool,
+    ) -> Result<Option<bool>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .archive_session(&canonical, session_id, archived, archive_native)
+    }
+
+    fn delete_session(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: &str,
+        delete_native: bool,
+    ) -> Result<Option<(bool, bool)>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .delete_session(&canonical, session_id, delete_native)
+    }
+
+    fn compact_session(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: &str,
+    ) -> Result<Option<bool>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.compact_session(&canonical, session_id)
+    }
+
+    fn stage_references(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        epoch: &str,
+        files: Vec<StageReferenceInput>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.stage_references(&canonical, epoch, files)
+    }
+
+    fn revoke_references(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        tokens: Vec<String>,
+    ) -> Result<Option<usize>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.revoke_references(&canonical, tokens)
+    }
+
+    fn resolve_workspace_references(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        paths: Vec<String>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver.resolve_workspace_references(&canonical, paths)
+    }
+
+    fn list_model_connections(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        refresh: bool,
+    ) -> Result<Option<ModelConnectionsRead>, SessionPortError> {
+        if let Some(root) = folder_root {
+            let _ = Self::validate_root(Some(root))?;
+        }
+        self.driver.list_model_connections(refresh)
+    }
+
+    fn read_account(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        runtime_id: Option<&str>,
+        refresh: bool,
+    ) -> Result<Option<ProviderAccountStatus>, SessionPortError> {
+        let canonical = folder_root
+            .map(|root| Self::validate_root(Some(root)))
+            .transpose()?;
+        self.driver
+            .read_account(canonical.as_deref(), runtime_id, refresh)
+    }
+
+    fn list_background_processes(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        session_id: Option<&str>,
+    ) -> Result<Option<Vec<BackgroundProcessInfo>>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .list_background_processes(&canonical, session_id)
+    }
+
+    fn read_background_process_output(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        process_id: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> Result<Option<BackgroundProcessOutput>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .read_background_process_output(&canonical, process_id, offset, max_bytes)
+    }
+
+    fn stop_background_process(
+        &self,
+        _folder_id: &str,
+        folder_root: Option<&Path>,
+        process_id: &str,
+        force: bool,
+    ) -> Result<Option<BackgroundProcessInfo>, SessionPortError> {
+        let canonical = Self::validate_root(folder_root)?;
+        self.driver
+            .stop_background_process(&canonical, process_id, force)
     }
 }
 
@@ -691,6 +967,7 @@ pub struct AgentHostRuntimeDriver {
     user_data_path: PathBuf,
     app_version: String,
     handle: OnceLock<Result<AgentHostHandle, String>>,
+    model_connections: Option<Arc<ModelConnectionService>>,
     managed_guest_roots: bool,
     authorized_roots: Mutex<HashSet<String>>,
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
@@ -705,6 +982,7 @@ impl AgentHostRuntimeDriver {
             user_data_path,
             app_version,
             handle: OnceLock::new(),
+            model_connections: None,
             managed_guest_roots: false,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
@@ -718,6 +996,16 @@ impl AgentHostRuntimeDriver {
     /// Root authorization is owned strictly by `SharedAgentScope` via
     /// `AgentHostHandle::configure_remote_guest`.
     pub fn with_handle(handle: AgentHostHandle) -> Self {
+        Self::with_handle_and_models(handle, None)
+    }
+
+    /// Creates a driver attached to an existing [`AgentHostHandle`] and an
+    /// optional [`ModelConnectionService`] so Channel 1 v2 clients can read
+    /// secret-free model connections & managed compute status.
+    pub fn with_handle_and_models(
+        handle: AgentHostHandle,
+        model_connections: Option<Arc<ModelConnectionService>>,
+    ) -> Self {
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
         Self::attach_virtual_window(&handle, &dispatcher);
         let cell = OnceLock::new();
@@ -726,6 +1014,7 @@ impl AgentHostRuntimeDriver {
             user_data_path: PathBuf::new(),
             app_version: String::new(),
             handle: cell,
+            model_connections,
             managed_guest_roots: true,
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
@@ -782,6 +1071,38 @@ impl AgentHostRuntimeDriver {
         let handle = self.handle()?;
         let reply = runtime().block_on(handle.request(HOST_VIRTUAL_WINDOW_ID, req));
         reply.map_err(engine_failure)
+    }
+
+    fn request_transport(
+        &self,
+        operation: AgentOperation,
+        payload: Value,
+    ) -> Result<Value, SessionPortError> {
+        let handle = self.handle()?;
+        let reply = runtime().block_on(handle.request_transport(
+            HOST_VIRTUAL_WINDOW_ID,
+            operation,
+            payload,
+        ));
+        match read_agent_operation_failure(&reply) {
+            Ok(Some(failure_val)) => {
+                let failure: OperationFailure =
+                    serde_json::from_value(failure_val).unwrap_or_else(|_| OperationFailure {
+                        code: "OPERATION_FAILED".into(),
+                        message: "Host Agent operation failed.".into(),
+                        ..Default::default()
+                    });
+                return Err(engine_failure(failure));
+            }
+            Err(err) => {
+                return Err(SessionPortError::unavailable(format!(
+                    "Host Agent operation returned malformed failure: {}",
+                    err.0
+                )));
+            }
+            Ok(None) => {}
+        }
+        Ok(reply)
     }
 
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
@@ -889,6 +1210,7 @@ impl AgentHostRuntimeDriver {
             root_path: root_str.to_owned(),
             runtime_id: ctx.turn.provider_id.clone(),
             model: ctx.turn.model_id.clone(),
+            effort: ctx.turn.effort.clone(),
             mode: ctx.turn.mode_id.clone(),
             ..CreateSession::default()
         }))?;
@@ -992,6 +1314,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             command_id: Some(ctx.turn.request_id.clone()),
             prompt,
             model: ctx.turn.model_id.clone(),
+            effort: ctx.turn.effort.clone(),
             mode: ctx.turn.mode_id.clone(),
             reference_epoch,
             references,
@@ -1085,10 +1408,19 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         root_path: &Path,
         limit: usize,
     ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        self.list_sessions_with_options(root_path, limit, false)
+    }
+
+    fn list_sessions_with_options(
+        &self,
+        root_path: &Path,
+        limit: usize,
+        include_archived: bool,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let resp = self.request(AgentRequest::ListSessions(ListSessions {
             root_path: root_str,
-            include_archived: Some(false),
+            include_archived: Some(include_archived),
             limit: (limit > 0).then_some(limit as i64),
             ..ListSessions::default()
         }))?;
@@ -1106,6 +1438,10 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| (!item.provider.trim().is_empty()).then_some(item.provider)),
                 updated_at: item.updated_at,
+                archived: item
+                    .archived_at
+                    .as_deref()
+                    .is_some_and(|ts| !ts.trim().is_empty()),
                 ..SessionSummary::default()
             })
             .collect();
@@ -1123,6 +1459,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             root_path: root_str.clone(),
             runtime_id: turn.provider_id.clone(),
             model: turn.model_id.clone(),
+            effort: turn.effort.clone(),
             mode: turn.mode_id.clone(),
             ..CreateSession::default()
         }))?;
@@ -1247,6 +1584,474 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             rejected: Some(false),
         }))?;
         Ok(HostExecutionMode::Streaming)
+    }
+
+    fn fork_session(
+        &self,
+        root_path: &Path,
+        folder_id: &str,
+        session_id: &str,
+        message_id: Option<&str>,
+    ) -> Result<Option<SessionSummary>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let mut payload = serde_json::json!({
+            "rootPath": root_str,
+            "sessionId": session_id,
+        });
+        if let Some(mid) = message_id.filter(|s| !s.trim().is_empty()) {
+            payload["messageId"] = Value::String(mid.to_owned());
+        }
+        let reply = self.request_transport(AgentOperation::ForkSession, payload)?;
+        let snapshot = match AgentResponse::from_transport(AgentOperation::ForkSession, &reply) {
+            Ok(AgentResponse::Snapshot(snapshot)) => snapshot,
+            Ok(_) => {
+                return Err(SessionPortError::unavailable(
+                    "Host Agent runtime returned unexpected fork-session response.",
+                ));
+            }
+            Err(err) => {
+                return Err(SessionPortError::unavailable(format!(
+                    "Host Agent runtime returned unexpected fork-session snapshot: {err}"
+                )));
+            }
+        };
+        let summary = SessionSummary {
+            id: snapshot.session.id.clone(),
+            title: (!snapshot.session.title.trim().is_empty())
+                .then(|| snapshot.session.title.clone()),
+            provider_id: snapshot
+                .session
+                .runtime_id
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    (!snapshot.session.provider.trim().is_empty())
+                        .then(|| snapshot.session.provider.clone())
+                }),
+            updated_at: snapshot.session.updated_at.clone(),
+            archived: false,
+            ..SessionSummary::default()
+        };
+        let _ = self.bind_snapshot(folder_id, &summary.id, &root_str, snapshot);
+        Ok(Some(summary))
+    }
+
+    fn archive_session(
+        &self,
+        root_path: &Path,
+        session_id: &str,
+        archived: bool,
+        archive_native: bool,
+    ) -> Result<Option<bool>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let reply = self.request_transport(
+            AgentOperation::ArchiveSession,
+            serde_json::json!({
+                "rootPath": root_str,
+                "sessionId": session_id,
+                "archived": archived,
+                "archiveNative": archive_native,
+            }),
+        )?;
+        let result = reply
+            .get("archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(archived);
+        if result {
+            self.sessions.lock().unwrap().retain(|(_, sid), bound| {
+                sid != session_id && bound.agent_session_id != session_id
+            });
+        }
+        Ok(Some(result))
+    }
+
+    fn delete_session(
+        &self,
+        root_path: &Path,
+        session_id: &str,
+        delete_native: bool,
+    ) -> Result<Option<(bool, bool)>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let reply = self.request_transport(
+            AgentOperation::DeleteSession,
+            serde_json::json!({
+                "rootPath": root_str,
+                "sessionId": session_id,
+                "deleteNative": delete_native,
+            }),
+        )?;
+        self.sessions
+            .lock()
+            .unwrap()
+            .retain(|(_, sid), bound| sid != session_id && bound.agent_session_id != session_id);
+        self.runs
+            .lock()
+            .unwrap()
+            .retain(|_, bound| bound.agent_session_id != session_id);
+        let deleted = reply
+            .get("deleted")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let native_deleted = reply
+            .get("nativeDeleted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(Some((deleted, native_deleted)))
+    }
+
+    fn compact_session(
+        &self,
+        root_path: &Path,
+        session_id: &str,
+    ) -> Result<Option<bool>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let reply = self.request_transport(
+            AgentOperation::CompactSession,
+            serde_json::json!({
+                "rootPath": root_str,
+                "sessionId": session_id,
+            }),
+        )?;
+        let compacted = reply
+            .get("compacted")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Ok(Some(compacted))
+    }
+
+    fn stage_references(
+        &self,
+        root_path: &Path,
+        epoch: &str,
+        files: Vec<StageReferenceInput>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        const MAX_STAGE_BYTES: usize = 25 * 1024 * 1024;
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let mut total_bytes = 0usize;
+        let mut stage_files = Vec::with_capacity(files.len());
+        for item in files {
+            let stage_file = if let Some(b64) = item.data_base64.as_deref() {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|err| {
+                        SessionPortError::invalid_input(format!(
+                            "Invalid base64 staged reference payload: {err}"
+                        ))
+                    })?;
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                if total_bytes > MAX_STAGE_BYTES {
+                    return Err(SessionPortError::payload_too_large(
+                        "Staged references exceed maximum byte limit.",
+                    ));
+                }
+                StageFile {
+                    name: item.name,
+                    mime: item.mime_type,
+                    size: bytes.len() as f64,
+                    path: None,
+                    bytes: Some(Arc::new(bytes)),
+                }
+            } else if let Some(raw_path) = item.path.as_deref() {
+                let rel = relative_path(raw_path, false).map_err(|_| {
+                    SessionPortError::invalid_input(format!(
+                        "Staged path '{raw_path}' escapes the granted workspace root."
+                    ))
+                })?;
+                let canonical = crate::platform::paths::canonical_user_path(&root_path.join(&rel))
+                    .map_err(|_| {
+                        SessionPortError::not_found(format!("Staged file '{rel}' does not exist."))
+                    })?;
+                if !canonical.starts_with(root_path) {
+                    return Err(SessionPortError::invalid_input(format!(
+                        "Staged path '{raw_path}' escapes the granted workspace root."
+                    )));
+                }
+                let meta = std::fs::metadata(&canonical).map_err(|err| {
+                    SessionPortError::unavailable(format!("Cannot inspect staged file: {err}"))
+                })?;
+                total_bytes = total_bytes.saturating_add(meta.len() as usize);
+                if total_bytes > MAX_STAGE_BYTES {
+                    return Err(SessionPortError::payload_too_large(
+                        "Staged references exceed maximum byte limit.",
+                    ));
+                }
+                StageFile {
+                    name: if item.name.trim().is_empty() {
+                        canonical
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("attachment")
+                            .to_owned()
+                    } else {
+                        item.name
+                    },
+                    mime: item.mime_type,
+                    size: meta.len() as f64,
+                    path: Some(canonical.to_string_lossy().into_owned()),
+                    bytes: None,
+                }
+            } else {
+                return Err(SessionPortError::invalid_input(
+                    "StageReferenceInput must include either dataBase64 or path.",
+                ));
+            };
+            stage_files.push(stage_file);
+        }
+        let resp = self.request(AgentRequest::StageReferences(StageReferences {
+            root_path: root_str,
+            epoch: epoch.to_owned(),
+            files: stage_files,
+        }))?;
+        match resp {
+            AgentResponse::References(refs) => Ok(Some(refs)),
+            _ => Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected stage-references response.",
+            )),
+        }
+    }
+
+    fn revoke_references(
+        &self,
+        root_path: &Path,
+        tokens: Vec<String>,
+    ) -> Result<Option<usize>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let count = tokens.len();
+        let _ = self.request(AgentRequest::RevokeReferences(RevokeReferences {
+            root_path: root_str,
+            tokens,
+        }))?;
+        Ok(Some(count))
+    }
+
+    fn resolve_workspace_references(
+        &self,
+        root_path: &Path,
+        paths: Vec<String>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        let root_str = self.ensure_root_authorized(root_path)?;
+        let mut normalized = Vec::with_capacity(paths.len());
+        for raw in &paths {
+            let rel = relative_path(raw, false).map_err(|_| {
+                SessionPortError::invalid_input(format!(
+                    "Workspace reference path '{raw}' escapes the granted workspace."
+                ))
+            })?;
+            normalized.push(rel);
+        }
+        let resp = self.request(AgentRequest::ResolveWorkspaceReferences(
+            ResolveWorkspaceReferences {
+                root_path: root_str,
+                paths: normalized,
+            },
+        ))?;
+        match resp {
+            AgentResponse::References(refs) => Ok(Some(refs)),
+            _ => Err(SessionPortError::unavailable(
+                "Host Agent runtime returned unexpected resolve-workspace-references response.",
+            )),
+        }
+    }
+
+    fn list_model_connections(
+        &self,
+        refresh: bool,
+    ) -> Result<Option<ModelConnectionsRead>, SessionPortError> {
+        let Some(service) = &self.model_connections else {
+            return Ok(None);
+        };
+        if refresh {
+            let _ = service.reread_blocking(std::time::Duration::from_secs(5));
+        }
+        let snap = service.snapshot();
+        let mut connections = Vec::with_capacity(snap.connections.len() + 1);
+        for conn in &snap.connections {
+            let catalog = snap.catalogs.get(&conn.id);
+            let mut models: Vec<String> = catalog
+                .map(|c| c.models.iter().map(|m| m.id.clone()).collect())
+                .unwrap_or_default();
+            if models.is_empty() {
+                for candidate in [&conn.default_model_id, &conn.manual_model_id]
+                    .into_iter()
+                    .flatten()
+                {
+                    if !candidate.trim().is_empty() && !models.contains(candidate) {
+                        models.push(candidate.clone());
+                    }
+                }
+            }
+            connections.push(HostModelConnectionInfo {
+                id: conn.id.clone(),
+                name: conn.name.clone(),
+                driver: conn.driver.key().to_owned(),
+                source_kind: conn.source_kind.key().to_owned(),
+                managed: conn.managed,
+                endpoint: (!conn.endpoint.trim().is_empty()).then(|| conn.endpoint.clone()),
+                default_model_id: conn.default_model_id.clone(),
+                models,
+                catalog_status: catalog
+                    .map(|c| c.status.key().to_owned())
+                    .unwrap_or_else(|| "idle".to_owned()),
+                error_code: catalog.and_then(|c| c.error_code.clone()),
+            });
+        }
+        if !snap.managed_connections.is_empty() {
+            let managed_models: Vec<String> = snap
+                .managed_connections
+                .iter()
+                .filter_map(|c| {
+                    if !c.model.trim().is_empty() {
+                        Some(c.model.clone())
+                    } else {
+                        c.default_model_id.clone()
+                    }
+                })
+                .collect();
+            connections.push(HostModelConnectionInfo {
+                id: "puppyone-managed".into(),
+                name: "PuppyOne Compute".into(),
+                driver: "managed".into(),
+                source_kind: "managed".into(),
+                managed: true,
+                endpoint: None,
+                default_model_id: managed_models.first().cloned(),
+                models: managed_models,
+                catalog_status: "ready".into(),
+                error_code: None,
+            });
+        }
+        let managed = HostManagedComputeInfo {
+            payments_enabled: snap.payments_enabled,
+            signed_in: snap.managed.signed_in,
+            available: snap.managed.available,
+            reason: snap.managed.reason.key().to_owned(),
+            error_code: snap.managed.error_code.map(|e| e.key().to_owned()),
+            balance_micro_usd: snap.managed.balance.map(|b| b.available_micro_usd),
+            trial_credit_micro_usd: snap.managed.trial_credit_micro_usd,
+            pending: snap.managed.pending,
+        };
+        Ok(Some(ModelConnectionsRead {
+            revision: snap.revision,
+            connections,
+            managed,
+        }))
+    }
+
+    fn read_account(
+        &self,
+        root_path: Option<&Path>,
+        runtime_id: Option<&str>,
+        refresh: bool,
+    ) -> Result<Option<ProviderAccountStatus>, SessionPortError> {
+        let root_str = root_path
+            .map(|root| self.ensure_root_authorized(root))
+            .transpose()?;
+        let mut payload = serde_json::json!({ "refresh": refresh });
+        if let Some(root) = &root_str {
+            payload["rootPath"] = Value::String(root.clone());
+        }
+        if let Some(rt) = runtime_id.filter(|s| !s.trim().is_empty()) {
+            payload["runtimeId"] = Value::String(rt.to_owned());
+        }
+        let account = self
+            .request_transport(AgentOperation::ReadAccount, payload.clone())
+            .ok()
+            .and_then(|val| serde_json::from_value::<AccountState>(val).ok());
+        let local_connections = self
+            .request_transport(AgentOperation::DiscoverLocalConnections, payload)
+            .ok()
+            .and_then(|val| serde_json::from_value::<LocalConnectionsSnapshot>(val).ok());
+        Ok(Some(ProviderAccountStatus {
+            runtime_id: runtime_id.map(str::to_owned),
+            account,
+            local_connections,
+        }))
+    }
+
+    fn list_background_processes(
+        &self,
+        root_path: &Path,
+        session_id: Option<&str>,
+    ) -> Result<Option<Vec<BackgroundProcessInfo>>, SessionPortError> {
+        let root_str = root_path.to_string_lossy();
+        let processes: Vec<BackgroundProcessInfo> = Budget::global()
+            .snapshot()
+            .into_iter()
+            .filter(|row| row.project == root_str.as_ref())
+            .filter(|row| session_id.is_none_or(|sid| row.key.contains(sid) || row.owner == sid))
+            .map(budget_row_to_bg_info)
+            .collect();
+        Ok(Some(processes))
+    }
+
+    fn read_background_process_output(
+        &self,
+        root_path: &Path,
+        process_id: &str,
+        offset: u64,
+        _max_bytes: usize,
+    ) -> Result<Option<BackgroundProcessOutput>, SessionPortError> {
+        let root_str = root_path.to_string_lossy();
+        let matched = Budget::global()
+            .snapshot()
+            .into_iter()
+            .find(|row| row.key == process_id && row.project == root_str.as_ref());
+        let Some(row) = matched else {
+            return Ok(None);
+        };
+        let info = budget_row_to_bg_info(row);
+        Ok(Some(BackgroundProcessOutput {
+            process_id: info.id,
+            next_offset: offset,
+            output: String::new(),
+            truncated: false,
+            state: info.state,
+            exit_code: info.exit_code,
+        }))
+    }
+
+    fn stop_background_process(
+        &self,
+        root_path: &Path,
+        process_id: &str,
+        _force: bool,
+    ) -> Result<Option<BackgroundProcessInfo>, SessionPortError> {
+        let root_str = root_path.to_string_lossy();
+        let matched = Budget::global()
+            .snapshot()
+            .into_iter()
+            .find(|row| row.key == process_id && row.project == root_str.as_ref());
+        let Some(row) = matched else {
+            return Ok(None);
+        };
+        let _ = Budget::global().terminate(process_id);
+        let mut info = budget_row_to_bg_info(row);
+        info.state = BackgroundProcessState::Stopping;
+        Ok(Some(info))
+    }
+}
+
+fn budget_row_to_bg_info(row: Row) -> BackgroundProcessInfo {
+    let state = if row.failed {
+        BackgroundProcessState::Failed
+    } else if matches!(row.cleanup, Cleanup::Running | Cleanup::Unconfirmed) {
+        BackgroundProcessState::Stopping
+    } else if row.starting {
+        BackgroundProcessState::Starting
+    } else {
+        BackgroundProcessState::Running
+    };
+    BackgroundProcessInfo {
+        id: row.key,
+        session_id: None,
+        kind: Some(row.kind.to_owned()),
+        command: format!("{} ({})", row.kind, row.owner),
+        pid: row.pid,
+        state,
+        exit_code: None,
+        rss_bytes: (row.rss > 0).then_some(row.rss),
+        started_at: String::new(),
+        updated_at: None,
     }
 }
 
@@ -1379,13 +2184,17 @@ pub fn providers_from_inspection(
     mut inspect: impl FnMut(&str) -> Option<RuntimeInspection>,
 ) -> Vec<ProviderCapability> {
     let lists = |inspection: &RuntimeInspection| {
-        let models: Vec<String> = inspection.models.iter().map(|m| m.id.clone()).collect();
+        let model_infos: Vec<ProviderModelInfo> = inspection
+            .models
+            .iter()
+            .map(ProviderModelInfo::from_runtime_model)
+            .collect();
         let modes: Vec<String> = inspection
             .modes
             .as_ref()
             .map(|list| list.iter().map(|m| m.id.clone()).collect())
             .unwrap_or_default();
-        (models, modes)
+        (model_infos, modes)
     };
     let selected = inspection
         .selected_runtime_id
@@ -1397,7 +2206,7 @@ pub fn providers_from_inspection(
             .filter(|entry| entry.readiness.selectable.unwrap_or(true))
             .filter_map(|entry| {
                 let id = entry.descriptor.id.clone();
-                let (models, modes) = if selected.as_deref() == Some(id.as_str()) {
+                let (model_infos, modes) = if selected.as_deref() == Some(id.as_str()) {
                     lists(inspection)
                 } else {
                     match inspect(&id) {
@@ -1406,26 +2215,26 @@ pub fn providers_from_inspection(
                         None => (Vec::new(), Vec::new()),
                     }
                 };
-                Some(ProviderCapability::from_catalog(
+                Some(ProviderCapability::from_catalog_with_models(
                     id,
                     entry.descriptor.display_name.clone(),
                     entry.descriptor.icon_key.clone(),
-                    models,
+                    model_infos,
                     modes,
                 ))
             })
             .collect();
     }
-    let (models, modes) = lists(inspection);
+    let (model_infos, modes) = lists(inspection);
     inspection
         .runtime
         .as_ref()
         .map(|rt| {
-            vec![ProviderCapability::from_catalog(
+            vec![ProviderCapability::from_catalog_with_models(
                 rt.id.clone(),
                 rt.display_name.clone(),
                 rt.icon_key.clone(),
-                models,
+                model_infos,
                 modes,
             )]
         })
@@ -1538,7 +2347,19 @@ pub fn build_runtime_host_agent_executor(
 /// Phase 1 Window-process factory constructing a [`HostAgentExecutor`] backed
 /// by the Window process's single shared [`AgentHostHandle`].
 pub fn build_window_host_agent_executor(handle: AgentHostHandle) -> Arc<dyn HostAgentExecutor> {
-    let driver = Arc::new(AgentHostRuntimeDriver::with_handle(handle));
+    build_window_host_agent_executor_with_models(handle, None)
+}
+
+/// Host-process factory constructing a [`HostAgentExecutor`] backed by the
+/// shared [`AgentHostHandle`] and [`ModelConnectionService`].
+pub fn build_window_host_agent_executor_with_models(
+    handle: AgentHostHandle,
+    model_connections: Option<Arc<ModelConnectionService>>,
+) -> Arc<dyn HostAgentExecutor> {
+    let driver = Arc::new(AgentHostRuntimeDriver::with_handle_and_models(
+        handle,
+        model_connections,
+    ));
     Arc::new(RuntimeHostAgentExecutor::new(driver))
 }
 
@@ -2747,5 +3568,299 @@ mod integration_tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn providers_from_inspection_populates_per_model_reasoning_efforts_and_defaults() {
+        let inspection = |value: serde_json::Value| -> RuntimeInspection {
+            serde_json::from_value(value).unwrap()
+        };
+        let catalog = inspection(json!({
+            "selectedRuntimeId": "codex",
+            "runtimes": [
+                {"descriptor": {"id": "codex", "displayName": "Codex"},
+                 "readiness": {"provider": "codex", "status": "ready", "code": "READY", "message": ""}},
+                {"descriptor": {"id": "claude", "displayName": "Claude Code"},
+                 "readiness": {"provider": "claude", "status": "ready", "code": "READY", "message": ""}},
+            ],
+            "models": [
+                {
+                    "id": "gpt-5.4",
+                    "model": "gpt-5.4",
+                    "displayName": "GPT-5.4",
+                    "isDefault": true,
+                    "variants": ["low", "medium", "high"],
+                    "defaultVariant": "medium"
+                }
+            ],
+        }));
+        let offered = providers_from_inspection(&catalog, |id| match id {
+            "claude" => Some(inspection(json!({
+                "models": [
+                    {
+                        "id": "opus",
+                        "model": "opus",
+                        "displayName": "Claude Opus",
+                        "variants": ["low", "high"],
+                        "defaultVariant": "high"
+                    }
+                ]
+            }))),
+            _ => None,
+        });
+        assert_eq!(offered.len(), 2);
+        assert_eq!(offered[0].models, vec!["gpt-5.4"]);
+        assert_eq!(offered[0].model_infos.len(), 1);
+        assert_eq!(
+            offered[0].efforts_for_model("gpt-5.4"),
+            vec!["low", "medium", "high"]
+        );
+        assert_eq!(
+            offered[0].default_effort_for_model("gpt-5.4").as_deref(),
+            Some("medium")
+        );
+        assert_eq!(offered[1].efforts_for_model("opus"), vec!["low", "high"]);
+        assert_eq!(
+            offered[1].default_effort_for_model("opus").as_deref(),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn runtime_host_agent_executor_v2_ops_enforce_folder_root_and_delegate_to_driver() {
+        use crate::agent::contract::session_port::{
+            BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
+            ModelConnectionsRead, ProviderAccountStatus, StageReferenceInput,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+        let driver = Arc::new(MockDriver::new(false));
+        let executor = RuntimeHostAgentExecutor::new(driver);
+
+        // Missing folder_root must be refused with PermissionDenied on folder-scoped v2 ops.
+        assert_eq!(
+            executor
+                .fork_session(FOLDER, None, "s-1", None)
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .archive_session(FOLDER, None, "s-1", true, false)
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .delete_session(FOLDER, None, "s-1", false)
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .compact_session(FOLDER, None, "s-1")
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .stage_references(FOLDER, None, "ep-1", vec![StageReferenceInput::default()])
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .resolve_workspace_references(FOLDER, None, vec!["README.md".into()])
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            executor
+                .list_background_processes(FOLDER, None, None)
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::PermissionDenied
+        );
+
+        // Valid folder root passes validation and delegates cleanly to default Ok(None).
+        assert!(
+            executor
+                .fork_session(FOLDER, Some(&root), "s-1", None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .list_model_connections(FOLDER, Some(&root), false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .read_account(FOLDER, Some(&root), Some("codex"), false)
+                .unwrap()
+                .is_none()
+        );
+        let _: Option<Vec<BackgroundProcessInfo>> = executor
+            .list_background_processes(FOLDER, Some(&root), None)
+            .unwrap();
+        let _: Option<BackgroundProcessOutput> = executor
+            .read_background_process_output(FOLDER, Some(&root), "p-1", 0, 1024)
+            .unwrap();
+        let _: Option<BackgroundProcessInfo> = executor
+            .stop_background_process(FOLDER, Some(&root), "p-1", false)
+            .unwrap();
+        let _ = (
+            BackgroundProcessState::Running,
+            ModelConnectionsRead::default(),
+            ProviderAccountStatus::default(),
+        );
+    }
+
+    #[test]
+    fn agent_host_runtime_driver_v2_ops_work_end_to_end_over_channel1() {
+        use crate::agent::contract::session_port::CHANNEL1_PROTOCOL_VERSION;
+        use crate::platform::host_budget::{Budget, Exceeded, Role};
+        use std::sync::atomic::AtomicBool;
+
+        let temp = tempfile::tempdir().unwrap();
+        let shared_root = temp.path().join("granted-repo");
+        let other_root = temp.path().join("other-repo");
+        std::fs::create_dir_all(&shared_root).unwrap();
+        std::fs::create_dir_all(&other_root).unwrap();
+        let root = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
+        let other_root = crate::platform::paths::canonical_user_path(&other_root).unwrap();
+        let root_str = root.to_string_lossy().into_owned();
+        let other_str = other_root.to_string_lossy().into_owned();
+        let db_path = temp.path().join("host-data/chats.sqlite");
+
+        // Create and record a session on the engine first.
+        let host = start_recording_host(db_path.clone(), false);
+        host.open_window(1, Box::new(|_event: AgentEvent| {}));
+        host.authorize_roots(1, [root_str.clone()]);
+        let created = runtime()
+            .block_on(host.request(
+                1,
+                AgentRequest::CreateSession(CreateSession {
+                    root_path: root_str.clone(),
+                    runtime_id: Some("codex".into()),
+                    ..CreateSession::default()
+                }),
+            ))
+            .expect("create");
+        let AgentResponse::Snapshot(created) = created else {
+            panic!("expected snapshot");
+        };
+        let session_id = created.session.id.clone();
+        runtime()
+            .block_on(host.request(
+                1,
+                AgentRequest::StartTurn(StartTurn {
+                    root_path: root_str.clone(),
+                    session_id: session_id.clone(),
+                    prompt: "Persist this session for archive/unarchive/delete".into(),
+                    ..StartTurn::default()
+                }),
+            ))
+            .expect("turn");
+        runtime().block_on(host.shutdown());
+
+        // Restart host with real ModelConnectionService wired into executor.
+        let host = start_recording_host(db_path, true);
+        host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
+        let models = ModelConnectionService::new(temp.path().join("host-models"), None);
+        let executor = build_window_host_agent_executor_with_models(host.clone(), Some(models));
+        let cloud = fake_with_agent_executor(root.clone(), executor);
+        let hosts = Hosts::new(cloud);
+        let client = runtime()
+            .block_on(hosts.agent_session(FOLDER))
+            .expect("open Channel 1 client");
+
+        // 1. Capabilities advertise protocol v2.
+        let caps = runtime().block_on(client.capabilities()).expect("caps");
+        assert_eq!(caps.protocol_version, CHANNEL1_PROTOCOL_VERSION);
+
+        // 2. Archive -> hidden by default -> visible when include_archived=true -> Unarchive -> Delete.
+        let archived = runtime()
+            .block_on(client.archive_session(session_id.clone(), true, false))
+            .expect("archive");
+        assert!(archived);
+        let active = runtime().block_on(client.list_sessions(20)).expect("active");
+        assert!(!active.iter().any(|s| s.id == session_id));
+        let all = runtime()
+            .block_on(client.list_sessions_with_options(20, true))
+            .expect("all");
+        assert!(all.iter().any(|s| s.id == session_id && s.archived));
+
+        let unarchived = runtime()
+            .block_on(client.archive_session(session_id.clone(), false, false))
+            .expect("unarchive");
+        assert!(!unarchived);
+        let restored = runtime()
+            .block_on(client.list_sessions(20))
+            .expect("restored");
+        assert!(restored.iter().any(|s| s.id == session_id && !s.archived));
+
+        let (deleted, _) = runtime()
+            .block_on(client.delete_session(session_id.clone(), false))
+            .expect("delete");
+        assert!(deleted);
+        let after_del = runtime()
+            .block_on(client.list_sessions_with_options(20, true))
+            .expect("after del");
+        assert!(!after_del.iter().any(|s| s.id == session_id));
+
+        // 3. Model connections read from real ModelConnectionService.
+        let conn_read = runtime()
+            .block_on(client.list_model_connections(false))
+            .expect("model connections");
+        assert!(!conn_read.managed.payments_enabled);
+
+        // 4. Background process listing & stop strictly scoped to folder_root!
+        let own_key = format!("test-own-{}", uuid::Uuid::new_v4());
+        let other_key = format!("test-other-{}", uuid::Uuid::new_v4());
+        let terminated = Arc::new(AtomicBool::new(false));
+        let own_lease = Budget::global()
+            .reserve(&own_key, "win-1", &root_str, "agent")
+            .expect("reserve own");
+        let term_flag = terminated.clone();
+        own_lease.bind_process(std::process::id(), Role::Utility, move |reason| {
+            if reason == Exceeded::Terminated {
+                term_flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let _other_lease = Budget::global()
+            .reserve(&other_key, "win-1", &other_str, "agent")
+            .expect("reserve other");
+
+        let procs = runtime()
+            .block_on(client.list_background_processes(None))
+            .expect("list bg procs");
+        assert!(procs.iter().any(|p| p.id == own_key));
+        assert!(
+            !procs.iter().any(|p| p.id == other_key),
+            "other folder's processes must NEVER leak across folder boundaries"
+        );
+
+        let err = runtime()
+            .block_on(client.stop_background_process(other_key.clone(), false))
+            .expect_err("cannot stop another folder's process");
+        assert_eq!(err.code, SessionPortErrorCode::NotFound);
+
+        let stopped = runtime()
+            .block_on(client.stop_background_process(own_key.clone(), false))
+            .expect("stop own process");
+        assert_eq!(stopped.state, BackgroundProcessState::Stopping);
+        assert!(terminated.load(Ordering::SeqCst));
+
+        drop(own_lease);
+        runtime().block_on(host.shutdown());
     }
 }

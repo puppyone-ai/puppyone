@@ -124,6 +124,15 @@ impl AgentSessionRepository {
         archived.map(drop)
     }
 
+    /// Clears archived state for `session_id` across cache and catalog.
+    pub async fn unarchive(&self, session_id: &str) -> AgentResult<()> {
+        let (_, restored) = futures_util::join!(
+            self.event_cache.unarchive(session_id),
+            self.catalog.unarchive(session_id),
+        );
+        restored.map(drop)
+    }
+
     /// `repository.remove(sessionId)`.
     pub async fn remove(&self, session_id: &str) -> AgentResult<()> {
         let (_, removed) = futures_util::join!(
@@ -181,6 +190,10 @@ impl SessionCache for AgentSessionRepository {
                 .archive(&session_id, Some(archived_at).filter(|a| !a.is_empty()))
                 .await
         })
+    }
+    fn unarchive(&self, session_id: String) -> Pending<()> {
+        let repository = self.clone();
+        Box::pin(async move { repository.unarchive(&session_id).await })
     }
     fn remove(&self, session_id: String) -> Pending<()> {
         let repository = self.clone();

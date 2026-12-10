@@ -1,7 +1,7 @@
 //! What this computer offers a chat, read from the engine's runtime
 //! inspection.
 use crate::agent::contract::session_port::{
-    AgentControllerState, MachineCapabilities, ProviderCapability,
+    AgentControllerState, MachineCapabilities, ProviderCapability, ProviderModelInfo,
 };
 
 /// Derives unified [`MachineCapabilities`] from the local Agent controller's
@@ -20,22 +20,36 @@ pub fn derive_local_machine_capabilities(state: &AgentControllerState) -> Machin
             .as_ref()
             .map(|list| list.iter().map(|m| m.id.clone()).collect())
             .unwrap_or_default();
+        let model_infos: Vec<ProviderModelInfo> = inspection
+            .models
+            .iter()
+            .map(ProviderModelInfo::from_runtime_model)
+            .collect();
+        let selected_runtime_id = inspection
+            .selected_runtime_id
+            .as_deref()
+            .or_else(|| inspection.runtime.as_ref().map(|r| r.id.as_str()));
         if let Some(catalog) = &inspection.runtimes {
             for entry in catalog {
-                providers.push(ProviderCapability::from_catalog(
+                let entry_models = if selected_runtime_id == Some(entry.descriptor.id.as_str()) {
+                    model_infos.clone()
+                } else {
+                    Vec::new()
+                };
+                providers.push(ProviderCapability::from_catalog_with_models(
                     entry.descriptor.id.clone(),
                     entry.descriptor.display_name.clone(),
                     entry.descriptor.icon_key.clone(),
-                    Vec::new(),
+                    entry_models,
                     modes.clone(),
                 ));
             }
         } else if let Some(runtime) = &inspection.runtime {
-            providers.push(ProviderCapability::from_catalog(
+            providers.push(ProviderCapability::from_catalog_with_models(
                 runtime.id.clone(),
                 runtime.display_name.clone(),
                 runtime.icon_key.clone(),
-                Vec::new(),
+                model_infos,
                 modes,
             ));
         }

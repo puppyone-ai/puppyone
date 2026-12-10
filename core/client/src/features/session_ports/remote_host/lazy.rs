@@ -9,6 +9,14 @@ use crate::agent::contract::session_port::{
 use crate::workspace::hosts::remote::{Hosts, runtime};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Default)]
+struct LazySelectedControls {
+    provider_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+}
+
 /// Zero-blocking lazy [`AgentSessionPort`] wrapper over [`Hosts::agent_session`].
 ///
 /// Instantiated synchronously on the UI thread (`0ms`) when opening a remote
@@ -21,6 +29,8 @@ pub struct LazyRemoteAgentSessionPort {
     folder_id: String,
     device_name: String,
     cached: Mutex<Option<Arc<RemoteAgentSessionPort>>>,
+    cached_capabilities: Mutex<Option<MachineCapabilities>>,
+    selected_controls: Mutex<LazySelectedControls>,
     /// The chat's sessions, kept across reconnects.
     sessions: RunSessions,
 }
@@ -32,6 +42,8 @@ impl LazyRemoteAgentSessionPort {
             folder_id,
             device_name,
             cached: Mutex::new(None),
+            cached_capabilities: Mutex::new(None),
+            selected_controls: Mutex::default(),
             sessions: RunSessions::new(None),
         }
     }
@@ -131,9 +143,16 @@ impl LazyRemoteAgentSessionPort {
 
 impl AgentSessionPort for LazyRemoteAgentSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
-        self.port()
-            .map(|p| p.capabilities())
-            .unwrap_or_else(|_| MachineCapabilities::remote_host(Vec::new()))
+        match self.port() {
+            Ok(port) => {
+                let caps = port.capabilities();
+                if !caps.providers.is_empty() {
+                    *self.cached_capabilities.lock().unwrap() = Some(caps.clone());
+                }
+                caps
+            }
+            Err(_) => MachineCapabilities::remote_host(Vec::new()),
+        }
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
@@ -141,6 +160,21 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        {
+            let mut selected = self.selected_controls.lock().unwrap();
+            if turn.provider_id.is_some() {
+                selected.provider_id = turn.provider_id.clone();
+            }
+            if turn.model_id.is_some() {
+                selected.model = turn.model_id.clone();
+            }
+            if turn.effort.is_some() {
+                selected.effort = turn.effort.clone();
+            }
+            if turn.mode_id.is_some() {
+                selected.mode = turn.mode_id.clone();
+            }
+        }
         let run = self.with_port(|p| p.submit(turn))?;
         self.sessions.track(&run);
         Ok(run)
@@ -151,13 +185,48 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
+        if let SessionControlAction::SetControls {
+            model,
+            effort,
+            mode,
+        } = &action
+        {
+            let mut selected = self.selected_controls.lock().unwrap();
+            if model.is_some() {
+                selected.model = model.clone();
+            }
+            if effort.is_some() {
+                selected.effort = effort.clone();
+            }
+            if mode.is_some() {
+                selected.mode = mode.clone();
+            }
+        }
         let run = self.with_port(|p| p.control(run_id, action))?;
         self.sessions.track(&run);
         Ok(run)
     }
 
     fn status(&self, session_id: Option<&str>) -> SessionStatus {
-        self.sessions.status(session_id)
+        let mut status = self.sessions.status(session_id);
+        if status.controls.is_empty()
+            && let Some(caps) = self.cached_capabilities.lock().unwrap().clone()
+        {
+            let selected = self.selected_controls.lock().unwrap().clone();
+            let provider = selected
+                .provider_id
+                .as_deref()
+                .and_then(|pid| caps.providers.iter().find(|p| p.id == pid))
+                .or_else(|| caps.providers.first());
+            if let Some(provider) = provider {
+                status.controls = provider.session_controls(
+                    selected.model.as_deref(),
+                    selected.effort.as_deref(),
+                    selected.mode.as_deref(),
+                );
+            }
+        }
+        status
     }
 
     fn read_display(

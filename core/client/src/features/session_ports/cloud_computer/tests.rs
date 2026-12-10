@@ -510,3 +510,116 @@ fn cloud_computer_port_disables_team_visibility_takeover_and_multi_sender() {
     assert!(!collab.takeover, "takeover must be false");
     assert!(!collab.multi_sender, "multi_sender must be false");
 }
+
+#[test]
+fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_host() {
+    use crate::agent::contract::session_port::{ProviderModelInfo, SessionControlKind};
+    use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
+
+    #[derive(Default)]
+    struct ReasoningCloudHost {
+        turns: Mutex<Vec<SubmitTurn>>,
+    }
+
+    impl HostAgentExecutor for ReasoningCloudHost {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![ProviderCapability::from_catalog_with_models(
+                "codex",
+                "Codex",
+                Some("codex".into()),
+                vec![ProviderModelInfo {
+                    id: "gpt-5.4".into(),
+                    display_name: Some("GPT-5.4".into()),
+                    is_default: true,
+                    reasoning_efforts: vec!["low".into(), "medium".into(), "high".into()],
+                    default_reasoning_effort: Some("medium".into()),
+                    ..Default::default()
+                }],
+                vec!["agent".into()],
+            )]
+        }
+
+        fn execute(
+            &self,
+            ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            self.turns.lock().unwrap().push(ctx.turn);
+            Ok(HostExecutionOutput {
+                assistant_text: "done".into(),
+                tools: vec![],
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
+        }
+    }
+
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(ReasoningCloudHost::default());
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let hosts = Hosts::new(fake_with_agent_executor(root, host.clone()));
+    let access = Access {
+        client: Client::new(cloud.clone()),
+        hosts: hosts.clone(),
+    };
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.select_agent("proj-1", Some("codex".into()), Some(access.clone()));
+    drive(&mut agents, step, &access);
+
+    let computer = agents.project("proj-1").unwrap();
+    let controls = computer.controls_for("codex", None);
+    let model_ctrl = controls
+        .iter()
+        .find(|c| c.id == AgentSessionControlId::Model)
+        .expect("model control");
+    assert_eq!(model_ctrl.value.as_deref(), Some("gpt-5.4"));
+    assert_eq!(model_ctrl.options[0].efforts, vec!["low", "medium", "high"]);
+    assert_eq!(
+        model_ctrl.options[0].default_effort.as_deref(),
+        Some("medium")
+    );
+
+    let effort_ctrl = controls
+        .iter()
+        .find(|c| c.id == AgentSessionControlId::Effort)
+        .expect("effort control surfaced from ProviderModelInfo");
+    assert_eq!(effort_ctrl.value.as_deref(), Some("medium"));
+    assert_eq!(
+        effort_ctrl
+            .options
+            .iter()
+            .map(|o| o.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["low", "medium", "high"]
+    );
+
+    // Selecting "high" updates both ComputerAgents and CloudComputerSessionPort status + submit.
+    agents.select_control_for(
+        "proj-1",
+        "codex",
+        AgentSessionControlId::Effort,
+        "high".into(),
+    );
+    let choice = agents.active_selection("proj-1").unwrap();
+    assert_eq!(choice.effort.as_deref(), Some("high"));
+
+    let client = Client::new(cloud);
+    let reach_fn: Reach = {
+        let hosts = hosts.clone();
+        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+    };
+    let port = CloudComputerSessionPort::new(hosts, reach_fn, choice);
+    let run = port.submit(say("Analyze architecture")).unwrap();
+    assert_eq!(run.state, DurableRunState::Succeeded);
+    let status = port.status(Some(&run.session_id));
+    let status_effort = status
+        .controls
+        .iter()
+        .find(|c| c.kind == SessionControlKind::Effort)
+        .expect("CloudComputerSessionPort::status surfaces effort control");
+    assert_eq!(status_effort.selected.as_deref(), Some("high"));
+    assert_eq!(
+        host.turns.lock().unwrap()[0].effort.as_deref(),
+        Some("high")
+    );
+}

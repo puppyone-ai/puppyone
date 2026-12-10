@@ -6,29 +6,85 @@
 //! serves cursor-ordered (`after_seq`) events across reconnects.
 use super::artifact_discovery::{WorkspaceArtifactSnapshot, diff_turn_artifacts};
 use super::protocol::{
-    AgentSessionRequest, AgentSessionResponse, MAX_AGENT_SESSION_LINE_BYTES,
-    MAX_SESSION_REQUESTS_IN_FLIGHT, WireRequest, WireResponse,
+    AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_V2_OPS, AgentSessionRequest,
+    AgentSessionResponse, MAX_AGENT_SESSION_LINE_BYTES, MAX_SESSION_REQUESTS_IN_FLIGHT,
+    RawWireRequest, WirePush, WireResponse,
+};
+use crate::agent::contract::dto::{
+    DraftReference, EntryType, ReferenceError, ReferenceKind, ReferenceStatus,
 };
 use crate::agent::contract::session_port::{
-    ArtifactSource, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities,
-    ProviderCapability, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
-    SessionPortError, SessionSummary, SubmitTurn, extract_explicit_markdown_artifact_paths,
+    ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
+    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, ModelConnectionsRead,
+    ProviderAccountStatus, ProviderCapability, RunArtifact, RunEvent, RunEventKind,
+    SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput, SubmitTurn,
+    extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
-use crate::workspace::hosts::protocol::{Capability, is_agent_launcher};
+use crate::workspace::hosts::protocol::{Capability, is_agent_launcher, relative_path};
+use base64::Engine as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{
     Arc, Condvar, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// Maximum retained incremental events per run before falling back to a `Reset`
 /// snapshot for severely lagging cursors.
 const MAX_RETAINED_EVENTS_PER_RUN: usize = 512;
+
+/// Maximum buffered output retained per in-memory background process (256 KiB).
+const MAX_BG_OUTPUT_BYTES: usize = 256 * 1024;
+/// Default read chunk size for `ReadBackgroundProcessOutput` when `max_bytes == 0`.
+const DEFAULT_BG_OUTPUT_READ_BYTES: usize = 64 * 1024;
+/// Maximum reference count per stage / resolve call.
+const MAX_CHANNEL1_REFERENCES: usize = 32;
+/// Maximum single & aggregate staged reference bytes (25 MiB).
+const MAX_CHANNEL1_REFERENCE_BYTES: usize = 25 * 1024 * 1024;
+
+/// Callback invoked when `StopBackgroundProcess` targets an in-memory managed
+/// background process registered on [`HostAgentSessionService`].
+pub type BackgroundStopCallback = Arc<dyn Fn(bool) -> Result<(), SessionPortError> + Send + Sync>;
+
+struct EventSubscriber {
+    id: String,
+    folder_id: String,
+    run_id: Option<String>,
+    session_id: Option<String>,
+    tx: mpsc::UnboundedSender<RunEvent>,
+}
+
+type SubscriberMap = Arc<Mutex<Vec<EventSubscriber>>>;
+
+fn publish_event_to_subscribers(
+    subscribers: &SubscriberMap,
+    folder_id: &str,
+    session_id: &str,
+    event: &RunEvent,
+) {
+    let mut subs = subscribers.lock().unwrap();
+    subs.retain(|sub| {
+        if sub.tx.is_closed() {
+            return false;
+        }
+        if sub.folder_id != folder_id {
+            return true;
+        }
+        let matches_run = sub.run_id.as_deref().is_none_or(|rid| rid == event.run_id);
+        let matches_session = sub
+            .session_id
+            .as_deref()
+            .is_none_or(|sid| sid == session_id);
+        if matches_run && matches_session {
+            let _ = sub.tx.send(event.clone());
+        }
+        true
+    });
+}
 
 /// Maximum duration a `PollEvents` RPC blocks waiting for live streaming deltas
 /// before returning an empty heartbeat batch. Strictly shorter than
@@ -86,6 +142,7 @@ pub enum HostExecutionMode {
 pub struct HostRunSink {
     folders: Arc<Mutex<HashMap<String, FolderStore>>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
+    subscribers: SubscriberMap,
     folder_id: String,
     run_id: String,
 }
@@ -145,7 +202,8 @@ impl HostRunSink {
                 RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
             }
             run.updated_at = now;
-            store.append_event(&self.run_id, kind);
+            let (event, session_id) = store.append_event(&self.run_id, kind);
+            publish_event_to_subscribers(&self.subscribers, &self.folder_id, &session_id, &event);
             true
         };
         if emitted {
@@ -208,7 +266,14 @@ impl HostRunSink {
                 if let Some(run) = store.runs_by_id.get_mut(&self.run_id) {
                     upsert_durable_artifact(&mut run.artifacts, artifact.clone());
                 }
-                store.append_event(&self.run_id, RunEventKind::ArtifactPublished { artifact });
+                let (event, session_id) =
+                    store.append_event(&self.run_id, RunEventKind::ArtifactPublished { artifact });
+                publish_event_to_subscribers(
+                    &self.subscribers,
+                    &self.folder_id,
+                    &session_id,
+                    &event,
+                );
             }
             let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
                 return false;
@@ -220,12 +285,13 @@ impl HostRunSink {
             run.updated_at = now;
             let mut snapshot = run.clone();
             snapshot.sequence += 1;
-            store.append_event(
+            let (event, session_id) = store.append_event(
                 &self.run_id,
                 RunEventKind::Terminal {
                     run: Box::new(snapshot),
                 },
             );
+            publish_event_to_subscribers(&self.subscribers, &self.folder_id, &session_id, &event);
             true
         };
         if finished {
@@ -284,7 +350,11 @@ impl HostRunSink {
         let updated = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(self.folder_id.clone()).or_default();
-            apply_outcome_to_store(store, &self.run_id, outcome, discovered)
+            let published = apply_outcome_to_store(store, &self.run_id, outcome, discovered);
+            for (session_id, event) in &published {
+                publish_event_to_subscribers(&self.subscribers, &self.folder_id, session_id, event);
+            }
+            !published.is_empty()
         };
         if updated {
             notify_signal(&self.signal);
@@ -400,6 +470,137 @@ pub trait HostAgentExecutor: Send + Sync {
     ) -> Result<HostExecutionMode, SessionPortError> {
         Ok(HostExecutionMode::Completed)
     }
+
+    // --- Channel 1 v2 extensions ---
+
+    /// Authoritative session listing supporting `include_archived`.
+    /// Defaults to [`Self::list_sessions`] for existing executors.
+    fn list_sessions_with_options(
+        &self,
+        folder_id: &str,
+        folder_root: Option<&std::path::Path>,
+        limit: usize,
+        _include_archived: bool,
+    ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+        self.list_sessions(folder_id, folder_root, limit)
+    }
+
+    fn fork_session(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+        _message_id: Option<&str>,
+    ) -> Result<Option<SessionSummary>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn archive_session(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+        _archived: bool,
+        _archive_native: bool,
+    ) -> Result<Option<bool>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn delete_session(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+        _delete_native: bool,
+    ) -> Result<Option<(bool, bool)>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn compact_session(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+    ) -> Result<Option<bool>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn stage_references(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _epoch: &str,
+        _files: Vec<StageReferenceInput>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn revoke_references(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _tokens: Vec<String>,
+    ) -> Result<Option<usize>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn resolve_workspace_references(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _paths: Vec<String>,
+    ) -> Result<Option<Vec<DraftReference>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn list_model_connections(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _refresh: bool,
+    ) -> Result<Option<ModelConnectionsRead>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn read_account(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _runtime_id: Option<&str>,
+        _refresh: bool,
+    ) -> Result<Option<ProviderAccountStatus>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn list_background_processes(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: Option<&str>,
+    ) -> Result<Option<Vec<BackgroundProcessInfo>>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn read_background_process_output(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _process_id: &str,
+        _offset: u64,
+        _max_bytes: usize,
+    ) -> Result<Option<BackgroundProcessOutput>, SessionPortError> {
+        Ok(None)
+    }
+
+    fn stop_background_process(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _process_id: &str,
+        _force: bool,
+    ) -> Result<Option<BackgroundProcessInfo>, SessionPortError> {
+        Ok(None)
+    }
 }
 
 /// Default host executor advertising non-shell Agent launchers present on this
@@ -461,6 +662,59 @@ fn executable_on_path(name: &str) -> bool {
     false
 }
 
+struct BackgroundProcessEntry {
+    info: BackgroundProcessInfo,
+    output: Vec<u8>,
+    base_offset: u64,
+    on_stop: Option<BackgroundStopCallback>,
+}
+
+impl BackgroundProcessEntry {
+    fn append_output(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.output.extend_from_slice(chunk);
+        if self.output.len() > MAX_BG_OUTPUT_BYTES {
+            let excess = self.output.len() - MAX_BG_OUTPUT_BYTES;
+            self.output.drain(..excess);
+            self.base_offset = self.base_offset.saturating_add(excess as u64);
+        }
+        self.info.updated_at = Some(now_rfc3339());
+    }
+
+    fn read_output(&self, offset: u64, max_bytes: usize) -> BackgroundProcessOutput {
+        let limit = if max_bytes == 0 {
+            DEFAULT_BG_OUTPUT_READ_BYTES
+        } else {
+            max_bytes.min(MAX_BG_OUTPUT_BYTES)
+        };
+        let truncated = offset < self.base_offset;
+        let effective_offset = offset.max(self.base_offset);
+        let start = (effective_offset - self.base_offset) as usize;
+        if start >= self.output.len() {
+            return BackgroundProcessOutput {
+                process_id: self.info.id.clone(),
+                output: String::new(),
+                next_offset: self.base_offset + self.output.len() as u64,
+                truncated,
+                state: self.info.state,
+                exit_code: self.info.exit_code,
+            };
+        }
+        let end = (start + limit).min(self.output.len());
+        let slice = &self.output[start..end];
+        BackgroundProcessOutput {
+            process_id: self.info.id.clone(),
+            output: String::from_utf8_lossy(slice).into_owned(),
+            next_offset: self.base_offset + end as u64,
+            truncated,
+            state: self.info.state,
+            exit_code: self.info.exit_code,
+        }
+    }
+}
+
 #[derive(Default)]
 struct FolderStore {
     sessions: HashMap<String, SessionSummary>,
@@ -469,6 +723,8 @@ struct FolderStore {
     runs_by_request: HashMap<String, String>,
     events_by_run: HashMap<String, Vec<RunEvent>>,
     artifact_snapshots_by_run: HashMap<String, WorkspaceArtifactSnapshot>,
+    staged_refs_by_token: HashMap<String, DraftReference>,
+    bg_processes: HashMap<String, BackgroundProcessEntry>,
     next_id: u64,
 }
 
@@ -478,26 +734,27 @@ impl FolderStore {
         format!("{prefix}-{}", self.next_id)
     }
 
-    fn append_event(&mut self, run_id: &str, kind: RunEventKind) -> u64 {
-        let seq = {
+    fn append_event(&mut self, run_id: &str, kind: RunEventKind) -> (RunEvent, String) {
+        let (seq, session_id) = {
             let run = self
                 .runs_by_id
                 .get_mut(run_id)
                 .expect("run must exist when appending event");
             run.sequence += 1;
-            run.sequence
+            (run.sequence, run.session_id.clone())
         };
-        let list = self.events_by_run.entry(run_id.to_owned()).or_default();
-        list.push(RunEvent {
+        let event = RunEvent {
             run_id: run_id.to_owned(),
             seq,
             kind,
-        });
+        };
+        let list = self.events_by_run.entry(run_id.to_owned()).or_default();
+        list.push(event.clone());
         if list.len() > MAX_RETAINED_EVENTS_PER_RUN {
             let excess = list.len() - MAX_RETAINED_EVENTS_PER_RUN;
             list.drain(..excess);
         }
-        seq
+        (event, session_id)
     }
 }
 
@@ -547,14 +804,15 @@ fn apply_outcome_to_store(
     run_id: &str,
     outcome: Result<HostExecutionOutput, SessionPortError>,
     discovered_artifacts: Vec<RunArtifact>,
-) -> bool {
+) -> Vec<(String, RunEvent)> {
     let Some(existing) = store.runs_by_id.get(run_id) else {
-        return false;
+        return Vec::new();
     };
     if existing.state.is_terminal() {
-        return false;
+        return Vec::new();
     }
     let now = now_rfc3339();
+    let mut published = Vec::new();
     match outcome {
         Ok(out) => {
             for tool in &out.tools {
@@ -566,24 +824,28 @@ fn apply_outcome_to_store(
                 } else {
                     RunEventKind::ToolCompleted { tool: tool.clone() }
                 };
-                store.append_event(run_id, kind);
+                let (event, session_id) = store.append_event(run_id, kind);
+                published.push((session_id, event));
             }
             if !out.assistant_text.is_empty() {
                 if let Some(run) = store.runs_by_id.get_mut(run_id) {
                     run.assistant_text.push_str(&out.assistant_text);
                 }
-                store.append_event(
+                let (event, session_id) = store.append_event(
                     run_id,
                     RunEventKind::TextDelta {
                         delta: out.assistant_text,
                     },
                 );
+                published.push((session_id, event));
             }
             for artifact in discovered_artifacts {
                 if let Some(run) = store.runs_by_id.get_mut(run_id) {
                     upsert_durable_artifact(&mut run.artifacts, artifact.clone());
                 }
-                store.append_event(run_id, RunEventKind::ArtifactPublished { artifact });
+                let (event, session_id) =
+                    store.append_event(run_id, RunEventKind::ArtifactPublished { artifact });
+                published.push((session_id, event));
             }
             if let Some(run) = store.runs_by_id.get_mut(run_id) {
                 run.state = out.state;
@@ -597,20 +859,22 @@ fn apply_outcome_to_store(
                     .cloned()
                     .expect("run present for terminal event");
                 final_snapshot.sequence += 1;
-                store.append_event(
+                let (event, session_id) = store.append_event(
                     run_id,
                     RunEventKind::Terminal {
                         run: Box::new(final_snapshot),
                     },
                 );
+                published.push((session_id, event));
             } else {
-                store.append_event(
+                let (event, session_id) = store.append_event(
                     run_id,
                     RunEventKind::StateChanged {
                         state: out.state,
                         error_code: out.error_code,
                     },
                 );
+                published.push((session_id, event));
             }
         }
         Err(err) => {
@@ -625,15 +889,16 @@ fn apply_outcome_to_store(
                 .cloned()
                 .expect("run present for failed terminal event");
             snapshot.sequence += 1;
-            store.append_event(
+            let (event, session_id) = store.append_event(
                 run_id,
                 RunEventKind::Terminal {
                     run: Box::new(snapshot),
                 },
             );
+            published.push((session_id, event));
         }
     }
-    true
+    published
 }
 
 enum PollSnapshot {
@@ -641,11 +906,14 @@ enum PollSnapshot {
     Wait,
 }
 
-/// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::HostSsh`].
+/// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::HostSsh`]
+/// and [`super::local_socket::LocalChannel1Server`].
 pub struct HostAgentSessionService {
     executor: Arc<dyn HostAgentExecutor>,
     folders: Arc<Mutex<HashMap<String, FolderStore>>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
+    subscribers: SubscriberMap,
+    next_sub_id: AtomicU64,
 }
 
 impl HostAgentSessionService {
@@ -654,6 +922,8 @@ impl HostAgentSessionService {
             executor,
             folders: Arc::new(Mutex::default()),
             signal: Arc::new((Mutex::new(0), Condvar::new())),
+            subscribers: Arc::default(),
+            next_sub_id: AtomicU64::new(1),
         }
     }
 
@@ -662,7 +932,13 @@ impl HostAgentSessionService {
     }
 
     pub fn capabilities(&self) -> MachineCapabilities {
-        MachineCapabilities::remote_host(self.executor.providers())
+        let mut caps = MachineCapabilities::remote_host(self.executor.providers());
+        caps.protocol_version = AGENT_SESSION_PROTOCOL_VERSION;
+        caps.supported_ops = AGENT_SESSION_V2_OPS
+            .iter()
+            .map(|op| (*op).to_owned())
+            .collect();
+        caps
     }
 
     /// Wakes all in-flight `PollEvents` long-pollers (e.g. when an SSH stream closes).
@@ -674,9 +950,139 @@ impl HostAgentSessionService {
         HostRunSink {
             folders: self.folders.clone(),
             signal: self.signal.clone(),
+            subscribers: self.subscribers.clone(),
             folder_id: folder_id.to_owned(),
             run_id: run_id.to_owned(),
         }
+    }
+
+    /// Registers a managed background process scoped to `folder_id` so Channel 1
+    /// clients can inspect its status, tail output, and request termination.
+    pub fn register_background_process(
+        &self,
+        folder_id: &str,
+        info: BackgroundProcessInfo,
+        on_stop: Option<BackgroundStopCallback>,
+    ) {
+        let mut folders = self.folders.lock().unwrap();
+        let store = folders.entry(folder_id.to_owned()).or_default();
+        store.bg_processes.insert(
+            info.id.clone(),
+            BackgroundProcessEntry {
+                info,
+                output: Vec::new(),
+                base_offset: 0,
+                on_stop,
+            },
+        );
+    }
+
+    /// Appends incremental output to a registered background process.
+    pub fn append_background_process_output(
+        &self,
+        folder_id: &str,
+        process_id: &str,
+        chunk: &str,
+    ) -> bool {
+        let mut folders = self.folders.lock().unwrap();
+        let Some(entry) = folders
+            .get_mut(folder_id)
+            .and_then(|store| store.bg_processes.get_mut(process_id))
+        else {
+            return false;
+        };
+        entry.append_output(chunk.as_bytes());
+        true
+    }
+
+    /// Marks a registered background process as terminated with optional exit code.
+    pub fn finish_background_process(
+        &self,
+        folder_id: &str,
+        process_id: &str,
+        state: BackgroundProcessState,
+        exit_code: Option<i32>,
+    ) -> bool {
+        let mut folders = self.folders.lock().unwrap();
+        let Some(entry) = folders
+            .get_mut(folder_id)
+            .and_then(|store| store.bg_processes.get_mut(process_id))
+        else {
+            return false;
+        };
+        entry.info.state = state;
+        entry.info.exit_code = exit_code;
+        entry.info.updated_at = Some(now_rfc3339());
+        true
+    }
+
+    /// Registers a live push event subscriber atomically with initial catch-up
+    /// replay (`folders` lock acquired before `subscribers` lock to prevent races).
+    pub fn subscribe_events(
+        &self,
+        folder_id: &str,
+        run_id: Option<String>,
+        session_id: Option<String>,
+        after_seq: u64,
+    ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
+        let folders = self.folders.lock().unwrap();
+        let mut catch_up = Vec::new();
+        if let Some(store) = folders.get(folder_id) {
+            if let Some(rid) = run_id.as_deref() {
+                if let Some(run) = store.runs_by_id.get(rid) {
+                    let retained = store.events_by_run.get(rid);
+                    let earliest_seq = retained
+                        .and_then(|list| list.first())
+                        .map(|e| e.seq)
+                        .unwrap_or(1);
+                    if after_seq > run.sequence || (after_seq > 0 && after_seq + 1 < earliest_seq) {
+                        catch_up.push(RunEvent {
+                            run_id: rid.to_owned(),
+                            seq: run.sequence,
+                            kind: RunEventKind::Reset {
+                                run: Box::new(run.clone()),
+                            },
+                        });
+                    } else if let Some(list) = retained {
+                        catch_up.extend(list.iter().filter(|e| e.seq > after_seq).cloned());
+                    }
+                }
+            } else if let Some(sid) = session_id.as_deref() {
+                if let Some(run_ids) = store.runs_by_session.get(sid) {
+                    for rid in run_ids {
+                        if let Some(list) = store.events_by_run.get(rid) {
+                            catch_up.extend(list.iter().filter(|e| e.seq > after_seq).cloned());
+                        }
+                    }
+                }
+            } else {
+                for (rid, run) in &store.runs_by_id {
+                    if run.state.is_active()
+                        && let Some(list) = store.events_by_run.get(rid)
+                    {
+                        catch_up.extend(list.iter().filter(|e| e.seq > after_seq).cloned());
+                    }
+                }
+            }
+        }
+        let sub_id = format!("sub-{}", self.next_sub_id.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.subscribers.lock().unwrap().push(EventSubscriber {
+            id: sub_id.clone(),
+            folder_id: folder_id.to_owned(),
+            run_id,
+            session_id,
+            tx,
+        });
+        Ok((sub_id, catch_up, rx))
+    }
+
+    /// Removes an active push event subscription. Returns `true` if found.
+    pub fn unsubscribe_events(&self, subscription_id: &str) -> bool {
+        let mut subs = self.subscribers.lock().unwrap();
+        let before = subs.len();
+        subs.retain(|sub| sub.id != subscription_id);
+        subs.len() != before
     }
 
     fn poll_events_snapshot(
@@ -786,7 +1192,10 @@ impl HostAgentSessionService {
             AgentSessionRequest::Capabilities => Ok(AgentSessionResponse::Capabilities {
                 capabilities: self.capabilities(),
             }),
-            AgentSessionRequest::ListSessions { limit } => {
+            AgentSessionRequest::ListSessions {
+                limit,
+                include_archived,
+            } => {
                 let mut merged: HashMap<String, SessionSummary> = {
                     let folders = self.folders.lock().unwrap();
                     folders
@@ -794,10 +1203,12 @@ impl HostAgentSessionService {
                         .map(|store| store.sessions.clone())
                         .unwrap_or_default()
                 };
-                if let Some(live_sessions) =
-                    self.executor
-                        .list_sessions(folder_id, folder_root.as_deref(), limit)?
-                {
+                if let Some(live_sessions) = self.executor.list_sessions_with_options(
+                    folder_id,
+                    folder_root.as_deref(),
+                    limit,
+                    include_archived,
+                )? {
                     for session in live_sessions {
                         merged
                             .entry(session.id.clone())
@@ -809,6 +1220,7 @@ impl HostAgentSessionService {
                                     if session.provider_id.is_some() {
                                         existing.provider_id = session.provider_id.clone();
                                     }
+                                    existing.archived = session.archived;
                                     existing.updated_at = session.updated_at.clone();
                                 } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
                                     && session.title.is_some()
@@ -819,7 +1231,10 @@ impl HostAgentSessionService {
                             .or_insert(session);
                     }
                 }
-                let mut sessions: Vec<SessionSummary> = merged.into_values().collect();
+                let mut sessions: Vec<SessionSummary> = merged
+                    .into_values()
+                    .filter(|s| include_archived || !s.archived)
+                    .collect();
                 sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
                 if limit > 0 {
                     sessions.truncate(limit);
@@ -892,6 +1307,563 @@ impl HostAgentSessionService {
                 let run = self.control_run(folder_id, folder_root.as_deref(), &run_id, action)?;
                 Ok(AgentSessionResponse::Run { run })
             }
+            AgentSessionRequest::ForkSession {
+                session_id,
+                message_id,
+            } => {
+                if session_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "session_id is required to fork a session.",
+                    ));
+                }
+                if let Some(session) = self.executor.fork_session(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &session_id,
+                    message_id.as_deref(),
+                )? {
+                    let mut folders = self.folders.lock().unwrap();
+                    let store = folders.entry(folder_id.to_owned()).or_default();
+                    store.sessions.insert(session.id.clone(), session.clone());
+                    return Ok(AgentSessionResponse::Session { session });
+                }
+                let now = now_rfc3339();
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders
+                    .get_mut(folder_id)
+                    .ok_or_else(|| SessionPortError::not_found("Session not found."))?;
+                let base = store
+                    .sessions
+                    .get(&session_id)
+                    .cloned()
+                    .ok_or_else(|| SessionPortError::not_found("Session not found."))?;
+                let fork_id = store.alloc_id("host-session");
+                let base_title = base
+                    .title
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or(&session_id);
+                let forked = SessionSummary {
+                    id: fork_id.clone(),
+                    title: Some(format!("{base_title} (fork)")),
+                    provider_id: base.provider_id.clone(),
+                    updated_at: now.clone(),
+                    archived: false,
+                    ..SessionSummary::default()
+                };
+                let source_run_ids = store
+                    .runs_by_session
+                    .get(&session_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut forked_run_ids = Vec::new();
+                for source_rid in source_run_ids {
+                    if let Some(source_run) = store.runs_by_id.get(&source_rid).cloned() {
+                        let new_rid = store.alloc_id("host-run");
+                        let mut cloned = source_run;
+                        cloned.id = new_rid.clone();
+                        cloned.session_id = fork_id.clone();
+                        cloned.request_id.clear();
+                        cloned.updated_at = now.clone();
+                        store.runs_by_id.insert(new_rid.clone(), cloned);
+                        forked_run_ids.push(new_rid);
+                        if message_id.as_deref() == Some(source_rid.as_str()) {
+                            break;
+                        }
+                    }
+                }
+                store
+                    .runs_by_session
+                    .insert(fork_id.clone(), forked_run_ids);
+                store.sessions.insert(fork_id, forked.clone());
+                Ok(AgentSessionResponse::Session { session: forked })
+            }
+            AgentSessionRequest::ArchiveSession {
+                session_id,
+                archived,
+                archive_native,
+            } => {
+                if session_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "session_id is required to archive a session.",
+                    ));
+                }
+                if let Some(result_archived) = self.executor.archive_session(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &session_id,
+                    archived,
+                    archive_native,
+                )? {
+                    let mut folders = self.folders.lock().unwrap();
+                    if let Some(store) = folders.get_mut(folder_id)
+                        && let Some(summary) = store.sessions.get_mut(&session_id)
+                    {
+                        summary.archived = result_archived;
+                        summary.updated_at = now_rfc3339();
+                    }
+                    return Ok(AgentSessionResponse::SessionArchived {
+                        session_id,
+                        archived: result_archived,
+                    });
+                }
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders
+                    .get_mut(folder_id)
+                    .ok_or_else(|| SessionPortError::not_found("Session not found."))?;
+                let summary = store
+                    .sessions
+                    .get_mut(&session_id)
+                    .ok_or_else(|| SessionPortError::not_found("Session not found."))?;
+                summary.archived = archived;
+                summary.updated_at = now_rfc3339();
+                Ok(AgentSessionResponse::SessionArchived {
+                    session_id,
+                    archived,
+                })
+            }
+            AgentSessionRequest::DeleteSession {
+                session_id,
+                delete_native,
+            } => {
+                if session_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "session_id is required to delete a session.",
+                    ));
+                }
+                let exec_result = self.executor.delete_session(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &session_id,
+                    delete_native,
+                )?;
+                let removed_local = {
+                    let mut folders = self.folders.lock().unwrap();
+                    if let Some(store) = folders.get_mut(folder_id) {
+                        let existed = store.sessions.remove(&session_id).is_some();
+                        if let Some(run_ids) = store.runs_by_session.remove(&session_id) {
+                            for rid in run_ids {
+                                if let Some(run) = store.runs_by_id.remove(&rid)
+                                    && !run.request_id.is_empty()
+                                {
+                                    store.runs_by_request.remove(&run.request_id);
+                                }
+                                store.events_by_run.remove(&rid);
+                                store.artifact_snapshots_by_run.remove(&rid);
+                            }
+                        }
+                        existed
+                    } else {
+                        false
+                    }
+                };
+                let (deleted, native_deleted) = exec_result.unwrap_or((removed_local, false));
+                Ok(AgentSessionResponse::SessionDeleted {
+                    session_id,
+                    deleted,
+                    native_deleted,
+                })
+            }
+            AgentSessionRequest::CompactSession { session_id } => {
+                if session_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "session_id is required to compact a session.",
+                    ));
+                }
+                if let Some(compacted) =
+                    self.executor
+                        .compact_session(folder_id, folder_root.as_deref(), &session_id)?
+                {
+                    return Ok(AgentSessionResponse::SessionCompacted {
+                        session_id,
+                        compacted,
+                    });
+                }
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders
+                    .get_mut(folder_id)
+                    .ok_or_else(|| SessionPortError::not_found("Session not found."))?;
+                if !store.sessions.contains_key(&session_id) {
+                    return Err(SessionPortError::not_found("Session not found."));
+                }
+                if let Some(run_ids) = store.runs_by_session.get(&session_id).cloned() {
+                    for rid in run_ids {
+                        let is_terminal = store
+                            .runs_by_id
+                            .get(&rid)
+                            .is_some_and(|r| r.state.is_terminal());
+                        if is_terminal
+                            && let Some(events) = store.events_by_run.get_mut(&rid)
+                            && events.len() > 1
+                        {
+                            let last = events.pop().unwrap();
+                            events.clear();
+                            events.push(last);
+                        }
+                    }
+                }
+                if let Some(summary) = store.sessions.get_mut(&session_id) {
+                    summary.updated_at = now_rfc3339();
+                }
+                Ok(AgentSessionResponse::SessionCompacted {
+                    session_id,
+                    compacted: true,
+                })
+            }
+            AgentSessionRequest::StageReferences { epoch, files } => {
+                if files.len() > MAX_CHANNEL1_REFERENCES {
+                    return Err(SessionPortError::payload_too_large(format!(
+                        "Cannot stage more than {MAX_CHANNEL1_REFERENCES} references at once."
+                    )));
+                }
+                if let Some(references) = self.executor.stage_references(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &epoch,
+                    files.clone(),
+                )? {
+                    return Ok(AgentSessionResponse::References { references });
+                }
+                let mut total_bytes = 0usize;
+                let mut prepared: Vec<(String, Option<String>, u64)> =
+                    Vec::with_capacity(files.len());
+                for item in files {
+                    let display_name = if !item.name.trim().is_empty() {
+                        item.name.clone()
+                    } else if let Some(path) = item.path.as_deref() {
+                        std::path::Path::new(path)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("attachment")
+                            .to_owned()
+                    } else {
+                        "attachment".to_owned()
+                    };
+                    let mime = (!item.mime_type.trim().is_empty()).then_some(item.mime_type);
+                    let byte_len = if let Some(b64) = item.data_base64.as_deref() {
+                        let decoded = base64::engine::general_purpose::STANDARD
+                            .decode(b64)
+                            .map_err(|err| {
+                                SessionPortError::invalid_input(format!(
+                                    "Invalid base64 attachment payload: {err}"
+                                ))
+                            })?;
+                        decoded.len()
+                    } else if let Some(raw_path) = item.path.as_deref() {
+                        let root = folder_root.as_deref().ok_or_else(|| {
+                            SessionPortError::permission_denied(
+                                "Folder root is unavailable for staging host paths.",
+                            )
+                        })?;
+                        let rel = relative_path(raw_path, false).map_err(|_| {
+                            SessionPortError::invalid_input(format!(
+                                "Staged path '{raw_path}' escapes the granted workspace root."
+                            ))
+                        })?;
+                        let canonical_root = crate::platform::paths::canonical_user_path(root)
+                            .map_err(|err| {
+                                SessionPortError::unavailable(format!(
+                                    "Cannot canonicalize folder root: {err}"
+                                ))
+                            })?;
+                        let canonical_target =
+                            crate::platform::paths::canonical_user_path(&canonical_root.join(&rel))
+                                .map_err(|_| {
+                                    SessionPortError::not_found(format!(
+                                        "Staged file '{rel}' does not exist."
+                                    ))
+                                })?;
+                        if !canonical_target.starts_with(&canonical_root) {
+                            return Err(SessionPortError::invalid_input(format!(
+                                "Staged path '{raw_path}' escapes the granted workspace root."
+                            )));
+                        }
+                        let meta = std::fs::metadata(&canonical_target).map_err(|err| {
+                            SessionPortError::unavailable(format!(
+                                "Cannot inspect staged file: {err}"
+                            ))
+                        })?;
+                        meta.len() as usize
+                    } else {
+                        return Err(SessionPortError::invalid_input(
+                            "StageReferenceInput must include either dataBase64 or path.",
+                        ));
+                    };
+                    total_bytes = total_bytes.saturating_add(byte_len);
+                    if total_bytes > MAX_CHANNEL1_REFERENCE_BYTES {
+                        return Err(SessionPortError::payload_too_large(
+                            "Staged references exceed maximum byte limit.",
+                        ));
+                    }
+                    prepared.push((display_name, mime, byte_len as u64));
+                }
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders.entry(folder_id.to_owned()).or_default();
+                let mut references = Vec::with_capacity(prepared.len());
+                for (display_name, mime_type, byte_size) in prepared {
+                    let id = store.alloc_id("ref");
+                    let token = store.alloc_id("stage-token");
+                    let draft = DraftReference {
+                        id,
+                        kind: ReferenceKind::StagedAttachment,
+                        status: ReferenceStatus::Ready,
+                        display_name,
+                        mime: mime_type,
+                        size: Some(byte_size as f64),
+                        token: Some(token.clone()),
+                        ..DraftReference::default()
+                    };
+                    store.staged_refs_by_token.insert(token, draft.clone());
+                    references.push(draft);
+                }
+                Ok(AgentSessionResponse::References { references })
+            }
+            AgentSessionRequest::RevokeReferences { tokens } => {
+                let exec_revoked = self.executor.revoke_references(
+                    folder_id,
+                    folder_root.as_deref(),
+                    tokens.clone(),
+                )?;
+                let local_revoked = {
+                    let mut folders = self.folders.lock().unwrap();
+                    if let Some(store) = folders.get_mut(folder_id) {
+                        tokens
+                            .iter()
+                            .filter(|t| store.staged_refs_by_token.remove(*t).is_some())
+                            .count()
+                    } else {
+                        0
+                    }
+                };
+                let revoked_count = exec_revoked
+                    .map(|n| n.max(local_revoked))
+                    .unwrap_or(local_revoked);
+                Ok(AgentSessionResponse::Revoked { revoked_count })
+            }
+            AgentSessionRequest::ResolveWorkspaceReferences { paths } => {
+                if paths.len() > MAX_CHANNEL1_REFERENCES {
+                    return Err(SessionPortError::payload_too_large(format!(
+                        "Cannot resolve more than {MAX_CHANNEL1_REFERENCES} workspace references at once."
+                    )));
+                }
+                let mut normalized = Vec::with_capacity(paths.len());
+                for raw in &paths {
+                    let rel = relative_path(raw, false).map_err(|_| {
+                        SessionPortError::invalid_input(format!(
+                            "Workspace reference path '{raw}' is invalid or escapes the workspace."
+                        ))
+                    })?;
+                    normalized.push(rel);
+                }
+                if let Some(references) = self.executor.resolve_workspace_references(
+                    folder_id,
+                    folder_root.as_deref(),
+                    normalized.clone(),
+                )? {
+                    return Ok(AgentSessionResponse::References { references });
+                }
+                let root = folder_root.as_deref().ok_or_else(|| {
+                    SessionPortError::permission_denied(
+                        "Folder root is unavailable for workspace reference resolution.",
+                    )
+                })?;
+                let canonical_root =
+                    crate::platform::paths::canonical_user_path(root).map_err(|err| {
+                        SessionPortError::unavailable(format!(
+                            "Cannot canonicalize folder root: {err}"
+                        ))
+                    })?;
+                let mut references = Vec::with_capacity(normalized.len());
+                for (idx, rel) in normalized.into_iter().enumerate() {
+                    let candidate = canonical_root.join(&rel);
+                    let display_name = std::path::Path::new(&rel)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&rel)
+                        .to_owned();
+                    if !candidate.exists() {
+                        references.push(DraftReference {
+                            id: format!("ws-ref-{}", idx + 1),
+                            kind: ReferenceKind::WorkspaceEntry,
+                            status: ReferenceStatus::Error,
+                            display_name,
+                            relative_path: Some(rel),
+                            error: Some(ReferenceError::new(
+                                "NOT_FOUND",
+                                "File or folder does not exist.",
+                            )),
+                            ..DraftReference::default()
+                        });
+                        continue;
+                    }
+                    let canonical_target = crate::platform::paths::canonical_user_path(&candidate)
+                        .map_err(|err| {
+                            SessionPortError::invalid_input(format!(
+                                "Cannot resolve workspace reference '{rel}': {err}"
+                            ))
+                        })?;
+                    if !canonical_target.starts_with(&canonical_root) {
+                        return Err(SessionPortError::invalid_input(format!(
+                            "Workspace reference '{rel}' points outside the granted workspace."
+                        )));
+                    }
+                    let meta = std::fs::metadata(&canonical_target).map_err(|err| {
+                        SessionPortError::unavailable(format!(
+                            "Cannot read metadata for '{rel}': {err}"
+                        ))
+                    })?;
+                    let is_dir = meta.is_dir();
+                    references.push(DraftReference {
+                        id: format!("ws-ref-{}", idx + 1),
+                        kind: ReferenceKind::WorkspaceEntry,
+                        status: ReferenceStatus::Ready,
+                        display_name,
+                        relative_path: Some(rel),
+                        entry_type: Some(if is_dir {
+                            EntryType::Directory
+                        } else {
+                            EntryType::File
+                        }),
+                        size: (!is_dir).then_some(meta.len() as f64),
+                        ..DraftReference::default()
+                    });
+                }
+                Ok(AgentSessionResponse::References { references })
+            }
+            AgentSessionRequest::ListModelConnections { refresh } => {
+                let snapshot = self
+                    .executor
+                    .list_model_connections(folder_id, folder_root.as_deref(), refresh)?
+                    .unwrap_or_default();
+                Ok(AgentSessionResponse::ModelConnections { snapshot })
+            }
+            AgentSessionRequest::ReadAccount {
+                runtime_id,
+                refresh,
+            } => {
+                let status = self
+                    .executor
+                    .read_account(
+                        folder_id,
+                        folder_root.as_deref(),
+                        runtime_id.as_deref(),
+                        refresh,
+                    )?
+                    .unwrap_or(ProviderAccountStatus {
+                        runtime_id,
+                        ..ProviderAccountStatus::default()
+                    });
+                Ok(AgentSessionResponse::Account { status })
+            }
+            AgentSessionRequest::ListBackgroundProcesses { session_id } => {
+                let mut by_id: HashMap<String, BackgroundProcessInfo> = HashMap::new();
+                if let Some(exec_procs) = self.executor.list_background_processes(
+                    folder_id,
+                    folder_root.as_deref(),
+                    session_id.as_deref(),
+                )? {
+                    for proc_info in exec_procs {
+                        by_id.insert(proc_info.id.clone(), proc_info);
+                    }
+                }
+                {
+                    let folders = self.folders.lock().unwrap();
+                    if let Some(store) = folders.get(folder_id) {
+                        for entry in store.bg_processes.values() {
+                            if let Some(expected_sid) = session_id.as_deref()
+                                && entry.info.session_id.as_deref() != Some(expected_sid)
+                            {
+                                continue;
+                            }
+                            by_id
+                                .entry(entry.info.id.clone())
+                                .or_insert_with(|| entry.info.clone());
+                        }
+                    }
+                }
+                let mut processes: Vec<BackgroundProcessInfo> = by_id.into_values().collect();
+                processes.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.id.cmp(&b.id)));
+                Ok(AgentSessionResponse::BackgroundProcesses { processes })
+            }
+            AgentSessionRequest::ReadBackgroundProcessOutput {
+                process_id,
+                offset,
+                max_bytes,
+            } => {
+                if process_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "process_id is required to read background process output.",
+                    ));
+                }
+                if let Some(output) = self.executor.read_background_process_output(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &process_id,
+                    offset,
+                    max_bytes,
+                )? {
+                    return Ok(AgentSessionResponse::BackgroundProcessOutput { output });
+                }
+                let folders = self.folders.lock().unwrap();
+                let entry = folders
+                    .get(folder_id)
+                    .and_then(|store| store.bg_processes.get(&process_id))
+                    .ok_or_else(|| SessionPortError::not_found("Background process not found."))?;
+                let output = entry.read_output(offset, max_bytes);
+                Ok(AgentSessionResponse::BackgroundProcessOutput { output })
+            }
+            AgentSessionRequest::StopBackgroundProcess { process_id, force } => {
+                if process_id.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "process_id is required to stop a background process.",
+                    ));
+                }
+                if let Some(process) = self.executor.stop_background_process(
+                    folder_id,
+                    folder_root.as_deref(),
+                    &process_id,
+                    force,
+                )? {
+                    let mut folders = self.folders.lock().unwrap();
+                    if let Some(entry) = folders
+                        .get_mut(folder_id)
+                        .and_then(|store| store.bg_processes.get_mut(&process_id))
+                    {
+                        entry.info = process.clone();
+                    }
+                    return Ok(AgentSessionResponse::BackgroundProcess { process });
+                }
+                let callback = {
+                    let folders = self.folders.lock().unwrap();
+                    let entry = folders
+                        .get(folder_id)
+                        .and_then(|store| store.bg_processes.get(&process_id))
+                        .ok_or_else(|| {
+                            SessionPortError::not_found("Background process not found.")
+                        })?;
+                    entry.on_stop.clone()
+                };
+                if let Some(cb) = callback {
+                    cb(force)?;
+                }
+                let process = {
+                    let mut folders = self.folders.lock().unwrap();
+                    let entry = folders
+                        .get_mut(folder_id)
+                        .and_then(|store| store.bg_processes.get_mut(&process_id))
+                        .ok_or_else(|| {
+                            SessionPortError::not_found("Background process not found.")
+                        })?;
+                    entry.info.state = BackgroundProcessState::Killed;
+                    entry.info.updated_at = Some(now_rfc3339());
+                    entry.info.clone()
+                };
+                Ok(AgentSessionResponse::BackgroundProcess { process })
+            }
+            AgentSessionRequest::SubscribeEvents { .. }
+            | AgentSessionRequest::UnsubscribeEvents { .. } => Err(SessionPortError::unsupported(
+                "Event subscriptions require a multiplexed Channel 1 stream.",
+            )),
         }
     }
 
@@ -1055,11 +2027,17 @@ impl HostAgentSessionService {
                         run.updated_at = now_rfc3339();
                         let mut snap = run.clone();
                         snap.sequence += 1;
-                        store.append_event(
+                        let (event, session_id) = store.append_event(
                             run_id,
                             RunEventKind::Terminal {
                                 run: Box::new(snap),
                             },
+                        );
+                        publish_event_to_subscribers(
+                            &self.subscribers,
+                            folder_id,
+                            &session_id,
+                            &event,
                         );
                     }
                     store.runs_by_id.get(run_id).cloned().unwrap()
@@ -1096,12 +2074,18 @@ impl HostAgentSessionService {
                     {
                         run.state = DurableRunState::Running;
                         run.updated_at = now_rfc3339();
-                        store.append_event(
+                        let (event, session_id) = store.append_event(
                             run_id,
                             RunEventKind::StateChanged {
                                 state: DurableRunState::Running,
                                 error_code: None,
                             },
+                        );
+                        publish_event_to_subscribers(
+                            &self.subscribers,
+                            folder_id,
+                            &session_id,
+                            &event,
                         );
                     }
                     store
@@ -1187,12 +2171,13 @@ impl HostAgentSessionService {
                 if run.questions.len() != before && mode == HostExecutionMode::Streaming {
                     let remaining = run.questions.clone();
                     run.updated_at = now_rfc3339();
-                    store.append_event(
+                    let (event, session_id) = store.append_event(
                         run_id,
                         RunEventKind::QuestionsUpdated {
                             questions: remaining,
                         },
                     );
+                    publish_event_to_subscribers(&self.subscribers, folder_id, &session_id, &event);
                 }
             }
             store
@@ -1247,9 +2232,10 @@ fn spawn_writer<W: AsyncWrite + Unpin + Send + 'static>(
     tx
 }
 
-/// Serves the `puppyone-agent-session` Channel 1 protocol over an SSH
-/// subsystem stream until closed. Re-checks `allow(Capability::Agent)` on every
-/// request and during `PollEvents` long-polls so revoking consent takes
+/// Serves the `puppyone-agent-session` Channel 1 protocol over a multiplexed
+/// stream (SSH subsystem or Local Unix socket) until closed. Re-checks
+/// `allow(Capability::Agent)` on every request, during `PollEvents` long-polls,
+/// and across live `SubscribeEvents` push pumps so revoking consent takes
 /// immediate effect.
 pub async fn serve<S>(
     stream: S,
@@ -1264,98 +2250,271 @@ pub async fn serve<S>(
     let send = spawn_writer(write);
     let inflight = Arc::new(AtomicUsize::new(0));
     let cancelled = Arc::new(AtomicBool::new(false));
+    let active_subs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>> = Arc::default();
     let mut reader = BufReader::new(read);
 
     while let Some(raw) = next_line(&mut reader).await {
-        let Ok(frame) = serde_json::from_slice::<WireRequest>(&raw) else {
+        let Ok(raw_frame) = serde_json::from_slice::<RawWireRequest>(&raw) else {
             break;
         };
-        let id = frame.id;
+        let id = raw_frame.id;
         if !allow(Capability::Agent) {
-            let reply = WireResponse {
+            let reply = WireResponse::err(
                 id,
-                result: None,
-                error: Some(SessionPortError::permission_denied(
+                SessionPortError::permission_denied(
                     "folder.agent capability is revoked or unavailable.",
-                )),
-            };
+                ),
+            );
             if let Ok(text) = serde_json::to_string(&reply) {
                 let _ = send.send(text);
             }
             continue;
         }
-        if inflight.fetch_add(1, Ordering::SeqCst) >= MAX_SESSION_REQUESTS_IN_FLIGHT {
-            inflight.fetch_sub(1, Ordering::SeqCst);
-            let reply = WireResponse {
-                id,
-                result: None,
-                error: Some(SessionPortError::unavailable(
-                    "Too many in-flight Agent session requests on this host.",
-                )),
-            };
-            if let Ok(text) = serde_json::to_string(&reply) {
-                let _ = send.send(text);
-            }
-            continue;
-        }
-
-        let service = service.clone();
-        let folder = folder.clone();
-        let resolve_root = resolve_root.clone();
-        let allow = allow.clone();
-        let cancelled = cancelled.clone();
-        let send = send.clone();
-        let inflight = inflight.clone();
-        tokio::spawn(async move {
-            let outcome = tokio::task::spawn_blocking(move || {
-                if !allow(Capability::Agent) {
-                    return Err(SessionPortError::permission_denied(
-                        "folder.agent capability is revoked or unavailable.",
-                    ));
+        let request = match serde_json::from_value::<AgentSessionRequest>(raw_frame.request) {
+            Ok(req) => req,
+            Err(err) => {
+                let reply = WireResponse::err(
+                    id,
+                    SessionPortError::unsupported(format!(
+                        "Unsupported or invalid Channel 1 request: {err}"
+                    )),
+                );
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = send.send(text);
                 }
-                match frame.request {
-                    AgentSessionRequest::PollEvents { run_id, after_seq } => service
-                        .poll_events_wait(
-                            &folder,
-                            &run_id,
-                            after_seq,
-                            &allow,
-                            &cancelled,
-                            LONG_POLL_TIMEOUT,
-                        )
-                        .map(|events| AgentSessionResponse::Events { events }),
-                    other => {
-                        let folder_root = resolve_root(&folder);
-                        service.handle_with_root(&folder, folder_root, other)
+                continue;
+            }
+        };
+
+        match request {
+            AgentSessionRequest::SubscribeEvents {
+                run_id,
+                session_id,
+                after_seq,
+            } => {
+                match service.subscribe_events(&folder, run_id, session_id, after_seq) {
+                    Ok((sub_id, catch_up, mut rx)) => {
+                        let ack = WireResponse::ok(
+                            id,
+                            AgentSessionResponse::Subscribed {
+                                subscription_id: sub_id.clone(),
+                            },
+                        );
+                        if let Ok(text) = serde_json::to_string(&ack)
+                            && send.send(text).is_err()
+                        {
+                            service.unsubscribe_events(&sub_id);
+                            break;
+                        }
+
+                        let (stop_tx, mut stop_rx) = watch::channel(false);
+                        active_subs.lock().unwrap().insert(sub_id.clone(), stop_tx);
+                        let pump_send = send.clone();
+                        let pump_service = service.clone();
+                        let pump_subs = active_subs.clone();
+                        let pump_allow = allow.clone();
+                        let pump_cancelled = cancelled.clone();
+                        tokio::spawn(async move {
+                            let mut last_seq_by_run: HashMap<String, u64> = HashMap::new();
+                            if !catch_up.is_empty() {
+                                let mut initial = Vec::with_capacity(catch_up.len());
+                                for ev in catch_up {
+                                    let entry =
+                                        last_seq_by_run.entry(ev.run_id.clone()).or_insert(0);
+                                    if ev.seq > *entry
+                                        || matches!(ev.kind, RunEventKind::Reset { .. })
+                                    {
+                                        *entry = (*entry).max(ev.seq);
+                                        initial.push(ev);
+                                    }
+                                }
+                                if !initial.is_empty() {
+                                    let frame = WireResponse::push(WirePush::RunEvents {
+                                        subscription_id: sub_id.clone(),
+                                        events: initial,
+                                    });
+                                    if let Ok(text) = serde_json::to_string(&frame)
+                                        && pump_send.send(text).is_err()
+                                    {
+                                        pump_service.unsubscribe_events(&sub_id);
+                                        pump_subs.lock().unwrap().remove(&sub_id);
+                                        return;
+                                    }
+                                }
+                            }
+
+                            loop {
+                                tokio::select! {
+                                    changed = stop_rx.changed() => {
+                                        if changed.is_err() || *stop_rx.borrow() {
+                                            break;
+                                        }
+                                    }
+                                    maybe_ev = rx.recv() => {
+                                        let Some(first) = maybe_ev else {
+                                            break;
+                                        };
+                                        if !pump_allow(Capability::Agent) {
+                                            let closed = WireResponse::push(WirePush::SubscriptionClosed {
+                                                subscription_id: sub_id.clone(),
+                                                reason: Some("capability_revoked".into()),
+                                            });
+                                            if let Ok(text) = serde_json::to_string(&closed) {
+                                                let _ = pump_send.send(text);
+                                            }
+                                            break;
+                                        }
+                                        let mut batch = Vec::new();
+                                        let push_dedup = |ev: RunEvent,
+                                                          last_seq_by_run: &mut HashMap<String, u64>,
+                                                          batch: &mut Vec<RunEvent>| {
+                                            let entry = last_seq_by_run
+                                                .entry(ev.run_id.clone())
+                                                .or_insert(0);
+                                            if ev.seq > *entry
+                                                || matches!(ev.kind, RunEventKind::Reset { .. })
+                                            {
+                                                *entry = (*entry).max(ev.seq);
+                                                batch.push(ev);
+                                            }
+                                        };
+                                        push_dedup(first, &mut last_seq_by_run, &mut batch);
+                                        while let Ok(next) = rx.try_recv() {
+                                            push_dedup(next, &mut last_seq_by_run, &mut batch);
+                                            if batch.len() >= 64 {
+                                                break;
+                                            }
+                                        }
+                                        if !batch.is_empty() {
+                                            let frame = WireResponse::push(WirePush::RunEvents {
+                                                subscription_id: sub_id.clone(),
+                                                events: batch,
+                                            });
+                                            if let Ok(text) = serde_json::to_string(&frame)
+                                                && pump_send.send(text).is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    _ = tokio::time::sleep(LONG_POLL_SLICE) => {
+                                        if pump_cancelled.load(Ordering::SeqCst) {
+                                            break;
+                                        }
+                                        if !pump_allow(Capability::Agent) {
+                                            let closed = WireResponse::push(WirePush::SubscriptionClosed {
+                                                subscription_id: sub_id.clone(),
+                                                reason: Some("capability_revoked".into()),
+                                            });
+                                            if let Ok(text) = serde_json::to_string(&closed) {
+                                                let _ = pump_send.send(text);
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            pump_service.unsubscribe_events(&sub_id);
+                            pump_subs.lock().unwrap().remove(&sub_id);
+                        });
+                    }
+                    Err(err) => {
+                        let reply = WireResponse::err(id, err);
+                        if let Ok(text) = serde_json::to_string(&reply) {
+                            let _ = send.send(text);
+                        }
                     }
                 }
-            })
-            .await
-            .unwrap_or_else(|_| {
-                Err(SessionPortError::unavailable(
-                    "Host session worker panicked.",
-                ))
-            });
-
-            let reply = match outcome {
-                Ok(result) => WireResponse {
-                    id,
-                    result: Some(result),
-                    error: None,
-                },
-                Err(error) => WireResponse {
-                    id,
-                    result: None,
-                    error: Some(error),
-                },
-            };
-            if let Ok(text) = serde_json::to_string(&reply) {
-                let _ = send.send(text);
+                continue;
             }
-            inflight.fetch_sub(1, Ordering::SeqCst);
-        });
+            AgentSessionRequest::UnsubscribeEvents { subscription_id } => {
+                let mut removed = service.unsubscribe_events(&subscription_id);
+                if let Some(stop_tx) = active_subs.lock().unwrap().remove(&subscription_id) {
+                    let _ = stop_tx.send(true);
+                    removed = true;
+                }
+                let reply = WireResponse::ok(
+                    id,
+                    AgentSessionResponse::Unsubscribed {
+                        subscription_id,
+                        removed,
+                    },
+                );
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = send.send(text);
+                }
+                continue;
+            }
+            other => {
+                if inflight.fetch_add(1, Ordering::SeqCst) >= MAX_SESSION_REQUESTS_IN_FLIGHT {
+                    inflight.fetch_sub(1, Ordering::SeqCst);
+                    let reply = WireResponse::err(
+                        id,
+                        SessionPortError::unavailable(
+                            "Too many in-flight Agent session requests on this host.",
+                        ),
+                    );
+                    if let Ok(text) = serde_json::to_string(&reply) {
+                        let _ = send.send(text);
+                    }
+                    continue;
+                }
+
+                let service = service.clone();
+                let folder = folder.clone();
+                let resolve_root = resolve_root.clone();
+                let allow = allow.clone();
+                let cancelled = cancelled.clone();
+                let send = send.clone();
+                let inflight = inflight.clone();
+                tokio::spawn(async move {
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        if !allow(Capability::Agent) {
+                            return Err(SessionPortError::permission_denied(
+                                "folder.agent capability is revoked or unavailable.",
+                            ));
+                        }
+                        match other {
+                            AgentSessionRequest::PollEvents { run_id, after_seq } => service
+                                .poll_events_wait(
+                                    &folder,
+                                    &run_id,
+                                    after_seq,
+                                    &allow,
+                                    &cancelled,
+                                    LONG_POLL_TIMEOUT,
+                                )
+                                .map(|events| AgentSessionResponse::Events { events }),
+                            req => {
+                                let folder_root = resolve_root(&folder);
+                                service.handle_with_root(&folder, folder_root, req)
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(SessionPortError::unavailable(
+                            "Host session worker panicked.",
+                        ))
+                    });
+
+                    let reply = match outcome {
+                        Ok(result) => WireResponse::ok(id, result),
+                        Err(error) => WireResponse::err(id, error),
+                    };
+                    if let Ok(text) = serde_json::to_string(&reply) {
+                        let _ = send.send(text);
+                    }
+                    inflight.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        }
     }
 
     cancelled.store(true, Ordering::SeqCst);
+    for (sub_id, stop_tx) in active_subs.lock().unwrap().drain() {
+        let _ = stop_tx.send(true);
+        service.unsubscribe_events(&sub_id);
+    }
     service.wake_waiters();
 }

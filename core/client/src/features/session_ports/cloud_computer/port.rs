@@ -205,7 +205,19 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 
     fn status(&self, session_id: Option<&str>) -> SessionStatus {
-        self.sessions.status(session_id)
+        let mut status = self.sessions.status(session_id);
+        if status.controls.is_empty() {
+            let choice = self.choice.lock().unwrap().clone();
+            let caps = self.capabilities();
+            if let Some(provider) = caps.providers.first() {
+                status.controls = provider.session_controls(
+                    choice.model.as_deref(),
+                    choice.effort.as_deref(),
+                    None,
+                );
+            }
+        }
+        status
     }
 
     fn read_display(

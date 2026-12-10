@@ -271,33 +271,72 @@ impl Computer {
         }
     }
 
-    /// The model choice for `agent`: its Host's models once reached, with a
-    /// chat's own `saved` model (or the computer's choice) selected.
+    /// The model and reasoning-effort controls for `agent`: its Host's models
+    /// (and per-model reasoning efforts) once reached, with a chat's own
+    /// `saved` model (or the computer's choice) selected.
     pub fn controls_for(&self, agent: &str, saved: Option<&str>) -> Vec<AgentSessionControl> {
-        let Some(models) = self.offered(agent).map(|p| &p.models) else {
+        let Some(offered) = self.offered(agent) else {
             return Vec::new();
         };
-        if models.is_empty() {
+        let resolved = offered.resolved_models();
+        if resolved.is_empty() {
             return Vec::new();
         }
-        let known = |id: &&str| models.iter().any(|m| m == id);
-        let value = saved
+        let known = |id: &&str| resolved.iter().any(|m| m.id == *id);
+        let selected_model = saved
             .filter(known)
             .or_else(|| self.models.get(agent).map(String::as_str).filter(known))
-            .or_else(|| models.first().map(String::as_str))
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|m| m.is_default)
+                    .map(|m| m.id.as_str())
+            })
+            .or_else(|| resolved.first().map(|m| m.id.as_str()))
             .map(str::to_owned);
-        vec![AgentSessionControl {
+        let mut controls = vec![AgentSessionControl {
             id: AgentSessionControlId::Model,
-            value,
-            options: models
+            value: selected_model.clone(),
+            options: resolved
                 .iter()
-                .map(|id| AgentSessionControlOption {
-                    value: id.clone(),
-                    label: id.clone(),
+                .map(|m| AgentSessionControlOption {
+                    value: m.id.clone(),
+                    label: m.display_label().to_owned(),
+                    description: m.description.clone(),
+                    efforts: m.reasoning_efforts.clone(),
+                    default_effort: m.effective_default_effort().map(str::to_owned),
                     ..Default::default()
                 })
                 .collect(),
-        }]
+        }];
+        if let Some(active_id) = selected_model.as_deref()
+            && let Some(active_model) = resolved.iter().find(|m| m.id == active_id)
+            && !active_model.reasoning_efforts.is_empty()
+        {
+            let known_effort =
+                |e: &&str| active_model.reasoning_efforts.iter().any(|opt| opt == *e);
+            let selected_effort = self
+                .efforts
+                .get(agent)
+                .map(String::as_str)
+                .filter(known_effort)
+                .or_else(|| active_model.effective_default_effort())
+                .map(str::to_owned);
+            controls.push(AgentSessionControl {
+                id: AgentSessionControlId::Effort,
+                value: selected_effort,
+                options: active_model
+                    .reasoning_efforts
+                    .iter()
+                    .map(|effort| AgentSessionControlOption {
+                        value: effort.clone(),
+                        label: effort.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            });
+        }
+        controls
     }
 
     /// The Agent chosen for new chats on this computer (`Some` when a CLI is
@@ -315,14 +354,19 @@ impl Computer {
     }
 
     fn choice_for(&self, agent: &str) -> AgentChoice {
-        let model = self
-            .controls_for(agent, None)
-            .into_iter()
+        let controls = self.controls_for(agent, None);
+        let model = controls
+            .iter()
             .find(|c| c.id == AgentSessionControlId::Model)
-            .and_then(|c| c.value)
+            .and_then(|c| c.value.clone())
             .or_else(|| self.models.get(agent).cloned());
+        let effort = controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Effort)
+            .and_then(|c| c.value.clone())
+            .or_else(|| self.efforts.get(agent).cloned());
         AgentChoice {
-            effort: self.efforts.get(agent).cloned(),
+            effort,
             agent: agent.to_owned(),
             model,
         }

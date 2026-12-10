@@ -385,16 +385,23 @@ impl AgentsCore {
                 let models: Vec<AgentModelInfo> = project
                     .and_then(|p| p.offered(&agent))
                     .map(|offered| {
-                        offered
-                            .models
-                            .iter()
+                        let resolved = offered.resolved_models();
+                        let has_explicit_default = resolved.iter().any(|m| m.is_default);
+                        resolved
+                            .into_iter()
                             .enumerate()
-                            .map(|(index, id)| AgentModelInfo {
-                                id: id.clone(),
-                                label: id.clone(),
-                                efforts: Vec::new(),
-                                default_effort: None,
-                                is_default: index == 0,
+                            .map(|(index, m)| {
+                                let label = m.display_label().to_owned();
+                                let default_effort =
+                                    m.effective_default_effort().map(str::to_owned);
+                                AgentModelInfo {
+                                    id: m.id,
+                                    label,
+                                    efforts: m.reasoning_efforts,
+                                    default_effort,
+                                    is_default: m.is_default
+                                        || (!has_explicit_default && index == 0),
+                                }
                             })
                             .collect()
                     })
@@ -406,6 +413,13 @@ impl AgentsCore {
                         .and_then(|c| c.value)
                         .or_else(|| p.models.get(&agent).cloned())
                 });
+                let selected_effort = project.and_then(|p| {
+                    p.controls_for(&agent, None)
+                        .into_iter()
+                        .find(|c| c.id == AgentSessionControlId::Effort)
+                        .and_then(|c| c.value)
+                        .or_else(|| p.efforts.get(&agent).cloned())
+                });
                 CliAgentInfo {
                     id: app_id(&agent),
                     label: agent_label(&agent),
@@ -416,7 +430,7 @@ impl AgentsCore {
                     supports_device_code: false,
                     selected: selected.as_deref() == Some(agent.as_str()),
                     selected_model,
-                    selected_effort: project.and_then(|p| p.efforts.get(&agent).cloned()),
+                    selected_effort,
                     models,
                 }
             })

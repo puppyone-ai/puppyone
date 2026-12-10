@@ -236,6 +236,7 @@ pub(super) fn attach_cloud_picker(
                                     ctrl_cb.set_controls(Some(value), None, None)
                                 }
                                 AgentSessionControlId::Effort => {
+                                    port_cb.choose(port_cb.choice().model, Some(value.clone()));
                                     ctrl_cb.set_controls(None, Some(value), None)
                                 }
                                 AgentSessionControlId::Mode => {}

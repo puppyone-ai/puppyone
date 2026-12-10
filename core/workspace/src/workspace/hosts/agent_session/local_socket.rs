@@ -1,0 +1,343 @@
+//! Local Unix-socket (and Windows loopback) transport for Channel 1
+//! (`puppyone-agent-session`), serving the exact same wire protocol and
+//! [`HostAgentSessionService`] as remote SSH connections.
+//!
+//! Security model (mirroring `workspace::hosts::control` and `bridge`):
+//! - Private `0700` directory, `0600` socket (`channel1.sock`), and `0600`
+//!   per-launch random 32-byte token (`channel1.token`) written only after the
+//!   listener is bound.
+//! - Every client presents `LocalHello` with the token and target `folder_id`;
+//!   token verification runs in constant time and `allow(Capability::Agent)` is
+//!   re-checked on every request and push event.
+use super::client::RemoteAgentSessionClient;
+use super::protocol::AGENT_SESSION_PROTOCOL_VERSION;
+use super::server::{HostAgentSessionService, RootResolver};
+use crate::agent::contract::session_port::SessionPortError;
+use crate::platform::{fs as platform_fs, local_ipc};
+use crate::workspace::hosts::identity::save_private;
+use crate::workspace::hosts::lines::Allow;
+use crate::workspace::hosts::protocol::Capability;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf},
+    sync::watch,
+    task::JoinHandle,
+};
+
+pub const LOCAL_CHANNEL1_SOCKET: &str = "channel1.sock";
+pub const LOCAL_CHANNEL1_TOKEN: &str = "channel1.token";
+
+const HELLO_TYPE: &str = "channel1_local_hello";
+const MAX_HELLO_BYTES: usize = 16 * 1024;
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Local Channel 1 socket and token paths inside `dir`.
+pub fn paths(dir: &Path) -> (PathBuf, PathBuf) {
+    (
+        local_ipc::named_endpoint_path(dir, LOCAL_CHANNEL1_SOCKET),
+        dir.join(LOCAL_CHANNEL1_TOKEN),
+    )
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalHello {
+    #[serde(rename = "type")]
+    kind: String,
+    token: String,
+    folder_id: String,
+}
+
+/// Async stream replaying buffered prefix bytes read during handshake before
+/// delegating to `inner`.
+struct PrefixedStream<S> {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: S,
+}
+
+impl<S> PrefixedStream<S> {
+    fn new(prefix: Vec<u8>, inner: S) -> Self {
+        Self {
+            prefix,
+            pos: 0,
+            inner,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for PrefixedStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.pos < self.prefix.len() {
+            let remaining = self.prefix.len() - self.pos;
+            let count = remaining.min(buf.remaining());
+            buf.put_slice(&self.prefix[self.pos..self.pos + count]);
+            self.pos += count;
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for PrefixedStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    !a.is_empty()
+        && a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+fn generate_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        bytes,
+    ))
+}
+
+async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    if *shutdown.borrow() {
+        return;
+    }
+    while shutdown.changed().await.is_ok() {
+        if *shutdown.borrow() {
+            return;
+        }
+    }
+}
+
+/// Running local Unix-socket server serving Channel 1 over `local_ipc`.
+///
+/// Stopping (or dropping) closes the listener and removes the socket and token
+/// files.
+pub struct LocalChannel1Server {
+    socket: PathBuf,
+    token_file: PathBuf,
+    shutdown: watch::Sender<bool>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl LocalChannel1Server {
+    /// Binds the local Channel 1 endpoint under `dir`, writes the `0600` token,
+    /// and starts serving connections using `service`.
+    pub async fn bind(
+        dir: PathBuf,
+        service: Arc<HostAgentSessionService>,
+        resolve_root: RootResolver,
+        allow: Allow,
+    ) -> io::Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        let _ = platform_fs::set_private_dir_permissions(&dir);
+        let (socket, token_file) = paths(&dir);
+        let token = generate_token()?;
+        let listener = local_ipc::Listener::bind(&socket).await?;
+        save_private(&token_file, token.as_bytes()).map_err(io::Error::other)?;
+
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let sock_cleanup = socket.clone();
+        let tok_cleanup = token_file.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let mut stream = tokio::select! {
+                    _ = wait_shutdown(&mut shutdown_rx) => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok(stream) => stream,
+                        Err(_) => break,
+                    },
+                };
+                let service = service.clone();
+                let resolve_root = resolve_root.clone();
+                let allow = allow.clone();
+                let token = token.clone();
+                let mut conn_shutdown = shutdown_rx.clone();
+                tokio::spawn(async move {
+                    let mut raw = Vec::new();
+                    let mut reader = BufReader::new(&mut stream);
+                    let read =
+                        tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut raw))
+                            .await;
+                    let rest = reader.buffer().to_vec();
+                    drop(reader);
+                    if !matches!(read, Ok(Ok(n)) if n > 0 && n <= MAX_HELLO_BYTES) {
+                        return;
+                    }
+                    let Ok(hello) = serde_json::from_slice::<LocalHello>(&raw) else {
+                        return;
+                    };
+                    if hello.kind != HELLO_TYPE
+                        || !constant_time_eq(&hello.token, &token)
+                        || hello.folder_id.trim().is_empty()
+                    {
+                        return;
+                    }
+                    if !allow(Capability::Agent) {
+                        let _ = stream
+                            .write_all(b"{\"type\":\"reject\",\"code\":\"permission_denied\"}\n")
+                            .await;
+                        let _ = stream.flush().await;
+                        return;
+                    }
+                    let welcome = format!(
+                        "{{\"type\":\"welcome\",\"protocolVersion\":{AGENT_SESSION_PROTOCOL_VERSION}}}\n"
+                    );
+                    if stream.write_all(welcome.as_bytes()).await.is_err()
+                        || stream.flush().await.is_err()
+                    {
+                        return;
+                    }
+                    let prefixed = PrefixedStream::new(rest, stream);
+                    tokio::select! {
+                        _ = super::server::serve(
+                            prefixed,
+                            service,
+                            hello.folder_id,
+                            resolve_root,
+                            allow,
+                        ) => {}
+                        _ = wait_shutdown(&mut conn_shutdown) => {}
+                    }
+                });
+            }
+            let _ = std::fs::remove_file(&sock_cleanup);
+            let _ = std::fs::remove_file(&tok_cleanup);
+        });
+
+        Ok(Self {
+            socket,
+            token_file,
+            shutdown,
+            task: Some(task),
+        })
+    }
+
+    pub fn socket_path(&self) -> &Path {
+        &self.socket
+    }
+
+    pub fn token_path(&self) -> &Path {
+        &self.token_file
+    }
+
+    /// Gracefully stops the listener and awaits cleanup.
+    pub async fn stop(mut self) {
+        let _ = self.shutdown.send(true);
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_file(&self.token_file);
+    }
+}
+
+impl Drop for LocalChannel1Server {
+    fn drop(&mut self) {
+        let _ = self.shutdown.send(true);
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_file(&self.token_file);
+    }
+}
+
+/// Connects a Channel 1 [`RemoteAgentSessionClient`] to a local
+/// [`LocalChannel1Server`] listening under `dir`.
+pub async fn connect_local_socket(
+    dir: &Path,
+    folder_id: &str,
+) -> Result<RemoteAgentSessionClient, SessionPortError> {
+    let (socket, token_file) = paths(dir);
+    let token = std::fs::read_to_string(&token_file)
+        .map_err(|_| SessionPortError::unavailable("Local Host Channel 1 token is unavailable."))?;
+    let token = token.trim().to_owned();
+    if token.is_empty() {
+        return Err(SessionPortError::unavailable(
+            "Local Host Channel 1 token is empty.",
+        ));
+    }
+    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, local_ipc::connect(&socket))
+        .await
+        .map_err(|_| SessionPortError::unavailable("Timed out connecting to local Channel 1."))?
+        .map_err(|err| {
+            SessionPortError::unavailable(format!("Unable to connect to local Channel 1: {err}"))
+        })?;
+
+    let hello = LocalHello {
+        kind: HELLO_TYPE.into(),
+        token,
+        folder_id: folder_id.to_owned(),
+    };
+    let mut line = serde_json::to_string(&hello)
+        .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|_| SessionPortError::unavailable("Local Channel 1 closed during hello."))?;
+    stream
+        .flush()
+        .await
+        .map_err(|_| SessionPortError::unavailable("Local Channel 1 closed during hello."))?;
+
+    let mut reply_raw = Vec::new();
+    let mut reader = BufReader::new(&mut stream);
+    let read = tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut reply_raw)).await;
+    let rest = reader.buffer().to_vec();
+    drop(reader);
+    if !matches!(read, Ok(Ok(n)) if n > 0 && n <= 4096) {
+        return Err(SessionPortError::unavailable(
+            "Local Host Channel 1 closed before welcome.",
+        ));
+    }
+    let reply: Value = serde_json::from_slice(&reply_raw).map_err(|_| {
+        SessionPortError::unavailable("Local Host Channel 1 returned malformed handshake reply.")
+    })?;
+    match reply["type"].as_str() {
+        Some("welcome") => {
+            let prefixed = PrefixedStream::new(rest, stream);
+            Ok(RemoteAgentSessionClient::new(prefixed))
+        }
+        Some("reject") if reply["code"].as_str() == Some("permission_denied") => {
+            Err(SessionPortError::permission_denied(
+                "folder.agent capability is revoked or unavailable.",
+            ))
+        }
+        _ => Err(SessionPortError::unavailable(
+            "Local Host Channel 1 refused connection.",
+        )),
+    }
+}
