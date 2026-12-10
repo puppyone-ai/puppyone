@@ -932,7 +932,11 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         });
         s.receive(w, cx);
     });
-    cx.run_until_parked();
+    // The folder is read on worker threads: Changes (below) does nothing
+    // until it is open.
+    settle_cloud(&view, cx, "workspace opened", &|s, cx| {
+        s.files(cx).workspace.is_some()
+    });
     draw(cx);
 
     // Embedded Preview editor sits under inspector-drawer-header, so it must
