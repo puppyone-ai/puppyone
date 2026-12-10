@@ -12,7 +12,7 @@ use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as Ma
 use po_client::features::session_ports::cloud_computer::{built_in_agent, cloud_computer_agent};
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{catalog, machines, services};
-use po_workspace::workspace::computer_identity::{ComputerIdentity, resolve_cloud_entries};
+use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
 
 use crate::{Change, Shared};
 
@@ -219,6 +219,98 @@ fn build_computers(
     computers
 }
 
+/// Makes a new Cloud Computer, as desktop's New cloud machine sheet does: one
+/// Cloud Project in the account's own Space (or the first Space that takes
+/// new ones) wearing `shape` (`imacg3`, …) and `color` (`#RRGGBB`).
+/// `operation` names the one intent, so a retried tap makes one computer.
+/// The computer joins [`State::computers`] at once; its compute starts the
+/// first time something opens it (a chat, its files, its screen).
+pub(crate) fn create_computer(
+    shared: &Arc<Shared>,
+    name: &str,
+    shape: &str,
+    color: &str,
+    operation: &str,
+) -> Result<String, crate::MobileError> {
+    let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
+    let Some(binding) = binding(shared) else {
+        return Err(failed("Sign in to make a cloud computer."));
+    };
+    let space = {
+        let p = shared.places.lock().unwrap();
+        space_for_new(&p.spaces).map(|s| (s.id.clone(), s.name.clone()))
+    };
+    let Some((space_id, space_name)) = space else {
+        return Err(failed("No Space here can take a new cloud computer."));
+    };
+    let identity = ComputerIdentity {
+        name: None,
+        shape: ComputerShape::parse_id(shape).unwrap_or_default(),
+        color: services::parse_hex_color(color)
+            .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(operation).color),
+        banner_color: None,
+        banner: None,
+    };
+    let client = services::Client::new(Arc::new(services::BrokerTransport {
+        broker: shared.broker.clone(),
+        binding,
+        cancel: po_workspace::cloud::auth::Cancellation::default(),
+    }));
+    let project = client
+        .create_project_with_appearance(name, &space_id, operation, Some(&identity.to_cloud_appearance()))
+        .map_err(|e| failed(create_error(&e)))?;
+
+    let mut p = shared.places.lock().unwrap();
+    if !p.computers.iter().any(|c| c.id == project.id) {
+        p.computers.insert(
+            0,
+            ComputerInfo {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                kind: ComputerKind::Cloud,
+                shape: identity.shape.id().to_owned(),
+                color: services::format_hex_color(identity.color),
+                space_id: Some(space_id),
+                space_name: Some(space_name),
+                updated_ms: Some(now_ms()),
+                can_rename: true,
+                can_delete: true,
+            },
+        );
+    }
+    drop(p);
+    shared.events.changed(Change::Computers);
+    refresh(shared);
+    Ok(project.id)
+}
+
+/// Where a new computer goes: the account's own Space, else the first Space
+/// that takes new computers.
+fn space_for_new(spaces: &[SpaceInfo]) -> Option<&SpaceInfo> {
+    spaces
+        .iter()
+        .find(|s| s.is_default && s.can_create_projects)
+        .or_else(|| spaces.iter().find(|s| s.can_create_projects))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// What went wrong, in the words desktop's sheet uses.
+fn create_error(error: &services::Error) -> &'static str {
+    match (error, error.status_code()) {
+        (services::Error::ProjectLimitReached, _) => "Your plan has no room for another cloud computer.",
+        (services::Error::Unavailable, _) => "Can't reach PuppyOne Cloud. Check your connection and try again.",
+        (_, Some(401)) => "Sign in again to make a cloud computer.",
+        (_, Some(403)) => "You can't make cloud computers in this Space.",
+        _ => "Couldn't make the cloud computer. Try again.",
+    }
+}
+
 /// Probes whether the cloud computer is running (no wake) and, when it is,
 /// reads its Host's chat list (both the built-in PuppyOne Agent and pinned
 /// CLIs). The app hears `Change::Sessions` when the Host answers.
@@ -262,4 +354,38 @@ pub(crate) fn host_session_info(
         owner_name: None,
         updated_at: chat.updated_at.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {
+        SpaceInfo { id: id.into(), name: id.into(), is_default, can_create_projects }
+    }
+
+    #[test]
+    fn a_new_computer_goes_to_the_own_space_first() {
+        let spaces = [space("team", false, true), space("me", true, true)];
+        assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));
+    }
+
+    #[test]
+    fn without_room_in_the_own_space_it_goes_to_a_team_that_takes_it() {
+        let spaces = [space("me", true, false), space("viewer", false, false), space("team", false, true)];
+        assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("team"));
+        assert!(space_for_new(&[space("me", true, false)]).is_none());
+        assert!(space_for_new(&[]).is_none());
+    }
+
+    #[test]
+    fn creation_errors_read_like_desktops() {
+        assert_eq!(
+            create_error(&services::Error::ProjectLimitReached),
+            "Your plan has no room for another cloud computer."
+        );
+        assert_eq!(create_error(&services::Error::Status(401)), "Sign in again to make a cloud computer.");
+        assert_eq!(create_error(&services::Error::Status(403)), "You can't make cloud computers in this Space.");
+        assert_eq!(create_error(&services::Error::Status(500)), "Couldn't make the cloud computer. Try again.");
+    }
 }

@@ -5,8 +5,10 @@ enum Route: Hashable {
     case chat(String)
     /// A computer's page: its chats, and the row of all computers in the bar.
     case computer(String)
-    /// What's on it: files, screen, settings.
+    /// Exploring it: its files and, on a cloud computer, its screen. Its settings open from the top right.
     case computerDetails(String)
+    /// Its settings (name, look, sleep, history, restart, delete).
+    case computerSettings(String)
     /// Its history (your own computer's: what changed in git), reached from its settings.
     case history(String)
     case folder(String, [String])
@@ -21,14 +23,16 @@ enum Route: Hashable {
 
     var computerId: String? {
         switch self {
-        case .computer(let c), .computerDetails(let c), .history(let c), .folder(let c, _), .file(let c, _),
+        case .computer(let c), .computerDetails(let c), .computerSettings(let c), .history(let c),
+             .folder(let c, _), .file(let c, _),
              .commit(let c, _), .diff(let c, _, _), .terminal(let c, _): c
         default: nil
         }
     }
 }
 
-enum ComputerTab: String, CaseIterable { case files = "Files", screen = "Screen", settings = "Settings" }
+/// The pages you explore a computer by. Its settings are not one of them: they open from the top right.
+enum ComputerTab: String, CaseIterable { case files = "Files", screen = "Screen" }
 enum Appearance: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
 enum Decision: Sendable { case once, always, deny }
 

@@ -271,7 +271,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     // MARK: ComputerProvisioning
 
-    func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String? {
+    var choosesSizeAndRegion: Bool { true }
+
+    func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        operation: String) async throws -> String {
         let id = nextId("m")
         computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
                                   size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))

@@ -185,10 +185,15 @@ protocol ComputerAdmin: AnyObject {
     func deleteComputer(computerId: String)
 }
 
-/// Making new computers and following their set-up (only `SampleBackend`).
+/// Making new cloud computers and following their set-up.
 @MainActor
 protocol ComputerProvisioning: AnyObject {
-    func createComputer(name: String, shape: String, color: String, size: String, region: String) -> String?
+    /// Whether a new computer's size and region can be chosen (the cloud picks them for now).
+    var choosesSizeAndRegion: Bool { get }
+    /// Makes the computer and returns its id. `operation` is one id per intent: a retried tap reuses it,
+    /// so it never makes two.
+    func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        operation: String) async throws -> String
     func createProgress(computerId: String) -> Double?
 }
 
