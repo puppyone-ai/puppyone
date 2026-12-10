@@ -41,6 +41,8 @@ const PROBE_FOLDER_ID: &str = "__probe__";
 const MAX_HELLO_BYTES: usize = 16 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const PROBE_HELLO_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Handshake metadata returned by a local [`LocalChannel1Server`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,9 +339,14 @@ pub async fn connect_local_socket(
 /// Probes the local Channel 1 server under `dir` and returns its
 /// [`LocalWelcome`] metadata without opening a folder session.
 pub async fn probe_local_socket_version(dir: &Path) -> Result<LocalWelcome, SessionPortError> {
-    connect_local_socket_with_welcome(dir, PROBE_FOLDER_ID)
-        .await
-        .map(|(_, welcome)| welcome)
+    connect_local_socket_with_timeouts(
+        dir,
+        PROBE_FOLDER_ID,
+        PROBE_CONNECT_TIMEOUT,
+        PROBE_HELLO_TIMEOUT,
+    )
+    .await
+    .map(|(_, welcome)| welcome)
 }
 
 /// Connects a Channel 1 [`RemoteAgentSessionClient`] to a local
@@ -348,6 +355,15 @@ pub async fn probe_local_socket_version(dir: &Path) -> Result<LocalWelcome, Sess
 pub async fn connect_local_socket_with_welcome(
     dir: &Path,
     folder_id: &str,
+) -> Result<(RemoteAgentSessionClient, LocalWelcome), SessionPortError> {
+    connect_local_socket_with_timeouts(dir, folder_id, CONNECT_TIMEOUT, HELLO_TIMEOUT).await
+}
+
+async fn connect_local_socket_with_timeouts(
+    dir: &Path,
+    folder_id: &str,
+    connect_timeout: Duration,
+    hello_timeout: Duration,
 ) -> Result<(RemoteAgentSessionClient, LocalWelcome), SessionPortError> {
     let (socket, token_file) = paths(dir);
     let token = std::fs::read_to_string(&token_file)
@@ -358,7 +374,7 @@ pub async fn connect_local_socket_with_welcome(
             "Local Host Channel 1 token is empty.",
         ));
     }
-    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, local_ipc::connect(&socket))
+    let mut stream = tokio::time::timeout(connect_timeout, local_ipc::connect(&socket))
         .await
         .map_err(|_| SessionPortError::unavailable("Timed out connecting to local Channel 1."))?
         .map_err(|err| {
@@ -384,7 +400,7 @@ pub async fn connect_local_socket_with_welcome(
 
     let mut reply_raw = Vec::new();
     let mut reader = BufReader::new(&mut stream);
-    let read = tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut reply_raw)).await;
+    let read = tokio::time::timeout(hello_timeout, reader.read_until(b'\n', &mut reply_raw)).await;
     let rest = reader.buffer().to_vec();
     drop(reader);
     if !matches!(read, Ok(Ok(n)) if n > 0 && n <= 4096) {

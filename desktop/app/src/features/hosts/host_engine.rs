@@ -96,6 +96,47 @@ fn connect_at(
     }
 }
 
+/// Gracefully asks the local PuppyOne Host serving `data_dir` to shut down
+/// before an in-place application update installs (critical on Windows, where
+/// a lingering `--puppyone-host` holds an OS image lock on `puppy-one-rust.exe`).
+/// Bounded to a few seconds and safe to call when no Host is running.
+pub fn stop_for_update(data_dir: &Path) {
+    if in_process() {
+        return;
+    }
+    let dir = crate::workspace::hosts::process::state_dir(data_dir);
+    crate::workspace::hosts::remote::runtime().block_on(async move {
+        let connect = || {
+            crate::workspace::hosts::control::connect(
+                &dir,
+                "desktop",
+                std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),
+                std::sync::Arc::new(|_, _| {}),
+                || {},
+            )
+        };
+        let Ok(Ok(peer)) =
+            tokio::time::timeout(std::time::Duration::from_millis(500), connect()).await
+        else {
+            return;
+        };
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            peer.call("shutdown", serde_json::json!({})),
+        )
+        .await;
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            if !matches!(
+                tokio::time::timeout(std::time::Duration::from_millis(200), connect()).await,
+                Ok(Ok(_))
+            ) {
+                break;
+            }
+        }
+    });
+}
+
 /// Runs the Host process with the engine: the same composition as the
 /// headless `puppyone-host` (the engine with the products, the local Host
 /// socket, Channel 1 on the same engine), with this app's data, the
