@@ -2,6 +2,11 @@
 //! products, the local Host socket for this computer's clients, and the
 //! Cloud's device connection whose Channel 1 drives the same engine.
 //!
+//! The Built-in Agent's model connections are this computer's: the ones
+//! saved in the Host's data directory (`model-connections.json`), read when
+//! the Host starts. PuppyOne's managed compute needs a signed-in person and
+//! is not offered by a Host on its own.
+//!
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::build_window_host_agent_executor;
@@ -10,6 +15,7 @@ use super::file_keys::{FileKeys, key_dir};
 use super::records::records_location;
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::host::host_server::HostServer;
+use crate::agent::model_connections::ModelConnectionService;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
 use crate::workspace::hosts::service::Gateways;
 use po_providers::{AgentHostOptions, start_production_host};
@@ -46,6 +52,7 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     };
     let handle = match start_production_host(AgentHostOptions {
         records,
+        model_connections: Some(ModelConnectionService::new(config.data_dir.clone(), None)),
         user_data_path: config.data_dir.clone(),
         app_version: config.version.clone(),
         executable_path: std::env::current_exe()
@@ -99,3 +106,7 @@ fn drain(handle: &AgentHostHandle) {
 #[cfg(test)]
 #[path = "serve_tests.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+#[path = "serve_agent_tests.rs"]
+mod agent_tests;

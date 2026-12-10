@@ -44,13 +44,16 @@ pub struct RemoteRecordsEndpoint {
 }
 
 impl RemoteRecordsEndpoint {
-    /// `base_url` with requests signed by `sign`, over the default client
-    /// (the system's proxy settings apply).
+    /// `base_url` with requests signed by `sign`, over a client with the
+    /// system's proxy settings (PAC / WPAD / OS settings; loopback direct).
     pub fn new(base_url: String, sign: SignRequest) -> Self {
+        let client = crate::platform::proxy::system(reqwest::Client::builder())
+            .build()
+            .unwrap_or_default();
         Self {
             base_url,
             sign,
-            client: reqwest::Client::new(),
+            client,
         }
     }
 }
