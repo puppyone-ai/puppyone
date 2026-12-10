@@ -109,12 +109,15 @@ pub struct SourceLink {
     pub excerpt: Excerpt,
 }
 
-/// What one source says: its links and (Markdown) its heading outline.
+/// What one source says: its links, (Markdown) its heading outline and
+/// (CSV) its header names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedSource {
     pub format: SourceFormat,
     pub links: Vec<SourceLink>,
     pub headings: Vec<OutlineHeading>,
+    /// A table's header cells, when its first record is a header.
+    pub columns: Vec<String>,
 }
 
 /// A parse result and what it was parsed from.
@@ -185,23 +188,31 @@ pub fn parse_source(path: &str, text: &str) -> Option<ParsedSource> {
                 format: SourceFormat::Markdown,
                 links,
                 headings: scan.headings,
+                columns: Vec::new(),
             }
         }
-        SourceFormat::Csv => ParsedSource {
-            format: SourceFormat::Csv,
-            links: csv_links(path, text),
-            headings: Vec::new(),
-        },
+        SourceFormat::Csv => {
+            let parsed = csv::parse(text, csv::infer_delimiter(path, text));
+            let header = csv::infer_header(&parsed.rows);
+            ParsedSource {
+                format: SourceFormat::Csv,
+                links: csv_links(&parsed.rows, header),
+                headings: Vec::new(),
+                columns: if header {
+                    parsed.rows[0].clone()
+                } else {
+                    Vec::new()
+                },
+            }
+        }
     })
 }
 
 /// Cells whose whole value is a workspace reference, numbered as the row
 /// anchors number records.
-fn csv_links(path: &str, text: &str) -> Vec<SourceLink> {
-    let parsed = csv::parse(text, csv::infer_delimiter(path, text));
-    let header = csv::infer_header(&parsed.rows);
+fn csv_links(rows: &[Vec<String>], header: bool) -> Vec<SourceLink> {
     let mut links = Vec::new();
-    for (record, cells) in parsed.rows.iter().enumerate() {
+    for (record, cells) in rows.iter().enumerate() {
         // The header record has no row anchor.
         let Some(row) = (record + 1)
             .checked_sub(usize::from(header))
@@ -438,6 +449,44 @@ impl BacklinkIndex {
             .filter(|s| s.parsed.format == SourceFormat::Markdown)
             .map(|s| s.parsed.headings.as_slice())
     }
+
+    /// A table's columns as the anchors that name them on its first record
+    /// (`row=1&col=Price`), as last read: `None` for a table without a
+    /// header record. A header name shared by two columns is named by its
+    /// number.
+    pub fn column_anchors(&self, path: &str) -> Option<Vec<ColumnAnchor>> {
+        let source = self
+            .sources
+            .get(path)
+            .filter(|s| s.parsed.format == SourceFormat::Csv && !s.parsed.columns.is_empty())?;
+        let columns = &source.parsed.columns;
+        let lower: Vec<String> = columns.iter().map(|c| c.trim().to_lowercase()).collect();
+        Some(
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let unique = lower.iter().filter(|l| **l == lower[i]).count() == 1;
+                    ColumnAnchor {
+                        name: name.trim().to_owned(),
+                        fragment: anchor::fragment(
+                            1,
+                            Some((i + 1, unique.then_some(name.as_str()))),
+                        ),
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+/// A table column a link can name (`[[data.csv#row=1&col=Price]]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnAnchor {
+    /// The header cell, trimmed.
+    pub name: String,
+    /// The fragment naming the column on the first record.
+    pub fragment: String,
 }
 
 /// The document a link opens, as navigation resolves it, and the fragment

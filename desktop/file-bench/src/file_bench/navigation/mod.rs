@@ -8,10 +8,32 @@ use crate::file_bench::viewers::markdown::{find_links, find_wiki_links};
 pub mod backlinks;
 mod index;
 mod listing;
-pub use backlinks::{Backlink, BacklinkIndex, Location};
+pub use backlinks::{Backlink, BacklinkIndex, ColumnAnchor, Location};
 pub use index::{Document, ReferenceContext, ReferenceIndex, target_fragment};
 pub(crate) use index::{markdown_target, percent_decode};
 pub use listing::{FileStamp, MAX_LISTED_ENTRIES, SKIPPED_FOLDERS, WorkspaceFiles};
+
+/// What link completion (`[[`, `](`) reads besides the [`ReferenceContext`]
+/// a document's links resolve against: other documents' headings and table
+/// columns, and how the host draws a file.
+#[derive(Clone, Debug, Default)]
+pub struct CompletionContext {
+    /// The workspace's backlink index (its sources' heading outlines and
+    /// header names), once built.
+    pub outlines: Option<std::sync::Arc<BacklinkIndex>>,
+    /// The file icon theme suggestion rows draw files with.
+    pub icon_theme: String,
+}
+
+impl PartialEq for CompletionContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.icon_theme == other.icon_theme
+            && match (&self.outlines, &other.outlines) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {

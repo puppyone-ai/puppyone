@@ -212,6 +212,7 @@ pub struct DocumentEditor {
     native_pointer_zone: Option<(u64, crate::web_host::RevealZoneRegistration, Task<()>)>,
     extensions: Option<ExtensionHost>,
     references: Option<crate::file_bench::navigation::ReferenceContext>,
+    completion: Option<crate::file_bench::navigation::CompletionContext>,
     workspace: Option<Arc<crate::workspace::Workspace>>,
     /// Per-instance document context delivered by `HostMessage::Context` (`RG-10`, `RG-11`).
     active_context: Option<(String, DocumentContext)>,
@@ -309,6 +310,7 @@ impl DocumentEditor {
             native_pointer_zone: None,
             extensions: None,
             references: None,
+            completion: None,
             workspace: None,
             active_context: None,
             displayed: None,
@@ -358,6 +360,29 @@ impl DocumentEditor {
         }
         if let Some(msg) = panicked {
             self.degrade_to_faulted("set_reference_context", msg, cx);
+        }
+    }
+
+    /// What link completion offers besides the reference context.
+    pub fn set_completion_context(
+        &mut self,
+        context: Option<crate::file_bench::navigation::CompletionContext>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.completion == context {
+            return;
+        }
+        self.completion = context.clone();
+        let mut panicked = None;
+        if let Some(surface) = &self.surface
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                surface.set_completion_context(context, cx)
+            }))
+        {
+            panicked = Some(panic_payload_summary(payload));
+        }
+        if let Some(msg) = panicked {
+            self.degrade_to_faulted("set_completion_context", msg, cx);
         }
     }
 
@@ -732,9 +757,11 @@ impl DocumentEditor {
 
     fn bind_surface(&mut self, surface: Box<dyn ViewerSurface>, id: &str, cx: &mut Context<Self>) {
         let refs = self.references.clone();
+        let completion = self.completion.clone();
         let inset = self.chrome_inset;
         let _ = catch_unwind(AssertUnwindSafe(|| {
             surface.set_reference_context(refs, cx);
+            surface.set_completion_context(completion, cx);
             surface.set_chrome_inset(inset, cx);
         }));
         let host = cx.weak_entity();

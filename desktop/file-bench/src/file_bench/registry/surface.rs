@@ -186,6 +186,14 @@ pub trait ViewerSurface {
         _cx: &mut App,
     ) {
     }
+    /// What link completion offers besides the reference context (other
+    /// documents' headings and columns), owned by the shell.
+    fn set_completion_context(
+        &self,
+        _context: Option<crate::file_bench::navigation::CompletionContext>,
+        _cx: &mut App,
+    ) {
+    }
     /// The element the pane shows.
     fn element(&self) -> AnyElement;
     /// Report changes; `None` for surfaces that never change.
