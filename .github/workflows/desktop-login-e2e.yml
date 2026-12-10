@@ -1,0 +1,27 @@
+name: Desktop email sign-in (end to end)
+
+# Calls the reusable end-to-end Desktop <-> Web sign-in check in puppyone-cloud
+# so every Desktop PR verifies real Rust authentication (`po-workspace`
+# `cloud::auth`) against the paired Cloud Web `/login` page and local Supabase.
+#
+# Pairing: Desktop qubits <-> Cloud qubits, Desktop main <-> Cloud main.
+
+on:
+  pull_request:
+    branches: [qubits, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [qubits, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  email-sign-in:
+    uses: puppyone-ai/puppyone-cloud/.github/workflows/desktop-login-e2e.yml@qubits
+    with:
+      desktop_repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      desktop_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      cloud_ref: ${{ github.base_ref == 'main' && 'main' || (github.ref_name == 'main' && 'main' || 'qubits') }}
+      harness_ref: qubits

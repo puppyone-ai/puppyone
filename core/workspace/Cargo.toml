@@ -8,6 +8,13 @@ publish = false
 [lib]
 doctest = false
 
+[[bin]]
+name = "cloud-auth-e2e"
+path = "bin/cloud-auth-e2e.rs"
+required-features = ["test-support"]
+test = false
+bench = false
+
 [dependencies]
 po-contracts = { path = "../contracts" }
 po-platform = { path = "../platform" }
