@@ -59,11 +59,45 @@ impl EditorArea {
         let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
         for (slot, editor) in hosts {
             let references = self.references(slot, cx);
+            let completion = self.completion(slot, cx);
             editor.update(cx, |s, cx| {
                 s.set_reference_context(references, cx);
+                s.set_completion_context(completion, cx);
             });
         }
         cx.notify();
+    }
+    /// Hands every open editor the workspace's new backlink index (the
+    /// headings and columns `[[Note#` completion offers).
+    pub fn refresh_completion(&mut self, cx: &mut Context<Self>) {
+        let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
+        for (slot, editor) in hosts {
+            let completion = self.completion(slot, cx);
+            editor.update(cx, |s, cx| s.set_completion_context(completion, cx));
+        }
+        cx.notify();
+    }
+    /// What link completion offers a document besides its references: the
+    /// headings and columns of the other documents of its workspace, from
+    /// the workspace's backlink index.
+    pub(super) fn completion(
+        &self,
+        slot: u64,
+        cx: &mut App,
+    ) -> Option<crate::file_bench::navigation::CompletionContext> {
+        if self.file_mode {
+            return None;
+        }
+        let workspace = self.docs.read(cx).slot(slot)?.workspace.clone()?;
+        let outlines = self
+            .explorer
+            .read(cx)
+            .backlinks(&workspace)
+            .and_then(|state| state.index);
+        Some(crate::file_bench::navigation::CompletionContext {
+            outlines,
+            icon_theme: self.preferences.read(cx).state.file_icon_theme.clone(),
+        })
     }
     /// The references a document's links resolve against; a lone file has
     /// no neighbours (`EMPTY_MARKDOWN_WORKSPACE_ENVIRONMENT`).
@@ -145,6 +179,7 @@ impl EditorArea {
                             | HostMessage::Oversized { .. }
                     );
                 let references = self.references(slot, cx);
+                let completion = self.completion(slot, cx);
                 let workspace = self
                     .docs
                     .read(cx)
@@ -152,6 +187,7 @@ impl EditorArea {
                     .and_then(|s| s.workspace.clone());
                 let replies = self.hosts[&slot].update(cx, |s, cx| {
                     s.set_reference_context(references, cx);
+                    s.set_completion_context(completion, cx);
                     s.set_workspace(workspace);
                     s.receive(&message, window, cx)
                 });
@@ -320,6 +356,7 @@ impl EditorArea {
         let hosts: Vec<_> = self.hosts.iter().map(|(s, e)| (*s, e.clone())).collect();
         for (slot, editor) in hosts {
             let references = self.references(slot, cx);
+            let completion = self.completion(slot, cx);
             let blocked = gate.modal
                 || gate.home
                 || !visible.contains(&slot)
@@ -335,6 +372,7 @@ impl EditorArea {
             let failure = docs.read_failure(slot);
             editor.update(cx, |s, cx| {
                 s.set_reference_context(references, cx);
+                s.set_completion_context(completion, cx);
                 s.read_only = read_only;
                 s.set_reading(loading, failure, cx);
                 s.gate(blocked, gate.dark, window, cx);

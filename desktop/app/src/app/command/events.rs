@@ -2480,9 +2480,10 @@ impl Shell {
                 self.sync_cloud_home_previews(cx);
                 return cx.notify();
             }
-            // The editors' backlink counts read the index when they draw.
+            // The editors' backlink counts read the index when they draw;
+            // link completion is handed it.
             SessionEvent::BacklinksChanged => {
-                self.editor.update(cx, |_, cx| cx.notify());
+                self.editor.update(cx, |e, cx| e.refresh_completion(cx));
                 return;
             }
             SessionEvent::LoadChildren(path) => {
