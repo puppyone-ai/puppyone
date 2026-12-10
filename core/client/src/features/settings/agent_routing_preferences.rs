@@ -240,28 +240,26 @@ mod unit_tests {
 
     /// WorkBuddy as the app registers it: a product reached only through its
     /// two channels. Core has no provider registry of its own, so its tests
-    /// bring the one entry these rules read.
+    /// bring the one entry these rules read without replacing unrelated
+    /// providers registered by parallel tests.
     fn registered() {
         use crate::agent::contract::provider_catalog::{
-            ChatRecipeVariant, ProviderId, ProviderSpec, register_providers,
+            ChatRecipeVariant, ProviderId, ProviderSpec, register_provider,
         };
         use std::borrow::Cow;
-        fn specs() -> Vec<ProviderSpec> {
-            let channel = |id: &'static str| ChatRecipeVariant {
-                runtime_id: Cow::Borrowed(id),
-                local_agent_id: Cow::Borrowed(id),
-                label: Cow::Borrowed(id),
-            };
-            vec![ProviderSpec {
-                id: ProviderId::new("workbuddy"),
-                chat_variants: Cow::Owned(vec![
-                    channel("workbuddy-china"),
-                    channel("workbuddy-international"),
-                ]),
-                ..ProviderSpec::default()
-            }]
-        }
-        register_providers(specs());
+        let channel = |id: &'static str| ChatRecipeVariant {
+            runtime_id: Cow::Borrowed(id),
+            local_agent_id: Cow::Borrowed(id),
+            label: Cow::Borrowed(id),
+        };
+        register_provider(ProviderSpec {
+            id: ProviderId::new("workbuddy"),
+            chat_variants: Cow::Owned(vec![
+                channel("workbuddy-china"),
+                channel("workbuddy-international"),
+            ]),
+            ..ProviderSpec::default()
+        });
     }
 
     #[test]

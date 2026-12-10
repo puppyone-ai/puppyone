@@ -753,8 +753,8 @@ mod integration_tests {
         cx.executor().allow_parking();
         let host = start_host();
         let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let one = std::fs::canonicalize(one.path()).unwrap();
-        let two = std::fs::canonicalize(two.path()).unwrap();
+        let one = crate::platform::paths::canonical_user_path(one.path()).unwrap();
+        let two = crate::platform::paths::canonical_user_path(two.path()).unwrap();
         cx.update(|cx| install_for_test(host.clone(), cx));
         let chats = cx.new(|_| {
             let mut chats = AgentChats::new(9);
@@ -811,7 +811,7 @@ mod integration_tests {
         cx.executor().allow_parking();
         let host = start_host();
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
         std::fs::write(root.join("index.html"), "<h1>Hello</h1>").unwrap();
         cx.update(|cx| install_for_test(host.clone(), cx));
         let chats = cx.new(|_| {

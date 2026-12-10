@@ -3862,7 +3862,7 @@ mod integration_tests {
         let temp = tempfile::tempdir().unwrap();
         let shared_root = temp.path().join("granted-repo");
         std::fs::create_dir_all(&shared_root).unwrap();
-        let root = shared_root.canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
         let root_str = root.to_string_lossy().into_owned();
         let db_path = temp.path().join("machine-a/agent-runtime/chats.sqlite");
 

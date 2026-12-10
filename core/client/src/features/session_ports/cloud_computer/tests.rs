@@ -23,10 +23,10 @@ fn ensure_test_catalog() {
     INIT.call_once(|| {
         use crate::agent::contract::provider_catalog::{
             CloudCliMeta, ProviderBillingMode, ProviderCapabilities, ProviderId, ProviderSpec,
-            register_providers,
+            register_provider,
         };
         use std::borrow::Cow;
-        register_providers(vec![
+        for spec in [
             ProviderSpec {
                 id: ProviderId::new("puppyone-agent"),
                 display_name: Cow::Borrowed("PuppyOne Agent"),
@@ -99,7 +99,9 @@ fn ensure_test_catalog() {
                 }),
                 ..Default::default()
             },
-        ]);
+        ] {
+            register_provider(spec);
+        }
     });
 }
 

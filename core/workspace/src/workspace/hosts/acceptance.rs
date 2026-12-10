@@ -43,9 +43,12 @@ pub(crate) struct Account {
 }
 impl Account {
     pub(crate) fn sign_in() -> Self {
-        let home = std::env::var("HOME").unwrap();
+        let home = crate::platform::paths::home_dir();
+        assert!(!home.as_os_str().is_empty(), "home directory");
         let read = |var: &str, default: &str| -> Value {
-            let path = std::env::var(var).unwrap_or_else(|_| format!("{home}/.secrets/{default}"));
+            let path = std::env::var_os(var)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| home.join(".secrets").join(default));
             serde_json::from_slice(&std::fs::read(path).expect("acceptance secrets")).unwrap()
         };
         let account = read("ACCEPT_ACCOUNT_FILE", "qubits-e2e-colleague.json");
