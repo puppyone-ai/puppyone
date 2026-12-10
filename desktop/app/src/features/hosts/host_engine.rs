@@ -101,6 +101,7 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
         records: puppyone_host::Records::Local,
         gated: true,
         enrollment: None,
+        cli_manifest: None,
     })
 }
 

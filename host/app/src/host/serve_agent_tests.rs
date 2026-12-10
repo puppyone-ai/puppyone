@@ -139,6 +139,7 @@ fn start_headless(data_dir: &Path, api: &str) -> std::thread::JoinHandle<i32> {
     .unwrap();
     let seams = Seams {
         gateways: Some(gateways(&Relay::default())),
+        ..Seams::default()
     };
     std::thread::spawn(move || run_with(&config, seams))
 }

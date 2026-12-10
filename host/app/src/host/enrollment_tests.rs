@@ -47,6 +47,7 @@ fn config(data_dir: &Path, api: &str, workspace: &Path) -> HostConfig {
 fn start(config: HostConfig, relay: &Relay) -> std::thread::JoinHandle<i32> {
     let seams = Seams {
         gateways: Some(gateways(relay)),
+        ..Seams::default()
     };
     std::thread::spawn(move || run_with(&config, seams))
 }

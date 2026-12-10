@@ -66,6 +66,7 @@ fn a_headless_host_serves_its_engine_and_reaches_the_relay() {
     let relay = Relay::default();
     let seams = Seams {
         gateways: Some(gateways(&relay)),
+        ..Seams::default()
     };
     let running = std::thread::spawn(move || run_with(&config, seams));
 
@@ -106,6 +107,7 @@ fn a_second_host_for_the_same_data_leaves_at_once() {
         records: super::super::config::Records::Local,
         gated: false,
         enrollment: None,
+        cli_manifest: None,
     };
     let first_config = config.clone();
     let first = std::thread::spawn(move || {
@@ -113,6 +115,7 @@ fn a_second_host_for_the_same_data_leaves_at_once() {
             &first_config,
             Seams {
                 gateways: Some(gateways(&Relay::default())),
+                ..Seams::default()
             },
         )
     });
@@ -179,10 +182,12 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
         records: crate::host::config::Records::Local,
         gated: true,
         enrollment: None,
+        cli_manifest: None,
     };
     let relay = Relay::default();
     let seams = Seams {
         gateways: Some(gateways(&relay)),
+        ..Seams::default()
     };
     let running = std::thread::spawn(move || run_with(&config, seams));
 
@@ -219,4 +224,92 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
     connection.unwrap().close();
     let _ = runtime().block_on(app.call("shutdown", json!({})));
     assert_eq!(running.join().unwrap(), 0);
+}
+
+/// `npm` for a Host under test: packs the one pinned codex tarball and
+/// records each install.
+struct PinnedNpm {
+    tarball: Vec<u8>,
+    installs: std::sync::Mutex<usize>,
+}
+
+impl crate::host::steward::Runner for PinnedNpm {
+    fn run(&self, command: &[String]) -> Result<String, String> {
+        match command.get(1).map(String::as_str) {
+            Some("pack") if command[2] == "@openai/codex@0.174.0" => {
+                let staging = PathBuf::from(&command[4]);
+                std::fs::write(staging.join("codex.tgz"), &self.tarball)
+                    .map_err(|e| e.to_string())?;
+                Ok("codex.tgz\n".into())
+            }
+            Some("install") => {
+                *self.installs.lock().unwrap() += 1;
+                Ok(String::new())
+            }
+            _ => Err(format!("unexpected {command:?}")),
+        }
+    }
+}
+
+/// A cloud computer's Host installs the Agent CLIs the Cloud pins as soon
+/// as it starts, under the Agent user's home where every product looks for
+/// them, while it already serves this computer; started again it finds
+/// them installed and installs nothing.
+#[test]
+fn a_cloud_computers_host_installs_the_pinned_clis_when_it_starts() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let home = data_dir.join("home");
+    let manifest = data_dir.join("catalog.json");
+    let tarball = b"the real codex".to_vec();
+    std::fs::write(
+        &manifest,
+        format!(
+            r#"{{"schemaVersion": 1, "agents": {{"codex": {{"package": "@openai/codex",
+                "version": "0.174.0", "binary": "codex", "integrity": "sha512-{}"}}}}}}"#,
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&tarball))
+        ),
+    )
+    .unwrap();
+    let config = HostConfig::from_args(
+        [
+            "--headless".to_string(),
+            "--data-dir".to_string(),
+            data_dir.to_string_lossy().into_owned(),
+            "--cli-manifest".to_string(),
+            manifest.to_string_lossy().into_owned(),
+        ],
+        |_| None,
+        || PathBuf::from("/unused"),
+        "0.6.0",
+    )
+    .unwrap();
+    let npm = Arc::new(PinnedNpm {
+        tarball,
+        installs: Default::default(),
+    });
+    let layout = crate::host::steward::InstallLayout::under_home(&home);
+    for start in 0..2 {
+        let seams = Seams {
+            steward: Some((layout.clone(), npm.clone())),
+            ..Seams::default()
+        };
+        let running = {
+            let config = config.clone();
+            std::thread::spawn(move || run_with(&config, seams))
+        };
+        wait_until("the Host socket answers", || {
+            HostConnection::connect(&data_dir, "steward-test").is_ok()
+        });
+        wait_until("the pinned codex is installed", || {
+            crate::host::steward::installed_version(&layout, "codex").as_deref() == Some("0.174.0")
+        });
+        // The steward has finished once it has nothing left to install.
+        std::thread::sleep(Duration::from_millis(200));
+        shut_down(&data_dir);
+        assert_eq!(running.join().unwrap(), 0);
+        assert_eq!(*npm.installs.lock().unwrap(), 1, "start {start}");
+    }
 }

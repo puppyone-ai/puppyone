@@ -17,6 +17,7 @@ fn config(data_dir: PathBuf, records: Records, deployment: Option<&str>) -> Host
         records,
         gated: false,
         enrollment: None,
+        cli_manifest: None,
     }
 }
 

@@ -28,6 +28,7 @@ fn the_desktop_host_uses_the_keychain_the_gate_and_the_apps_data() {
             records: Records::Local,
             gated: true,
             enrollment: None,
+            cli_manifest: None,
         }
     );
 }
@@ -100,5 +101,31 @@ fn cloud_records_are_chosen_on_the_command_line_and_need_a_deployment() {
     assert_eq!(
         read(&["--records", "supabase"], &[]),
         Err(ConfigError::BadRecords("supabase".into()))
+    );
+}
+
+/// A cloud computer's Host keeps the Cloud's pinned Agent CLIs installed
+/// (`--cli-manifest`); the desktop's Host leaves the person's CLIs alone.
+#[test]
+fn a_headless_host_tends_the_clis_its_manifest_pins() {
+    let config = read(
+        &[
+            "--headless",
+            "--cli-manifest",
+            "/opt/puppyone-agent/agent-compute/catalog.json",
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        config.cli_manifest.as_deref(),
+        Some(std::path::Path::new(
+            "/opt/puppyone-agent/agent-compute/catalog.json"
+        ))
+    );
+    assert_eq!(read(&["--headless"], &[]).unwrap().cli_manifest, None);
+    assert_eq!(
+        read(&["--cli-manifest", "/catalog.json"], &[]),
+        Err(ConfigError::CliManifestNeedsHeadless)
     );
 }

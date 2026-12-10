@@ -26,6 +26,9 @@ pub const DEPLOYMENT_ENV: &str = "PUPPYONE_HOST_DEPLOYMENT";
 pub const ENROLL_CODE_FILE_FLAG: &str = "--enroll-code-file";
 /// The folder an enrolling cloud computer shares (its workspace).
 pub const SHARE_FLAG: &str = "--share";
+/// The Cloud's pinned Agent CLIs (its version manifest) a cloud computer's
+/// Host keeps installed.
+pub const CLI_MANIFEST_FLAG: &str = "--cli-manifest";
 /// The name an enrolling cloud computer's device is shown by.
 pub const NAME_ENV: &str = "PUPPYONE_HOST_NAME";
 /// What an enrolled cloud computer is called unless told.
@@ -69,6 +72,9 @@ pub struct HostConfig {
     pub gated: bool,
     /// A new cloud computer enrolls itself with the code the Cloud hands it.
     pub enrollment: Option<Enrollment>,
+    /// A cloud computer keeps the Agent CLIs this manifest pins installed
+    /// ([`super::steward`]); on a person's computer the CLIs are theirs.
+    pub cli_manifest: Option<PathBuf>,
 }
 
 /// How a new cloud computer's Host enrolls (ADR-025 decision A): no one
@@ -97,6 +103,8 @@ pub enum ConfigError {
     RecordsNeedDeployment,
     /// Enrolling needs a headless Host, its Cloud and a folder to share.
     EnrollmentIncomplete,
+    /// Only a headless Host (a cloud computer) installs CLIs on its own.
+    CliManifestNeedsHeadless,
 }
 
 impl std::fmt::Display for ConfigError {
@@ -109,6 +117,7 @@ impl std::fmt::Display for ConfigError {
             Self::EnrollmentIncomplete => {
                 f.write_str("--enroll-code-file needs --headless, --deployment and --share")
             }
+            Self::CliManifestNeedsHeadless => f.write_str("--cli-manifest needs --headless"),
             Self::BadDeployment(value) => write!(
                 f,
                 "{value} is not a Cloud deployment (an https URL, or http on this computer)"
@@ -140,6 +149,7 @@ impl HostConfig {
         let mut records = Records::Local;
         let mut code_file = None;
         let mut share = None;
+        let mut cli_manifest = None;
         let mut args = args.into_iter();
         while let Some(argument) = args.next() {
             let (flag, inline) = match argument.split_once('=') {
@@ -162,6 +172,7 @@ impl HostConfig {
                     code_file = Some(PathBuf::from(value(ENROLL_CODE_FILE_FLAG)?))
                 }
                 SHARE_FLAG => share = Some(PathBuf::from(value(SHARE_FLAG)?)),
+                CLI_MANIFEST_FLAG => cli_manifest = Some(PathBuf::from(value(CLI_MANIFEST_FLAG)?)),
                 RECORDS_FLAG => {
                     records = match value(RECORDS_FLAG)?.as_str() {
                         "local" => Records::Local,
@@ -196,6 +207,9 @@ impl HostConfig {
             }
             _ => return Err(ConfigError::EnrollmentIncomplete),
         };
+        if cli_manifest.is_some() && !headless {
+            return Err(ConfigError::CliManifestNeedsHeadless);
+        }
         Ok(Self {
             data_dir,
             version: version.to_string(),
@@ -208,6 +222,7 @@ impl HostConfig {
             },
             gated: !headless,
             enrollment,
+            cli_manifest,
         })
     }
 }

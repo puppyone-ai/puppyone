@@ -9,20 +9,27 @@
 //! short-lived model tokens, never a person's credential
 //! ([`super::model_access`]).
 //!
+//! A cloud computer's Host also keeps the Agent CLIs the Cloud pins
+//! installed ([`super::steward`]), once each time it starts.
+//!
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
-use super::agent_executor::build_window_host_agent_executor;
+use super::agent_executor::{HOST_VIRTUAL_WINDOW_ID, build_window_host_agent_executor};
 use super::config::{HostConfig, KeyStorage};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
 use super::records::records_location;
+use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
+use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::host::host_server::HostServer;
 use crate::agent::model_connections::ModelConnectionService;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
+use crate::workspace::hosts::remote::runtime;
 use crate::workspace::hosts::service::{Gateways, ProcessMethods};
-use std::sync::Arc;
 use po_providers::{AgentHostOptions, start_production_host};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long quitting waits for sessions and Agent processes to drain.
@@ -33,6 +40,8 @@ const QUIT_DRAIN: Duration = Duration::from_secs(10);
 pub struct Seams {
     /// The Cloud's device gateway.
     pub gateways: Option<Gateways>,
+    /// Where and with what the CLI steward installs.
+    pub steward: Option<(InstallLayout, Arc<dyn Runner + Send + Sync>)>,
 }
 
 /// Runs the Host until it is asked to shut down (over its control socket).
@@ -82,6 +91,13 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             return 0;
         }
     };
+    if let Some(manifest) = config.cli_manifest.clone() {
+        let (layout, runner) = seams.steward.unwrap_or_else(|| {
+            let home = std::env::var_os("HOME").map_or_else(|| config.data_dir.clone(), Into::into);
+            (InstallLayout::under_home(&home), Arc::new(Npm))
+        });
+        tend_clis(handle.clone(), manifest, layout, runner);
+    }
     let engine = handle.clone();
     // A new cloud computer enrolls itself once its code arrives.
     let enrolling = config.enrollment.clone().zip(config.deployment.clone());
@@ -111,6 +127,51 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     serving.stop();
     drain(&handle);
     code
+}
+
+/// Installs the pinned CLIs this computer lacks, on a thread of its own,
+/// then has the engine look for its Agents again so they show at once.
+fn tend_clis(
+    engine: AgentHostHandle,
+    manifest: PathBuf,
+    layout: InstallLayout,
+    runner: Arc<dyn Runner + Send + Sync>,
+) {
+    let tend = move || {
+        let outcomes = match tend(&manifest, &layout, runner.as_ref()) {
+            Ok(outcomes) => outcomes,
+            Err(error) => {
+                po_platform::diagnosticln!("PuppyOne Host cannot install Agent CLIs: {error}");
+                return;
+            }
+        };
+        for outcome in &outcomes {
+            match outcome {
+                Outcome::Installed { product, version } => {
+                    po_platform::diagnosticln!("PuppyOne Host installed {product} {version}")
+                }
+                Outcome::Failed { product, reason } => {
+                    po_platform::diagnosticln!(
+                        "PuppyOne Host could not install {product}: {reason}"
+                    )
+                }
+            }
+        }
+        if outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Installed { .. }))
+        {
+            let look_again = AgentRequest::DiscoverRuntimes(RuntimeQuery {
+                refresh: Some(true),
+                ..RuntimeQuery::default()
+            });
+            let _ = runtime().block_on(engine.request(HOST_VIRTUAL_WINDOW_ID, look_again));
+        }
+    };
+    std::thread::Builder::new()
+        .name("puppyone-host-steward".into())
+        .spawn(tend)
+        .ok();
 }
 
 /// What the App may ask of this Host process beside sharing.

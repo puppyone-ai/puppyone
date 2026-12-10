@@ -9,6 +9,11 @@
 //! is the procedure the Cloud's worker used: `npm pack` the pinned package
 //! into a staging folder, check the tarball's integrity, then
 //! `npm install --global --prefix` that tarball (never the registry name).
+//!
+//! A cloud computer's Host ([`tend`]) does this each time it starts, under
+//! the Agent user's home (`~/.local`, whose `bin` every product already
+//! searches); each installed CLI leaves a receipt naming its version, so a
+//! CLI already at the pinned version is not installed again.
 use crate::agent::contract::provider_catalog::ProviderSpec;
 use base64::Engine as _;
 use serde::Deserialize;
@@ -79,6 +84,73 @@ pub struct InstallLayout {
     pub prefix: PathBuf,
     /// Where tarballs are packed before they are checked.
     pub staging: PathBuf,
+}
+
+impl InstallLayout {
+    /// The Agent user's own prefix, `<home>/.local`.
+    pub fn under_home(home: &Path) -> Self {
+        let prefix = home.join(".local");
+        Self {
+            staging: prefix.join("share/puppyone/staging"),
+            prefix,
+        }
+    }
+
+    /// One receipt per installed product (`<product>.json`).
+    fn receipts(&self) -> PathBuf {
+        self.prefix.join("share/puppyone/agents")
+    }
+}
+
+/// The version of `product`'s CLI the steward installed here, if any.
+pub fn installed_version(layout: &InstallLayout, product: &str) -> Option<String> {
+    if !is_plain_name(product) {
+        return None;
+    }
+    let receipt = std::fs::read(layout.receipts().join(format!("{product}.json"))).ok()?;
+    let receipt: serde_json::Value = serde_json::from_slice(&receipt).ok()?;
+    receipt
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(str::to_string)
+}
+
+fn write_receipt(layout: &InstallLayout, step: &InstallStep) -> Result<(), String> {
+    let dir = layout.receipts();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let receipt = serde_json::json!({
+        "id": step.manifest_id,
+        "product": step.product,
+        "package": step.package,
+        "version": step.version,
+        "integrity": step.integrity,
+    });
+    let path = dir.join(format!("{}.json", step.product));
+    let staging = dir.join(format!(".{}.json.tmp", step.product));
+    std::fs::write(&staging, format!("{receipt:#}\n")).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &path).map_err(|e| e.to_string())
+}
+
+/// Installs what `manifest` (the Cloud's version manifest, a file) pins
+/// and this computer lacks: what happened to each CLI it installed, or why
+/// the manifest could not be read.
+pub fn tend(
+    manifest: &Path,
+    layout: &InstallLayout,
+    runner: &dyn Runner,
+) -> Result<Vec<Outcome>, StewardError> {
+    let json = std::fs::read_to_string(manifest)
+        .map_err(|e| StewardError::Malformed(format!("{}: {e}", manifest.display())))?;
+    let manifest = read_manifest(&json)?;
+    let plan = plan(
+        &manifest,
+        &cloud_products(),
+        |product| installed_version(layout, product),
+        layout,
+    );
+    Ok(apply(&plan, layout, runner))
 }
 
 /// One CLI to install.
@@ -265,6 +337,31 @@ pub trait Runner {
     fn run(&self, command: &[String]) -> Result<String, String>;
 }
 
+/// This computer's `npm`, run as the Host's own user.
+pub struct Npm;
+
+impl Runner for Npm {
+    fn run(&self, command: &[String]) -> Result<String, String> {
+        let (program, args) = command.split_first().ok_or("an empty command")?;
+        let output = std::process::Command::new(program)
+            .args(args)
+            .env("npm_config_update_notifier", "false")
+            .env("npm_config_fund", "false")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{program}: {e}"))?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        let error = String::from_utf8_lossy(&output.stderr);
+        let error = error.trim();
+        let tail = &error[error.floor_char_boundary(error.len().saturating_sub(400))..];
+        let step = args.first().map_or("", String::as_str);
+        let status = output.status;
+        Err(format!("{program} {step} failed ({status}): {tail}"))
+    }
+}
+
 /// What happened to one step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -281,7 +378,7 @@ pub fn apply(plan: &InstallPlan, layout: &InstallLayout, runner: &dyn Runner) ->
         .map(|step| {
             let outcome = install_one(step, layout, runner);
             let _ = std::fs::remove_dir_all(&layout.staging);
-            match outcome {
+            match outcome.and_then(|()| write_receipt(layout, step)) {
                 Ok(()) => Outcome::Installed {
                     product: step.product.clone(),
                     version: step.version.clone(),

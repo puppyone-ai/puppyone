@@ -96,3 +96,81 @@ fn only_a_tarball_that_matches_its_integrity_is_installed() {
     );
     assert!(!layout.staging.exists());
 }
+
+fn manifest_json() -> String {
+    format!(
+        r#"{{"schemaVersion": 1, "agents": {{
+            "codex": {{"package": "@openai/codex", "version": "0.174.0", "integrity": "{}", "binary": "codex"}}
+        }}}}"#,
+        integrity(b"the real codex"),
+    )
+}
+
+fn codex_npm() -> FakeNpm {
+    FakeNpm {
+        tarballs: [(
+            "@openai/codex@0.174.0".to_string(),
+            b"the real codex".to_vec(),
+        )]
+        .into(),
+        ran: RefCell::default(),
+    }
+}
+
+/// An installed CLI leaves a receipt naming its version, so the next start
+/// of the Host plans nothing for it; a new pinned version is installed again.
+#[test]
+fn an_installed_cli_is_remembered_and_not_installed_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let layout = InstallLayout::under_home(temp.path());
+    assert_eq!(layout.prefix, temp.path().join(".local"));
+    let manifest = read_manifest(&manifest_json()).unwrap();
+    let first = plan(
+        &manifest,
+        &cloud_products(),
+        |product| installed_version(&layout, product),
+        &layout,
+    );
+    assert_eq!(first.steps.len(), 1);
+    assert_eq!(installed_version(&layout, "codex"), None);
+    apply(&first, &layout, &codex_npm());
+    assert_eq!(
+        installed_version(&layout, "codex").as_deref(),
+        Some("0.174.0")
+    );
+
+    let again = plan(
+        &manifest,
+        &cloud_products(),
+        |product| installed_version(&layout, product),
+        &layout,
+    );
+    assert!(again.steps.is_empty());
+    assert_eq!(
+        again.skipped,
+        [Skipped {
+            manifest_id: "codex".into(),
+            reason: Skip::Current("0.174.0".into()),
+        }]
+    );
+}
+
+/// The Host tends its CLIs from the manifest file it was given: the pinned
+/// CLIs are installed under the Agent user's home; a missing or unreadable
+/// manifest installs nothing and says why.
+#[test]
+fn the_host_tends_the_clis_its_manifest_file_pins() {
+    let temp = tempfile::tempdir().unwrap();
+    let layout = InstallLayout::under_home(&temp.path().join("home"));
+    let manifest = temp.path().join("catalog.json");
+    assert!(tend(&manifest, &layout, &codex_npm()).is_err());
+    std::fs::write(&manifest, manifest_json()).unwrap();
+    assert_eq!(
+        tend(&manifest, &layout, &codex_npm()).unwrap(),
+        [Outcome::Installed {
+            product: "codex".into(),
+            version: "0.174.0".into(),
+        }]
+    );
+    assert_eq!(tend(&manifest, &layout, &codex_npm()).unwrap(), []);
+}
