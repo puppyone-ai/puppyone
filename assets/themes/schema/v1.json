@@ -1,0 +1,437 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://puppyone.app/schema/theme/v1.json",
+  "title": "PuppyOne theme",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "themes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique id, e.g. user.peach-ranch"
+    },
+    "name": {
+      "type": "string",
+      "description": "Shown in Settings › Appearance"
+    },
+    "author": {
+      "type": "string"
+    },
+    "themes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "required": [
+          "appearance"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "appearance": {
+            "enum": [
+              "light",
+              "dark"
+            ]
+          },
+          "inherits": {
+            "type": "string",
+            "description": "Id of a theme this one builds on"
+          },
+          "palette": {
+            "type": "object",
+            "description": "Named colours the style can use by name",
+            "additionalProperties": {
+              "$ref": "#/$defs/hex"
+            }
+          },
+          "style": {
+            "type": "object",
+            "description": "Colours; anything left out comes from the inherited theme",
+            "additionalProperties": false,
+            "properties": {
+              "surface.canvas": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.chrome": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.panel": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.panel.raised": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.overlay": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.inset": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.editor": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.terminal": {
+                "$ref": "#/$defs/color"
+              },
+              "canvas": {
+                "$ref": "#/$defs/color"
+              },
+              "chrome": {
+                "$ref": "#/$defs/color"
+              },
+              "panel": {
+                "$ref": "#/$defs/color"
+              },
+              "panel.raised": {
+                "$ref": "#/$defs/color"
+              },
+              "overlay": {
+                "$ref": "#/$defs/color"
+              },
+              "inset": {
+                "$ref": "#/$defs/color"
+              },
+              "header": {
+                "$ref": "#/$defs/color"
+              },
+              "sidebar": {
+                "$ref": "#/$defs/color"
+              },
+              "control": {
+                "$ref": "#/$defs/color"
+              },
+              "control.hover": {
+                "$ref": "#/$defs/color"
+              },
+              "text": {
+                "$ref": "#/$defs/color"
+              },
+              "text.muted": {
+                "$ref": "#/$defs/color"
+              },
+              "text.subtle": {
+                "$ref": "#/$defs/color"
+              },
+              "text.disabled": {
+                "$ref": "#/$defs/color"
+              },
+              "text.inverse": {
+                "$ref": "#/$defs/color"
+              },
+              "border": {
+                "$ref": "#/$defs/color"
+              },
+              "border.strong": {
+                "$ref": "#/$defs/color"
+              },
+              "border.subtle": {
+                "$ref": "#/$defs/color"
+              },
+              "divider": {
+                "$ref": "#/$defs/color"
+              },
+              "shell.divider": {
+                "$ref": "#/$defs/color"
+              },
+              "header.divider": {
+                "$ref": "#/$defs/color"
+              },
+              "sidebar.divider": {
+                "$ref": "#/$defs/color"
+              },
+              "hover": {
+                "$ref": "#/$defs/color"
+              },
+              "selected": {
+                "$ref": "#/$defs/color"
+              },
+              "text.selection.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "text.selection.inactive.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "active": {
+                "$ref": "#/$defs/color"
+              },
+              "accent": {
+                "$ref": "#/$defs/color"
+              },
+              "accent.text": {
+                "$ref": "#/$defs/color"
+              },
+              "focus.ring": {
+                "$ref": "#/$defs/color"
+              },
+              "danger": {
+                "$ref": "#/$defs/color"
+              },
+              "info": {
+                "$ref": "#/$defs/color"
+              },
+              "success": {
+                "$ref": "#/$defs/color"
+              },
+              "success.contrast": {
+                "$ref": "#/$defs/color"
+              },
+              "warning": {
+                "$ref": "#/$defs/color"
+              },
+              "notification": {
+                "$ref": "#/$defs/color"
+              },
+              "notification.text": {
+                "$ref": "#/$defs/color"
+              },
+              "backdrop": {
+                "$ref": "#/$defs/color"
+              },
+              "backdrop.strong": {
+                "$ref": "#/$defs/color"
+              },
+              "shadow": {
+                "$ref": "#/$defs/color"
+              },
+              "text.fill.hover": {
+                "$ref": "#/$defs/color"
+              },
+              "skeleton.base": {
+                "$ref": "#/$defs/color"
+              },
+              "skeleton.shimmer": {
+                "$ref": "#/$defs/color"
+              },
+              "skeleton.edge": {
+                "$ref": "#/$defs/color"
+              },
+              "switch.border.on": {
+                "$ref": "#/$defs/color"
+              },
+              "switch.border.off": {
+                "$ref": "#/$defs/color"
+              },
+              "switch.thumb": {
+                "$ref": "#/$defs/color"
+              },
+              "switch.thumb.shadow": {
+                "$ref": "#/$defs/color"
+              },
+              "access.active.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "access.active.hover": {
+                "$ref": "#/$defs/color"
+              },
+              "access.active.border": {
+                "$ref": "#/$defs/color"
+              },
+              "access.active.text": {
+                "$ref": "#/$defs/color"
+              },
+              "purple": {
+                "$ref": "#/$defs/color"
+              },
+              "project.card.tab": {
+                "$ref": "#/$defs/color"
+              },
+              "project.card.hover.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "filetree.rail": {
+                "$ref": "#/$defs/color"
+              },
+              "tree.guide": {
+                "$ref": "#/$defs/color"
+              },
+              "file.icon.body": {
+                "$ref": "#/$defs/color"
+              },
+              "file.icon.fold": {
+                "$ref": "#/$defs/color"
+              },
+              "file.icon.stroke": {
+                "$ref": "#/$defs/color"
+              },
+              "file.icon.shadow": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.default": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.markdown": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.json": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.html": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.pdf": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.image": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.audio": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.video": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.code": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.word": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.sheet": {
+                "$ref": "#/$defs/color"
+              },
+              "file.accent.presentation": {
+                "$ref": "#/$defs/color"
+              },
+              "diff.added.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "diff.added.text": {
+                "$ref": "#/$defs/color"
+              },
+              "diff.removed.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "diff.removed.text": {
+                "$ref": "#/$defs/color"
+              },
+              "editor.line": {
+                "$ref": "#/$defs/color"
+              },
+              "json.key": {
+                "$ref": "#/$defs/color"
+              },
+              "json.string": {
+                "$ref": "#/$defs/color"
+              },
+              "json.number": {
+                "$ref": "#/$defs/color"
+              },
+              "json.boolean": {
+                "$ref": "#/$defs/color"
+              },
+              "json.null": {
+                "$ref": "#/$defs/color"
+              },
+              "json.icon": {
+                "$ref": "#/$defs/color"
+              },
+              "scrollbar.thumb": {
+                "$ref": "#/$defs/color"
+              },
+              "scrollbar.thumb.hover": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.text": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.text.muted": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.text.disabled": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.hover": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.active": {
+                "$ref": "#/$defs/color"
+              },
+              "cloud.titlebar.focus": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.cursor": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.selection": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.selection.inactive": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.black": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.red": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.green": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.yellow": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.blue": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.magenta": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.cyan": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.white": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.black": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.red": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.green": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.yellow": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.blue": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.magenta": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.cyan": {
+                "$ref": "#/$defs/color"
+              },
+              "terminal.bright.white": {
+                "$ref": "#/$defs/color"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+    },
+    "color": {
+      "type": "string",
+      "description": "#rgb, #rgba, #rrggbb, #rrggbbaa, or a palette name"
+    }
+  }
+}

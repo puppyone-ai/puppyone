@@ -152,7 +152,7 @@ pub(super) fn neutral() -> &'static (Declarations, Declarations) {
     BLOCKS.get_or_init(|| application_blocks(NEUTRAL_CSS))
 }
 
-fn resolve(vars: &HashMap<&str, &str>, name: &str, dark: bool) -> Option<String> {
+pub(super) fn resolve(vars: &HashMap<&str, &str>, name: &str, dark: bool) -> Option<String> {
     let lookup = |var: &str| {
         vars.get(var).map(|v| (*v).to_owned()).or_else(|| {
             semantic_aliases()

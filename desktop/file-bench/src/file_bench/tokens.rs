@@ -531,5 +531,5 @@ mod unit_tests {
     }
 }
 #[cfg(test)]
-#[path = "tokens_golden.rs"]
+#[path = "tokens_golden_tests.rs"]
 mod integration_tests;

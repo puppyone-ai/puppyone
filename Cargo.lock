@@ -7315,6 +7315,7 @@ dependencies = [
  "oo7",
  "pdfium-render",
  "po-contracts",
+ "po-theme",
  "portable-pty",
  "raw-window-handle",
  "regex",
@@ -7382,6 +7383,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-theme"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "po-ui"
 version = "0.1.0"
 dependencies = [
@@ -7390,6 +7398,7 @@ dependencies = [
  "image",
  "po-contracts",
  "po-platform",
+ "po-theme",
  "po-workspace",
  "qrcodegen",
  "serde",

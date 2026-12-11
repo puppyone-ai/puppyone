@@ -222,6 +222,37 @@ fn close(a: &Value, b: &Value) -> bool {
     a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= TOLERANCE)
 }
 
+/// A web content value as `"r g b a"` (0–1): `#hex`, `rgb[a](r, g, b[, a])`
+/// or `rgb(r g b / a%)`, the forms the themes have used.
+fn css_channels(text: &str) -> Value {
+    let text = text.trim();
+    if text.starts_with('#') {
+        return channels(parse_color(text));
+    }
+    let Some(body) = text
+        .strip_prefix("rgba(")
+        .or_else(|| text.strip_prefix("rgb("))
+        .and_then(|b| b.strip_suffix(')'))
+    else {
+        return Value::String(format!("unreadable {text}"));
+    };
+    let parts: Vec<&str> = body
+        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let number = |p: &str, scale: f32| match p.strip_suffix('%') {
+        Some(pct) => pct.parse::<f32>().unwrap_or(f32::NAN) / 100.,
+        None => p.parse::<f32>().unwrap_or(f32::NAN) / scale,
+    };
+    let at = |i: usize| parts.get(i).copied().unwrap_or("nan");
+    channels(Rgba {
+        r: number(at(0), 255.),
+        g: number(at(1), 255.),
+        b: number(at(2), 255.),
+        a: parts.get(3).map_or(1., |p| number(p, 1.)),
+    })
+}
+
 /// Differences between two samples, one line each.
 fn differences(want: &Value, got: &Value) -> Vec<String> {
     let mut out = Vec::new();
@@ -248,7 +279,7 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
             let want_w = objects(&sections["webview"]);
             let got_w = got_modes.get(&mode).map(|m| objects(&m["webview"])).unwrap_or_default();
             for (name, value) in &want_w {
-                let as_color = |v: &Value| channels(parse_color(v.as_str().unwrap_or_default()));
+                let as_color = |v: &Value| css_channels(v.as_str().unwrap_or_default());
                 match got_w.get(name) {
                     Some(g) if close(&as_color(value), &as_color(g)) => {}
                     Some(g) => out.push(format!("{id} {mode} webview.{name}: {value} -> {g}")),

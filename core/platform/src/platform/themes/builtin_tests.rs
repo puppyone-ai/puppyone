@@ -125,6 +125,8 @@ fn every_package_is_one_self_describing_theme_in_its_place() {
     let mut files: Vec<String> = std::fs::read_dir(shipped)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        // The JSON themes beside them are po-theme's.
+        .filter(|name| name.ends_with(".css"))
         .collect();
     files.sort();
     let expected: Vec<String> = PACKAGES.iter().map(|(n, _)| format!("{n}.css")).collect();
@@ -359,3 +361,6 @@ fn markdown_syntax_palettes_are_complete_readable_and_bring_no_fonts() {
         }
     }
 }
+
+#[path = "json_export.rs"]
+mod json_export;

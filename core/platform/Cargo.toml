@@ -112,3 +112,6 @@ native-probes = ["dev-capture"]
 
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+po-theme = { path = "../theme" }

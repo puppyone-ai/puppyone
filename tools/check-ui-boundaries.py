@@ -388,12 +388,14 @@ for path in (root / 'src').rglob('*.rs'):
 # product theme packs and tokens.css) and `editor/tokens.rs` the editor's
 # (it parses and composites the product's computed editor tokens);
 # `platform/themes` evaluates installed Sub Theme CSS for `theme.rs`;
+# `themes` (po-theme, core/theme) reads and resolves the JSON themes;
 # everything else reads `Theme` or token fields. Test fixtures may spell out
 # the colours they assert.
 colour_literal = re.compile(r"\b(?:rgb|rgba|hsla|hsl)\s*\(|\b(?:Rgba|Hsla)\s*\{\s*[rh]\s*:|\"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\"")
 colour_sources = {root / 'src/theme.rs', root / 'src/file_bench/tokens.rs'}
 for path in (root / 'src').rglob('*.rs'):
     if (path in colour_sources or root / 'src/platform/themes' in path.parents
+            or root / 'src/themes' in path.parents
             or path.name == 'tests.rs' or path.name.endswith('_tests.rs')
             or 'tests' in path.relative_to(root / 'src').parts):
         continue

@@ -66,6 +66,7 @@ canonical = [
 "desktop/app/src/features/updates" = "release"
 "desktop/app/src/features/telemetry" = "platform"
 "desktop/app/src/features/sub_theme" = "ui"
+"core/theme/" = "ui"
 "core/platform/src/platform/git" = "source-control"
 "desktop/app/src/features/source_control/" = "source-control"
 "core/platform/src/platform/terminal" = "terminal"
