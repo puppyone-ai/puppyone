@@ -17,12 +17,26 @@ extension SampleBackend {
         handle.turns.append(turn)
         handle.state = .working
         handle.timeLabel = "Now"
+        handle.error = nil
         let script = genericScript(handle: handle, text: text)
-        if c.status == .asleep || c.status == .waking {
-            wake(computerId: c.id)
+        // `-PuppyOneSampleNoHost`: the computer wakes but has no Host, as computers set up before Agents do.
+        let noHost = ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleNoHost")
+        if c.status == .asleep || c.status == .waking || noHost {
+            if c.status == .asleep { wake(computerId: c.id) }
+            handle.reaching = .waking
             Task {
-                try? await Task.sleep(for: .seconds(6))
-                self.run(handle.id, script)
+                try? await Task.sleep(for: .seconds(4))
+                handle.reaching = .connecting
+                self.sink?.backendDidChangeChat(handle.id, immediate: true)
+                try? await Task.sleep(for: .seconds(2))
+                handle.reaching = nil
+                if noHost {
+                    handle.error = "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there."
+                    handle.state = .done
+                    self.sink?.backendDidChangeChat(handle.id, immediate: true)
+                } else {
+                    self.run(handle.id, script)
+                }
             }
         } else {
             run(handle.id, script)
@@ -173,6 +187,8 @@ final class SampleChatHandle: ChatHandle {
     var state: ChatState
     var turns: [Turn]
     var alwaysAllow: Bool
+    var reaching: Reaching?
+    var error: String?
     private weak var backend: SampleBackend?
 
     var folderName: String { folder.map { String($0.split(separator: "/").last ?? "") } ?? "Home folder" }
@@ -200,7 +216,8 @@ final class SampleChatHandle: ChatHandle {
     func snapshot() async -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
-            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: nil
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: error,
+            reaching: reaching
         )
     }
 

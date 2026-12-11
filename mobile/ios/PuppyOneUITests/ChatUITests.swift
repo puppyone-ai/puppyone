@@ -44,6 +44,39 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(answer.frame.minY > mine.frame.maxY, "The answer is not under what you sent")
     }
 
+    /// A computer set up before Agents ran on it: what you send shows at once, the chat says it is waking the
+    /// computer and then connecting, and when the Host never comes it says why under your words, with Retry.
+    func testASendShowsAtOnceSaysWhatItWaitsForAndWhyItFailed() {
+        app.terminate()
+        app.launchArguments = ["-PuppyOneSampleData", "-PuppyOneSampleNoHost"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))
+        openChat("c1", on: "todo")
+        let text = "整理一下 README"
+        let field = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "No composer")
+        field.tap()
+        field.typeText(text)
+        app.buttons["Send"].tap()
+
+        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: \(text)")).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 1.5), "What you sent did not show at once")
+        let waking = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Waking")).firstMatch
+        XCTAssertTrue(waking.waitForExistence(timeout: 2), "The chat does not say it is waking the computer")
+        attach("1 waking", after: 0.4)
+        let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
+        XCTAssertTrue(connecting.waitForExistence(timeout: 5), "The chat does not say it is connecting")
+        attach("2 connecting")
+
+        let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "set up before Agents")).firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: 6), "The failure is not shown")
+        XCTAssertTrue(mine.exists, "What you sent went away when it failed")
+        XCTAssertTrue(app.buttons["Retry"].exists, "No Retry under the failure")
+        XCTAssertTrue(why.frame.minY > mine.frame.maxY, "The failure is not under what you sent")
+        XCTAssertFalse(app.buttons["Stop"].exists, "The composer still offers Stop after the send failed")
+        attach("3 failed", after: 0.4)
+    }
+
     func testTheTurnsLineOpensEveryStep() {
         openChat("c3", on: "mac")
         let line = app.buttons["work-line"].firstMatch

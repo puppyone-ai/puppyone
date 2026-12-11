@@ -22,6 +22,10 @@ final class ChatModel: Identifiable {
     var canAllowAlways: Bool
     var teammate: Bool
     var error: String?
+    /// The message on its way out waits for the computer (waking, then its Host).
+    var reaching: Reaching?
+    /// Its saved conversation has been read once (or there was none to read).
+    var historyLoaded = false
     var updated: Date?
     var owner: String?
     var shared: Bool
@@ -202,6 +206,8 @@ final class ChatModel: Identifiable {
         if let timeLabel = snap.timeLabel, !timeLabel.isEmpty, tm != timeLabel { tm = timeLabel }
         if teammate != snap.teammate { teammate = snap.teammate }
         if error != snap.error { error = snap.error }
+        if reaching != snap.reaching { reaching = snap.reaching }
+        if !snap.loading && !historyLoaded { historyLoaded = true }
         recomputePreview(computerName: computerName)
     }
 

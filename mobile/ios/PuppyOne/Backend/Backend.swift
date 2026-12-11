@@ -64,6 +64,9 @@ struct ChatSnapshot: Sendable {
     var canAllowAlways: Bool
     var teammate: Bool
     var error: String?
+    /// The saved conversation is still being read.
+    var loading = false
+    var reaching: Reaching? = nil
 }
 
 /// Tracks monotonic refresh generations per chat so out-of-order async snapshots never overwrite newer state.
