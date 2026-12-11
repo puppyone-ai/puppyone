@@ -81,10 +81,17 @@ impl Registry {
         let mut chain: Vec<&ThemeEntry> = Vec::new();
         let mut seen = vec![NEUTRAL.to_owned()];
         let mut next = self.family(id).filter(|_| id != NEUTRAL);
+        // The family whose `inherits` led to `next`.
+        let mut child: Option<&Family> = None;
         while let Some(family) = next {
             let Some(theme) = family.theme(appearance) else {
-                if !chain.is_empty() {
-                    diagnostics.push(problem(&family.id, Problem::UnknownInherits(family.id.clone())));
+                if let Some(child) = child {
+                    diagnostics.push(problem(
+                        id,
+                        child,
+                        appearance,
+                        Problem::UnknownInherits(family.id.clone()),
+                    ));
                 }
                 break;
             };
@@ -94,26 +101,70 @@ impl Registry {
                 None => None,
                 Some(parent) if parent == NEUTRAL => None,
                 Some(parent) if seen.iter().any(|s| s == parent) || chain.len() > MAX_INHERITS => {
-                    diagnostics.push(problem(&family.id, Problem::InheritsLoop(parent.to_owned())));
+                    diagnostics.push(problem(
+                        id,
+                        family,
+                        appearance,
+                        Problem::InheritsLoop(parent.to_owned()),
+                    ));
                     None
                 }
                 Some(parent) => {
                     let found = self.family(parent);
                     if found.is_none() {
-                        diagnostics.push(problem(&family.id, Problem::UnknownInherits(parent.to_owned())));
+                        diagnostics.push(problem(
+                            id,
+                            family,
+                            appearance,
+                            Problem::UnknownInherits(parent.to_owned()),
+                        ));
                     }
                     found
                 }
             };
+            child = Some(family);
         }
-        let layers: Vec<&ThemeEntry> = std::iter::once(neutral).chain(chain.into_iter().rev()).collect();
+        let layers: Vec<&ThemeEntry> = std::iter::once(neutral)
+            .chain(chain.into_iter().rev())
+            .collect();
         (resolve::resolve_all(&layers, appearance).0, diagnostics)
     }
 }
 
-fn problem(id: &str, problem: Problem) -> Diagnostic {
+impl Registry {
+    /// What goes wrong when family `id` paints, in each appearance it has
+    /// (a broken `inherits` anywhere along its chain), each problem once.
+    pub fn problems(&self, id: &str) -> Vec<Diagnostic> {
+        let mut out: Vec<Diagnostic> = Vec::new();
+        let Some(family) = self.family(id) else {
+            return out;
+        };
+        for theme in &family.themes {
+            for diagnostic in self.resolve(id, theme.appearance).1 {
+                if !out.contains(&diagnostic) {
+                    out.push(diagnostic);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A broken `inherits` of `family`'s theme for `appearance`, as a place in
+/// the file of `id` (another family's file is named by its id).
+fn problem(id: &str, family: &Family, appearance: Appearance, problem: Problem) -> Diagnostic {
+    let index = family
+        .themes
+        .iter()
+        .position(|t| t.appearance == appearance)
+        .unwrap_or_default();
+    let here = format!("themes[{index}].inherits");
     Diagnostic {
-        path: format!("{id}: inherits"),
+        path: if family.id == id {
+            here
+        } else {
+            format!("{} {here}", family.id)
+        },
         problem,
     }
 }
@@ -127,8 +178,18 @@ mod unit_tests {
     fn every_built_in_theme_gives_every_key_a_colour() {
         let registry = Registry::builtin();
         assert_eq!(
-            registry.builtins().iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
-            ["default.neutral", "default.warm", "default.graphite", "default.github", "default.newspaper"]
+            registry
+                .builtins()
+                .iter()
+                .map(|f| f.id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "default.neutral",
+                "default.warm",
+                "default.graphite",
+                "default.github",
+                "default.newspaper"
+            ]
         );
         for text in BUILTIN {
             let (family, diagnostics) = file::parse(text).unwrap();
@@ -139,7 +200,12 @@ mod unit_tests {
                 let neutral = registry.family(NEUTRAL).unwrap().theme(appearance).unwrap();
                 let own = family.theme(appearance).expect("both appearances");
                 let (_, missing) = resolve::resolve_all(&[neutral, own], appearance);
-                assert!(missing.is_empty(), "{} {}: {missing:?}", family.id, appearance.name());
+                assert!(
+                    missing.is_empty(),
+                    "{} {}: {missing:?}",
+                    family.id,
+                    appearance.name()
+                );
             }
         }
     }
@@ -151,8 +217,12 @@ mod unit_tests {
     #[test]
     fn a_theme_builds_on_what_it_inherits_and_derives_the_rest_from_its_own_colours() {
         let registry = Registry::with_installed(vec![
-            family(r##"{"id": "user.base", "name": "Base", "themes": [{"appearance": "dark", "inherits": "default.warm", "style": {"surface.chrome": "#102030"}}]}"##),
-            family(r##"{"id": "user.top", "name": "Top", "themes": [{"appearance": "dark", "inherits": "user.base", "style": {"text": "#ffffff"}}]}"##),
+            family(
+                r##"{"id": "user.base", "name": "Base", "themes": [{"appearance": "dark", "inherits": "default.warm", "style": {"surface.chrome": "#102030"}}]}"##,
+            ),
+            family(
+                r##"{"id": "user.top", "name": "Top", "themes": [{"appearance": "dark", "inherits": "user.base", "style": {"text": "#ffffff"}}]}"##,
+            ),
         ]);
         let warm = registry.resolve("default.warm", Appearance::Dark).0.style;
         let (top, diagnostics) = registry.resolve("user.top", Appearance::Dark);
@@ -163,7 +233,10 @@ mod unit_tests {
         // Warm states its own sidebar: inherited as a value.
         assert_eq!(top.sidebar, warm.sidebar);
         // Nobody states the shell divider: it follows the new text colour.
-        assert_eq!(top.shell_divider, Color::mix(top.text, 0.10, Color::TRANSPARENT, 0.90));
+        assert_eq!(
+            top.shell_divider,
+            Color::mix(top.text, 0.10, Color::TRANSPARENT, 0.90)
+        );
         // Neutral's own colours fill everything else.
         assert_eq!(top.danger, warm.danger);
     }
@@ -171,20 +244,48 @@ mod unit_tests {
     #[test]
     fn broken_inheritance_is_reported_and_skipped() {
         let registry = Registry::with_installed(vec![
-            family(r##"{"id": "user.a", "name": "A", "themes": [{"appearance": "light", "inherits": "user.b", "style": {"text": "#010101"}}]}"##),
-            family(r##"{"id": "user.b", "name": "B", "themes": [{"appearance": "light", "inherits": "user.a"}]}"##),
-            family(r##"{"id": "user.c", "name": "C", "themes": [{"appearance": "light", "inherits": "user.nope"}]}"##),
+            family(
+                r##"{"id": "user.a", "name": "A", "themes": [{"appearance": "light", "inherits": "user.b", "style": {"text": "#010101"}}]}"##,
+            ),
+            family(
+                r##"{"id": "user.b", "name": "B", "themes": [{"appearance": "light", "inherits": "user.a"}]}"##,
+            ),
+            family(
+                r##"{"id": "user.c", "name": "C", "themes": [{"appearance": "light", "inherits": "user.nope"}]}"##,
+            ),
             family(r##"{"id": "default.warm", "name": "Fake", "themes": []}"##),
         ]);
         let (a, diagnostics) = registry.resolve("user.a", Appearance::Light);
         assert_eq!(a.style.text, Color::parse_hex("#010101").unwrap());
-        assert!(matches!(diagnostics[..], [Diagnostic { problem: Problem::InheritsLoop(_), .. }]));
+        assert!(matches!(
+            diagnostics[..],
+            [Diagnostic {
+                problem: Problem::InheritsLoop(_),
+                ..
+            }]
+        ));
         let (_, diagnostics) = registry.resolve("user.c", Appearance::Light);
-        assert!(matches!(diagnostics[..], [Diagnostic { problem: Problem::UnknownInherits(_), .. }]));
+        assert!(matches!(
+            diagnostics[..],
+            [Diagnostic {
+                problem: Problem::UnknownInherits(_),
+                ..
+            }]
+        ));
         // A built-in id cannot be taken over.
         assert_eq!(registry.family("default.warm").unwrap().name, "Warm");
         // No dark theme: Neutral's.
         let (dark, _) = registry.resolve("user.a", Appearance::Dark);
         assert_eq!(dark, registry.resolve(NEUTRAL, Appearance::Dark).0);
+        // What Settings lists for a family: each problem once.
+        assert_eq!(
+            registry.problems("user.c"),
+            [Diagnostic {
+                path: "themes[0].inherits".into(),
+                problem: Problem::UnknownInherits("user.nope".into()),
+            }]
+        );
+        assert!(registry.problems("default.warm").is_empty());
+        assert!(registry.problems("user.missing").is_empty());
     }
 }

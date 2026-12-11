@@ -148,14 +148,7 @@ impl Service {
             if kind.is_dir() && name == LEGACY_CUSTOM_THEME_DIRECTORY {
                 continue;
             }
-            let loaded = if kind.is_file() && name.to_lowercase().ends_with(".css") {
-                load_standalone(&root, &name, false, Source::LocalCss).map(Some)
-            } else if kind.is_dir() {
-                load_directory(&root.join(&name)).map(Some)
-            } else {
-                Ok(None)
-            };
-            let result = loaded.and_then(|theme| match theme {
+            let result = load_entry(&root, &name, kind.is_dir()).and_then(|theme| match theme {
                 Some(theme) if snapshot.themes.iter().any(|t| t.id == theme.id) => {
                     Err(format!("Duplicate theme id: {}.", theme.id))
                 }
@@ -212,7 +205,19 @@ impl Service {
     }
 }
 
-fn write_atomic(directory: &Path, name: &str, content: &str) -> io::Result<()> {
+/// One entry of a CSS Themes Folder: a `.css` file or a package directory;
+/// `None` for anything else.
+pub fn load_entry(root: &Path, name: &str, is_dir: bool) -> Result<Option<Theme>, String> {
+    if is_dir {
+        load_directory(&root.join(name)).map(Some)
+    } else if name.to_lowercase().ends_with(".css") {
+        load_standalone(root, name, false, Source::LocalCss).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn write_atomic(directory: &Path, name: &str, content: &str) -> io::Result<()> {
     let temp = directory.join(format!(
         ".{name}.{}-{}.tmp",
         std::process::id(),
@@ -287,7 +292,7 @@ fn node_error(error: &io::Error, syscall: &str, path: &Path) -> String {
     format!("{description}, {syscall} '{}'", path.display())
 }
 
-fn sanitize(message: &str, root: &Path) -> String {
+pub(super) fn sanitize(message: &str, root: &Path) -> String {
     let mut replaced = message.replace(&root.display().to_string(), "<themes>");
     if replaced.contains("<themes>\\") {
         replaced = replaced.replace('\\', "/");
@@ -695,7 +700,7 @@ fn humanize(stem: &str) -> String {
 /// `String.prototype.localeCompare` (ICU root collation) for file names:
 /// spaces, then punctuation in ICU order, digits, then letters ignoring
 /// case and accents; accents, then case (lower first) break ties.
-fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+pub(super) fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
     const PUNCTUATION: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
     let key = |s: &str| {

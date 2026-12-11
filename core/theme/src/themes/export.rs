@@ -1,6 +1,8 @@
-//! What other runtimes receive: web content's `--po-*` values and the JSON
-//! Schema that editors and Agents check theme files against.
+//! What other runtimes receive: web content's `--po-*` values, the JSON
+//! Schema that editors and Agents check theme files against, and a theme
+//! family written back as a theme file.
 use crate::{
+    file::Family,
     markdown::Markdown,
     table::Table,
     tokens::{STYLE_KEYS, Style, css_var},
@@ -26,12 +28,67 @@ pub fn css_declarations(style: &Style) -> String {
         .collect()
 }
 
+/// `family` as a theme file, pointing editors at `schema`. Palette names
+/// are not kept: every colour is written as `#hex`.
+pub fn family(family: &Family, schema: &str) -> Value {
+    let mut root = Map::new();
+    root.insert("$schema".into(), json!(schema));
+    root.insert("id".into(), json!(family.id));
+    root.insert("name".into(), json!(family.name));
+    if let Some(author) = &family.author {
+        root.insert("author".into(), json!(author));
+    }
+    let themes: Vec<Value> = family
+        .themes
+        .iter()
+        .map(|theme| {
+            let mut entry = Map::new();
+            entry.insert("appearance".into(), json!(theme.appearance.name()));
+            if let Some(parent) = &theme.inherits {
+                entry.insert("inherits".into(), json!(parent));
+            }
+            let style: Map<String, Value> = theme
+                .style
+                .iter()
+                .map(|(index, color)| (STYLE_KEYS[*index].to_owned(), json!(color.to_hex())))
+                .collect();
+            let section = |keys: &[(&str, Kind)],
+                           values: &[(usize, crate::value::Value)]|
+             -> Map<String, Value> {
+                values
+                    .iter()
+                    .map(|(index, value)| (keys[*index].0.to_owned(), value.write()))
+                    .collect()
+            };
+            for (name, values) in [
+                ("style", style),
+                ("markdown", section(Markdown::KEYS, &theme.markdown)),
+                ("table", section(Table::KEYS, &theme.table)),
+            ] {
+                if !values.is_empty() {
+                    entry.insert(name.into(), Value::Object(values));
+                }
+            }
+            Value::Object(entry)
+        })
+        .collect();
+    root.insert("themes".into(), Value::Array(themes));
+    Value::Object(root)
+}
+
 /// The JSON Schema of a theme file (`assets/themes/schema/v1.json`).
 pub fn schema() -> Value {
     let color = json!({ "$ref": "#/$defs/color" });
-    let style: Map<String, Value> = STYLE_KEYS.iter().map(|k| ((*k).to_owned(), color.clone())).collect();
+    let style: Map<String, Value> = STYLE_KEYS
+        .iter()
+        .map(|k| ((*k).to_owned(), color.clone()))
+        .collect();
     let section = |keys: &[(&str, Kind)]| -> Value {
-        Value::Object(keys.iter().map(|(k, kind)| ((*k).to_owned(), kind.schema())).collect())
+        Value::Object(
+            keys.iter()
+                .map(|(k, kind)| ((*k).to_owned(), kind.schema()))
+                .collect(),
+        )
     };
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -119,19 +176,38 @@ mod integration_tests {
     /// `PUPPYONE_UPDATE_THEME_SCHEMA=1` rewrites it.
     #[test]
     fn the_shipped_schema_is_the_token_tables() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes/schema/v1.json");
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes/schema/v1.json");
         let text = serde_json::to_string_pretty(&schema()).unwrap() + "\n";
         if std::env::var_os("PUPPYONE_UPDATE_THEME_SCHEMA").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &text).unwrap();
         }
         let shipped = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(shipped == text, "stale {}: PUPPYONE_UPDATE_THEME_SCHEMA=1 rewrites it", path.display());
+        assert!(
+            shipped == text,
+            "stale {}: PUPPYONE_UPDATE_THEME_SCHEMA=1 rewrites it",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn a_family_written_back_reads_the_same() {
+        for builtin in crate::Registry::builtin().builtins() {
+            let text =
+                serde_json::to_string_pretty(&family(builtin, "./theme.schema.json")).unwrap();
+            let (read, diagnostics) = crate::file::parse(&text).unwrap();
+            assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", builtin.id);
+            assert_eq!(&read, builtin);
+        }
     }
 
     #[test]
     fn web_content_gets_every_colour_under_its_css_name() {
-        let style = crate::Registry::builtin().resolve(crate::NEUTRAL, crate::Appearance::Light).0.style;
+        let style = crate::Registry::builtin()
+            .resolve(crate::NEUTRAL, crate::Appearance::Light)
+            .0
+            .style;
         let tokens = css_tokens(&style);
         assert_eq!(tokens.len(), STYLE_KEYS.len());
         let muted = tokens.iter().find(|(n, _)| n == "text-muted").unwrap();

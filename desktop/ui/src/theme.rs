@@ -1058,15 +1058,25 @@ thread_local! {
 }
 /// Replace the installed themes (the Themes Folder catalog). A family may
 /// not take a built-in id. The active pack is re-read by the next
-/// [`set_pack`].
-pub fn set_installed(installed: Vec<po_theme::Family>) {
+/// [`set_pack`]. Returns each family's broken `inherits`, by family id.
+pub fn set_installed(installed: Vec<po_theme::Family>) -> Vec<(String, po_theme::Diagnostic)> {
     let registry = po_theme::Registry::with_installed(installed);
-    let packs = registry.families()[registry.builtins().len()..]
+    let families = &registry.families()[registry.builtins().len()..];
+    let packs = families
         .iter()
         .map(|family| std::sync::Arc::new(Pack::of(&registry, family)))
         .collect();
     INSTALLED.with(|i| *i.borrow_mut() = packs);
     REVISION.with(|r| r.set(r.get() + 1));
+    families
+        .iter()
+        .flat_map(|family| {
+            registry
+                .problems(&family.id)
+                .into_iter()
+                .map(|problem| (family.id.clone(), problem))
+        })
+        .collect()
 }
 /// Bumped by every [`set_installed`]: with [`pack_id`], what a cache of
 /// resolved values follows.

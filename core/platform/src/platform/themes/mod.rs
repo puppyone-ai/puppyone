@@ -7,6 +7,7 @@ pub mod compiler;
 pub mod contract;
 pub mod css;
 pub mod document;
+pub mod folder;
 pub mod legacy;
 mod named_colors;
 pub mod palette;

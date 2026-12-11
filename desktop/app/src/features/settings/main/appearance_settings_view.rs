@@ -142,7 +142,7 @@ impl SettingsWorkspaceSurface {
                 (
                     c.selectable(dark),
                     c.contains(&requested),
-                    c.diagnostics().to_vec(),
+                    c.diagnostics(),
                     c.error.clone(),
                 )
             }
@@ -299,12 +299,13 @@ impl SettingsWorkspaceSurface {
                 .line_height(relative(1.45))
                 .text_color(t.muted)
                 .children(diagnostics.into_iter().map(|d| {
+                    let message = crate::features::sub_theme_catalog::describe(&d.message);
                     h_flex()
                         .items_start()
                         .child(div().w(px(20.)).flex().justify_center().child("•"))
                         .child(
                             div().flex_1().min_w_0().child(
-                                gpui::StyledText::new(format!("{}: {}", d.source, d.message))
+                                gpui::StyledText::new(format!("{} — {message}", d.source))
                                     .with_highlights([(
                                         0..d.source.len(),
                                         HighlightStyle {

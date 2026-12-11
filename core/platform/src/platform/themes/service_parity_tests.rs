@@ -123,7 +123,7 @@ fn a_previous_starter_catalog_gets_the_guide_and_keeps_its_themes() {
     assert!(
         std::fs::read_to_string(root.join("README.md"))
             .unwrap()
-            .contains("Where this folder belongs")
+            .contains("Themes Folder")
     );
     assert_eq!(
         std::fs::read_to_string(root.join("forest.css")).unwrap(),
@@ -143,7 +143,7 @@ fn the_app_installs_only_the_guide() {
     assert!(
         std::fs::read_to_string(data.join("themes/README.md"))
             .unwrap()
-            .contains("Where this folder belongs")
+            .contains("Themes Folder")
     );
     let shipped = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/themes"));
     let loose_css: Vec<_> = std::fs::read_dir(shipped)
