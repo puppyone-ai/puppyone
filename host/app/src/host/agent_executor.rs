@@ -1106,10 +1106,9 @@ impl AgentHostRuntimeDriver {
         }
     }
 
-    /// Creates a driver attached to the Window process's existing
-    /// [`AgentHostHandle`] without starting a second Agent runtime (Phase 1).
-    /// Root authorization is owned strictly by `SharedAgentScope` via
-    /// `AgentHostHandle::configure_remote_guest`.
+    /// Creates a driver attached to an existing [`AgentHostHandle`] without
+    /// starting a second Agent runtime. Its window is a remote guest limited
+    /// to the shared folders the Host's Channel 1 server resolved.
     pub fn with_handle(handle: AgentHostHandle) -> Self {
         Self::with_handle_and_models(handle, None)
     }
@@ -1252,15 +1251,20 @@ impl AgentHostRuntimeDriver {
         Ok(reply)
     }
 
+    /// Opens `root_path` for this driver's window on first use. Remote
+    /// (guest) roots come from the Host's Channel 1 server, which hands over
+    /// only the folder it resolved from an active `folder.agent` grant, so
+    /// the guest window may use exactly the roots it has been given.
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
         let root_str = root_path.to_string_lossy().into_owned();
-        if self.managed_guest_roots {
-            return Ok(root_str);
-        }
         let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {
-            handle.authorize_roots(self.window_id, set.iter().cloned());
+            if self.managed_guest_roots {
+                handle.configure_remote_guest(self.window_id, set.iter().cloned());
+            } else {
+                handle.authorize_roots(self.window_id, set.iter().cloned());
+            }
         }
         Ok(root_str)
     }
@@ -3818,6 +3822,44 @@ mod integration_tests {
         assert_eq!(replica.assistant_text, "Stream ready!");
         assert_eq!(replica.state, DurableRunState::Succeeded);
         assert_eq!(driver.seen_roots.lock().unwrap().as_slice(), &[canonical]);
+    }
+
+    /// Nothing besides the Host opens the shared folder for its engine (a
+    /// cloud computer has no window): the folder the Host resolved from the
+    /// active grant is enough for another computer's turn to run there.
+    #[test]
+    fn another_computers_turn_runs_in_the_shared_folder_with_no_window_open() {
+        use crate::agent::contract::session_port::apply_run_event;
+        let temp = tempfile::tempdir().unwrap();
+        let shared_root = temp.path().join("granted-repo");
+        std::fs::create_dir_all(&shared_root).unwrap();
+        let root = shared_root.canonicalize().unwrap();
+        let host = start_recording_host(temp.path().join("records/chats.sqlite"), false);
+        let executor = build_window_host_agent_executor(host.clone());
+        let cloud = fake_with_agent_executor(root, executor);
+        let hosts = Hosts::new(cloud);
+        let port = runtime()
+            .block_on(hosts.agent_session(FOLDER))
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+            .expect("Channel 1 port over real russh");
+
+        let mut run = port
+            .submit(SubmitTurn {
+                request_id: "req-no-window-1".into(),
+                provider_id: Some("codex".into()),
+                parts: vec![InputPart::Text {
+                    text: "Hello from another computer".into(),
+                }],
+                ..SubmitTurn::default()
+            })
+            .expect("the turn is accepted");
+        while !run.state.is_terminal() {
+            for event in port.poll_events(&run.id, run.sequence).expect("events") {
+                apply_run_event(&mut run, &event);
+            }
+        }
+        assert_eq!(run.state, DurableRunState::Succeeded, "{run:?}");
+        runtime().block_on(host.shutdown());
     }
 
     /// A host whose Agent service records conversations into `db_path`. With
