@@ -1229,11 +1229,23 @@ mod unit_tests {
         agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
         assert!(events.wait_until(Duration::from_secs(10), || {
             let info = agents.computer_info("proj-1".into(), "Studio".into());
-            !info.busy && info.status.is_some()
+            !info.busy
+                && info
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
         }));
         let before = count(&events);
         agents.request_sign_in("proj-1".into(), "claude".into());
         assert!(wait_for_change(&events, before));
+        assert!(events.wait_until(Duration::from_secs(10), || {
+            let info = agents.computer_info("proj-1".into(), "Studio".into());
+            !info.busy
+                && info
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.tone == AgentStatusTone::Waiting)
+        }));
 
         // Unknown CLI ids are safely ignored by request_sign_in and retry.
         agents.request_sign_in("proj-1".into(), "unknown-cli".into());

@@ -521,6 +521,8 @@ mod unit_tests {
         use std::sync::{Condvar, Mutex};
         use std::time::{Duration, Instant};
 
+        type WakeCallback = Arc<dyn Fn() + Send + Sync>;
+
         struct FakeSessionPort {
             submitted: Mutex<Vec<SubmitTurn>>,
             controls: Mutex<Vec<(String, SessionControlAction)>>,
@@ -528,7 +530,10 @@ mod unit_tests {
             status: Mutex<SessionStatus>,
             projection: Mutex<AgentProjection>,
             revision: AtomicU64,
-            wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+            wake: Arc<Mutex<Option<WakeCallback>>>,
+            wake_unsubscribed: Arc<AtomicBool>,
+            wake_invocations: AtomicUsize,
+            session_closed: AtomicBool,
         }
 
         impl FakeSessionPort {
@@ -549,13 +554,17 @@ mod unit_tests {
                     status: Mutex::new(status),
                     projection: Mutex::new(AgentProjection::default()),
                     revision: AtomicU64::new(1),
-                    wake: Mutex::new(None),
+                    wake: Arc::new(Mutex::new(None)),
+                    wake_unsubscribed: Arc::new(AtomicBool::new(false)),
+                    wake_invocations: AtomicUsize::new(0),
+                    session_closed: AtomicBool::new(false),
                 })
             }
 
             fn notify(&self) {
                 self.revision.fetch_add(1, Ordering::SeqCst);
                 if let Some(cb) = self.wake.lock().unwrap().clone() {
+                    self.wake_invocations.fetch_add(1, Ordering::SeqCst);
                     cb();
                 }
             }
@@ -632,7 +641,16 @@ mod unit_tests {
                 wake: Arc<dyn Fn() + Send + Sync>,
             ) -> Option<Box<dyn FnOnce() + Send>> {
                 *self.wake.lock().unwrap() = Some(wake);
-                Some(Box::new(|| {}))
+                let wake_slot = self.wake.clone();
+                let unsubscribed = self.wake_unsubscribed.clone();
+                Some(Box::new(move || {
+                    *wake_slot.lock().unwrap() = None;
+                    unsubscribed.store(true, Ordering::SeqCst);
+                }))
+            }
+
+            fn close_session(&self) {
+                self.session_closed.store(true, Ordering::SeqCst);
             }
         }
 
@@ -676,7 +694,10 @@ mod unit_tests {
             }
         }
 
-        fn make_live_chat(port: Arc<FakeSessionPort>, events: Arc<CountingChatEvents>) -> LiveChat {
+        fn make_live_chat(
+            port: Arc<FakeSessionPort>,
+            events: Arc<CountingChatEvents>,
+        ) -> (LiveChat, std::thread::JoinHandle<()>) {
             let (wake, changes) = Wake::channel();
             let controller = UnifiedSessionController::new(
                 port,
@@ -686,7 +707,7 @@ mod unit_tests {
             );
             let closed = Arc::new(AtomicBool::new(false));
             let stop = closed.clone();
-            std::thread::spawn(move || {
+            let forward = std::thread::spawn(move || {
                 while changes.recv_blocking().is_ok() {
                     if stop.load(Ordering::SeqCst) {
                         break;
@@ -694,7 +715,7 @@ mod unit_tests {
                     events.changed();
                 }
             });
-            LiveChat { controller, closed }
+            (LiveChat { controller, closed }, forward)
         }
 
         #[test]
@@ -727,7 +748,7 @@ mod unit_tests {
             }
 
             let events = CountingChatEvents::new();
-            let chat = make_live_chat(port.clone(), events.clone());
+            let (chat, forward) = make_live_chat(port.clone(), events.clone());
 
             assert!(events.wait_until(Duration::from_secs(5), || {
                 let info = chat.info();
@@ -805,12 +826,17 @@ mod unit_tests {
             chat.dismiss_error();
             assert_eq!(chat.info().error, None);
 
-            // leave() stops forwarding events.
+            // leave() marks closed, unsubscribes wake, closes the port session, and stops forwarding events.
+            assert!(port.wake.lock().unwrap().is_some());
             chat.leave();
-            let count_after_leave = events.count.load(Ordering::SeqCst);
+            assert!(chat.closed.load(Ordering::SeqCst));
+            assert!(port.wake_unsubscribed.load(Ordering::SeqCst));
+            assert!(port.session_closed.load(Ordering::SeqCst));
+            let invocations_after_leave = port.wake_invocations.load(Ordering::SeqCst);
             port.notify();
-            std::thread::sleep(Duration::from_millis(50));
-            assert_eq!(events.count.load(Ordering::SeqCst), count_after_leave);
+            assert_eq!(port.wake_invocations.load(Ordering::SeqCst), invocations_after_leave);
+            drop(chat);
+            forward.join().expect("event forwarding thread exits after leave");
         }
     }
 }

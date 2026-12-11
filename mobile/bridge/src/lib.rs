@@ -488,6 +488,9 @@ mod unit_tests {
         let mobile = Mobile::new(cfg.into(), None, None, events.clone()).expect("valid Mobile::new");
         assert!(events.wait_until(Duration::from_secs(5), |_| {
             mobile.account().state == AccountState::SignedOut
+                && mobile.load_state() == LoadState::Idle
+                && mobile.spaces().is_empty()
+                && mobile.computers().is_empty()
         }));
         assert_eq!(mobile.account().state, AccountState::SignedOut);
         assert_eq!(mobile.load_state(), LoadState::Idle);
@@ -524,12 +527,16 @@ mod unit_tests {
         control.complete("alice");
         assert!(events.wait_until(Duration::from_secs(5), |_| {
             mobile.account().state == AccountState::SignedIn
+                && mobile.load_state() != LoadState::Idle
         }));
         assert!(mobile.account().email.as_deref().is_some_and(|e| e.contains("alice")));
 
         mobile.sign_out();
         assert!(events.wait_until(Duration::from_secs(5), |_| {
             mobile.account().state == AccountState::SignedOut
+                && mobile.load_state() == LoadState::Idle
+                && mobile.computers().is_empty()
+                && mobile.spaces().is_empty()
         }));
         assert!(mobile.computers().is_empty());
         assert!(mobile.spaces().is_empty());
@@ -557,6 +564,8 @@ mod unit_tests {
         let cid = "3".repeat(40);
         let snap_r = snap.clone();
         let cid_r = cid.clone();
+        let created_project = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let created_project_r = created_project.clone();
         let (broker, browser) = responding_account_fixture(Arc::new(move |req| {
             if req.path == "/organizations/" {
                 return Ok(json!({
@@ -570,17 +579,26 @@ mod unit_tests {
                 }));
             }
             if req.path == "/projects/" && req.method.as_str() == "GET" {
-                return Ok(json!({
-                    "data": [{
-                        "id": "proj-existing",
-                        "name": "Studio",
+                let mut rows = vec![json!({
+                    "id": "proj-existing",
+                    "name": "Studio",
+                    "org_id": "org-personal",
+                    "updated_at": "2026-12-11T01:00:00Z",
+                    "capabilities": ["project.settings.manage", "project.delete"]
+                })];
+                if created_project_r.load(std::sync::atomic::Ordering::SeqCst) {
+                    rows.push(json!({
+                        "id": "proj-created",
+                        "name": "Lab",
                         "org_id": "org-personal",
-                        "updated_at": "2026-12-11T01:00:00Z",
+                        "updated_at": "2026-12-11T02:00:00Z",
                         "capabilities": ["project.settings.manage", "project.delete"]
-                    }]
-                }));
+                    }));
+                }
+                return Ok(json!({ "data": rows }));
             }
             if req.path == "/projects/" && req.method.as_str() == "POST" {
+                created_project_r.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(json!({
                     "data": {
                         "id": "proj-created",
@@ -634,6 +652,8 @@ mod unit_tests {
         mobile.refresh();
         assert!(events.wait_until(Duration::from_secs(5), |_| {
             mobile.load_state() == LoadState::Ready
+                && !mobile.spaces().is_empty()
+                && !mobile.computers().is_empty()
         }));
         assert_eq!(mobile.spaces().len(), 1);
         assert_eq!(mobile.spaces()[0].id, "org-personal");
