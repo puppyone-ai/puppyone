@@ -1,0 +1,67 @@
+import SwiftUI
+
+/// The Agent asks before it runs something: the ask docks where the composer was, so the chat above stays
+/// readable and scrollable. Not a sheet. The command, what it will do, then Don't Allow and Allow; "Always allow"
+/// for this kind of command underneath when the Agent offers it.
+struct ApprovalCard: View {
+    @Environment(AppStore.self) private var store
+    var chat: ChatModel
+
+    var body: some View {
+        let ask = chat.turns.last?.ask
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                AgentMark(kind: chat.agent, size: 20)
+                Text("\(chat.agent.name) wants to run").font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink)
+            }
+            if let cmd = ask?.cmd, !cmd.isEmpty {
+                Text(cmd)
+                    .font(PO.mono).foregroundStyle(PO.ink)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.control))
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("approval-command")
+            }
+            if let d = ask?.d, !d.isEmpty, d != ask?.cmd {
+                Text(d).font(PO.text).foregroundStyle(PO.muted).lineLimit(3).padding(.top, 10)
+            }
+            HStack(spacing: 10) {
+                Button("Don’t Allow") { store.decide(chat.id, .deny) }
+                    .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
+                    .accessibilityIdentifier("approval-deny")
+                Button("Allow") { store.decide(chat.id, .once) }
+                    .buttonStyle(InkButtonStyle(height: 50))
+                    .accessibilityIdentifier("approval-allow")
+            }
+            .padding(.top, 16)
+            if chat.canAllowAlways {
+                Button { store.decide(chat.id, .always) } label: {
+                    Text("Always allow \(Self.kind(of: ask?.cmd ?? "")) here")
+                        .font(PO.text).foregroundStyle(PO.muted)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("approval-always")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, chat.canAllowAlways ? 6 : 16)
+        .glassEffect(.regular, in: .rect(cornerRadius: 30))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    /// What "always" covers, named the way you'd say it: the program and its subcommand (`git push`).
+    static func kind(of cmd: String) -> String {
+        let words = cmd.split(separator: " ").prefix(2).map(String.init)
+        guard let first = words.first else { return String(localized: "this") }
+        if words.count == 2, !words[1].hasPrefix("-"), words[1].allSatisfy({ $0.isLetter || $0 == "-" }) {
+            return "\(first) \(words[1])"
+        }
+        return first
+    }
+}

@@ -4,7 +4,7 @@ import SwiftUI
 extension RootView {
     /// `-PuppyOneOpen comp:todo,chat:c2` walks into those pages at launch (screenshots without tapping).
     /// Steps: `comp:` (`comp:+new` is the page past the last computer), `chat:`, `files:`, `screen:`, `settings:`,
-    /// `history:`, `file:<cid>/<path>`, `folder:<cid>/<path>`, `new:` (a new chat on that computer).
+    /// `history:`, `file:<cid>/<path>`, `folder:<cid>/<path>`, `diff:<cid>/<path>`, `new:` (a new chat on that computer).
     func openFromLaunchArguments() async {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-PuppyOneOpen"), i + 1 < args.count else { return }
@@ -30,6 +30,11 @@ extension RootView {
                 let parts = kv[1].split(separator: "/").map(String.init)
                 guard let cid = parts.first else { continue }
                 store.navigator.path.append(kv[0] == "file" ? .file(cid, Array(parts.dropFirst())) : .folder(cid, Array(parts.dropFirst())))
+            case "diff":
+                // `diff:mac/src/platform/windows.rs`: what the computer's latest version changed in that file.
+                let parts = kv[1].split(separator: "/").map(String.init)
+                guard let cid = parts.first else { continue }
+                store.navigator.path.append(.diff(cid, nil, parts.dropFirst().joined(separator: "/")))
             case "new":
                 store.navigator.startNewChat(kv[1], folder: nil)
             default:

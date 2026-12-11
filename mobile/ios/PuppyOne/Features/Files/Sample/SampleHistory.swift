@@ -123,39 +123,3 @@ struct CommitView: View {
         }
     }
 }
-
-struct DiffView: View {
-    @Environment(AppStore.self) private var store
-    var cid: String
-    var commit: String?
-    var path: String
-
-    var body: some View {
-        let files = commit.flatMap { c in store.commits(cid).first { $0.id == c }?.files } ?? store.changes(cid)
-        let f = files.first { $0.path == path }
-        let lines = store.diff(path: path, add: f?.add ?? 3, del: f?.del ?? 1)
-        ScrollView([.vertical, .horizontal]) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, l in DiffRow(line: l) }
-            }
-            .font(.system(.footnote, design: .monospaced))
-            .padding(.vertical, 12)
-        }
-        .navigationTitle(path.split(separator: "/").last.map(String.init) ?? path)
-        .navigationSubtitle(path)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Counts(add: f?.add ?? 0, del: f?.del ?? 0) } }
-    }
-}
-
-private struct DiffRow: View {
-    var line: DiffLine
-    var body: some View {
-        let tint: Color? = line.kind == "+" ? .green : line.kind == "-" ? .red : nil
-        Text(line.kind == "@" ? line.text : line.kind + " " + line.text)
-            .foregroundStyle(line.kind == "@" ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint ?? .primary))
-            .padding(.horizontal, 16).padding(.vertical, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint?.opacity(0.1) ?? .clear)
-    }
-}

@@ -1,13 +1,22 @@
 import SwiftUI
+import UIKit
 
-/// One turn: what you asked (a bubble on the right), how long the Agent worked (one line that opens into its
-/// steps), and its answer. A time sits above the turn when it starts a new day or follows a long pause.
+/// One turn: what you asked (in your own soft fill, on the right), one line for what the Agent did (open it to see
+/// every step), and its answer, plain on the page. Live things sit only on the turn's last line: the running step's
+/// ring, the dots while it writes, the amber dot while it waits for you. A time sits above a turn that starts a new
+/// day or follows a long pause.
 struct TurnView: View, Equatable {
     var turn: Turn
     var index: Int
+    /// The Agent is working on this turn.
     var live: Bool
+    /// The chat's newest turn: its answer carries Copy, Retry and Share underneath.
+    var last: Bool
+    /// It waits for you to allow something (the ask is docked over the composer).
+    var waiting: Bool
+    /// The computer is waking for this turn.
+    var waking: Bool
     var agent: AgentKind
-    var isCloud: Bool
     var computerId: String
     var computerName: String
     /// "Yesterday 21:04", or nil to show no time above this turn.
@@ -15,21 +24,20 @@ struct TurnView: View, Equatable {
     var expandedSteps: Set<String>
     var onToggleStep: (String) -> Void
     var onOpenDiff: (String, String?, String) -> Void
+    /// Asks the same thing again; nil when the chat can't send.
+    var onRetry: (@MainActor () -> Void)?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.turn == rhs.turn &&
-        lhs.index == rhs.index &&
-        lhs.live == rhs.live &&
-        lhs.agent == rhs.agent &&
-        lhs.isCloud == rhs.isCloud &&
-        lhs.computerId == rhs.computerId &&
-        lhs.computerName == rhs.computerName &&
-        lhs.stamp == rhs.stamp &&
-        lhs.expandedSteps == rhs.expandedSteps
+        lhs.turn == rhs.turn && lhs.index == rhs.index && lhs.live == rhs.live && lhs.last == rhs.last &&
+        lhs.waiting == rhs.waiting && lhs.waking == rhs.waking && lhs.agent == rhs.agent &&
+        lhs.computerId == rhs.computerId && lhs.computerName == rhs.computerName && lhs.stamp == rhs.stamp &&
+        lhs.expandedSteps == rhs.expandedSteps && (lhs.onRetry == nil) == (rhs.onRetry == nil)
     }
 
-    /// The key in `expandedSteps` that opens this turn's steps.
+    /// The key in `expandedSteps` that opens a finished turn's steps.
     static func stepsKey(_ index: Int) -> String { "\(index):steps" }
+    /// The key that closes a working turn's steps (they are open while it works, until the answer starts).
+    static func closedKey(_ index: Int) -> String { "\(index):closed" }
 
     var body: some View {
         #if DEBUG
@@ -37,165 +45,207 @@ struct TurnView: View, Equatable {
         #endif
         VStack(alignment: .leading, spacing: 0) {
             if let stamp {
-                Text(stamp).font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).padding(.top, 22)
+                Text(stamp).font(PO.stamp).foregroundStyle(PO.subtle)
+                    .frame(maxWidth: .infinity).padding(.top, 18).padding(.bottom, 4)
             }
-            HStack {
-                Spacer(minLength: 60)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if !turn.attachments.isEmpty {
-                        HStack {
-                            ForEach(turn.attachments, id: \.self) {
-                                Label($0, systemImage: "paperclip").font(.footnote)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(Capsule().fill(Color(.secondarySystemFill)))
-                            }
-                        }
-                    }
-                    Text(turn.u)
-                        .padding(.horizontal, 16).padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.accentColor.opacity(0.15)))
-                        .textSelection(.enabled)
-                }
-            }
-            .padding(.top, 18).padding(.bottom, 14)
-
+            YourWords(turn: turn).padding(.top, 10).padding(.bottom, 14)
             if turn.queued {
-                Label("Waiting for \(computerName) to come back", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
-            } else {
-                let open = expandedSteps.contains(Self.stepsKey(index))
-                if live || !turn.steps.isEmpty {
-                    WorkLine(turn: turn, live: live, open: open) {
-                        withAnimation(.snappy) { onToggleStep(Self.stepsKey(index)) }
-                    }
-                    if open {
-                        ForEach(Array(turn.steps.enumerated()), id: \.element.id) { si, step in
-                            let key = "\(index):\(si)"
-                            StepRow(
-                                step: step,
-                                isOpen: expandedSteps.contains(key),
-                                computerId: computerId,
-                                onToggle: { onToggleStep(key) },
-                                onOpenDiff: onOpenDiff
-                            )
-                        }
-                        .padding(.leading, 2)
-                    }
+                LiveNote(text: "Sends when \(computerName) is back") {
+                    Image(systemName: "clock").font(.system(size: 14)).foregroundStyle(PO.subtle)
                 }
-                if !turn.mdBlocks.isEmpty {
-                    MarkdownView(blocks: turn.mdBlocks).padding(.top, 8)
-                } else if !turn.a.isEmpty {
-                    BlocksView(blocks: turn.a).padding(.top, 8)
+            } else {
+                work
+                answer
+                if !live {
+                    ChangedFiles(steps: turn.steps, computerId: computerId, onOpenDiff: onOpenDiff)
+                    if last && turn.hasAnswer && !waiting { AnswerActions(text: turn.copyText, retry: onRetry) }
+                }
+                if waiting {
+                    LiveNote(text: "Waiting for you") { WaitingDot(size: 8) }
                 }
             }
         }
     }
+
+    @ViewBuilder
+    private var work: some View {
+        let answering = turn.hasAnswer
+        let showsSteps = live && !answering
+        let open = showsSteps ? !expandedSteps.contains(Self.closedKey(index)) : expandedSteps.contains(Self.stepsKey(index))
+        if live || turn.worked != nil || !turn.steps.isEmpty {
+            WorkLine(turn: turn, live: live, open: open) {
+                withAnimation(.snappy) { onToggleStep(showsSteps ? Self.closedKey(index) : Self.stepsKey(index)) }
+            }
+        }
+        if open && !turn.steps.isEmpty {
+            StepsList(steps: turn.steps, turnIndex: index, expanded: expandedSteps, computerId: computerId,
+                      onToggle: onToggleStep, onOpenDiff: onOpenDiff)
+        }
+        // Before the first step: what is really happening, never a grey "Thinking".
+        if live && turn.steps.isEmpty && !answering {
+            LiveNote(text: waking ? "Waking \(computerName)" : "Starting \(agent.name)") { Ring(size: 13) }
+        }
+    }
+
+    @ViewBuilder
+    private var answer: some View {
+        // The answer appears one finished paragraph at a time: while the Agent still writes, the paragraph it is
+        // on stays back until the next one starts (or the turn ends).
+        let blocks = live && turn.mdBlocks.count > 0 ? Array(turn.mdBlocks.dropLast()) : turn.mdBlocks
+        Group {
+            if !blocks.isEmpty {
+                MarkdownView(blocks: blocks, selectable: false)
+            } else if !turn.a.isEmpty {
+                BlocksView(blocks: turn.a, selectable: false)
+            }
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous).inset(by: -10))
+        .contextMenu { if turn.hasAnswer && !live { AnswerMenu(text: turn.copyText, retry: onRetry) } }
+        if live && turn.hasAnswer {
+            WritingDots().padding(.bottom, 8)
+        }
+    }
 }
 
-/// "Worked for 15s ›": all of a turn's steps folded into one line; tap it to see them. While the Agent works
-/// it counts up and names the step it is on.
-private struct WorkLine: View {
+/// What you asked: your own soft fill on the right. Long-press to copy it.
+private struct YourWords: View {
     var turn: Turn
-    var live: Bool
-    var open: Bool
-    var toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                if live, let start = turn.startedAt {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        Text("Working for \(clock(ctx.date.timeIntervalSince(start)))").monospacedDigit()
+        HStack {
+            Spacer(minLength: 56)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !turn.attachments.isEmpty {
+                    HStack {
+                        ForEach(turn.attachments, id: \.self) {
+                            Label($0, systemImage: "paperclip").font(PO.text).foregroundStyle(PO.muted)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Capsule().fill(PO.control))
+                        }
                     }
-                    if let now = turn.steps.last(where: { $0.live == true }) {
-                        Text("· \(now.v) \(now.o)").foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                }
+                Text(turn.u)
+                    .font(PO.text).foregroundStyle(PO.ink).lineSpacing(3)
+                    .padding(.horizontal, 15).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(PO.bubble))
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .contextMenu {
+                        Button { UIPasteboard.general.string = turn.u } label: { Label("Copy", systemImage: "doc.on.doc") }
                     }
-                } else if live {
-                    Text("Thinking…")
-                } else if let w = turn.worked {
-                    Text("Worked for \(fmtSeconds(w))")
-                } else {
-                    Text(turn.steps.count == 1 ? "1 step" : "\(turn.steps.count) steps")
-                }
-                if !turn.steps.isEmpty {
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                Spacer(minLength: 0)
             }
-            .font(.subheadline).foregroundStyle(.secondary)
-            .frame(minHeight: 30)
-            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You: \(turn.u)")
+    }
+}
+
+/// The last line of a turn while something is going on: a mark, then what it is.
+private struct LiveNote<Mark: View>: View {
+    var text: LocalizedStringKey
+    @ViewBuilder var mark: Mark
+
+    var body: some View {
+        HStack(spacing: 10) {
+            mark.frame(width: 20)
+            Text(text).foregroundStyle(PO.muted)
+        }
+        .font(PO.text)
+        .frame(minHeight: 34)
+    }
+}
+
+/// Under the newest answer: Copy, Retry, Share.
+struct AnswerActions: View {
+    var text: String
+    var retry: (@MainActor () -> Void)?
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button {
+                UIPasteboard.general.string = text
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = false
+                }
+            } label: { icon(copied ? "checkmark" : "doc.on.doc") }
+            .accessibilityLabel(copied ? "Copied" : "Copy")
+            .sensoryFeedback(.success, trigger: copied) { _, now in now }
+            if let retry {
+                Button(action: retry) { icon("arrow.clockwise") }.accessibilityLabel("Retry")
+            }
+            ShareLink(item: text) { icon("square.and.arrow.up") }.accessibilityLabel("Share")
         }
         .buttonStyle(.plain)
-        .disabled(turn.steps.isEmpty)
-        .accessibilityIdentifier("work-line")
-        .accessibilityHint(open ? "Hide the steps" : "Show the steps")
+        .foregroundStyle(PO.subtle)
+        .padding(.leading, -9)
+        .padding(.bottom, 6)
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 16)).frame(width: 38, height: 38).contentShape(Rectangle())
     }
 }
 
-/// One step, opened from the work line. Thinking and commands open to show what they said; an edit opens its
-/// diff. No timings: on a phone they are noise.
-private struct StepRow: View {
-    var step: Step
-    var isOpen: Bool
-    var computerId: String
-    var onToggle: () -> Void
-    var onOpenDiff: (String, String?, String) -> Void
+/// Long-press on an answer: Copy, Select Text, Retry, Share.
+private struct AnswerMenu: View {
+    var text: String
+    var retry: (@MainActor () -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                if step.k == .edit, let d = step.diff, d.count == 3, let path = d[2] {
-                    onOpenDiff(d[0] ?? computerId, d[1], path)
-                } else if step.out != nil || step.list != nil {
-                    withAnimation(.snappy) { onToggle() }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: symbol).font(.subheadline).foregroundStyle(.secondary).frame(width: 20)
-                    Text(step.v)
-                    Text(step.o).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    if step.live == true {
-                        ProgressView().controlSize(.small)
-                    } else if let m = step.m, step.k == .edit || step.failed == true {
-                        // What an edit changed (+48 −6) or why a step failed; never how long it took.
-                        Text(m).font(.footnote).foregroundStyle(step.failed == true ? Color.red : Color.secondary.opacity(0.7))
-                    }
-                }
-                .font(.subheadline)
-                .frame(minHeight: 32)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if isOpen {
-                if let list = step.list {
-                    VStack(alignment: .leading, spacing: 4) { ForEach(list, id: \.self) { Text($0) } }
-                        .font(.footnote).foregroundStyle(.secondary).padding(.leading, 30)
-                }
-                if let out = step.out {
-                    if step.k == .think {
-                        Text(out).font(.footnote).foregroundStyle(.secondary).padding(.leading, 30)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(out).font(.system(.caption, design: .monospaced)).padding(12)
-                        }
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemFill).opacity(0.6)))
-                        .padding(.leading, 30)
-                    }
-                }
-            }
+        Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button { SelectTextSheet.present(text) } label: { Label("Select Text", systemImage: "character.cursor.ibeam") }
+        if let retry {
+            Button(action: retry) { Label("Retry", systemImage: "arrow.clockwise") }
         }
+        ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
     }
+}
 
-    private var symbol: String {
-        switch step.k {
-        case .explore: "safari"
-        case .run: "apple.terminal"
-        case .edit: "pencil"
-        case .think: "brain"
+/// The answer as one block of selectable text, over the chat.
+enum SelectTextSheet {
+    @MainActor static func present(_ text: String) {
+        let page = UIHostingController(rootView: SelectTextPage(text: text))
+        page.sheetPresentationController?.detents = [.medium(), .large()]
+        page.sheetPresentationController?.prefersGrabberVisible = true
+        var top = HostApp.keyWindow?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        top?.present(page, animated: true)
+    }
+}
+
+private struct SelectTextPage: View {
+    var text: String
+    var body: some View {
+        ScrollView {
+            Text(text).font(PO.text).foregroundStyle(PO.ink).lineSpacing(5).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }
+        .background(PO.canvas)
+    }
+}
+
+/// Three dots rising in turn while the Agent writes (still, with Reduce Motion).
+struct WritingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(paused: still)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3) { i in
+                    let phase = still ? 0 : sin((t / 1.2 - Double(i) * 0.125) * 2 * .pi)
+                    Circle().fill(PO.subtle).frame(width: 5, height: 5)
+                        .offset(y: phase > 0 ? -2.5 * phase : 0)
+                        .opacity(0.45 + 0.55 * max(0, phase))
+                }
+            }
+        }
+        .frame(height: 20)
+        .accessibilityLabel("Writing")
     }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Renders core's parsed Markdown AST (`[MdBlockInfo]` from `mobile/bridge/src/markdown.rs`)
 /// natively in SwiftUI — headings, paragraphs, nested/task lists, fenced code blocks,
@@ -6,9 +7,11 @@ import SwiftUI
 /// inline code, and file references. No Markdown parsing happens in Swift.
 struct MarkdownView: View {
     var blocks: [MdBlockInfo]
+    /// Text can be selected in place. A chat answer says no: long-press opens its menu (with Select Text).
+    var selectable = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -23,51 +26,33 @@ struct MarkdownView: View {
             quoted(depth: quoteDepth, indent: 0) {
                 Text(attributed(spans, baseFont: headingFont(level)))
                     .font(headingFont(level))
-                    .textSelection(.enabled)
+                    .foregroundStyle(PO.ink)
+                    .selectable(selectable)
                     .padding(.top, level <= 2 ? 6 : 2)
             }
 
         case .paragraph(let spans, let indentDepth, let quoteDepth):
             quoted(depth: quoteDepth, indent: indentDepth) {
-                Text(attributed(spans, baseFont: .body))
-                    .font(.body)
-                    .foregroundStyle(quoteDepth > 0 ? .secondary : .primary)
-                    .textSelection(.enabled)
+                Text(attributed(spans, baseFont: PO.text))
+                    .font(PO.text).lineSpacing(5)
+                    .foregroundStyle(quoteDepth > 0 ? PO.muted : PO.ink)
+                    .selectable(selectable)
             }
 
         case .listItem(let orderedIndex, let depth, let task, let spans, let quoteDepth):
             quoted(depth: quoteDepth, indent: depth) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     listMarker(orderedIndex: orderedIndex, depth: depth, task: task)
-                    Text(attributed(spans, baseFont: .body))
-                        .font(.body)
-                        .foregroundStyle(quoteDepth > 0 ? .secondary : .primary)
-                        .textSelection(.enabled)
+                    Text(attributed(spans, baseFont: PO.text))
+                        .font(PO.text).lineSpacing(5)
+                        .foregroundStyle(quoteDepth > 0 ? PO.muted : PO.ink)
+                        .selectable(selectable)
                 }
             }
 
         case .code(let language, let text, let indentDepth, let quoteDepth):
             quoted(depth: quoteDepth, indent: indentDepth) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !language.isEmpty {
-                        Text(language)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 8)
-                            .padding(.bottom, 4)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(text)
-                            .font(.system(.subheadline, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, language.isEmpty ? 12 : 8)
-                            .padding(.bottom, language.isEmpty ? 0 : 4)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemFill).opacity(0.7)))
+                CodeBlock(language: language, text: text, selectable: selectable)
             }
 
         case .table(let align, let head, let rows, let indentDepth, let quoteDepth):
@@ -82,11 +67,11 @@ struct MarkdownView: View {
 
         case .footnote(let number, let spans):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(number).").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(number).").font(.caption.monospacedDigit()).foregroundStyle(PO.subtle)
                 Text(attributed(spans, baseFont: .footnote))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                    .foregroundStyle(PO.muted)
+                    .selectable(selectable)
             }
         }
     }
@@ -98,7 +83,7 @@ struct MarkdownView: View {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(0..<Int(depth), id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.secondary.opacity(0.35))
+                        .fill(PO.line)
                         .frame(width: 3)
                 }
                 content()
@@ -115,25 +100,77 @@ struct MarkdownView: View {
     private func listMarker(orderedIndex: UInt64?, depth: UInt32, task: Bool?) -> some View {
         if let done = task {
             Image(systemName: done ? "checkmark.square.fill" : "square")
-                .font(.subheadline)
-                .foregroundStyle(done ? Color.accentColor : .secondary)
+                .font(.system(size: 15))
+                .foregroundStyle(done ? PO.ink : PO.subtle)
         } else if let idx = orderedIndex {
             Text("\(idx).")
-                .font(.body.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(PO.text.monospacedDigit())
+                .foregroundStyle(PO.subtle)
         } else {
             Text(depth == 0 ? "•" : depth == 1 ? "◦" : "▪")
-                .foregroundStyle(.secondary)
+                .font(PO.text)
+                .foregroundStyle(PO.subtle)
         }
     }
 
     private func headingFont(_ level: UInt8) -> Font {
+        // Desktop's chat headings: 20 / 18 / 16, semibold.
         switch level {
-        case 1: .title2.weight(.bold)
-        case 2: .title3.weight(.semibold)
-        case 3: .headline
-        default: .subheadline.weight(.semibold)
+        case 1: .system(size: 20, weight: .semibold)
+        case 2: .system(size: 18, weight: .semibold)
+        default: .system(size: 16, weight: .semibold)
         }
+    }
+}
+
+/// A fenced code block on the control fill, its language above and Copy in the corner.
+private struct CodeBlock: View {
+    var language: String
+    var text: String
+    var selectable: Bool
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !language.isEmpty {
+                Text(language).font(.system(size: 13)).foregroundStyle(PO.subtle)
+                    .padding(.horizontal, 14).padding(.top, 9)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text)
+                    .font(.system(size: 13.5, design: .monospaced)).foregroundStyle(PO.ink)
+                    .lineSpacing(4)
+                    .selectable(selectable)
+                    .padding(.horizontal, 14)
+                    .padding(.top, language.isEmpty ? 11 : 6)
+                    .padding(.bottom, 11)
+                    .padding(.trailing, 30)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.control))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                UIPasteboard.general.string = text
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 14)).foregroundStyle(PO.subtle)
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copied ? "Copied" : "Copy Code")
+        }
+    }
+}
+
+extension View {
+    /// `textSelection(.enabled)` or `.disabled`, chosen at run time.
+    @ViewBuilder func selectable(_ on: Bool) -> some View {
+        if on { textSelection(.enabled) } else { textSelection(.disabled) }
     }
 }
 
@@ -159,7 +196,7 @@ private struct MarkdownTableView: View {
                                     .padding(.vertical, 8)
                             }
                         }
-                        .background(Color(.secondarySystemFill).opacity(0.8))
+                        .background(PO.control)
                         Divider()
                     }
                     ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
@@ -174,11 +211,11 @@ private struct MarkdownTableView: View {
                                     .padding(.vertical, 7)
                             }
                         }
-                        .background(rIdx % 2 == 1 ? Color(.secondarySystemFill).opacity(0.25) : Color.clear)
+                        .background(rIdx % 2 == 1 ? PO.press : Color.clear)
                         if rIdx + 1 < rows.count { Divider() }
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(.separator).opacity(0.5), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(PO.line, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
@@ -219,9 +256,9 @@ func attributed(_ spans: [MdSpanInfo], baseFont: Font, forceBold: Bool = false) 
             applyStyle(&chunk, span: span, forceBold: forceBold)
             result.append(chunk)
         case .code:
-            var chunk = AttributedString(" \(span.text) ")
-            chunk.font = .system(.callout, design: .monospaced)
-            chunk.backgroundColor = Color(.secondarySystemFill)
+            var chunk = AttributedString("\u{2009}\(span.text)\u{2009}")
+            chunk.font = PO.mono
+            chunk.backgroundColor = PO.control
             if span.strike { chunk.strikethroughStyle = .single }
             result.append(chunk)
         case .link(let url):
@@ -230,19 +267,19 @@ func attributed(_ spans: [MdSpanInfo], baseFont: Font, forceBold: Bool = false) 
             if let parsed = URL(string: url) {
                 chunk.link = parsed
             }
-            chunk.foregroundColor = Color.accentColor
-            chunk.underlineStyle = .single
+            chunk.foregroundColor = PO.ink
+            chunk.underlineStyle = Text.LineStyle(pattern: .solid, color: PO.subtle)
             result.append(chunk)
         case .fileRef(_, _, _):
-            var chunk = AttributedString(" \(span.text) ")
-            chunk.font = .system(.callout, design: .monospaced)
-            chunk.foregroundColor = Color.accentColor
-            chunk.backgroundColor = Color.accentColor.opacity(0.12)
+            var chunk = AttributedString("\u{2009}\(span.text)\u{2009}")
+            chunk.font = PO.mono
+            chunk.foregroundColor = PO.ink
+            chunk.backgroundColor = PO.control
             result.append(chunk)
         case .footnoteRef:
             var chunk = AttributedString("[\(span.text)]")
             chunk.font = .caption2.weight(.semibold)
-            chunk.foregroundColor = Color.accentColor
+            chunk.foregroundColor = PO.muted
             chunk.baselineOffset = 4
             result.append(chunk)
         }

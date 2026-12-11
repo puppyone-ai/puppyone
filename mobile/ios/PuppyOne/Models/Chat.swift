@@ -66,6 +66,10 @@ struct Turn: Decodable, Hashable, Identifiable, Sendable {
     var startedAt: Date?
     var queued = false
     var attachments: [String] = []
+    /// The answer as the Agent wrote it (Markdown), for Copy and Share. The sample keeps only blocks.
+    var answerText: String?
+    /// How the turn ended, as the Cloud says it: `completed`, `failed`, `stopped`, …
+    var status: String?
 
     enum CodingKeys: String, CodingKey { case u, worked, live, total, steps, a, ask, tl }
     init(u: String, steps: [Step] = [], a: [Block] = [], mdBlocks: [MdBlockInfo] = [], tl: [Span] = [], startedAt: Date? = .now) {
@@ -112,9 +116,22 @@ struct Chat: Decodable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey { case id, c, f, a, t, tm, st, turns }
 }
 
+extension Turn {
+    /// The answer as plain text to copy or share.
+    var copyText: String {
+        if let answerText, !answerText.isEmpty { return answerText }
+        return a.map(\.text).joined(separator: "\n\n")
+    }
+
+    var hasAnswer: Bool { !mdBlocks.isEmpty || !a.isEmpty }
+}
+
 func fmtSeconds(_ s: Double) -> String {
     if s < 60 { return s.rounded() == s ? "\(Int(s)) s" : String(format: "%.1f s", s) }
     return "\(Int(s) / 60) min \(Int(s.rounded()) % 60) s"
 }
 
 func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
+
+/// How long a turn took, as its line says it: "12 s" under a minute, then "1:58".
+func turnTime(_ s: Double) -> String { s < 60 ? "\(Int(s.rounded())) s" : clock(s) }

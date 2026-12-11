@@ -155,6 +155,8 @@ extension Turn {
         )
         id = t.id
         live = t.running ? "working" : nil
+        answerText = t.answer
+        status = t.status
         worked = t.running ? nil : t.durationMs.map { ($0 / 100).rounded() / 10 }
     }
 }
