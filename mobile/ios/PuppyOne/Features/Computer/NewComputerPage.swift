@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// A cloud computer you don't have yet, past the last computer in the pager (and from Computers › New Cloud
-/// Computer). It isn't yours yet, so it is only a drawing: the Hall of Fame takes turns on the stand, one
-/// computer you don't own after another. One button, no choices. Pressing it stops on the one showing, which
-/// fills in, its colour rising from the floor; then its own page opens.
+/// Computer). It isn't yours yet, so it is only a drawing on a dot grid: the Hall of Fame takes turns, one
+/// computer you don't own after another, its name and year under it. One button right below, no choices, no
+/// pitch. Pressing it stops on the one showing, which fills in, its colour rising from the floor; then its own
+/// page opens.
 struct NewComputerPage: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var still
@@ -21,7 +22,7 @@ struct NewComputerPage: View {
     @State private var done = 0
 
     static let hero: CGFloat = 220
-    static let stageHeight: CGFloat = 344
+    static let stageHeight: CGFloat = 330
     /// Where the computer's feet stand, from the top of the stage.
     static let floor: CGFloat = 262
     /// places.rs `create_error` for ProjectLimitReached: the button rests until a computer is removed.
@@ -46,12 +47,20 @@ struct NewComputerPage: View {
     private var full: Bool { failure == Self.noRoom }
 
     var body: some View {
+        // The computer, its name and the button are one group, a little above the middle.
         VStack(spacing: 0) {
             Spacer(minLength: 8)
             stage
-            pitch.padding(.top, 38)
-            Spacer(minLength: 20)
-            button.padding(.horizontal, 20).padding(.bottom, 10)
+            button.padding(.top, 26)
+            // What went wrong, under the button (places.rs create_error).
+            Text(failure ?? " ")
+                .font(PO.text).foregroundStyle(PO.danger)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 36).padding(.top, 12)
+                .opacity(failure == nil ? 0 : 1)
+            Spacer(minLength: 8)
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: rise == nil && failure == nil && !still) { await takeTurns() }
@@ -76,19 +85,13 @@ struct NewComputerPage: View {
                 .frame(width: 380, height: 300)
                 .offset(y: 28)
                 .animation(.easeInOut(duration: 0.6), value: rise == nil)
-            Corners().padding(.horizontal, 24)
-            Ellipse()
-                .stroke(PO.ink.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                .opacity(0.7)
-                .frame(width: 272, height: 44)
-                .offset(y: Self.floor - 22)
             exhibit(tint: tint)
                 .id(shape)
                 .transition(.blurReplace)
             Text("\(store.shape(shape)?.real ?? nick) · \(String(store.shape(shape)?.year ?? 0))")
                 .font(PO.text).monospacedDigit()
                 .foregroundStyle(PO.subtle)
-                .offset(y: 310)
+                .offset(y: Self.floor + 26)
                 .id("caption-\(shape)")
                 .transition(.opacity)
         }
@@ -125,22 +128,7 @@ struct NewComputerPage: View {
         .offset(y: Self.floor - foot)
     }
 
-    // MARK: words and the button
-
-    private var pitch: some View {
-        VStack(spacing: 6) {
-            Text("A computer of your own, in the cloud").font(PO.title).foregroundStyle(PO.ink)
-                .lineLimit(1).minimumScaleFactor(0.85)
-                .padding(.horizontal, -16)
-            // What went wrong takes the second line (places.rs create_error).
-            Text(failure ?? String(localized: "Your Agents keep working on it while your phone sleeps."))
-                .font(PO.text)
-                .foregroundStyle(failure == nil ? PO.subtle : PO.danger)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 36)
-    }
+    // MARK: the button
 
     private var button: some View {
         Button(action: get) {
@@ -154,6 +142,7 @@ struct NewComputerPage: View {
             }
         }
         .buttonStyle(InkButtonStyle())
+        .frame(maxWidth: 280)
         .disabled(full || !store.capabilities.createComputer)
         .allowsHitTesting(rise == nil)
         .accessibilityIdentifier("new-cloud-computer")
@@ -225,23 +214,6 @@ private struct StandbyFace: View {
         }
         .background(RadialGradient(colors: [Color(hex: "#262A31"), Color(hex: "#0F1114")], center: UnitPoint(x: 0.3, y: 0.2),
                                    startRadius: 0, endRadius: 120))
-    }
-}
-
-/// Four hairline corners around the stand, like a viewfinder.
-private struct Corners: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let l: CGFloat = 16, w = size.width, h = size.height
-            var p = Path()
-            for (x, y, dx, dy) in [(0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-                p.move(to: CGPoint(x: x + dx * l, y: y))
-                p.addLine(to: CGPoint(x: x, y: y))
-                p.addLine(to: CGPoint(x: x, y: y + dy * l))
-            }
-            ctx.stroke(p, with: .color(PO.subtle.opacity(0.7)), lineWidth: 1.2)
-        }
-        .allowsHitTesting(false)
     }
 }
 

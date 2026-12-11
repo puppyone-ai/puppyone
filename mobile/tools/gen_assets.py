@@ -200,18 +200,18 @@ def svg_layer(parts):
 
 def ghost_layer(body, white, screen):
     """The computer as a line drawing (a new cloud computer before it is yours): every part of its body outlined
-    over a faint fill, its screen (or, without one, its face) dashed and kept inside the body."""
+    over a faint fill, its screen (or, without one, its face) in the same solid line, kept inside the body."""
     line = 'stroke="#000" stroke-width="0.12" stroke-linejoin="round"'
     parts = []
     for d, _alpha, stroke in body:
         parts.append(f'<path d="{d}" fill="none" {line} stroke-linecap="round"/>' if stroke
                      else f'<path d="{d}" fill="#000" fill-opacity="0.05" {line}/>')
-    dash = 'fill="none" stroke="#000" stroke-width="0.1" stroke-dasharray="0.33 0.33" stroke-opacity="0.8"'
+    face_line = f'fill="none" {line}'
     if screen:
         x, y, w, h = screen
-        face = [f'<rect x="{g(x)}" y="{g(y)}" width="{g(w)}" height="{g(h)}" rx="0.8" {dash}/>']
+        face = [f'<rect x="{g(x)}" y="{g(y)}" width="{g(w)}" height="{g(h)}" rx="0.8" {face_line}/>']
     else:
-        face = [f'<path d="{d}" {dash}/>' for d, _a, _s in white]
+        face = [f'<path d="{d}" {face_line}/>' for d, _a, _s in white]
     clip = ''.join(f'<path d="{d}"/>' for d, _a, stroke in body if not stroke)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
             f'<defs><clipPath id="body">{clip}</clipPath></defs>{"".join(parts)}<g clip-path="url(#body)">{"".join(face)}</g></svg>\n')
