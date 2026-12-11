@@ -1182,4 +1182,69 @@ mod unit_tests {
         );
         agents.leave();
     }
+
+    #[test]
+    fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_agent() {
+        let (agents, events, _root) = agents_on_a_computer();
+
+        let wait_for_change = |events: &RecordingEvents, before: usize| -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut guard = events.changed.lock().unwrap();
+            while guard.iter().filter(|id| id.as_str() == "proj-1").count() <= before {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return false;
+                }
+                let (next, _) = events
+                    .cond
+                    .wait_timeout(guard, remaining.min(Duration::from_millis(50)))
+                    .unwrap();
+                guard = next;
+            }
+            true
+        };
+        let count = |events: &RecordingEvents| -> usize {
+            events
+                .changed
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|id| id.as_str() == "proj-1")
+                .count()
+        };
+
+        let before = count(&events);
+        agents.reopen_sign_in("proj-1".into());
+        assert!(wait_for_change(&events, before));
+
+        let before = count(&events);
+        agents.cancel_sign_in("proj-1".into());
+        assert!(wait_for_change(&events, before));
+
+        let before = count(&events);
+        agents.logout("proj-1".into(), "codex".into());
+        assert!(wait_for_change(&events, before));
+
+        // request_sign_in for a known CLI re-checks the computer's Host.
+        agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
+        assert!(events.wait_until(Duration::from_secs(10), || {
+            let info = agents.computer_info("proj-1".into(), "Studio".into());
+            !info.busy && info.status.is_some()
+        }));
+        let before = count(&events);
+        agents.request_sign_in("proj-1".into(), "claude".into());
+        assert!(wait_for_change(&events, before));
+
+        // Unknown CLI ids are safely ignored by request_sign_in and retry.
+        agents.request_sign_in("proj-1".into(), "unknown-cli".into());
+        agents.retry("proj-1".into(), "unknown-cli".into());
+
+        // Selecting None switches back to the hosted PuppyOne Agent.
+        agents.select_agent("proj-1".into(), None, None, None);
+        let info = agents.computer_info("proj-1".into(), "Studio".into());
+        assert_eq!(info.selected_cli, None);
+        assert!(info.status.is_none());
+
+        agents.leave();
+    }
 }

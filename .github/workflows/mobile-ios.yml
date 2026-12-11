@@ -85,6 +85,9 @@ jobs:
           echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Run phone bridge unit tests
+        run: |
+          cargo test --locked --offline -p po-mobile -- unit_tests::
       - name: Build the phone bridge for the simulator
         # Tests run on sample data and never reach a server, so the cloud endpoints are placeholders.
         env:
