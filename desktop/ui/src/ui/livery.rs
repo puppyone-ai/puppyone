@@ -1,16 +1,19 @@
 //! GPUI renderer and texture cache for Cloud Computer Space liveries (涂装).
 //!
-//! Rasterizes each Space's deterministic [`LiverySpec`] via
-//! [`crate::workspace::cloud::livery::rasterize_livery`] into a 2x HiDPI
-//! picture kept by the app's picture store (`ui::media::pictures`), so
-//! repainting headers, ADE composer place trays, `MachineMark` patches, Place
-//! menu chips, and Settings swatches is a single cached GPU blit.
+//! Each livery is one picture: rasterized once via
+//! [`crate::workspace::cloud::livery::rasterize_livery`] at
+//! [`LIVERY_CANVAS_WIDTH`] x the banner's height (2x HiDPI) and kept by the
+//! app's picture store (`ui::media::pictures`). Every banner pastes it 1:1
+//! and crops it, so resizing a window or dragging a pane only moves the
+//! crop; nothing is painted again. Only a new height or new live data
+//! (members, activity) asks for a new picture.
 //!
-//! Rasterising takes tens to hundreds of milliseconds in a dev build, so it
-//! never runs on the foreground thread: while a new size is drawn in the
-//! background, the last picture of the same livery is shown stretched.
+//! Rasterising takes tens of milliseconds in a dev build, so it runs in the
+//! background; until a new picture is ready, the last one of the same
+//! livery and height is shown.
 use crate::workspace::cloud::livery::{
-    LiveryFamily, LiveryPaintOptions, LiverySpec, LiveryStarMember, rasterize_livery,
+    LIVERY_CANVAS_WIDTH, LiveryAnchor, LiveryFamily, LiveryPaintOptions, LiverySpec,
+    LiveryStarMember, livery_anchor, livery_edge_scrim, rasterize_livery,
 };
 use gpui::{prelude::*, *};
 use crate::ui::motion::{Loop, LoopExt};
@@ -72,33 +75,16 @@ pub fn livery_plate(dark: bool) -> LiveryPlate {
     }
 }
 
-fn quantized_width(w: f32) -> u32 {
-    let clamped = w.max(1.0);
-    if clamped <= 96.0 {
-        clamped.round() as u32
-    } else {
-        ((clamped / 16.0).round() as u32 * 16).max(16)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
+/// What a picture is painted from: never the banner's width.
 fn cache_key(
     spec: LiverySpec,
-    w: u32,
     h: u32,
     members: &[LiveryStarMember],
     activity_buckets: &[f32],
-    free_span: Option<(f32, f32)>,
     preview_mode: bool,
-    edge_scrim: bool,
 ) -> String {
     use std::fmt::Write as _;
-    let mut key = format!(
-        "{}:{}:{w}x{h}:{}",
-        spec.family.key(),
-        spec.seed,
-        u8::from(edge_scrim)
-    );
+    let mut key = format!("{}:{}:{h}", spec.family.key(), spec.seed);
     match spec.family {
         LiveryFamily::Stars => {
             key.push('|');
@@ -111,15 +97,13 @@ fn cache_key(
                     u8::from(m.working)
                 );
             }
-            if let Some((l, r)) = free_span {
-                let _ = write!(key, "|{}-{}", l.round() as i32, r.round() as i32);
-            }
         }
         LiveryFamily::Signal => {
             let _ = write!(key, "|{}|", if preview_mode { 'p' } else { 'l' });
             for &v in activity_buckets {
                 let _ = write!(key, "{},", (v * 20.0).round() as i32);
             }
+            let _ = write!(key, "|{}", members.iter().filter(|m| m.working).count());
         }
         _ => {}
     }
@@ -130,13 +114,10 @@ fn cache_key(
 #[derive(Clone)]
 struct Drawing {
     spec: LiverySpec,
-    width: u32,
     height: u32,
     members: Vec<LiveryStarMember>,
     activity_buckets: Vec<f32>,
-    free_span: Option<(f32, f32)>,
     preview_mode: bool,
-    edge_scrim: bool,
 }
 
 impl Drawing {
@@ -145,35 +126,26 @@ impl Drawing {
             "livery",
             cache_key(
                 self.spec,
-                self.width,
                 self.height,
                 &self.members,
                 &self.activity_buckets,
-                self.free_span,
                 self.preview_mode,
-                self.edge_scrim,
             ),
         )
     }
 
-    /// The same livery at any width: shown stretched while a new width is
-    /// drawn.
+    /// The same livery at this height: shown while new live data is drawn.
     fn look(&self) -> PictureKey {
-        PictureKey::new(
-            "livery-look",
-            (self.spec, self.height, self.preview_mode, self.edge_scrim),
-        )
+        PictureKey::new("livery-look", (self.spec, self.height, self.preview_mode))
     }
 
     fn rasterize(self) -> Option<Arc<RenderImage>> {
         let opt = LiveryPaintOptions {
             members: &self.members,
             activity_buckets: &self.activity_buckets,
-            free_span: self.free_span,
             preview_mode: self.preview_mode,
-            edge_scrim: self.edge_scrim,
         };
-        let raster = rasterize_livery(self.spec, self.width, self.height, &opt);
+        let raster = rasterize_livery(self.spec, self.height, &opt);
         render_image_from_bgra(raster.pixel_width, raster.pixel_height, raster.bgra, 0)
     }
 }
@@ -189,6 +161,83 @@ fn livery_picture(
     match pictures::picture_at(look, key, window, cx, || move || drawing.rasterize()) {
         Picture::Ready(image) => Some(image),
         Picture::Pending | Picture::Missing => None,
+    }
+}
+
+/// Snaps a logical coordinate to the device pixel grid.
+fn snap(v: f32, scale: f32) -> f32 {
+    (v * scale).round() / scale
+}
+
+/// Where the picture lies so `bounds` shows it 1:1: centred, or against the
+/// right edge (Signal). Only a banner wider than the picture stretches it.
+fn picture_bounds(
+    bounds: Bounds<Pixels>,
+    picture_height: u32,
+    anchor: LiveryAnchor,
+    scale: f32,
+) -> Bounds<Pixels> {
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    let picture_w = (LIVERY_CANVAS_WIDTH as f32).max(w);
+    let picture_h = picture_height as f32;
+    let left = f32::from(bounds.origin.x);
+    let left = match anchor {
+        LiveryAnchor::Center => left + (w - picture_w) / 2.0,
+        LiveryAnchor::End => left + w - picture_w,
+    };
+    let top = f32::from(bounds.origin.y) + (h - picture_h) / 2.0;
+    Bounds::new(
+        point(px(snap(left, scale)), px(snap(top, scale))),
+        size(px(picture_w), px(picture_h)),
+    )
+}
+
+/// The edge scrim over the banner's own width: linear bands between the
+/// scrim's stops, edges on device pixels so bands meet without seams.
+fn paint_edge_scrim(
+    bounds: Bounds<Pixels>,
+    spec: LiverySpec,
+    corners: LiveryCorners,
+    window: &mut Window,
+) {
+    let scrim = livery_edge_scrim(spec.family, spec.seed);
+    let scale = window.scale_factor();
+    let left = f32::from(bounds.origin.x);
+    let w = f32::from(bounds.size.width);
+    for pair in scrim.stops.windows(2) {
+        let ((u0, a0), (u1, a1)) = (pair[0], pair[1]);
+        if a0 <= 0.0 && a1 <= 0.0 {
+            continue;
+        }
+        let x0 = snap(left + w * u0, scale);
+        let x1 = snap(left + w * u1, scale);
+        if x1 <= x0 {
+            continue;
+        }
+        let band = Bounds::new(
+            point(px(x0), bounds.origin.y),
+            size(px(x1 - x0), bounds.size.height),
+        );
+        let first = u0 <= 0.0;
+        let last = u1 >= 1.0;
+        let radii = Corners {
+            top_left: px(if first { corners.top_left } else { 0.0 }),
+            bottom_left: px(if first { corners.bottom_left } else { 0.0 }),
+            top_right: px(if last { corners.top_right } else { 0.0 }),
+            bottom_right: px(if last { corners.bottom_right } else { 0.0 }),
+        };
+        window.paint_quad(
+            fill(
+                band,
+                linear_gradient(
+                    90.,
+                    linear_color_stop(livery_rgba(scrim.veil, a0), 0.),
+                    linear_color_stop(livery_rgba(scrim.veil, a1), 1.),
+                ),
+            )
+            .corner_radii(radii),
+        );
     }
 }
 
@@ -237,7 +286,6 @@ pub struct LiverySurface {
     corners: LiveryCorners,
     members: Vec<LiveryStarMember>,
     activity_buckets: Vec<f32>,
-    free_span_ratio: Option<(f32, f32)>,
     preview_mode: bool,
     edge_scrim: bool,
     twinkle: bool,
@@ -252,7 +300,6 @@ impl LiverySurface {
             corners: LiveryCorners::default(),
             members: Vec::new(),
             activity_buckets: Vec::new(),
-            free_span_ratio: None,
             preview_mode: false,
             edge_scrim: false,
             twinkle: false,
@@ -286,12 +333,6 @@ impl LiverySurface {
         self
     }
 
-    /// Fractional `(start, end)` open span for `stars` constellation layout.
-    pub fn free_span_ratio(mut self, start: f32, end: f32) -> Self {
-        self.free_span_ratio = Some((start, end));
-        self
-    }
-
     pub fn preview_mode(mut self, preview: bool) -> Self {
         self.preview_mode = preview;
         self
@@ -322,7 +363,6 @@ impl RenderOnce for LiverySurface {
         let corners = self.corners;
         let members = self.members;
         let activity_buckets = self.activity_buckets;
-        let free_span_ratio = self.free_span_ratio;
         let preview_mode = self.preview_mode;
         let edge_scrim = self.edge_scrim;
         let fixed_size = self.fixed_size;
@@ -341,21 +381,29 @@ impl RenderOnce for LiverySurface {
                 if w < 1.0 || h < 1.0 {
                     return;
                 }
-                let qw = quantized_width(w);
-                let qh = h.round().max(1.0) as u32;
-                let free_span = free_span_ratio.map(|(s, e)| (qw as f32 * s, qw as f32 * e));
+                let height = h.round().max(1.0) as u32;
                 let drawing = Drawing {
                     spec,
-                    width: qw,
-                    height: qh,
+                    height,
                     members,
                     activity_buckets,
-                    free_span,
                     preview_mode,
-                    edge_scrim,
                 };
                 if let Some(image) = livery_picture(drawing, window, cx) {
-                    let _ = window.paint_image(bounds, bounds, corners.to_gpui(), image, 0, false);
+                    let anchor = livery_anchor(spec.family);
+                    let image_bounds =
+                        picture_bounds(bounds, height, anchor, window.scale_factor());
+                    let _ = window.paint_image(
+                        bounds,
+                        image_bounds,
+                        corners.to_gpui(),
+                        image,
+                        0,
+                        false,
+                    );
+                }
+                if edge_scrim {
+                    paint_edge_scrim(bounds, spec, corners, window);
                 }
             },
         )
@@ -444,22 +492,35 @@ mod component_tests {
         }
     }
 
-    /// Dragging a window through many widths draws a livery per width in the
-    /// background; what is kept stays within the store's budget and every
-    /// job finishes.
+    /// Dragging a window through many widths paints no new livery: one
+    /// picture per height, pasted and cropped at every width.
     #[gpui::test]
-    fn liveries_drawn_while_resizing_stay_bounded(cx: &mut TestAppContext) {
+    fn resizing_a_banner_paints_no_new_livery(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let (_, cx) = cx.add_window_view(|_, _| Banner);
-        for step in 0..80 {
-            cx.simulate_resize(size(px(120. + 16. * step as f32), px(40.)));
-        }
         cx.run_until_parked();
+        for step in 0..80 {
+            cx.simulate_resize(size(px(120. + 7. * step as f32), px(40.)));
+            cx.run_until_parked();
+        }
         let census = cx.update(|_, cx| pictures::census(cx));
-        assert!(census.kept > 0 && census.bytes <= pictures::MAX_BYTES, "{census:?}");
         assert_eq!((census.running, census.queued), (0, 0));
-        // One look per height (the window's first and the 40 pt it was
-        // resized to), whatever the width.
-        assert_eq!(census.places, 2);
+        // The window's first height and the 40 pt it was resized to.
+        assert_eq!((census.kept, census.places), (2, 2), "{census:?}");
+    }
+
+    /// The picture lies centred (or against the right edge for Signal) so a
+    /// banner shows it 1:1, on device pixels.
+    #[test]
+    fn banners_crop_the_picture_without_scaling_it() {
+        let bounds = Bounds::new(point(px(100.5), px(20.)), size(px(401.), px(48.)));
+        let centred = picture_bounds(bounds, 48, LiveryAnchor::Center, 2.0);
+        assert_eq!(centred.size, size(px(LIVERY_CANVAS_WIDTH as f32), px(48.)));
+        assert_eq!(centred.origin, point(px(100.5 + (401. - 960.) / 2.), px(20.)));
+        let end = picture_bounds(bounds, 48, LiveryAnchor::End, 2.0);
+        assert_eq!(end.origin.x + end.size.width, bounds.origin.x + bounds.size.width);
+        // Wider than the picture: stretched to cover, never a gap.
+        let wide = Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(48.)));
+        assert_eq!(picture_bounds(wide, 48, LiveryAnchor::Center, 2.0), wide);
     }
 }
