@@ -17,7 +17,8 @@ struct ChatView: View {
     /// Opens on the end through `defaultScrollAnchor` (a starting edge here would keep an offset from the middle of
     /// the zoom-in, when the bars aren't there yet, and push a short chat down the page).
     @State private var position = ScrollPosition()
-    @State private var page = PageMetrics()
+    /// The height between the bars. Only this is kept from the scroll geometry, so scrolling doesn't redraw the page.
+    @State private var visible: CGFloat = 0
     @State private var unseen = false
     /// A turn you just sent, to bring to the top of the screen once the keyboard is down.
     @State private var rising: String?
@@ -40,7 +41,12 @@ struct ChatView: View {
             let asks = ch.st == .approval && ch.turns.last?.ask != nil && store.canDecide(ch.id)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
+                    if ch.turns.isEmpty, let error = ch.error {
+                        // Nothing to hang the error on: it stands where the chat would be.
+                        StoppedLine(text: error, action: "Try Again") { store.reopenChat(ch.id) }
+                            .padding(.horizontal, 20).padding(.top, 150)
+                    } else if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-")
+                                && !ch.historyLoaded {
                         Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 180)
                     } else if ch.turns.isEmpty {
                         EmptyChat(chat: ch, computer: c).padding(.top, 150)
@@ -50,14 +56,14 @@ struct ChatView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             turnView(ch, c, ti, turn, last: last)
                             if last, let error = ch.error {
-                                StoppedLine(text: error) { store.send(ch.id, text: turn.u) }
+                                StoppedLine(text: error, action: "Retry") { store.send(ch.id, text: turn.u) }
                             }
                         }
                         // The margins sit on each turn, so the scroll targets span the width (no sideways offset).
                         .padding(.horizontal, 20)
                         // Its own height first, so nothing in it stretches into the space below.
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: turn.id == filling ? max(0, page.visible - 16) : nil, alignment: .top)
+                        .frame(minHeight: turn.id == filling ? max(0, visible - 16) : nil, alignment: .top)
                     }
                 }
                 .scrollTargetLayout()
@@ -69,10 +75,10 @@ struct ChatView: View {
             .defaultScrollAnchor(typing ? .bottom : .top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
-                page = new
+                if visible != new.visible { visible = new.visible }
                 if new.atBottom {
-                    unseen = false
-                } else if new.content > old.content + 1, new.visible == old.visible, !typing, rising == nil,
+                    if unseen { unseen = false }
+                } else if !unseen, new.content > old.content + 1, new.visible == old.visible, !typing, rising == nil,
                           ch.st == .working || ch.st == .approval || old.atBottom {
                     unseen = true
                 }
@@ -164,7 +170,7 @@ struct ChatView: View {
             live: live,
             last: last,
             waiting: last && ch.st == .approval && turn.ask != nil,
-            waking: live && (c.status == .asleep || c.status == .waking),
+            reaching: live ? ch.reaching ?? ((c.status == .asleep || c.status == .waking) ? .waking : nil) : nil,
             agent: ch.agent,
             computerId: c.id,
             computerName: c.name,
@@ -272,6 +278,7 @@ private struct NewReplyButton: View {
 /// The turn stopped: one red line says why, then Retry right there.
 private struct StoppedLine: View {
     var text: String
+    var action: LocalizedStringKey
     var retry: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -279,7 +286,7 @@ private struct StoppedLine: View {
                 .frame(width: 20).padding(.top, 2)
             VStack(alignment: .leading, spacing: 10) {
                 Text(text).font(PO.text).foregroundStyle(PO.ink).lineSpacing(3)
-                Button("Retry", action: retry).buttonStyle(QuietButtonStyle(height: 36))
+                Button(action, action: retry).buttonStyle(QuietButtonStyle(height: 36))
             }
         }
         .padding(.top, 4).padding(.bottom, 10)

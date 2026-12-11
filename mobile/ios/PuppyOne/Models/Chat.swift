@@ -84,6 +84,9 @@ struct Turn: Decodable, Hashable, Identifiable, Sendable {
 
 enum ChatState: String, Codable, Sendable { case done, working, approval, queued, draft }
 
+/// Where a message on its way out waits before the Agent has it: the computer waking, then its Host answering.
+enum Reaching: Sendable, Equatable { case waking, connecting }
+
 struct Chat: Decodable, Identifiable, Hashable {
     var id: String
     var c: String

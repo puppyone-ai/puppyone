@@ -14,9 +14,11 @@ actor CoreChatReader {
         let turns = ChatSignpost.measureTurnMerge {
             turnCache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
         }
+        // A message that could not go stays on the page with why; nothing works on it.
+        let sending = info.pendingPrompt != nil && info.error == nil
         let state: ChatState = info.approval != nil
             ? .approval
-            : (info.running || info.submitting || info.pendingPrompt != nil) ? .working : .done
+            : (info.running || info.submitting || sending) ? .working : .done
         return ChatSnapshot(
             turns: turns,
             state: state,
@@ -26,7 +28,9 @@ actor CoreChatReader {
             approvalId: info.approval?.requestId,
             canAllowAlways: info.approval?.canAllowAlways ?? true,
             teammate: info.teammate,
-            error: info.error
+            error: info.error,
+            loading: info.loading,
+            reaching: info.reach.map { $0 == .connecting ? .connecting : .waking }
         )
     }
 }

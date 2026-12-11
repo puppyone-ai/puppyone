@@ -128,6 +128,19 @@ final class AppStore: BackendSink {
         }
     }
 
+    /// Opens the chat afresh: its first read failed and the person asked again.
+    func reopenChat(_ id: String) {
+        if let live = open[id] {
+            chatCoalescer.cancel(id)
+            reads.dropPending(id)
+            snapshotGate.invalidate(for: id)
+            live.leave()
+            open[id] = nil
+        }
+        directory.chat(id)?.error = nil
+        openChat(id)
+    }
+
     func closeChat(_ id: String) {
         guard let live = open[id] else { return }
         let st = directory.chat(id)?.st

@@ -14,8 +14,8 @@ struct TurnView: View, Equatable {
     var last: Bool
     /// It waits for you to allow something (the ask is docked over the composer).
     var waiting: Bool
-    /// The computer is waking for this turn.
-    var waking: Bool
+    /// What the turn waits for before the Agent has it: the computer waking, then its Host.
+    var reaching: Reaching?
     var agent: AgentKind
     var computerId: String
     var computerName: String
@@ -29,7 +29,7 @@ struct TurnView: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.turn == rhs.turn && lhs.index == rhs.index && lhs.live == rhs.live && lhs.last == rhs.last &&
-        lhs.waiting == rhs.waiting && lhs.waking == rhs.waking && lhs.agent == rhs.agent &&
+        lhs.waiting == rhs.waiting && lhs.reaching == rhs.reaching && lhs.agent == rhs.agent &&
         lhs.computerId == rhs.computerId && lhs.computerName == rhs.computerName && lhs.stamp == rhs.stamp &&
         lhs.expandedSteps == rhs.expandedSteps && (lhs.onRetry == nil) == (rhs.onRetry == nil)
     }
@@ -72,7 +72,8 @@ struct TurnView: View, Equatable {
         let answering = turn.hasAnswer
         let showsSteps = live && !answering
         let open = showsSteps ? !expandedSteps.contains(Self.closedKey(index)) : expandedSteps.contains(Self.stepsKey(index))
-        if live || turn.worked != nil || !turn.steps.isEmpty {
+        // While the computer wakes, the one line below says so with its own clock.
+        if (live && reaching == nil) || turn.worked != nil || !turn.steps.isEmpty {
             WorkLine(turn: turn, live: live, open: open) {
                 withAnimation(.snappy) { onToggleStep(showsSteps ? Self.closedKey(index) : Self.stepsKey(index)) }
             }
@@ -83,7 +84,11 @@ struct TurnView: View, Equatable {
         }
         // Before the first step: what is really happening, never a grey "Thinking".
         if live && turn.steps.isEmpty && !answering {
-            LiveNote(text: waking ? "Waking \(computerName)" : "Starting \(agent.name)") { Ring(size: 13) }
+            switch reaching {
+            case .waking: LiveNote(text: "Waking \(computerName)", since: turn.startedAt) { Ring(size: 13) }
+            case .connecting: LiveNote(text: "Connecting to \(computerName)", since: turn.startedAt) { Ring(size: 13) }
+            case nil: LiveNote(text: "Starting \(agent.name)") { Ring(size: 13) }
+            }
         }
     }
 
@@ -144,12 +149,17 @@ private struct YourWords: View {
 /// The last line of a turn while something is going on: a mark, then what it is.
 private struct LiveNote<Mark: View>: View {
     var text: LocalizedStringKey
+    /// Counts up from here (waking a computer takes a while; the clock shows it is still going).
+    var since: Date? = nil
     @ViewBuilder var mark: Mark
 
     var body: some View {
         HStack(spacing: 10) {
             mark.frame(width: 20)
             Text(text).foregroundStyle(PO.muted)
+            if let since {
+                Text(since, style: .timer).foregroundStyle(PO.subtle).monospacedDigit()
+            }
         }
         .font(PO.text)
         .frame(minHeight: 34)

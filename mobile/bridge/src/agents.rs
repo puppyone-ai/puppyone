@@ -21,7 +21,7 @@ use po_client::features::chat_session::domain::session_controls::AgentSessionCon
 use po_client::features::session_ports::cloud_computer::{
     Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Job, Pace, Reach,
     Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
-    cloud_agents, reach, status_row_for,
+    cloud_agents, reach_with, status_row_for,
 };
 use po_contracts::agent::contract::session_port::SessionSummary;
 use po_contracts::wake::Wake;
@@ -31,6 +31,11 @@ use po_workspace::workspace::cloud::{agent_compute_api, services};
 use po_workspace::workspace::hosts::remote::{BrokerCloud, Hosts};
 
 use crate::Shared;
+
+/// Told each phase of reaching a cloud computer for a chat (the computer's
+/// own, then [`HOST_PHASE`](po_client::features::session_ports::cloud_computer::HOST_PHASE)),
+/// and `None` once it is reached or given up on.
+pub(crate) type PhaseSink = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
 /// The app's listener for the CLIs' state on each computer; called on
 /// background threads.
@@ -301,13 +306,25 @@ impl AgentsCore {
         )
     }
 
-    /// A chat of `choice` on the computer: showing it wakes nothing; its first
-    /// turn (or reading its saved conversation) reaches the computer's Host.
-    /// A turn the Host refuses for the sign-in marks the CLI signed out.
+    /// [`Self::computer_port_with`], telling no one how reaching it goes.
+    #[cfg(test)]
     pub(crate) fn computer_port(
         self: &Arc<Self>,
         computer_id: &str,
         choice: AgentChoice,
+    ) -> Result<Arc<CloudComputerSessionPort>, String> {
+        self.computer_port_with(computer_id, choice, Arc::new(|_| {}))
+    }
+
+    /// A chat of `choice` on the computer: showing it wakes nothing; its first
+    /// turn (or reading its saved conversation) reaches the computer's Host,
+    /// saying each phase to `on_phase` on the way (and `None` once done).
+    /// A turn the Host refuses for the sign-in marks the CLI signed out.
+    pub(crate) fn computer_port_with(
+        self: &Arc<Self>,
+        computer_id: &str,
+        choice: AgentChoice,
+        on_phase: PhaseSink,
     ) -> Result<Arc<CloudComputerSessionPort>, String> {
         let access = self
             .current_access()
@@ -316,7 +333,11 @@ impl AgentsCore {
         let reach: Reach = {
             let Access { client, hosts } = access.clone();
             let project = computer_id.to_owned();
-            Arc::new(move || reach(&client, &hosts, &project, pace))
+            Arc::new(move || {
+                let found = reach_with(&client, &hosts, &project, pace, |phase| on_phase(Some(phase)));
+                on_phase(None);
+                found
+            })
         };
         let core = Arc::downgrade(self);
         let project = computer_id.to_owned();
@@ -967,6 +988,35 @@ mod integration_tests {
                 .readiness("proj-1", "claude")
                 == Readiness::NeedsSignIn
         }));
+        agents.leave();
+    }
+
+    #[test]
+    fn a_chat_says_how_reaching_its_computer_goes() {
+        let (agents, _events, _root) = agents_on_a_computer();
+        let phases = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let heard = phases.clone();
+        let port = agents
+            .core
+            .computer_port_with(
+                "proj-1",
+                AgentChoice {
+                    agent: "codex".into(),
+                    model: None,
+                    effort: None,
+                },
+                Arc::new(move |phase: Option<&str>| heard.lock().unwrap().push(phase.map(str::to_owned))),
+            )
+            .unwrap();
+        port.submit(SubmitTurn {
+            request_id: "turn-1".into(),
+            parts: vec![InputPart::Text { text: "hello".into() }],
+            ..SubmitTurn::default()
+        })
+        .expect("Codex runs there");
+        let phases = phases.lock().unwrap().clone();
+        assert!(phases.contains(&Some(po_client::features::session_ports::cloud_computer::HOST_PHASE.to_owned())), "got {phases:?}");
+        assert_eq!(phases.last(), Some(&None), "done reaching: got {phases:?}");
         agents.leave();
     }
 

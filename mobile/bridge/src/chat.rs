@@ -7,8 +7,8 @@
 //! projected per turn, with the same step labels and lanes desktop's chat uses.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part};
@@ -28,11 +28,12 @@ use po_client::features::chat_session::domain::transcript_rows::{
     STANDARD_CONTROL_SIZE, build_agent_timeline,
 };
 use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
-use po_client::features::chat_session::session::UnifiedSessionController;
+use po_client::features::chat_session::session::{UnifiedSessionController, UnifiedSessionState};
 use po_client::features::session_ports::cloud_computer::{
-    AgentChoice, built_in_agent, cloud_agent,
+    AgentChoice, HOST_PHASE, built_in_agent, cloud_agent,
 };
 
+use crate::agents::PhaseSink;
 use crate::markdown::{self, MdBlockInfo};
 use crate::{MobileError, Shared};
 
@@ -105,14 +106,26 @@ pub enum ApprovalDecision {
     Deny,
 }
 
+/// How far a message on its way out got before the computer's Host took it.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatReach {
+    /// The computer is waking.
+    Waking,
+    /// The computer is up; its PuppyOne Host is awaited.
+    Connecting,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ChatInfo {
     /// Set once the Cloud has the session (after its first message).
     pub session_id: Option<String>,
     pub title: Option<String>,
     pub turns: Vec<TurnInfo>,
-    /// The message on its way out, before the Cloud shows its turn.
+    /// The message on its way out, before the Cloud shows its turn; it stays,
+    /// with `error`, when sending it failed.
     pub pending_prompt: Option<String>,
+    /// While that message waits for the computer: waking it, then its Host.
+    pub reach: Option<ChatReach>,
     pub loading: bool,
     pub running: bool,
     pub submitting: bool,
@@ -127,6 +140,20 @@ pub struct ChatInfo {
 pub struct LiveChat {
     controller: UnifiedSessionController,
     closed: Arc<AtomicBool>,
+    /// The message sent here, shown until its turn appears.
+    sent: Mutex<Option<Sent>>,
+    /// Where reaching the computer for a turn is.
+    reach: Arc<Mutex<Option<ChatReach>>>,
+}
+
+/// A message sent from this chat: shown at once, until the display has its
+/// turn, or with why it could not go.
+struct Sent {
+    text: String,
+    /// The display's turns when it was sent: its own turn comes after them.
+    after: usize,
+    /// Sending it failed before the machine had it.
+    error: Option<String>,
 }
 
 pub(crate) fn open(
@@ -154,12 +181,26 @@ pub(crate) fn open(
         model: model.filter(|m| !m.trim().is_empty()).or(saved_model),
         effort: effort.filter(|e| !e.trim().is_empty()).or(saved_effort),
     };
+    let (wake, changes) = Wake::channel();
+    let reach = Arc::new(Mutex::new(None));
+    let on_phase: PhaseSink = {
+        let reach = reach.clone();
+        let wake = wake.clone();
+        Arc::new(move |phase: Option<&str>| {
+            let next = phase.map(|p| if p == HOST_PHASE { ChatReach::Connecting } else { ChatReach::Waking });
+            let mut now = reach.lock().unwrap();
+            if *now != next {
+                *now = next;
+                drop(now);
+                wake.notify();
+            }
+        })
+    };
     let port: Arc<dyn AgentSessionPort> = shared
         .agents
-        .computer_port(&computer_id, choice)
+        .computer_port_with(&computer_id, choice, on_phase)
         .map_err(|reason| MobileError::Failed { reason })?;
 
-    let (wake, changes) = Wake::channel();
     let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
     let closed = Arc::new(AtomicBool::new(false));
     let stop = closed.clone();
@@ -171,7 +212,12 @@ pub(crate) fn open(
             events.changed();
         }
     });
-    Ok(Arc::new(LiveChat { controller, closed }))
+    Ok(Arc::new(LiveChat {
+        controller,
+        closed,
+        sent: Mutex::new(None),
+        reach,
+    }))
 }
 
 fn uuid_like() -> String {
@@ -203,25 +249,40 @@ impl LiveChat {
             (Some(owner), Some(me)) => !owner.is_empty() && owner != me,
             _ => false,
         };
+        let turns = turns(&projection);
+        let (sent, sent_error) = self.pending(&state, &turns);
         ChatInfo {
             session_id: state.session_id.clone(),
             title: state.title_hint.clone().filter(|t| !t.trim().is_empty()),
-            turns: turns(&projection),
-            pending_prompt: state.pending_prompt.clone().filter(|p| !p.trim().is_empty()),
+            turns,
+            pending_prompt: state.pending_prompt.clone().filter(|p| !p.trim().is_empty()).or(sent),
+            reach: if state.submitting { *self.reach.lock().unwrap() } else { None },
             loading: state.loading,
             running: state.is_running,
             submitting: state.submitting,
             stopping: state.stopping,
             approval,
-            error: state.error.as_ref().map(|e| e.message.clone()),
+            error: state.error.as_ref().map(|e| e.message.clone()).or(sent_error),
             teammate,
         }
     }
 
-    /// Sends a message (a new chat's first message creates its session).
+    /// Sends a message (a new chat's first message creates its session). It
+    /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
+        let after = self.controller.projection().turns.len();
+        *self.sent.lock().unwrap() = Some(Sent {
+            text: text.clone(),
+            after,
+            error: None,
+        });
         self.controller.set_draft(text);
-        self.controller.submit_draft().map(|_| ()).map_err(|e| MobileError::Failed { reason: e.message })
+        self.controller.submit_draft().map(|_| ()).map_err(|e| {
+            if let Some(sent) = self.sent.lock().unwrap().as_mut() {
+                sent.error = Some(e.message.clone());
+            }
+            MobileError::Failed { reason: e.message }
+        })
     }
 
     pub fn stop(&self) {
@@ -238,6 +299,9 @@ impl LiveChat {
     }
 
     pub fn dismiss_error(&self) {
+        if let Some(sent) = self.sent.lock().unwrap().as_mut() {
+            sent.error = None;
+        }
         self.controller.dismiss_error();
     }
 
@@ -246,6 +310,43 @@ impl LiveChat {
         self.closed.store(true, Ordering::SeqCst);
         self.controller.close();
     }
+}
+
+impl LiveChat {
+    /// The message sent here while its turn has not arrived, and why it
+    /// could not go; forgotten once the display has its turn.
+    fn pending(&self, state: &UnifiedSessionState, turns: &[TurnInfo]) -> (Option<String>, Option<String>) {
+        settle_sent(
+            &mut self.sent.lock().unwrap(),
+            state.submitting || state.loading,
+            state.error.is_some(),
+            turns,
+        )
+    }
+}
+
+/// What `slot`'s message shows as now: the message (and why it failed) until
+/// the display has its turn, then nothing. `busy` is the client still sending
+/// or loading; `failed` it holds an error.
+fn settle_sent(
+    slot: &mut Option<Sent>,
+    busy: bool,
+    failed: bool,
+    turns: &[TurnInfo],
+) -> (Option<String>, Option<String>) {
+    let Some(sent) = slot.as_ref() else {
+        return (None, None);
+    };
+    let want = sent.text.trim();
+    let arrived = turns.iter().skip(sent.after).any(|t| t.prompt.trim() == want)
+        // A machine that words the prompt its own way: the send went
+        // through and the display has grown since.
+        || (!busy && !failed && sent.error.is_none() && turns.len() > sent.after);
+    if arrived {
+        *slot = None;
+        return (None, None);
+    }
+    (Some(sent.text.clone()), sent.error.clone())
 }
 
 /// Projects `AgentProjection` into turns using core's `transcript_rows`,
@@ -507,5 +608,67 @@ mod unit_tests {
 
         assert!(matches!(t.answer_blocks[0], MdBlockInfo::Heading { level: 2, .. }));
         assert!(t.answer_blocks.iter().any(|b| matches!(b, MdBlockInfo::Table { .. })));
+    }
+
+    fn turn_asking(prompt: &str) -> TurnInfo {
+        TurnInfo {
+            id: format!("t-{prompt}"),
+            prompt: prompt.into(),
+            sender: None,
+            steps: Vec::new(),
+            answer: String::new(),
+            answer_blocks: Vec::new(),
+            running: true,
+            status: "running".into(),
+            started_at_ms: None,
+            duration_ms: None,
+        }
+    }
+
+    fn sent(text: &str, after: usize) -> Option<Sent> {
+        Some(Sent {
+            text: text.into(),
+            after,
+            error: None,
+        })
+    }
+
+    #[test]
+    fn a_sent_message_shows_until_its_turn_arrives() {
+        let earlier = vec![turn_asking("hi")];
+        let mut slot = sent("hi", 1);
+        // Waking the computer: only the earlier "hi" is there.
+        assert_eq!(settle_sent(&mut slot, true, false, &earlier), (Some("hi".into()), None));
+        // The machine has it: its own turn, asking the same.
+        let arrived = vec![turn_asking("hi"), turn_asking(" hi ")];
+        assert_eq!(settle_sent(&mut slot, true, false, &arrived), (None, None));
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn a_message_that_could_not_go_stays_with_why() {
+        let mut slot = sent("fix the build", 0);
+        // The computer's Host never came: the client holds the error.
+        assert_eq!(
+            settle_sent(&mut slot, false, true, &[]),
+            (Some("fix the build".into()), None)
+        );
+        // Refused before it went out: the message carries its own error.
+        slot.as_mut().unwrap().error = Some("Not signed in.".into());
+        assert_eq!(
+            settle_sent(&mut slot, false, false, &[]),
+            (Some("fix the build".into()), Some("Not signed in.".into()))
+        );
+        assert!(slot.is_some());
+    }
+
+    #[test]
+    fn a_turn_worded_differently_still_replaces_the_message_once_sent() {
+        let mut slot = sent("make it faster", 0);
+        let reworded = vec![turn_asking("[Phone] make it faster")];
+        // Still sending: it may not be ours yet.
+        assert_eq!(settle_sent(&mut slot, true, false, &reworded).0.as_deref(), Some("make it faster"));
+        // Sent, nothing failed, and the display grew: that turn is it.
+        assert_eq!(settle_sent(&mut slot, false, false, &reworded), (None, None));
     }
 }

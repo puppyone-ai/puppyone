@@ -312,7 +312,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         }
         val st = when {
             info.approval != null -> ChatState.APPROVAL
-            info.running || info.submitting || info.pendingPrompt != null -> ChatState.WORKING
+            info.running || info.submitting || (info.pendingPrompt != null && info.error == null) -> ChatState.WORKING
             else -> ChatState.DONE
         }
         val next = ch.copy(
