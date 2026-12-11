@@ -11,6 +11,32 @@ use serde::{Deserialize, Serialize};
 pub const LIVERY_SEED_MODULO: u32 = 10_000;
 const DPR: usize = 2;
 
+/// Every livery is painted once, this wide (logical px), whatever its
+/// banner's width. Banners show the picture 1:1 and crop it, so resizing a
+/// window or dragging a pane never paints anything.
+pub const LIVERY_CANVAS_WIDTH: u32 = 960;
+
+/// Swatches and chips (28 px tall or less) show one bright star, not a
+/// constellation.
+const STAR_CHIP_MAX_HEIGHT: f32 = 28.0;
+/// Signal samples one point every this many logical px.
+const SIGNAL_SAMPLE_STEP: f32 = 6.0;
+
+/// Where a banner holds the picture it crops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveryAnchor {
+    Center,
+    /// The right edge: Signal keeps its newest activity in view.
+    End,
+}
+
+pub fn livery_anchor(family: LiveryFamily) -> LiveryAnchor {
+    match family {
+        LiveryFamily::Signal => LiveryAnchor::End,
+        _ => LiveryAnchor::Center,
+    }
+}
+
 /// The 6 procedural Space livery families.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,13 +115,8 @@ pub struct LiveryPaintOptions<'a> {
     pub members: &'a [LiveryStarMember],
     /// 60 normalized 0..1 samples over the last hour, oldest -> newest.
     pub activity_buckets: &'a [f32],
-    /// Horizontal open pixel span `(left, right)` between decals for `stars`.
-    pub free_span: Option<(f32, f32)>,
     /// Static lively waveform for Settings thumbnails/previews.
     pub preview_mode: bool,
-    /// Soft, borderless edge-scrim gradient under leading computer label and
-    /// trailing avatars so bare text & icons stay readable directly on any livery.
-    pub edge_scrim: bool,
 }
 
 /// Rendered 2x HiDPI BGRA bitmap + metadata (accent RGB & twinkling star coords in CSS px).
@@ -555,14 +576,15 @@ impl BgraCanvas {
 
 // ------------------------------------------------------------------ 6 Families
 
-/// Rasterize a Space livery at 2x HiDPI into a BGRA pixel buffer for GPUI `RenderImage`.
+/// Rasterize a Space livery at 2x HiDPI into a BGRA pixel buffer for GPUI
+/// `RenderImage`: [`LIVERY_CANVAS_WIDTH`] x `logical_height`. The banner's
+/// width never matters; banners crop this picture (see [`livery_anchor`]).
 pub fn rasterize_livery(
     spec: LiverySpec,
-    logical_width: u32,
     logical_height: u32,
     opt: &LiveryPaintOptions<'_>,
 ) -> LiveryRaster {
-    let lw = logical_width.max(1) as usize;
+    let lw = LIVERY_CANVAS_WIDTH as usize;
     let lh = logical_height.max(1) as usize;
     let w = lw * DPR;
     let h = lh * DPR;
@@ -582,9 +604,6 @@ pub fn rasterize_livery(
             Vec::new(),
         ),
     };
-    if opt.edge_scrim && w > 8 {
-        apply_banner_edge_scrim(&mut canvas, spec.family, seed);
-    }
     LiveryRaster {
         pixel_width: w as u32,
         pixel_height: h as u32,
@@ -594,15 +613,19 @@ pub fn rasterize_livery(
     }
 }
 
-fn smoothstep(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
+/// A feather-soft veil over a banner's edges so the bare computer name (left)
+/// and member avatars (right) stay readable on any livery, with no pill or
+/// box. It lies over the cropped picture, across the banner's own width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveryEdgeScrim {
+    pub veil: [u8; 3],
+    /// `(position 0..1 across the banner, veil alpha)`, linear between stops:
+    /// steady over the label zone (0..16%), gone by 52%, back to a faint
+    /// veil behind the avatars (78..100%).
+    pub stops: [(f32, f32); 6],
 }
 
-/// Blends a feather-soft edge veil at the leading label zone (and very subtly
-/// behind trailing avatars) so bare computer names and user avatars sit directly
-/// on the livery with zero outer pill/box while keeping crisp legibility.
-fn apply_banner_edge_scrim(canvas: &mut BgraCanvas, family: LiveryFamily, seed: u32) {
+pub fn livery_edge_scrim(family: LiveryFamily, seed: u32) -> LiveryEdgeScrim {
     let dark = livery_is_dark(family, seed);
     let veil = if dark { [10, 12, 16] } else { [248, 247, 244] };
     let left_peak = match (family, dark) {
@@ -612,30 +635,16 @@ fn apply_banner_edge_scrim(canvas: &mut BgraCanvas, family: LiveryFamily, seed: 
         (LiveryFamily::Camo | LiveryFamily::Tartan, false) => 0.52,
     };
     let right_peak = left_peak * 0.42;
-    let inv_w = 1.0 / (canvas.w.saturating_sub(1).max(1) as f32);
-    for x in 0..canvas.w {
-        let u = x as f32 * inv_w;
-        // Left zone: steady gentle veil from 0..16%, smooth feather down to 0 by 52%.
-        let left = if u <= 0.16 {
-            1.0
-        } else if u < 0.52 {
-            1.0 - smoothstep((u - 0.16) / 0.36)
-        } else {
-            0.0
-        };
-        // Right zone: subtle edge feather from 78%..100% behind bare avatars.
-        let right = if u > 0.78 {
-            smoothstep((u - 0.78) / 0.22)
-        } else {
-            0.0
-        };
-        let alpha = (left * left_peak).max(right * right_peak);
-        if alpha <= 0.002 {
-            continue;
-        }
-        for y in 0..canvas.h {
-            canvas.blend_pixel(x as i32, y as i32, veil, alpha);
-        }
+    LiveryEdgeScrim {
+        veil,
+        stops: [
+            (0.0, left_peak),
+            (0.16, left_peak),
+            (0.34, left_peak * 0.5),
+            (0.52, 0.0),
+            (0.78, 0.0),
+            (1.0, right_peak),
+        ],
     }
 }
 
@@ -809,8 +818,9 @@ fn paint_stars(
     }
 
     let mut live_stars = Vec::new();
-    if lw <= 64.0 {
-        let x = lw * 0.55;
+    if lh <= STAR_CHIP_MAX_HEIGHT {
+        // Swatches see only the middle of the picture: one star just right of it.
+        let x = lw * 0.5 + 1.5;
         let y = lh * 0.45;
         canvas.fill_radial_glow(x * dpr, y * dpr, 7.0 * dpr, [255, 236, 180], 0.95);
         canvas.fill_circle_aa(x * dpr, y * dpr, 1.4 * dpr, [0xFF, 0xF6, 0xDC], 1.0);
@@ -840,10 +850,11 @@ fn paint_stars(
         opt.members
     };
 
-    let (left, right) = match opt.free_span {
-        Some((l, r)) if r - l > 48.0 => (l, r),
-        _ => (lw * 0.30, lw * 0.72),
-    };
+    // Banners show the middle of the picture, between the label and the
+    // avatars; the constellation spreads with the banner's height (126 px
+    // either side on the 48 px composer banner).
+    let half_span = (lh - 12.0).max(8.0) * 3.5;
+    let (left, right) = (lw * 0.5 - half_span, lw * 0.5 + half_span);
     let min_y = (lh * 0.18).max(6.0);
     let span_y = (lh * 0.64).max(8.0);
     let pts: Vec<(f32, f32)> = members
@@ -956,6 +967,109 @@ fn paint_topo(canvas: &mut BgraCanvas, seed: u32) -> [u8; 3] {
     ink
 }
 
+/// Crackle's cracks run where a pixel is about as near its second-nearest
+/// point as its nearest. Points are bucketed in a grid of ~2 per cell and
+/// looked up ring by ring, so a pixel checks a couple dozen points instead of
+/// hundreds; the answer is the same as checking all of them.
+struct NearestTwoGrid {
+    cell: f32,
+    cols: i32,
+    rows: i32,
+    starts: Vec<u32>,
+    points: Vec<(f32, f32)>,
+}
+
+impl NearestTwoGrid {
+    fn new(pts: &[(f32, f32)], width: f32, height: f32) -> Self {
+        let cell = ((2.0 * width * height) / pts.len().max(1) as f32)
+            .sqrt()
+            .max(1.0);
+        let cols = ((width / cell).ceil() as i32).max(1);
+        let rows = ((height / cell).ceil() as i32).max(1);
+        let cell_of = |(x, y): (f32, f32)| -> usize {
+            let col = ((x / cell).floor() as i32).clamp(0, cols - 1);
+            let row = ((y / cell).floor() as i32).clamp(0, rows - 1);
+            (row * cols + col) as usize
+        };
+        let mut starts = vec![0u32; (cols * rows) as usize + 1];
+        for &p in pts {
+            starts[cell_of(p) + 1] += 1;
+        }
+        for i in 1..starts.len() {
+            starts[i] += starts[i - 1];
+        }
+        let mut fill = starts.clone();
+        let mut points = vec![(0.0, 0.0); pts.len()];
+        for &p in pts {
+            let c = cell_of(p);
+            points[fill[c] as usize] = p;
+            fill[c] += 1;
+        }
+        Self {
+            cell,
+            cols,
+            rows,
+            starts,
+            points,
+        }
+    }
+
+    /// `sqrt(second-nearest squared distance) - sqrt(nearest squared distance)`.
+    fn gap(&self, x: f32, y: f32) -> f32 {
+        let cx = ((x / self.cell).floor() as i32).clamp(0, self.cols - 1);
+        let cy = ((y / self.cell).floor() as i32).clamp(0, self.rows - 1);
+        let mut near = (1e9f32, 1e9f32);
+        let mut ring = 0i32;
+        loop {
+            if ring == 0 {
+                self.visit(cx, cy, x, y, &mut near);
+            } else {
+                for col in cx - ring..=cx + ring {
+                    self.visit(col, cy - ring, x, y, &mut near);
+                    self.visit(col, cy + ring, x, y, &mut near);
+                }
+                for row in cy - ring + 1..cy + ring {
+                    self.visit(cx - ring, row, x, y, &mut near);
+                    self.visit(cx + ring, row, x, y, &mut near);
+                }
+            }
+            let covers_all = cx - ring <= 0
+                && cy - ring <= 0
+                && cx + ring >= self.cols - 1
+                && cy + ring >= self.rows - 1;
+            // Any point not seen yet lies outside the searched square of cells.
+            let reach = (x - (cx - ring) as f32 * self.cell)
+                .min((cx + ring + 1) as f32 * self.cell - x)
+                .min(y - (cy - ring) as f32 * self.cell)
+                .min((cy + ring + 1) as f32 * self.cell - y);
+            if covers_all || (reach > 0.0 && near.1 <= reach * reach) {
+                break;
+            }
+            ring += 1;
+        }
+        near.1.sqrt() - near.0.sqrt()
+    }
+
+    /// Folds one cell's points into the `(nearest, second-nearest)` squared distances.
+    fn visit(&self, col: i32, row: i32, x: f32, y: f32, near: &mut (f32, f32)) {
+        if col < 0 || col >= self.cols || row < 0 || row >= self.rows {
+            return;
+        }
+        let c = (row * self.cols + col) as usize;
+        for &(px, py) in &self.points[self.starts[c] as usize..self.starts[c + 1] as usize] {
+            let dx = px - x;
+            let dy = py - y;
+            let d = dx * dx + dy * dy;
+            if d < near.0 {
+                near.1 = near.0;
+                near.0 = d;
+            } else if d < near.1 {
+                near.1 = d;
+            }
+        }
+    }
+}
+
 fn paint_crackle(canvas: &mut BgraCanvas, lw: f32, lh: f32, seed: u32) -> [u8; 3] {
     let mut r = Mulberry32::new(seed);
     let n = ValueNoise2::new(seed + 3);
@@ -968,22 +1082,8 @@ fn paint_crackle(canvas: &mut BgraCanvas, lw: f32, lh: f32, seed: u32) -> [u8; 3
     let small: Vec<(f32, f32)> = (0..small_count)
         .map(|_| (r.next_f64() as f32 * lw, r.next_f64() as f32 * lh))
         .collect();
-    let two_diff = |pts: &[(f32, f32)], x: f32, y: f32| -> f32 {
-        let mut d1 = 1e9f32;
-        let mut d2 = 1e9f32;
-        for &(px, py) in pts {
-            let dx = px - x;
-            let dy = py - y;
-            let d = dx * dx + dy * dy;
-            if d < d1 {
-                d2 = d1;
-                d1 = d;
-            } else if d < d2 {
-                d2 = d;
-            }
-        }
-        d2.sqrt() - d1.sqrt()
-    };
+    let big = NearestTwoGrid::new(&big, lw, lh);
+    let small = NearestTwoGrid::new(&small, lw, lh);
     const IRON: [u8; 3] = [0x3B, 0x37, 0x2F];
     const GOLD: [u8; 3] = [0xB9, 0x8A, 0x3E];
     let dpr = DPR as f64;
@@ -999,11 +1099,11 @@ fn paint_crackle(canvas: &mut BgraCanvas, lw: f32, lh: f32, seed: u32) -> [u8; 3
             let c2 = g0[2] as f32 + (g1[2] as f32 - g0[2] as f32) * m;
             let mut a = 0.0f32;
             let mut ink = IRON;
-            let db = two_diff(&big, wx, wy);
+            let db = big.gap(wx, wy);
             if db < 0.75 {
                 a = 0.78 * (1.0 - db / 0.75) + 0.2;
             } else {
-                let ds = two_diff(&small, wx, wy);
+                let ds = small.gap(wx, wy);
                 if ds < 0.45 {
                     a = 0.55 * (1.0 - ds / 0.45);
                     ink = GOLD;
@@ -1058,14 +1158,14 @@ fn paint_signal(
         gy += 12.0;
     }
 
-    const SAMPLES: usize = 120;
+    let samples = (lw / SIGNAL_SAMPLE_STEP).floor() as usize + 1;
     let working_count = opt.members.iter().filter(|m| m.working).count();
-    let mut data = Vec::with_capacity(SAMPLES);
+    let mut data = Vec::with_capacity(samples);
     if !opt.preview_mode && !opt.activity_buckets.is_empty() {
         let len = opt.activity_buckets.len();
         let baseline = if working_count > 0 { 0.14 } else { 0.06 };
-        for i in 0..SAMPLES {
-            let pos = (i as f32 / (SAMPLES - 1) as f32) * (len.saturating_sub(1) as f32);
+        for i in 0..samples {
+            let pos = (i as f32 / (samples - 1) as f32) * (len.saturating_sub(1) as f32);
             let lo = (pos.floor() as usize).min(len - 1);
             let hi = (lo + 1).min(len - 1);
             let frac = pos - lo as f32;
@@ -1080,7 +1180,7 @@ fn paint_signal(
         };
         let mut rr = Mulberry32::new(seed);
         let mut level = 0.1f32;
-        for _ in 0..SAMPLES {
+        for _ in 0..samples {
             if rr.next_f64() < 0.07 {
                 level = 0.25 + rr.next_f64() as f32 * 0.75 * (busy as f32 / 2.0).min(1.0);
             }
@@ -1091,9 +1191,9 @@ fn paint_signal(
 
     let color = SIGNAL_HUES[(seed as usize) % SIGNAL_HUES.len()];
     let max_amp = (lh * 0.5 - 5.0).max(2.0);
-    let pts: Vec<(f32, f32)> = (0..SAMPLES)
+    let pts: Vec<(f32, f32)> = (0..samples)
         .map(|i| {
-            let x = (i as f32 / (SAMPLES - 1) as f32) * lw;
+            let x = (i as f32 / (samples - 1) as f32) * lw;
             let amp = data[i] * max_amp;
             let y = lh * 0.5 + (i as f32 * 1.7 + seed as f32).sin() * amp;
             (x * dpr, y * dpr)
@@ -1158,40 +1258,86 @@ mod unit_tests {
         let opt = LiveryPaintOptions {
             members: &members,
             activity_buckets: &buckets,
-            free_span: Some((140.0, 420.0)),
             preview_mode: false,
-            edge_scrim: false,
         };
         for family in LiveryFamily::ALL {
-            let raster = rasterize_livery(LiverySpec { family, seed: 1234 }, 240, 40, &opt);
-            assert_eq!(raster.pixel_width, 480);
+            let raster = rasterize_livery(LiverySpec { family, seed: 1234 }, 40, &opt);
+            // One picture per livery and height, always the canvas width.
+            assert_eq!(raster.pixel_width, LIVERY_CANVAS_WIDTH * 2);
             assert_eq!(raster.pixel_height, 80);
-            assert_eq!(raster.bgra.len(), 480 * 80 * 4);
+            assert_eq!(
+                raster.bgra.len(),
+                (LIVERY_CANVAS_WIDTH * 2 * 80 * 4) as usize
+            );
             assert_eq!(raster.accent, resolve_livery_accent(family, 1234));
             if family == LiveryFamily::Stars {
                 assert_eq!(raster.live_stars.len(), 1);
+                // The constellation sits in the middle band banners show.
+                let (x, _) = raster.live_stars[0];
+                assert!((x - LIVERY_CANVAS_WIDTH as f32 / 2.0).abs() <= (40.0 - 12.0) * 3.5);
             }
         }
-        // Dark/light polarity + edge_scrim rasterizes cleanly across palettes.
+        // Swatches (<= 28 px tall) show one star, no constellation.
+        let swatch = rasterize_livery(
+            LiverySpec {
+                family: LiveryFamily::Stars,
+                seed: 1234,
+            },
+            26,
+            &opt,
+        );
+        assert!(swatch.live_stars.is_empty());
+        assert_eq!(livery_anchor(LiveryFamily::Signal), LiveryAnchor::End);
+        assert_eq!(livery_anchor(LiveryFamily::Crackle), LiveryAnchor::Center);
+
+        // Dark/light polarity picks the edge scrim's veil.
         assert!(livery_is_dark(LiveryFamily::Stars, 0));
         assert!(livery_is_dark(LiveryFamily::Signal, 0));
         assert!(!livery_is_dark(LiveryFamily::Topo, 0));
         assert!(!livery_is_dark(LiveryFamily::Crackle, 0));
         assert!(livery_is_dark(LiveryFamily::Camo, 0)); // woodland
         assert!(!livery_is_dark(LiveryFamily::Camo, 3)); // arctic
-        let scrim_opt = LiveryPaintOptions {
-            edge_scrim: true,
-            ..opt
+        let scrim = livery_edge_scrim(LiveryFamily::Camo, 0);
+        assert_eq!(scrim.veil, [10, 12, 16]);
+        assert_eq!(scrim.stops[0], (0.0, 0.48));
+        assert_eq!(scrim.stops[3], (0.52, 0.0));
+        assert!((scrim.stops[5].1 - 0.48 * 0.42).abs() < 1e-6);
+    }
+
+    /// The grid finds the same two nearest points as checking every point.
+    #[test]
+    fn crackle_grid_matches_checking_every_point() {
+        let brute = |pts: &[(f32, f32)], x: f32, y: f32| {
+            let (mut d1, mut d2) = (1e9f32, 1e9f32);
+            for &(px, py) in pts {
+                let (dx, dy) = (px - x, py - y);
+                let d = dx * dx + dy * dy;
+                if d < d1 {
+                    d2 = d1;
+                    d1 = d;
+                } else if d < d2 {
+                    d2 = d;
+                }
+            }
+            d2.sqrt() - d1.sqrt()
         };
-        let scrimmed = rasterize_livery(
-            LiverySpec {
-                family: LiveryFamily::Camo,
-                seed: 0,
-            },
-            240,
-            40,
-            &scrim_opt,
-        );
-        assert_eq!(scrimmed.bgra.len(), 480 * 80 * 4);
+        let mut r = Mulberry32::new(99);
+        for (w, h, count) in [
+            (960.0, 48.0, 66),
+            (960.0, 48.0, 419),
+            (28.0, 14.0, 10),
+            (300.0, 24.0, 4),
+        ] {
+            let pts: Vec<(f32, f32)> = (0..count)
+                .map(|_| (r.next_f64() as f32 * w, r.next_f64() as f32 * h))
+                .collect();
+            let grid = NearestTwoGrid::new(&pts, w, h);
+            for _ in 0..4000 {
+                // Warped pixels land up to 3.5 px outside the picture.
+                let x = r.next_f64() as f32 * (w + 8.0) - 4.0;
+                let y = r.next_f64() as f32 * (h + 8.0) - 4.0;
+                assert_eq!(grid.gap(x, y), brute(&pts, x, y), "{w}x{h} at ({x}, {y})");
+            }
+        }
     }
 }

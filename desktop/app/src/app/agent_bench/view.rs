@@ -662,7 +662,6 @@ impl AgentBenchLauncher {
                                         .rounded_top(10.)
                                         .members(parts.star_members)
                                         .activity_buckets(parts.activity_buckets)
-                                        .free_span_ratio(0.28, 0.72)
                                         .edge_scrim(true)
                                         .twinkle(true),
                                 ),
