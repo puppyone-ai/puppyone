@@ -7840,7 +7840,7 @@ checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 
 [[package]]
 name = "puppyone-host"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "futures-util",

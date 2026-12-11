@@ -307,3 +307,9 @@ fn a_cloud_computers_host_installs_the_pinned_clis_when_it_starts() {
         assert_eq!(*npm.installs.lock().unwrap(), 1, "start {start}");
     }
 }
+
+#[test]
+fn only_a_cloud_computer_runs_channel1_turns_as_its_owner() {
+    assert_eq!(remote_turns(&Records::Cloud), RemoteTurns::Owner);
+    assert_eq!(remote_turns(&Records::Local), RemoteTurns::Guest);
+}

@@ -15,8 +15,8 @@
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::{
-    HOST_VIRTUAL_WINDOW_ID, build_local_host_agent_executor_with_models,
-    build_window_host_agent_executor_with_models,
+    HOST_VIRTUAL_WINDOW_ID, RemoteTurns, build_local_host_agent_executor_with_models,
+    build_remote_host_agent_executor_with_models,
 };
 use super::config::{HostConfig, KeyStorage, Records};
 use super::file_keys::{FileKeys, key_dir};
@@ -158,9 +158,10 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            executor: Some(build_window_host_agent_executor_with_models(
+            executor: Some(build_remote_host_agent_executor_with_models(
                 handle.clone(),
                 Some(models.clone()),
+                remote_turns(&config.records),
             )),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
@@ -182,6 +183,16 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     runtime().block_on(local_channel1.stop());
     drain(&handle);
     code
+}
+
+/// A cloud computer (its records are the Cloud's) is its owner's alone and
+/// only its owner reaches it, so its Channel 1 turns run as the owner's; a
+/// person's computer answers other computers as a guest.
+fn remote_turns(records: &Records) -> RemoteTurns {
+    match records {
+        Records::Cloud => RemoteTurns::Owner,
+        Records::Local => RemoteTurns::Guest,
+    }
 }
 
 /// Installs the pinned CLIs this computer lacks, on a thread of its own,
