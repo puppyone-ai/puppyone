@@ -102,7 +102,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertFalse(home.exists, "Getting a computer went back to Home")
     }
 
-    /// When the cloud says no, the page says why on its second line; Try Again tries the same computer.
+    /// When the cloud says no, the page says why under the button; Try Again tries the same computer.
     /// With no room left on the plan, the button rests.
     func testANewComputerTheCloudWontMakeSaysWhy() {
         let unreachable = "Can't reach PuppyOne Cloud. Check your connection and try again."
