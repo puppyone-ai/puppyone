@@ -1,6 +1,11 @@
 //! What other runtimes receive: web content's `--po-*` values and the JSON
 //! Schema that editors and Agents check theme files against.
-use crate::tokens::{STYLE_KEYS, Style, css_var};
+use crate::{
+    markdown::Markdown,
+    table::Table,
+    tokens::{STYLE_KEYS, Style, css_var},
+    value::Kind,
+};
 use serde_json::{Map, Value, json};
 
 /// `(name without --po-, CSS value)` for every colour, in table order.
@@ -12,10 +17,22 @@ pub fn css_tokens(style: &Style) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `--po-<name>:<value>;` for every colour: what a WebView page reads.
+pub fn css_declarations(style: &Style) -> String {
+    style
+        .entries()
+        .iter()
+        .map(|(key, color)| format!("{}:{};", css_var(key), color.to_css()))
+        .collect()
+}
+
 /// The JSON Schema of a theme file (`assets/themes/schema/v1.json`).
 pub fn schema() -> Value {
     let color = json!({ "$ref": "#/$defs/color" });
     let style: Map<String, Value> = STYLE_KEYS.iter().map(|k| ((*k).to_owned(), color.clone())).collect();
+    let section = |keys: &[(&str, Kind)]| -> Value {
+        Value::Object(keys.iter().map(|(k, kind)| ((*k).to_owned(), kind.schema())).collect())
+    };
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://puppyone.app/schema/theme/v1.json",
@@ -49,6 +66,18 @@ pub fn schema() -> Value {
                             "description": "Colours; anything left out comes from the inherited theme",
                             "additionalProperties": false,
                             "properties": Value::Object(style)
+                        },
+                        "markdown": {
+                            "type": "object",
+                            "description": "How Markdown documents read: colours, lengths (a number of px or \"0.25em\"), weights, fonts. A key ending in .small/.medium/.large is a size at that text scale",
+                            "additionalProperties": false,
+                            "properties": section(Markdown::KEYS)
+                        },
+                        "table": {
+                            "type": "object",
+                            "description": "How tables (CSV) read",
+                            "additionalProperties": false,
+                            "properties": section(Table::KEYS)
                         }
                     }
                 }
@@ -62,6 +91,20 @@ pub fn schema() -> Value {
             "color": {
                 "type": "string",
                 "description": "#rgb, #rgba, #rrggbb, #rrggbbaa, or a palette name"
+            },
+            "length": {
+                "description": "A number of px, or a string with px or em (\"0.25em\" is a quarter of the text size)",
+                "anyOf": [
+                    { "type": "number" },
+                    { "type": "string", "pattern": "^\\s*-?(\\d+\\.?\\d*|\\.\\d+)(px|em)?\\s*$" }
+                ]
+            },
+            "edges": {
+                "description": "Padding like CSS: one to four lengths, top right bottom left (\"12px 14px\")",
+                "anyOf": [
+                    { "type": "number" },
+                    { "type": "string", "pattern": "^\\s*(-?(\\d+\\.?\\d*|\\.\\d+)(px|em)?\\s*){1,4}$" }
+                ]
             }
         }
     })
@@ -88,7 +131,7 @@ mod integration_tests {
 
     #[test]
     fn web_content_gets_every_colour_under_its_css_name() {
-        let (style, _) = crate::Registry::builtin().resolve(crate::NEUTRAL, crate::Appearance::Light);
+        let style = crate::Registry::builtin().resolve(crate::NEUTRAL, crate::Appearance::Light).0.style;
         let tokens = css_tokens(&style);
         assert_eq!(tokens.len(), STYLE_KEYS.len());
         let muted = tokens.iter().find(|(n, _)| n == "text-muted").unwrap();

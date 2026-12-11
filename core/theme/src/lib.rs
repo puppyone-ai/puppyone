@@ -3,16 +3,22 @@
 //! and the phone apps paint with. No GPUI here.
 //!
 //! ```text
-//! theme file (JSON) ─ file ─▶ Family ─ registry + resolve + derive ─▶ Style
-//!                                                     │
+//! theme file (JSON) ─ file ─▶ Family ─ registry + resolve ─▶ Resolved
+//!                                                             style    (derive: colour rules)
+//!                                                             markdown (section rules, text scale)
+//!                                                             table
 //!                         export: --po-* for web content, JSON Schema
 //! ```
 pub mod themes;
 
-pub use themes::{color, derive, export, file, registry, resolve, tokens};
+pub use themes::{color, derive, export, file, markdown, registry, resolve, section, table, tokens, value};
 pub use themes::{
     color::Color,
     file::{Appearance, Diagnostic, Family, Problem},
+    markdown::Markdown,
     registry::{NEUTRAL, Registry},
+    resolve::Resolved,
+    table::Table,
     tokens::{STYLE_KEYS, Style},
+    value::{Edges, Kind, Length, Scale, Value},
 };

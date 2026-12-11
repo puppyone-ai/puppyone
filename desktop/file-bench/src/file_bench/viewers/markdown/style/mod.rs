@@ -57,7 +57,7 @@ pub struct MarkdownTheme {
 impl MarkdownTheme {
     pub fn resolve(dark: bool, scale: Scale) -> Self {
         let t = Tokens::get(dark, scale);
-        let size = t.len("--po-md-content-size", 16.);
+        let size = t.md.content_size.at(16.);
         Self {
             dark,
             scale,
@@ -95,14 +95,14 @@ mod unit_tests {
                     assert_eq!((h.gap_before, h.gap_after), (8., 2.));
                 }
                 assert_eq!(theme.inline.code_color, None, "currentColor must inherit");
-                let canvas = tokens.color("--po-canvas");
+                let canvas = tokens.style.canvas;
                 assert_eq!(
                     theme.surface.selection,
-                    over(tokens.color("--po-md-selection-bg"), canvas)
+                    over(tokens.md.selection_bg, canvas)
                 );
                 assert_eq!(
                     theme.surface.selection_inactive,
-                    over(tokens.color("--po-md-selection-inactive-bg"), canvas)
+                    over(tokens.md.selection_inactive_bg, canvas)
                 );
                 assert_eq!(theme.surface.selection.a, 1.);
                 assert_eq!(

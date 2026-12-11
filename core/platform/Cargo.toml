@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 po-contracts = { path = "../contracts" }
+po-theme = { path = "../theme" }
 anyhow = "1"
 async-channel = "2"
 base64 = "0.22"
@@ -113,5 +114,3 @@ native-probes = ["dev-capture"]
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 
-[dev-dependencies]
-po-theme = { path = "../theme" }

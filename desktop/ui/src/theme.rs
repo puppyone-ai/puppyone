@@ -887,6 +887,7 @@ pub fn alpha(c: Rgba, weight: f32) -> Rgba {
         ..c
     }
 }
+#[cfg(test)]
 fn ink(r: u8, g: u8, b: u8, a: f32) -> Rgba {
     Rgba {
         r: r as f32 / 255.,
@@ -1012,17 +1013,26 @@ struct Pack {
     name: String,
     light: Theme,
     dark: Theme,
-    styles: [po_theme::Style; 2],
+    /// Everything the theme states (`[light, dark]`): colours, Markdown, tables.
+    resolved: [std::sync::Arc<po_theme::Resolved>; 2],
 }
 impl Pack {
-    fn new(id: String, name: String, light: po_theme::Style, dark: po_theme::Style) -> Self {
+    fn new(id: String, name: String, light: po_theme::Resolved, dark: po_theme::Resolved) -> Self {
         Self {
-            light: Theme::from_style(&light, false),
-            dark: Theme::from_style(&dark, true),
-            styles: [light, dark],
+            light: Theme::from_style(&light.style, false),
+            dark: Theme::from_style(&dark.style, true),
+            resolved: [std::sync::Arc::new(light), std::sync::Arc::new(dark)],
             id,
             name,
         }
+    }
+    fn of(registry: &po_theme::Registry, family: &po_theme::Family) -> Self {
+        let resolve = |dark: bool| {
+            registry
+                .resolve(&family.id, po_theme::Appearance::from_dark(dark))
+                .0
+        };
+        Self::new(family.id.clone(), family.name.clone(), resolve(false), resolve(true))
     }
 }
 /// The built-in themes (`assets/themes/builtin/*.json`, resolved by
@@ -1034,75 +1044,34 @@ fn packs() -> &'static [std::sync::Arc<Pack>] {
         registry
             .builtins()
             .iter()
-            .map(|family| {
-                let style = |dark: bool| {
-                    registry
-                        .resolve(&family.id, po_theme::Appearance::from_dark(dark))
-                        .0
-                };
-                std::sync::Arc::new(Pack::new(
-                    family.id.clone(),
-                    family.name.clone(),
-                    style(false),
-                    style(true),
-                ))
-            })
+            .map(|family| std::sync::Arc::new(Pack::of(registry, family)))
             .collect()
     })
 }
 
-/// An installed Sub Theme's palette (`platform::themes::palette::project`
-/// per supported mode); a mode it lacks keeps the Neutral palette.
-pub struct InstalledPack {
-    pub id: String,
-    pub name: String,
-    pub light: Option<std::collections::HashMap<String, String>>,
-    pub dark: Option<std::collections::HashMap<String, String>>,
-}
 thread_local! {
     static INSTALLED: std::cell::RefCell<Vec<std::sync::Arc<Pack>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PACK: std::cell::RefCell<Option<std::sync::Arc<Pack>>> =
         const { std::cell::RefCell::new(None) };
 }
-/// Replace the installed Sub Themes (the Themes Folder catalog). The
-/// active pack is re-read by the next [`set_pack`].
-pub fn set_installed(installed: Vec<InstalledPack>) {
-    let packs = installed
-        .into_iter()
-        .map(|p| {
-            let light = installed_style(p.light.as_ref(), po_theme::Appearance::Light);
-            let dark = installed_style(p.dark.as_ref(), po_theme::Appearance::Dark);
-            std::sync::Arc::new(Pack::new(p.id, p.name, light, dark))
-        })
+/// Replace the installed themes (the Themes Folder catalog). A family may
+/// not take a built-in id. The active pack is re-read by the next
+/// [`set_pack`].
+pub fn set_installed(installed: Vec<po_theme::Family>) {
+    let registry = po_theme::Registry::with_installed(installed);
+    let packs = registry.families()[registry.builtins().len()..]
+        .iter()
+        .map(|family| std::sync::Arc::new(Pack::of(&registry, family)))
         .collect();
     INSTALLED.with(|i| *i.borrow_mut() = packs);
+    REVISION.with(|r| r.set(r.get() + 1));
 }
-/// An installed CSS theme's projected palette (`--po-<name>` values) over
-/// Neutral; a mode it lacks is Neutral's.
-fn installed_style(
-    tokens: Option<&std::collections::HashMap<String, String>>,
-    appearance: po_theme::Appearance,
-) -> po_theme::Style {
-    let neutral = po_theme::Registry::builtin()
-        .family(po_theme::NEUTRAL)
-        .and_then(|f| f.theme(appearance))
-        .expect("Neutral has both appearances");
-    let style = tokens
-        .into_iter()
-        .flatten()
-        .filter_map(|(name, value)| {
-            let index = po_theme::tokens::style_index(&name.replace('-', "."))?;
-            let c = parse_color(value);
-            Some((index, po_theme::Color { r: c.r, g: c.g, b: c.b, a: c.a }))
-        })
-        .collect();
-    let own = po_theme::file::ThemeEntry {
-        appearance,
-        inherits: None,
-        style,
-    };
-    po_theme::resolve::resolve(&[neutral, &own], appearance).0
+/// Bumped by every [`set_installed`]: with [`pack_id`], what a cache of
+/// resolved values follows.
+pub fn installed_revision() -> u64 {
+    REVISION.with(std::cell::Cell::get)
 }
 fn find(id: &str) -> Option<std::sync::Arc<Pack>> {
     packs()
@@ -1130,10 +1099,15 @@ pub use po_contracts::ui_preferences::DEFAULT_PACK;
 pub fn pack_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
     packs().iter().map(|p| (p.id.as_str(), p.name.as_str()))
 }
-/// The active Sub Theme's colours as `--po-<name>` values, for web content
-/// that draws product components with the app's palette.
-pub fn pack_tokens(dark: bool) -> Vec<(String, String)> {
-    po_theme::export::css_tokens(&active().styles[usize::from(dark)])
+/// The active theme's colours as CSS declarations (`--po-accent:#…;`) for
+/// a WebView page's `:root`.
+pub fn webview_variables(dark: bool) -> String {
+    po_theme::export::css_declarations(&active().resolved[usize::from(dark)].style)
+}
+/// Everything the active theme states in an appearance: its colours and
+/// what the document viewers read (`markdown`, `table`).
+pub fn resolved(dark: bool) -> std::sync::Arc<po_theme::Resolved> {
+    active().resolved[usize::from(dark)].clone()
 }
 /// Palette of a specific pack (built-in or installed), for previews.
 pub fn pack_theme(id: &str, dark: bool) -> Theme {
@@ -1141,6 +1115,8 @@ pub fn pack_theme(id: &str, dark: bool) -> Theme {
     if dark { pack.dark } else { pack.light }
 }
 
+/// A `--po-*` CSS value as the old palettes wrote it (tests build themes from them).
+#[cfg(test)]
 fn parse_color(value: &str) -> Rgba {
     let value = value.trim();
     if let Some(hex) = value.strip_prefix('#')
@@ -1738,12 +1714,29 @@ mod unit_tests {
     /// names an inactive text selection or a terminal pair of its own.
     #[test]
     fn a_terminal_selects_with_the_product_pair_unless_the_theme_names_its_own() {
+        // A light theme stating `pairs` (`--po-<name>` values) over Neutral.
         let theme = |pairs: &[(&str, &str)]| {
-            let tokens = pairs
+            let appearance = po_theme::Appearance::Light;
+            let neutral = po_theme::Registry::builtin()
+                .family(po_theme::NEUTRAL)
+                .and_then(|f| f.theme(appearance))
+                .unwrap();
+            let style = pairs
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .map(|(name, value)| {
+                    let c = parse_color(value);
+                    let index = po_theme::tokens::style_index(&name.replace('-', ".")).unwrap();
+                    (index, po_theme::Color { r: c.r, g: c.g, b: c.b, a: c.a })
+                })
                 .collect();
-            Theme::from_style(&installed_style(Some(&tokens), po_theme::Appearance::Light), false)
+            let own = po_theme::file::ThemeEntry {
+                appearance,
+                inherits: None,
+                style,
+                markdown: Vec::new(),
+                table: Vec::new(),
+            };
+            Theme::from_style(&po_theme::resolve::resolve(&[neutral, &own], appearance).0, false)
         };
         let near = |a: Rgba, b: Rgba| {
             [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)]

@@ -2,8 +2,7 @@
 //! and the ones installed in the user's themes folder.
 use crate::{
     file::{self, Appearance, Diagnostic, Family, Problem, ThemeEntry},
-    resolve,
-    tokens::Style,
+    resolve::{self, Resolved},
 };
 use std::sync::OnceLock;
 
@@ -70,10 +69,10 @@ impl Registry {
         self.families.iter().find(|f| f.id == id)
     }
 
-    /// The colours of family `id` in `appearance`. An unknown id, or a
-    /// family without that appearance, paints Neutral; a broken `inherits`
-    /// is skipped and reported.
-    pub fn resolve(&self, id: &str, appearance: Appearance) -> (Style, Vec<Diagnostic>) {
+    /// Family `id` in `appearance`. An unknown id, or a family without
+    /// that appearance, paints Neutral; a broken `inherits` is skipped and
+    /// reported.
+    pub fn resolve(&self, id: &str, appearance: Appearance) -> (Resolved, Vec<Diagnostic>) {
         let neutral = self
             .family(NEUTRAL)
             .and_then(|f| f.theme(appearance))
@@ -108,7 +107,7 @@ impl Registry {
             };
         }
         let layers: Vec<&ThemeEntry> = std::iter::once(neutral).chain(chain.into_iter().rev()).collect();
-        (resolve::resolve(&layers, appearance).0, diagnostics)
+        (resolve::resolve_all(&layers, appearance).0, diagnostics)
     }
 }
 
@@ -139,7 +138,7 @@ mod unit_tests {
             for appearance in [Appearance::Light, Appearance::Dark] {
                 let neutral = registry.family(NEUTRAL).unwrap().theme(appearance).unwrap();
                 let own = family.theme(appearance).expect("both appearances");
-                let (_, missing) = resolve::resolve(&[neutral, own], appearance);
+                let (_, missing) = resolve::resolve_all(&[neutral, own], appearance);
                 assert!(missing.is_empty(), "{} {}: {missing:?}", family.id, appearance.name());
             }
         }
@@ -155,8 +154,9 @@ mod unit_tests {
             family(r##"{"id": "user.base", "name": "Base", "themes": [{"appearance": "dark", "inherits": "default.warm", "style": {"surface.chrome": "#102030"}}]}"##),
             family(r##"{"id": "user.top", "name": "Top", "themes": [{"appearance": "dark", "inherits": "user.base", "style": {"text": "#ffffff"}}]}"##),
         ]);
-        let (warm, _) = registry.resolve("default.warm", Appearance::Dark);
+        let warm = registry.resolve("default.warm", Appearance::Dark).0.style;
         let (top, diagnostics) = registry.resolve("user.top", Appearance::Dark);
+        let top = top.style;
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert_eq!(top.text, Color::parse_hex("#ffffff").unwrap());
         assert_eq!(top.surface_chrome, Color::parse_hex("#102030").unwrap());
@@ -177,7 +177,7 @@ mod unit_tests {
             family(r##"{"id": "default.warm", "name": "Fake", "themes": []}"##),
         ]);
         let (a, diagnostics) = registry.resolve("user.a", Appearance::Light);
-        assert_eq!(a.text, Color::parse_hex("#010101").unwrap());
+        assert_eq!(a.style.text, Color::parse_hex("#010101").unwrap());
         assert!(matches!(diagnostics[..], [Diagnostic { problem: Problem::InheritsLoop(_), .. }]));
         let (_, diagnostics) = registry.resolve("user.c", Appearance::Light);
         assert!(matches!(diagnostics[..], [Diagnostic { problem: Problem::UnknownInherits(_), .. }]));

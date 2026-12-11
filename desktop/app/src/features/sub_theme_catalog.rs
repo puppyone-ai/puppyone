@@ -1,12 +1,11 @@
 //! The Sub Theme catalog (`useSubThemeCatalog`, `createSubThemeCatalogSnapshot`
 //! and `resolveSubTheme`): the built-in themes plus the Themes Folder,
 //! refreshed at start-up, whenever a window becomes active and after the add
-//! action creates a theme. Installed Application palettes are registered with `theme` so a
+//! action creates a theme. Installed themes are registered with `theme` (as theme families) so a
 //! selection paints at once; an id that is missing, incompatible or lacks the
 //! effective mode resolves to the Default interface's Neutral theme.
 use crate::platform::themes::{
     contract::{Mode, Target},
-    palette,
     service::{self, Diagnostic, Service, Theme},
 };
 use gpui::{Action, App, AppContext as _, Context, Entity, Global, Menu, MenuItem, actions};
@@ -134,8 +133,8 @@ impl Catalog {
         let generation = self.generation;
         let task = cx.background_spawn(async move {
             service().list().map(|snapshot| {
-                let palettes = palettes(&snapshot.themes);
-                (snapshot, palettes)
+                let families = families(&snapshot.themes);
+                (snapshot, families)
             })
         });
         cx.spawn(async move |this, cx| {
@@ -145,7 +144,7 @@ impl Catalog {
                     return;
                 }
                 match result {
-                    Ok((snapshot, palettes)) => c.install(snapshot, palettes),
+                    Ok((snapshot, families)) => c.install(snapshot, families),
                     Err(error) => c.error = Some(error),
                 }
                 cx.notify();
@@ -154,20 +153,8 @@ impl Catalog {
         })
         .detach();
     }
-    fn install(&mut self, snapshot: service::Snapshot, palettes: Vec<crate::theme::InstalledPack>) {
-        crate::theme::set_installed(palettes);
-        crate::file_bench::tokens::set_installed(
-            snapshot
-                .themes
-                .iter()
-                .map(|t| {
-                    (
-                        t.id.clone(),
-                        crate::platform::themes::document::Document::of(t),
-                    )
-                })
-                .collect(),
-        );
+    fn install(&mut self, snapshot: service::Snapshot, families: Vec<po_theme::Family>) {
+        crate::theme::set_installed(families);
         let mut diagnostics = snapshot.diagnostics;
         let mut installed = Vec::new();
         for theme in snapshot.themes {
@@ -221,17 +208,17 @@ impl Catalog {
             crate::platform::desktop::reveal(&created.path)
                 .map_err(|e| format!("Unable to reveal the new theme: {e}"))?;
             let snapshot = service().list()?;
-            let palettes = palettes(&snapshot.themes);
-            Ok::<_, String>((created.theme_id, snapshot, palettes))
+            let families = families(&snapshot.themes);
+            Ok::<_, String>((created.theme_id, snapshot, families))
         });
         self.generation += 1;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |c, cx| match result {
-                Ok((id, snapshot, palettes)) => {
+                Ok((id, snapshot, families)) => {
                     if generation == c.generation {
-                        c.install(snapshot, palettes);
+                        c.install(snapshot, families);
                     }
                     cx.notify();
                     cx.defer(move |cx| select(id, cx));
@@ -278,14 +265,14 @@ impl Catalog {
     }
     #[cfg(test)]
     fn with(themes: Vec<Theme>) -> Self {
-        let palettes = palettes(&themes);
+        let families = families(&themes);
         let mut catalog = Self::default();
         catalog.install(
             service::Snapshot {
                 themes,
                 diagnostics: vec![],
             },
-            palettes,
+            families,
         );
         catalog
     }
@@ -303,24 +290,13 @@ fn compatible(theme: &Theme, dark: bool) -> bool {
         && REQUIRED_TARGETS.iter().all(|t| theme.targets.contains(t))
 }
 
-fn palettes(themes: &[Theme]) -> Vec<crate::theme::InstalledPack> {
+/// The installed CSS themes with an Application target, as theme families
+/// (`platform::themes::legacy`).
+fn families(themes: &[Theme]) -> Vec<po_theme::Family> {
     themes
         .iter()
-        .filter_map(|theme| {
-            let [light, dark] = theme.application.as_ref()?;
-            Some(crate::theme::InstalledPack {
-                id: theme.id.clone(),
-                name: theme.name.clone(),
-                light: theme
-                    .modes
-                    .contains(&Mode::Light)
-                    .then(|| palette::project(light, false)),
-                dark: theme
-                    .modes
-                    .contains(&Mode::Dark)
-                    .then(|| palette::project(dark, true)),
-            })
-        })
+        .filter(|theme| theme.application.is_some())
+        .map(crate::platform::themes::legacy::family)
         .collect()
 }
 

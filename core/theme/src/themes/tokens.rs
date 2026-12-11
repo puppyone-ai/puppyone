@@ -10,8 +10,8 @@ macro_rules! style_tokens {
     ($($field:ident: $key:literal,)*) => {
         /// Every colour of one theme in one appearance, resolved.
         #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct Style {
-            $(pub $field: Color,)*
+        pub struct Style<C = Color> {
+            $(pub $field: C,)*
         }
 
         /// Theme-file keys of [`Style`], in table order.
@@ -28,6 +28,21 @@ macro_rules! style_tokens {
             /// `(key, colour)` in table order.
             pub fn entries(&self) -> [(&'static str, Color); STYLE_KEYS.len()] {
                 [$(($key, self.$field),)*]
+            }
+
+            /// The colour of theme-file key `key`.
+            pub fn get(&self, key: &str) -> Option<Color> {
+                match key {
+                    $($key => Some(self.$field),)*
+                    _ => None,
+                }
+            }
+        }
+
+        impl<C> Style<C> {
+            /// The same colours through `f` (e.g. into the UI toolkit's type).
+            pub fn map<D>(self, f: impl Fn(C) -> D) -> Style<D> {
+                Style { $($field: f(self.$field),)* }
             }
         }
     };

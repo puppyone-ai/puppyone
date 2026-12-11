@@ -419,6 +419,552 @@
                 "$ref": "#/$defs/color"
               }
             }
+          },
+          "markdown": {
+            "type": "object",
+            "description": "How Markdown documents read: colours, lengths (a number of px or \"0.25em\"), weights, fonts. A key ending in .small/.medium/.large is a size at that text scale",
+            "additionalProperties": false,
+            "properties": {
+              "selection.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "selection.inactive.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.background": {
+                "$ref": "#/$defs/color"
+              },
+              "content.color": {
+                "$ref": "#/$defs/color"
+              },
+              "content.font": {
+                "type": "string"
+              },
+              "content.weight": {
+                "type": "number"
+              },
+              "content.letter.spacing": {
+                "$ref": "#/$defs/length"
+              },
+              "content.line.height": {
+                "type": "number"
+              },
+              "source.line.gap": {
+                "$ref": "#/$defs/length"
+              },
+              "block.gap": {
+                "$ref": "#/$defs/length"
+              },
+              "block.radius": {
+                "$ref": "#/$defs/length"
+              },
+              "paragraph.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "paragraph.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "list.inset": {
+                "$ref": "#/$defs/length"
+              },
+              "list.marker.width": {
+                "$ref": "#/$defs/length"
+              },
+              "ordered.marker.suffix.width": {
+                "$ref": "#/$defs/length"
+              },
+              "list.marker.gap": {
+                "$ref": "#/$defs/length"
+              },
+              "list.indent.step": {
+                "$ref": "#/$defs/length"
+              },
+              "list.item.gap": {
+                "$ref": "#/$defs/length"
+              },
+              "heading.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "heading.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h1.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h1.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h2.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h2.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h3.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h3.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h4.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h4.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h5.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h5.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "h6.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "h6.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "heading.color": {
+                "$ref": "#/$defs/color"
+              },
+              "heading.weight": {
+                "type": "number"
+              },
+              "heading.line.height": {
+                "type": "number"
+              },
+              "heading.border.color": {
+                "$ref": "#/$defs/color"
+              },
+              "h1.weight": {
+                "type": "number"
+              },
+              "h2.weight": {
+                "type": "number"
+              },
+              "h3.weight": {
+                "type": "number"
+              },
+              "strong.weight": {
+                "type": "number"
+              },
+              "strong.color": {
+                "$ref": "#/$defs/color"
+              },
+              "rule.color": {
+                "$ref": "#/$defs/color"
+              },
+              "link.color": {
+                "$ref": "#/$defs/color"
+              },
+              "blockquote.color": {
+                "$ref": "#/$defs/color"
+              },
+              "blockquote.border.color": {
+                "$ref": "#/$defs/color"
+              },
+              "inline.code.background": {
+                "$ref": "#/$defs/color"
+              },
+              "inline.code.color": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/color"
+                  },
+                  {
+                    "const": "inherit"
+                  }
+                ]
+              },
+              "code.block.background": {
+                "$ref": "#/$defs/color"
+              },
+              "code.block.color": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.keyword": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.string": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.comment": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.constant": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.special": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.type": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.function": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.property": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.operator": {
+                "$ref": "#/$defs/color"
+              },
+              "syntax.meta": {
+                "$ref": "#/$defs/color"
+              },
+              "code.font": {
+                "type": "string"
+              },
+              "h6.color": {
+                "$ref": "#/$defs/color"
+              },
+              "emphasis.color": {
+                "$ref": "#/$defs/color"
+              },
+              "strikethrough.color": {
+                "$ref": "#/$defs/color"
+              },
+              "list.color": {
+                "$ref": "#/$defs/color"
+              },
+              "list.marker.color": {
+                "$ref": "#/$defs/color"
+              },
+              "list.marker.weight": {
+                "type": "number"
+              },
+              "list.marker.numeric.variant": {
+                "type": "string"
+              },
+              "ordered.marker.align": {
+                "type": "string"
+              },
+              "markup.color": {
+                "$ref": "#/$defs/color"
+              },
+              "blockquote.border.width": {
+                "$ref": "#/$defs/length"
+              },
+              "blockquote.padding.inline": {
+                "$ref": "#/$defs/length"
+              },
+              "inline.code.padding": {
+                "$ref": "#/$defs/edges"
+              },
+              "inline.code.radius": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.line.height": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.font.weight": {
+                "type": "number"
+              },
+              "code.block.padding": {
+                "$ref": "#/$defs/edges"
+              },
+              "code.block.radius": {
+                "$ref": "#/$defs/length"
+              },
+              "code.focus.background": {
+                "$ref": "#/$defs/color"
+              },
+              "code.caret.color": {
+                "$ref": "#/$defs/color"
+              },
+              "table.font": {
+                "type": "string"
+              },
+              "table.line.height": {
+                "type": "number"
+              },
+              "table.color": {
+                "$ref": "#/$defs/color"
+              },
+              "table.header.color": {
+                "$ref": "#/$defs/color"
+              },
+              "table.body.color": {
+                "$ref": "#/$defs/color"
+              },
+              "table.header.weight": {
+                "type": "number"
+              },
+              "table.background": {
+                "$ref": "#/$defs/color"
+              },
+              "table.border": {
+                "$ref": "#/$defs/color"
+              },
+              "table.cell.border": {
+                "$ref": "#/$defs/color"
+              },
+              "table.header.background": {
+                "$ref": "#/$defs/color"
+              },
+              "metadata.color": {
+                "$ref": "#/$defs/color"
+              },
+              "metadata.font": {
+                "type": "string"
+              },
+              "metadata.font.weight": {
+                "type": "number"
+              },
+              "error.color": {
+                "$ref": "#/$defs/color"
+              },
+              "media.background": {
+                "$ref": "#/$defs/color"
+              },
+              "metadata.line.height": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.gap.before": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.gap.after": {
+                "$ref": "#/$defs/length"
+              },
+              "table.cell.padding": {
+                "$ref": "#/$defs/edges"
+              },
+              "task.completed.color": {
+                "$ref": "#/$defs/color"
+              },
+              "task.completed.decoration.color": {
+                "$ref": "#/$defs/color"
+              },
+              "placeholder.background": {
+                "$ref": "#/$defs/color"
+              },
+              "fallback.color": {
+                "$ref": "#/$defs/color"
+              },
+              "fallback.border": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.background": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.panel": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.text": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.muted": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.accent": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.border": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.success": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.warning": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.danger": {
+                "$ref": "#/$defs/color"
+              },
+              "mermaid.font": {
+                "type": "string"
+              },
+              "content.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "content.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "content.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h1.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h1.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h1.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h2.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h2.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h2.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h3.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h3.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h3.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h4.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h4.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h4.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h5.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h5.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h5.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "h6.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "h6.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "h6.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "inline.code.font.size.small": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/length"
+                  },
+                  {
+                    "const": "inherit"
+                  }
+                ]
+              },
+              "inline.code.font.size.medium": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/length"
+                  },
+                  {
+                    "const": "inherit"
+                  }
+                ]
+              },
+              "inline.code.font.size.large": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/length"
+                  },
+                  {
+                    "const": "inherit"
+                  }
+                ]
+              },
+              "code.block.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "code.block.font.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "table.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "table.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "table.font.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "metadata.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "metadata.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "metadata.font.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "math.inline.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "math.inline.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "math.inline.font.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "math.block.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "math.block.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "math.block.font.size.large": {
+                "$ref": "#/$defs/length"
+              },
+              "mermaid.font.size.small": {
+                "$ref": "#/$defs/length"
+              },
+              "mermaid.font.size.medium": {
+                "$ref": "#/$defs/length"
+              },
+              "mermaid.font.size.large": {
+                "$ref": "#/$defs/length"
+              }
+            }
+          },
+          "table": {
+            "type": "object",
+            "description": "How tables (CSV) read",
+            "additionalProperties": false,
+            "properties": {
+              "surface.background": {
+                "$ref": "#/$defs/color"
+              },
+              "surface.color": {
+                "$ref": "#/$defs/color"
+              },
+              "selection.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "selection.inactive.bg": {
+                "$ref": "#/$defs/color"
+              },
+              "background": {
+                "$ref": "#/$defs/color"
+              },
+              "border": {
+                "$ref": "#/$defs/color"
+              },
+              "cell.border": {
+                "$ref": "#/$defs/color"
+              },
+              "header.background": {
+                "$ref": "#/$defs/color"
+              },
+              "sticky.header.background": {
+                "$ref": "#/$defs/color"
+              },
+              "record.index.background": {
+                "$ref": "#/$defs/color"
+              },
+              "cell.focus.ring": {
+                "$ref": "#/$defs/color"
+              },
+              "radius": {
+                "$ref": "#/$defs/length"
+              }
+            }
           }
         }
       }
@@ -432,6 +978,30 @@
     "color": {
       "type": "string",
       "description": "#rgb, #rgba, #rrggbb, #rrggbbaa, or a palette name"
+    },
+    "length": {
+      "description": "A number of px, or a string with px or em (\"0.25em\" is a quarter of the text size)",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "pattern": "^\\s*-?(\\d+\\.?\\d*|\\.\\d+)(px|em)?\\s*$"
+        }
+      ]
+    },
+    "edges": {
+      "description": "Padding like CSS: one to four lengths, top right bottom left (\"12px 14px\")",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "pattern": "^\\s*(-?(\\d+\\.?\\d*|\\.\\d+)(px|em)?\\s*){1,4}$"
+        }
+      ]
     }
   }
 }

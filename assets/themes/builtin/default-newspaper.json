@@ -36,6 +36,42 @@
         "accent.text": "#624a2b",
         "focus.ring": "#9a7a4a",
         "shadow": "#473b2b2e"
+      },
+      "markdown": {
+        "surface.background": "#faf7f0",
+        "content.color": "#342f29",
+        "content.font": "ui-serif, \"New York\", \"Iowan Old Style\", \"Palatino Linotype\", Palatino, Georgia, \"Songti SC\", STSong, Georgia, serif",
+        "block.gap": 20,
+        "heading.gap.before": 20,
+        "heading.gap.after": 12,
+        "heading.color": "#2f2a25",
+        "heading.weight": 650,
+        "heading.border.color": "#b9ae9d",
+        "h2.weight": 720,
+        "rule.color": "#b9ae9d",
+        "link.color": "#795f39",
+        "blockquote.color": "#5e574e",
+        "blockquote.border.color": "#9f917e",
+        "code.block.background": "#eee9df",
+        "syntax.keyword": "#7b3f2f",
+        "syntax.string": "#576b3b",
+        "syntax.comment": "#6f6559",
+        "syntax.constant": "#805a24",
+        "syntax.special": "#8a3d2f",
+        "syntax.type": "#5f4c8b",
+        "syntax.function": "#3f6470",
+        "syntax.property": "#6e4f2a",
+        "syntax.operator": "#4c443b",
+        "syntax.meta": "#695b84"
+      },
+      "table": {
+        "surface.background": "#faf7f0",
+        "surface.color": "#342f29",
+        "border": "#aa9d82",
+        "cell.border": "#d7cfbd",
+        "header.background": "#e9e0cc",
+        "record.index.background": "#f0e9da",
+        "cell.focus.ring": "#80652f"
       }
     },
     {
@@ -70,6 +106,42 @@
         "accent.text": "#d6bd95",
         "focus.ring": "#b69769",
         "shadow": "#00000061"
+      },
+      "markdown": {
+        "surface.background": "#292722",
+        "content.color": "#e6dfd2",
+        "content.font": "ui-serif, \"New York\", \"Iowan Old Style\", \"Palatino Linotype\", Palatino, Georgia, \"Songti SC\", STSong, Georgia, serif",
+        "block.gap": 20,
+        "heading.gap.before": 20,
+        "heading.gap.after": 12,
+        "heading.color": "#eee7db",
+        "heading.weight": 650,
+        "heading.border.color": "#8d8273",
+        "h2.weight": 720,
+        "rule.color": "#665f54",
+        "link.color": "#cdb58e",
+        "blockquote.color": "#c3baad",
+        "blockquote.border.color": "#887d6e",
+        "code.block.background": "#211f1b",
+        "syntax.keyword": "#e0a28f",
+        "syntax.string": "#b8ca91",
+        "syntax.comment": "#958b7d",
+        "syntax.constant": "#d9b477",
+        "syntax.special": "#e6a083",
+        "syntax.type": "#c7b3e5",
+        "syntax.function": "#9bc0ca",
+        "syntax.property": "#d0b583",
+        "syntax.operator": "#d7cec0",
+        "syntax.meta": "#c1acd9"
+      },
+      "table": {
+        "surface.background": "#292722",
+        "surface.color": "#e6dfd2",
+        "border": "#776f63",
+        "cell.border": "#514c44",
+        "header.background": "#39362f",
+        "record.index.background": "#302e29",
+        "cell.focus.ring": "#c2a475"
       }
     }
   ]

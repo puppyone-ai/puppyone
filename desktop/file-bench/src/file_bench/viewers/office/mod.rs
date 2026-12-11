@@ -492,14 +492,7 @@ impl OfficeView {
 /// The entry document: the product's tokens with the native theme's
 /// colours over them, then the bundle.
 fn token_rule(dark: bool) -> String {
-    let tokens: String = crate::theme::pack_tokens(dark)
-        .iter()
-        .filter(|(name, value)| {
-            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && !value.contains(['<', '>', '{', '}', ';'])
-        })
-        .map(|(name, value)| format!("--po-{name}:{value};"))
-        .collect();
+    let tokens = crate::theme::webview_variables(dark);
     format!(":root:root:root{{{tokens}}}")
 }
 fn page(boot: &serde_json::Value, dark: bool) -> String {

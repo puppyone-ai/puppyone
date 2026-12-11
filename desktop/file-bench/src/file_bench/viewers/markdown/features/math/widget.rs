@@ -65,10 +65,10 @@ impl MathBlockWidget {
     pub fn new(block: &MathBlock, theme: &MarkdownTheme) -> Self {
         let t = Tokens::get(theme.dark, theme.scale);
         let mut text = theme.body.text.clone();
-        text.size = t.len("--po-md-math-block-font-size", text.size);
+        text.size = t.md.math_block_font_size.at(text.size);
         text.italic = true;
         let mut fallback = theme.code_block.text();
-        fallback.color = t.color("--po-md-error-color");
+        fallback.color = t.md.error_color;
         Self {
             block: block.clone(),
             dark: theme.dark,
@@ -76,11 +76,11 @@ impl MathBlockWidget {
             request: Request {
                 kind: Kind::Math {
                     display: true,
-                    color: render_service::hex(t.color("--po-md-content-color")),
+                    color: render_service::hex(t.md.content_color),
                     font_size: text.size,
                 },
                 source: block.source.clone(),
-                background: render_service::hex(t.color("--po-editor-bg")),
+                background: render_service::hex(t.style.surface_editor),
                 scale: 1.,
             },
             text,

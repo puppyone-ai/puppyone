@@ -44,27 +44,27 @@ pub struct EditableTableStyle {
 impl EditableTableStyle {
     /// At the table's font size (`em` lengths).
     pub fn resolve(t: &Tokens, size: f32) -> Self {
-        let editor = t.color("--po-editor-bg");
+        let editor = t.style.surface_editor;
         Self {
-            border: t.color("--po-editable-table-border"),
-            cell_border: t.color("--po-editable-table-cell-border"),
-            radius: t.len("--po-editable-table-radius", size),
-            row_min_height: t.len("--po-editable-table-row-min-height", size),
-            cell_padding: t.edges_at("--po-editable-table-cell-padding", size),
-            handle_gutter: t.len("--po-editable-table-handle-gutter", size),
-            action_gutter: t.len("--po-editable-table-action-gutter", size),
-            structure_background: t.color("--po-editable-table-structure-background"),
-            structure_hover_background: t.color("--po-editable-table-structure-hover-background"),
-            structure_hover_border: t.color("--po-editable-table-structure-hover-border"),
-            structure_hover_color: t.color("--po-editable-table-structure-hover-color"),
-            focus_ring: t.color("--po-editable-table-cell-focus-ring"),
-            focus_stroke: t.len("--po-editable-table-selection-stroke", size),
-            handle_background: over(t.color("--po-editable-table-handle-border"), editor),
-            handle_color: t.color("--po-editable-table-handle-color"),
-            handle_hover_color: t.color("--po-text"),
-            selection_border: t.color("--po-editable-table-selection-border"),
-            selection_stroke: t.len("--po-editable-table-selection-stroke", size),
-            accent: t.color("--po-accent"),
+            border: t.editable.border,
+            cell_border: t.editable.cell_border,
+            radius: t.editable.radius.at(size),
+            row_min_height: t.editable.row_min_height,
+            cell_padding: crate::file_bench::tokens::edges(t.editable.cell_padding, size),
+            handle_gutter: t.editable.handle_gutter,
+            action_gutter: t.editable.action_gutter,
+            structure_background: t.editable.structure_background,
+            structure_hover_background: t.editable.structure_hover_background,
+            structure_hover_border: t.editable.structure_hover_border,
+            structure_hover_color: t.editable.structure_hover_color,
+            focus_ring: t.editable.focus_ring,
+            focus_stroke: t.editable.selection_stroke,
+            handle_background: over(t.editable.handle_border, editor),
+            handle_color: t.editable.handle_color,
+            handle_hover_color: t.style.text,
+            selection_border: t.editable.selection_border,
+            selection_stroke: t.editable.selection_stroke,
+            accent: t.style.accent,
         }
     }
 }

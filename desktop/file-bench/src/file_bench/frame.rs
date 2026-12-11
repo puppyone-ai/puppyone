@@ -24,14 +24,14 @@ impl FrameTheme {
         let t = Tokens::csv(dark, scale);
         // `--po-elevation-low`: 0 2px 4px -2px of the shadow colour at 32%
         // (28% dark).
-        let shadow = t.color("--po-shadow");
+        let shadow = t.style.shadow;
         Self {
-            border: t.color("--po-border"),
-            background: over(t.color("--po-control"), surface),
-            color: t.color("--po-text-subtle"),
-            active_background: t.color("--po-selected"),
-            active_color: t.color("--po-text"),
-            button_height: t.len("--po-control-size-tight", 16.),
+            border: t.style.border,
+            background: over(t.style.control, surface),
+            color: t.style.text_subtle,
+            active_background: t.style.selected,
+            active_color: t.style.text,
+            button_height: t.control_size_tight,
             shadow: Rgba {
                 a: shadow.a * if dark { 0.28 } else { 0.32 },
                 ..shadow
@@ -113,8 +113,8 @@ mod unit_tests {
     #[test]
     fn the_mode_toggle_casts_the_low_elevation() {
         for dark in [false, true] {
-            let shadow = Tokens::csv(dark, Scale::Medium).color("--po-shadow");
-            let surface = Tokens::csv(dark, Scale::Medium).color("--po-csv-surface-background");
+            let shadow = Tokens::csv(dark, Scale::Medium).style.shadow;
+            let surface = Tokens::csv(dark, Scale::Medium).table.surface_background;
             let cast = FrameTheme::resolve(dark, Scale::Medium, surface).shadow;
             let strength = if dark { 0.28 } else { 0.32 };
             assert!((cast.a - shadow.a * strength).abs() < 1e-4, "{dark}");

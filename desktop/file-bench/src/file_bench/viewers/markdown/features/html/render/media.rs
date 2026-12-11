@@ -33,8 +33,8 @@ impl<'s> Surface<'s, '_, '_> {
         let (path, doc_assets, view) = (path?, self.assets?, self.view.upgrade()?);
         let t = Tokens::get(self.theme.dark, self.theme.scale);
         let background = match kind {
-            MediaKind::Video => t.color("--po-md-media-background"),
-            MediaKind::Audio => t.color("--po-editor-bg"),
+            MediaKind::Video => t.md.media_background,
+            MediaKind::Audio => t.style.surface_editor,
         };
         let player = embed::get_media_player(
             embed::MediaRequest {

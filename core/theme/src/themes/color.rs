@@ -32,6 +32,35 @@ impl Color {
         Some(Self { r, g, b, a })
     }
 
+    /// Several colours mixed in sRGB with premultiplied alpha: weights that
+    /// sum below 1 leave the rest transparent (a nested `color-mix` is one
+    /// such list); a larger sum is scaled down.
+    pub fn mix_all(parts: &[(Self, f32)]) -> Self {
+        let sum: f64 = parts.iter().map(|(_, w)| f64::from(*w)).sum();
+        if sum <= 0. {
+            return Self::TRANSPARENT;
+        }
+        let scale = if sum > 1. { 1. / sum } else { 1. };
+        let weight = |w: f32| f64::from(w) * scale;
+        let alpha: f64 = parts.iter().map(|(c, w)| f64::from(c.a) * weight(*w)).sum();
+        let channel = |pick: fn(&Self) -> f32| {
+            if alpha == 0. {
+                return 0.;
+            }
+            let premultiplied: f64 = parts
+                .iter()
+                .map(|(c, w)| f64::from(pick(c)) * f64::from(c.a) * weight(*w))
+                .sum();
+            (premultiplied / alpha) as f32
+        };
+        Self {
+            r: channel(|c| c.r),
+            g: channel(|c| c.g),
+            b: channel(|c| c.b),
+            a: alpha as f32,
+        }
+    }
+
     /// `color-mix(in srgb, a wa, b wb)` with premultiplied alpha, weights
     /// as fractions: a sum above 1 is scaled down, a smaller sum scales the
     /// alpha. (The product's themes were written with these semantics.)

@@ -113,18 +113,19 @@ fn preview(t: Theme) -> SurfaceFrame {
         .child(file("Notes.md", true))
         .child(file("Ideas.md", false));
     // Collapsed heading margins: max(previous after, next before).
-    let gap = |name: &str| md.len(name, 16.);
-    let h1_top = gap("--po-md-h1-gap-before");
-    let h2_top = gap("--po-md-h1-gap-after").max(gap("--po-md-h2-gap-before"));
-    let h3_top = gap("--po-md-h2-gap-after").max(gap("--po-md-h3-gap-before"));
-    let p_top = gap("--po-md-h3-gap-after").max(gap("--po-md-paragraph-gap-before"));
+    let gap = |length: po_theme::Length| length.at(16.);
+    let d = &md.md;
+    let h1_top = gap(d.h1_gap_before);
+    let h2_top = gap(d.h1_gap_after).max(gap(d.h2_gap_before));
+    let h3_top = gap(d.h2_gap_after).max(gap(d.h3_gap_before));
+    let p_top = gap(d.h3_gap_after).max(gap(d.paragraph_gap_before));
     let heading = |size: f32, weight: f32, top: f32, text: &'static str| {
         div()
             .mt(px(top))
             .text_size(px(size))
             .line_height(px(size * 1.5))
             .font_weight(weight_of(weight))
-            .text_color(md.color("--po-md-heading-color"))
+            .text_color(md.md.heading_color)
             // 34.5 / 28.5px line boxes stay fractional, as in the product.
             .child(crate::ui::fractional_text(tr(text)))
     };
@@ -132,7 +133,7 @@ fn preview(t: Theme) -> SurfaceFrame {
     let bold = tr("settings.typography.preview.bold");
     let text = format!("{body} {bold}.");
     let strong = body.len() + 1..body.len() + 1 + bold.len();
-    let strong_weight = md.number("--po-md-strong-weight");
+    let strong_weight = md.md.strong_weight;
     let body_font = |weight: f32| Font {
         family: theme::sans().into(),
         features: FontFeatures::default(),
@@ -150,14 +151,10 @@ fn preview(t: Theme) -> SurfaceFrame {
         underline: None,
         strikethrough: None,
     };
-    let content = md.color("--po-md-content-color");
+    let content = md.md.content_color;
     let runs = vec![
         run(strong.start, reading, content),
-        run(
-            strong.len(),
-            strong_weight,
-            md.color("--po-md-strong-color"),
-        ),
+        run(strong.len(), strong_weight, md.md.strong_color),
         run(text.len() - strong.end, reading, content),
     ];
     let editor = v_flex()
@@ -187,8 +184,8 @@ fn preview(t: Theme) -> SurfaceFrame {
             // gaps stay below it inside the flow-root surface.
             div()
                 .mt(px(p_top))
-                .mb(px(md.len("--po-md-source-line-gap", m.editor.content)
-                    + md.len("--po-md-paragraph-gap-after", m.editor.content)))
+                .mb(px(md.md.source_line_gap.at(m.editor.content)
+                    + md.md.paragraph_gap_after.at(m.editor.content)))
                 .text_size(px(m.editor.content))
                 .line_height(px(m.editor.content * 1.75))
                 .font_weight(weight_of(reading))

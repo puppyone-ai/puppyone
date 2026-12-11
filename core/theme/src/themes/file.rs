@@ -15,7 +15,13 @@
 //!   }]
 //! }
 //! ```
-use crate::{color::Color, tokens};
+use crate::{
+    color::Color,
+    markdown::Markdown,
+    table::Table,
+    tokens,
+    value::{Kind, Value as Typed},
+};
 use serde_json::{Map, Value};
 
 /// Light or dark.
@@ -45,6 +51,10 @@ pub struct ThemeEntry {
     pub inherits: Option<String>,
     /// The colours it sets, by [`tokens::STYLE_KEYS`] index.
     pub style: Vec<(usize, Color)>,
+    /// `(index in Markdown::KEYS, value)`.
+    pub markdown: Vec<(usize, Typed)>,
+    /// `(index in Table::KEYS, value)`.
+    pub table: Vec<(usize, Typed)>,
 }
 
 /// A theme file.
@@ -80,10 +90,11 @@ pub enum Problem {
     Required(&'static str),
     /// A field the format does not have (ignored).
     UnknownField,
-    /// A style key not in the token table (ignored).
+    /// A key not in the section's token table (ignored).
     UnknownKey,
-    /// Neither a `#hex` colour nor a palette name (ignored).
-    NotAColor(String),
+    /// Not a value of the kind the key holds (ignored); for a colour,
+    /// neither a `#hex` colour nor a palette name.
+    BadValue(Kind, String),
     /// `appearance` is not `light` or `dark` (the theme is ignored).
     BadAppearance(String),
     /// A second theme for the same appearance (ignored).
@@ -146,7 +157,7 @@ pub fn parse(text: &str) -> Result<(Family, Vec<Diagnostic>), Diagnostic> {
 
 fn parse_theme(theme: &Map<String, Value>, path: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<ThemeEntry> {
     for key in theme.keys() {
-        if !matches!(key.as_str(), "appearance" | "inherits" | "palette" | "style") {
+        if !matches!(key.as_str(), "appearance" | "inherits" | "palette" | "style" | "markdown" | "table") {
             diagnostics.push(at(&format!("{path}.{key}"), Problem::UnknownField));
         }
     }
@@ -169,7 +180,7 @@ fn parse_theme(theme: &Map<String, Value>, path: &str, diagnostics: &mut Vec<Dia
                 Some(color) => palette.push((name.clone(), color)),
                 None => diagnostics.push(at(
                     &format!("{path}.palette.{name}"),
-                    Problem::NotAColor(value.to_string()),
+                    Problem::BadValue(Kind::Color, value.to_string()),
                 )),
             }
         }
@@ -187,15 +198,47 @@ fn parse_theme(theme: &Map<String, Value>, path: &str, diagnostics: &mut Vec<Dia
                 .or_else(|| palette.iter().find(|(n, _)| n == text).map(|(_, c)| *c));
             match color {
                 Some(color) => style.push((index, color)),
-                None => diagnostics.push(at(&here, Problem::NotAColor(value.to_string()))),
+                None => diagnostics.push(at(&here, Problem::BadValue(Kind::Color, value.to_string()))),
             }
         }
     }
+    let markdown = section(theme, path, "markdown", Markdown::KEYS, &palette, diagnostics);
+    let table = section(theme, path, "table", Table::KEYS, &palette, diagnostics);
     Some(ThemeEntry {
         appearance,
         inherits: theme.get("inherits").and_then(Value::as_str).map(str::to_owned),
         style,
+        markdown,
+        table,
     })
+}
+
+/// A document section's values, by index in `keys`.
+fn section(
+    theme: &Map<String, Value>,
+    path: &str,
+    name: &str,
+    keys: &[(&str, Kind)],
+    palette: &[(String, Color)],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<(usize, Typed)> {
+    let Some(Value::Object(values)) = theme.get(name) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (key, value) in values {
+        let here = format!("{path}.{name}.{key}");
+        let Some(index) = keys.iter().position(|(k, _)| k == key) else {
+            diagnostics.push(at(&here, Problem::UnknownKey));
+            continue;
+        };
+        let kind = keys[index].1;
+        match kind.read(value, palette) {
+            Some(typed) => out.push((index, typed)),
+            None => diagnostics.push(at(&here, Problem::BadValue(kind, value.to_string()))),
+        }
+    }
+    out
 }
 
 fn at(path: &str, problem: Problem) -> Diagnostic {
@@ -236,7 +279,7 @@ mod unit_tests {
             vec![
                 ("colour", &Problem::UnknownField),
                 ("themes[0].style.text.mutd", &Problem::UnknownKey),
-                ("themes[0].style.sidebar", &Problem::NotAColor("\"red\"".into())),
+                ("themes[0].style.sidebar", &Problem::BadValue(Kind::Color, "\"red\"".into())),
                 ("themes[1].appearance", &Problem::DuplicateAppearance),
             ]
         );

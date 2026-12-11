@@ -191,7 +191,7 @@ fn sample() -> Value {
         let mut modes = Map::new();
         for dark in [false, true] {
             let theme = pack_theme(id, dark);
-            let webview: Map<String, Value> = pack_tokens(dark)
+            let webview: Map<String, Value> = po_theme::export::css_tokens(&resolved(dark).style)
                 .into_iter()
                 .map(|(name, value)| (name, Value::String(value)))
                 .collect();

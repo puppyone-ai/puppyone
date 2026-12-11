@@ -116,7 +116,7 @@ impl VideoBlockWidget {
         theme: &MarkdownTheme,
     ) -> Self {
         let t = Tokens::get(theme.dark, theme.scale);
-        let control = over(t.color("--po-control"), t.color("--po-editor-bg"));
+        let control = over(t.style.control, t.style.surface_editor);
         Self {
             block,
             path,
