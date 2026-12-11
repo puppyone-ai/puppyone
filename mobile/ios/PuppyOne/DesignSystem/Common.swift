@@ -91,6 +91,7 @@ struct Avatar: View {
 /// (`parseMarkdown`) so Swift never parses Markdown itself.
 struct BlocksView: View {
     var blocks: [Block]
+    var selectable = true
     var body: some View {
         let md = blocks.map { b -> String in
             switch b.t {
@@ -101,7 +102,7 @@ struct BlocksView: View {
             default: b.text
             }
         }.joined(separator: "\n\n")
-        MarkdownView(blocks: parseMarkdown(text: md))
+        MarkdownView(blocks: parseMarkdown(text: md), selectable: selectable)
     }
 }
 

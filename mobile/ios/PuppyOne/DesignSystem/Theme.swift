@@ -21,11 +21,23 @@ enum PO {
     static let amber = Color(light: 0xCF8A14, dark: 0xE2A538)
     static let ok = Color(light: 0x2F9E5B, dark: 0x34D399)
     static let danger = Color(light: 0xDC2626, dark: 0xF87171)
+    /// Your own words in a chat: ink mixed into the canvas (desktop: mix(text, canvas, .085 light / .10 dark)).
+    static let bubble = Color(light: 0xE4E3DF, dark: 0x2D2D2D)
+    /// A sheet over the page: the canvas, a step lighter in dark.
+    static let sheet = Color(light: 0xF5F4F0, dark: 0x1F1F21)
+    /// The chosen part of a segmented row.
+    static let segment = Color(light: 0xFCFBF9, dark: 0x3A3A3C)
 
     /// Two sizes: names and titles, and everything else.
     static let title = Font.system(size: 20, weight: .semibold)
     static let text = Font.system(size: 16)
     static let label = Font.system(size: 16, weight: .medium)
+    /// Commands, paths and code in a chat.
+    static let mono = Font.system(size: 14.5, design: .monospaced)
+    /// Terminal output and diffs: small enough to keep a compiler's lines whole.
+    static let monoSmall = Font.system(size: 12.5, design: .monospaced)
+    /// The time between turns.
+    static let stamp = Font.system(size: 13, weight: .medium)
 }
 
 extension Color {

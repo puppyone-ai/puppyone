@@ -1,17 +1,29 @@
 import SwiftUI
 import UIKit
 
+/// A chat, as the board draws it (artifact/ade-mobile/computer-page-own-style/chat-v1). It opens on its newest
+/// turn. What you send rises to the top of the screen and the answer grows down under it: the page never chases
+/// the Agent. Scrolled up while something new arrives, one "New reply" button appears instead. When the Agent asks
+/// before running something, the ask docks where the composer was.
 struct ChatView: View {
     let id: String
     @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var attachments: [String] = []
     @State private var sheet: ChatSheet?
-    @State private var approvalHidden = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    /// Opens on the end through `defaultScrollAnchor` (a starting edge here would keep an offset from the middle of
+    /// the zoom-in, when the bars aren't there yet, and push a short chat down the page).
+    @State private var position = ScrollPosition()
+    @State private var page = PageMetrics()
+    @State private var unseen = false
+    /// A turn you just sent, to bring to the top of the screen once the keyboard is down.
+    @State private var rising: String?
+    /// The turn that fills the screen below it (the one you sent here, or the one being worked on when the chat
+    /// opened), so it can sit at the top while its answer grows. A finished chat opens without it, on its end.
+    @State private var filling: String?
     @FocusState private var typing: Bool
 
     enum ChatSheet: String, Identifiable {
@@ -25,99 +37,104 @@ struct ChatView: View {
         #endif
         if let ch = store.directory.chat(id), let c = store.directory.computer(ch.c) {
             let expanded = store.navigator.islandExpanded && c.isCloud
+            let asks = ch.st == .approval && ch.turns.last?.ask != nil && store.canDecide(ch.id)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-") {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 160)
-                    } else if ch.turns.isEmpty { EmptyChat(chat: ch, computer: c).padding(.top, 120) }
+                        Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 180)
+                    } else if ch.turns.isEmpty {
+                        EmptyChat(chat: ch, computer: c).padding(.top, 150)
+                    }
                     ForEach(Array(ch.turns.enumerated()), id: \.element.id) { ti, turn in
-                        TurnView(
-                            turn: turn,
-                            index: ti,
-                            live: ti == ch.turns.count - 1 && ch.st == .working,
-                            agent: ch.agent,
-                            isCloud: c.isCloud,
-                            computerId: c.id,
-                            computerName: c.name,
-                            stamp: Turn.stamp(for: turn.startedAt, after: ti > 0 ? ch.turns[ti - 1].startedAt : nil),
-                            expandedSteps: ch.expandedKeys(forTurn: ti),
-                            onToggleStep: { key in ch.toggleStep(key) },
-                            onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) }
-                        )
-                        .equatable()
+                        let last = ti == ch.turns.count - 1
+                        VStack(alignment: .leading, spacing: 0) {
+                            turnView(ch, c, ti, turn, last: last)
+                            if last, let error = ch.error {
+                                StoppedLine(text: error) { store.send(ch.id, text: turn.u) }
+                            }
+                        }
+                        // The margins sit on each turn, so the scroll targets span the width (no sideways offset).
+                        .padding(.horizontal, 20)
+                        // Its own height first, so nothing in it stretches into the space below.
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: turn.id == filling ? max(0, page.visible - 16) : nil, alignment: .top)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .scrollTargetLayout()
+                .padding(.bottom, 16)
             }
-            .defaultScrollAnchor(.bottom)
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // Typing keeps the end above the keyboard; otherwise a growing answer never moves the page.
+            .defaultScrollAnchor(typing ? .bottom : .top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
+                page = new
+                if new.atBottom {
+                    unseen = false
+                } else if new.content > old.content + 1, new.visible == old.visible, !typing, rising == nil,
+                          ch.st == .working || ch.st == .approval || old.atBottom {
+                    unseen = true
+                }
+            }
+            .onChange(of: ch.turns.count) { old, new in
+                guard new > old else { return }
+                if old == 0 {
+                    filling = ch.turns.last?.id
+                    position.scrollTo(edge: .bottom)
+                } else if let turn = ch.turns.last?.id {
+                    // What you sent starts rising at once, while the keyboard slides down.
+                    filling = turn
+                    withAnimation(.smooth(duration: 0.4)) { position.scrollTo(id: turn, anchor: .top) }
+                    rising = turn
+                }
+            }
+            .task(id: rising) {
+                // Once the keyboard is down and the page has re-fitted, it is put exactly at the top.
+                guard let turn = rising else { return }
+                try? await Task.sleep(for: .milliseconds(420))
+                withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: turn, anchor: .top) }
+                rising = nil
+            }
+            .overlay(alignment: .bottom) {
+                if unseen {
+                    NewReplyButton { withAnimation(.smooth(duration: 0.4)) { position.scrollTo(edge: .bottom) } }
+                        .padding(.bottom, 10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.25), value: unseen)
+            .background(PO.canvas)
             .safeAreaInset(edge: .top) {
                 if expanded { ExpandedHeader(chat: ch, computer: c, menu: { menu(ch, c) }) }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    StatusBanner(chat: ch, computer: c)
+                    StatusBanner(computer: c)
                     if ch.agent != .puppy, let status = store.agentsInfo(for: c.id)?.status {
                         AgentSetupCard(computerId: c.id, status: status)
                             .padding(.horizontal, 12)
                     }
-                    if let error = ch.error {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal, 20)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if asks {
+                        ApprovalCard(chat: ch)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        Composer(chat: ch, computer: c, draft: $draft, attachments: $attachments, typing: $typing,
+                                 attach: { sheet = .attach })
                     }
-                    if ch.st == .approval, approvalHidden, let ask = ch.turns.last?.ask {
-                        Button { approvalHidden = false } label: {
-                            HStack(spacing: 10) {
-                                AgentMark(kind: ch.agent, size: 18)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("\(ch.agent.name) wants to run").font(.subheadline.weight(.semibold))
-                                    Text(ask.cmd).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                Text("Review").font(.subheadline.weight(.semibold))
-                            }
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                        .padding(.horizontal, 12)
-                    }
-                    Composer(chat: ch, draft: $draft, attachments: $attachments, typing: $typing,
-                             attach: { sheet = .attach })
                 }
+                .animation(.smooth(duration: 0.3), value: asks)
             }
+            .sensoryFeedback(trigger: asks) { _, now in now ? .warning : nil }
             .navigationTitle(ch.t)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(expanded ? .hidden : .visible, for: .navigationBar)
-            .toolbar {
-                // Who you're talking to, in one pill: tap it to change the Agent.
-                ToolbarItem(placement: .principal) {
-                    Button { sheet = .agent } label: {
-                        HStack(spacing: 7) {
-                            AgentMark(kind: ch.agent, size: 20)
-                            Text(ch.t).font(.headline).lineLimit(1)
-                        }
-                        .padding(.leading, 12).padding(.trailing, 16).frame(height: 44)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .accessibilityLabel("\(ch.t), \(ch.agent.name)")
-                    .accessibilityHint("Change the Agent")
-                    .accessibilityIdentifier("chat-title")
-                }
-                ToolbarItem(placement: .topBarTrailing) { menu(ch, c) }
-            }
+            .toolbar { toolbar(ch, c) }
             .sheet(item: $sheet) { s in
                 switch s {
                 case .agent: AgentPicker(chatId: id).presentationDetents([.medium, .large])
                 case .attach: AttachSheet(computer: c) { attachments.append($0) }.presentationDetents([.height(360)])
                 }
-            }
-            .sheet(isPresented: Binding(get: { ch.st == .approval && !approvalHidden && ch.turns.last?.ask != nil },
-                                        set: { if !$0 { approvalHidden = true } })) {
-                ApprovalSheet(chat: ch, computer: c).presentationDetents([.height(410)])
             }
             .alert("Rename chat", isPresented: $renaming) {
                 TextField("Name", text: $newName)
@@ -127,8 +144,8 @@ struct ChatView: View {
             .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete Chat", role: .destructive) { store.deleteChat(id) }
             } message: { Text("The chat goes away on every device. Files the Agent changed stay as they are.") }
-            .onChange(of: ch.st) { _, st in if st == .approval { approvalHidden = false } }
             .onAppear {
+                if ch.st == .working || ch.st == .approval { filling = ch.turns.last?.id }
                 store.openChat(id)
                 if store.shouldAutoFocusEmptyChat(ch) { typing = true }
             }
@@ -137,6 +154,54 @@ struct ChatView: View {
                 if store.islandChat == nil { store.navigator.islandExpanded = false }
             }
         }
+    }
+
+    private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
+        let live = last && ch.st == .working
+        return TurnView(
+            turn: turn,
+            index: ti,
+            live: live,
+            last: last,
+            waiting: last && ch.st == .approval && turn.ask != nil,
+            waking: live && (c.status == .asleep || c.status == .waking),
+            agent: ch.agent,
+            computerId: c.id,
+            computerName: c.name,
+            stamp: Turn.stamp(for: turn.startedAt, after: ti > 0 ? ch.turns[ti - 1].startedAt : nil),
+            expandedSteps: ch.expandedKeys(forTurn: ti),
+            onToggleStep: { key in ch.toggleStep(key) },
+            onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
+            onRetry: ch.teammate ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
+        )
+        .equatable()
+    }
+
+    @ToolbarContentBuilder
+    private func toolbar(_ ch: ChatModel, _ c: Computer) -> some ToolbarContent {
+        // The computer the chat is on, beside the stack's own back button (which keeps the system swipe-back).
+        ToolbarItem(placement: .topBarLeading) {
+            Button { store.navigator.path.removeLast() } label: { ComputerMark(c, size: 22) }
+                .accessibilityLabel("Back to \(c.name)")
+                .accessibilityIdentifier("chat-back")
+        }
+        // Who you're talking to and about what. Tap to change the Agent or its model.
+        ToolbarItem(placement: .principal) {
+            Button { sheet = .agent } label: {
+                HStack(spacing: 7) {
+                    AgentMark(kind: ch.agent, size: 18)
+                    Text(ch.t).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
+                }
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(ch.t), \(ch.agent.name)")
+            .accessibilityHint("Change the Agent")
+            .accessibilityIdentifier("chat-title")
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) { menu(ch, c) }
     }
 
     @ViewBuilder
@@ -163,7 +228,62 @@ struct ChatView: View {
                 Divider()
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
             }
-        } label: { Image(systemName: "ellipsis") }
+        } label: { Image(systemName: "ellipsis").foregroundStyle(PO.ink) }
+        .accessibilityIdentifier("chat-more")
+    }
+}
+
+/// Where the page is: how tall the part between the bars is, how tall the content is, and whether its end shows.
+struct PageMetrics: Equatable {
+    var visible: CGFloat = 0
+    var content: CGFloat = 0
+    var atBottom = true
+
+    init() {}
+
+    init(_ g: ScrollGeometry) {
+        // The container is already the part between the bars (the insets are outside it); the offset counts
+        // from above the top bar.
+        visible = g.containerSize.height
+        content = g.contentSize.height
+        atBottom = g.contentOffset.y + g.contentInsets.top + g.containerSize.height >= g.contentSize.height - 24
+    }
+}
+
+/// Scrolled up while something new came in below: one quiet button to go to it.
+private struct NewReplyButton: View {
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold))
+                Text("New reply").font(PO.label)
+            }
+            .foregroundStyle(PO.ink)
+            .padding(.leading, 13).padding(.trailing, 15).frame(height: 38)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityIdentifier("new-reply")
+    }
+}
+
+/// The turn stopped: one red line says why, then Retry right there.
+private struct StoppedLine: View {
+    var text: String
+    var retry: () -> Void
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle").font(.system(size: 16)).foregroundStyle(PO.danger)
+                .frame(width: 20).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text).font(PO.text).foregroundStyle(PO.ink).lineSpacing(3)
+                Button("Retry", action: retry).buttonStyle(QuietButtonStyle(height: 36))
+            }
+        }
+        .padding(.top, 4).padding(.bottom, 10)
+        .accessibilityIdentifier("chat-error")
     }
 }
 
@@ -182,8 +302,8 @@ private struct ExpandedHeader<M: View>: View {
                     .buttonStyle(.glass).buttonBorderShape(.circle)
                 Spacer()
                 VStack(spacing: 1) {
-                    Text(chat.t).font(.headline).lineLimit(1)
-                    Text("\(computer.name) · \(chat.folderName)").font(.footnote).foregroundStyle(.secondary)
+                    Text(chat.t).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
+                    Text("\(computer.name) · \(chat.folderName)").font(.footnote).foregroundStyle(PO.subtle)
                 }
                 Spacer()
                 menu().buttonStyle(.glass).buttonBorderShape(.circle)
@@ -194,19 +314,18 @@ private struct ExpandedHeader<M: View>: View {
     }
 }
 
+/// A chat with nothing in it yet: the computer, its name, and who works on it.
 private struct EmptyChat: View {
     var chat: ChatModel
     var computer: Computer
     var body: some View {
-        VStack(spacing: 10) {
-            AgentMark(kind: chat.agent, size: 40)
-            Text(chat.agent.name).font(.title3.weight(.semibold))
-            HStack(spacing: 6) {
-                ComputerMark(computer, size: 16)
-                Text("\(computer.name) · \(chat.folderName)").foregroundStyle(.secondary)
-            }
-            .font(.subheadline)
+        VStack(spacing: 0) {
+            ComputerMark(computer, size: 72)
+            Text(computer.name).font(PO.title).foregroundStyle(PO.ink).padding(.top, 14)
+            Text("\(chat.agent.name) works on this computer’s files.").font(PO.text).foregroundStyle(PO.subtle)
+                .multilineTextAlignment(.center).padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
     }
 }
