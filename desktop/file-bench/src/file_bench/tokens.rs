@@ -530,3 +530,6 @@ mod unit_tests {
         );
     }
 }
+#[cfg(test)]
+#[path = "tokens_golden.rs"]
+mod integration_tests;

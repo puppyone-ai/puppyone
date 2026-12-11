@@ -1833,3 +1833,6 @@ mod unit_tests {
         }
     }
 }
+#[cfg(test)]
+#[path = "theme_golden.rs"]
+mod integration_tests;
