@@ -508,4 +508,309 @@ mod unit_tests {
         assert!(matches!(t.answer_blocks[0], MdBlockInfo::Heading { level: 2, .. }));
         assert!(t.answer_blocks.iter().any(|b| matches!(b, MdBlockInfo::Table { .. })));
     }
+
+    mod live_chat_tests {
+        use super::*;
+        use po_contracts::agent::contract::dto::{Approval, Turn};
+        use po_contracts::agent::contract::session_port::{
+            DisplayRead, DurableRun, DurableRunState, MachineCapabilities, SessionControlAction,
+            SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary, SubmitTurn,
+            TeamSessionMeta,
+        };
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+        use std::sync::{Condvar, Mutex};
+        use std::time::{Duration, Instant};
+
+        struct FakeSessionPort {
+            submitted: Mutex<Vec<SubmitTurn>>,
+            controls: Mutex<Vec<(String, SessionControlAction)>>,
+            fail_submit: AtomicBool,
+            status: Mutex<SessionStatus>,
+            projection: Mutex<AgentProjection>,
+            revision: AtomicU64,
+            wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        }
+
+        impl FakeSessionPort {
+            fn new() -> Arc<Self> {
+                let status = SessionStatus {
+                    session_id: Some("sess-1".into()),
+                    title_hint: Some("Bridge chat".into()),
+                    team: TeamSessionMeta {
+                        owner_user_id: Some("teammate-user".into()),
+                        ..TeamSessionMeta::default()
+                    },
+                    ..SessionStatus::default()
+                };
+                Arc::new(Self {
+                    submitted: Mutex::new(Vec::new()),
+                    controls: Mutex::new(Vec::new()),
+                    fail_submit: AtomicBool::new(false),
+                    status: Mutex::new(status),
+                    projection: Mutex::new(AgentProjection::default()),
+                    revision: AtomicU64::new(1),
+                    wake: Mutex::new(None),
+                })
+            }
+
+            fn notify(&self) {
+                self.revision.fetch_add(1, Ordering::SeqCst);
+                if let Some(cb) = self.wake.lock().unwrap().clone() {
+                    cb();
+                }
+            }
+        }
+
+        impl AgentSessionPort for FakeSessionPort {
+            fn capabilities(&self) -> MachineCapabilities {
+                MachineCapabilities {
+                    supports_approvals: true,
+                    ..MachineCapabilities::default()
+                }
+            }
+
+            fn list_sessions(&self, _limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
+                Ok(Vec::new())
+            }
+
+            fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+                if self.fail_submit.load(Ordering::SeqCst) {
+                    return Err(SessionPortError::new(
+                        SessionPortErrorCode::Internal,
+                        "submit rejected",
+                        false,
+                    ));
+                }
+                self.submitted.lock().unwrap().push(turn.clone());
+                Ok(DurableRun {
+                    id: "run-1".into(),
+                    session_id: turn.session_id.unwrap_or_else(|| "sess-created".into()),
+                    request_id: turn.request_id,
+                    state: DurableRunState::Running,
+                    ..DurableRun::default()
+                })
+            }
+
+            fn control(
+                &self,
+                run_id: &str,
+                action: SessionControlAction,
+            ) -> Result<DurableRun, SessionPortError> {
+                self.controls
+                    .lock()
+                    .unwrap()
+                    .push((run_id.to_owned(), action));
+                Ok(DurableRun {
+                    id: run_id.to_owned(),
+                    session_id: "sess-1".into(),
+                    state: DurableRunState::Running,
+                    ..DurableRun::default()
+                })
+            }
+
+            fn status(&self, _session_id: Option<&str>) -> SessionStatus {
+                self.status.lock().unwrap().clone()
+            }
+
+            fn read_display(
+                &self,
+                _session_id: Option<&str>,
+                after_revision: u64,
+            ) -> Result<DisplayRead, SessionPortError> {
+                let rev = self.revision.load(Ordering::SeqCst);
+                if after_revision >= rev {
+                    return Ok(DisplayRead::Unchanged);
+                }
+                Ok(DisplayRead::Reset {
+                    revision: rev,
+                    display: Box::new(self.projection.lock().unwrap().clone()),
+                })
+            }
+
+            fn subscribe_wake(
+                &self,
+                wake: Arc<dyn Fn() + Send + Sync>,
+            ) -> Option<Box<dyn FnOnce() + Send>> {
+                *self.wake.lock().unwrap() = Some(wake);
+                Some(Box::new(|| {}))
+            }
+        }
+
+        struct CountingChatEvents {
+            count: AtomicUsize,
+            lock: Mutex<()>,
+            cond: Condvar,
+        }
+
+        impl CountingChatEvents {
+            fn new() -> Arc<Self> {
+                Arc::new(Self {
+                    count: AtomicUsize::new(0),
+                    lock: Mutex::new(()),
+                    cond: Condvar::new(),
+                })
+            }
+
+            fn wait_until(&self, timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+                let deadline = Instant::now() + timeout;
+                let mut guard = self.lock.lock().unwrap();
+                while !pred() {
+                    let rem = deadline.saturating_duration_since(Instant::now());
+                    if rem.is_zero() {
+                        return false;
+                    }
+                    let (next, _) = self
+                        .cond
+                        .wait_timeout(guard, rem.min(Duration::from_millis(25)))
+                        .unwrap();
+                    guard = next;
+                }
+                true
+            }
+        }
+
+        impl ChatEvents for CountingChatEvents {
+            fn changed(&self) {
+                self.count.fetch_add(1, Ordering::SeqCst);
+                self.cond.notify_all();
+            }
+        }
+
+        fn make_live_chat(port: Arc<FakeSessionPort>, events: Arc<CountingChatEvents>) -> LiveChat {
+            let (wake, changes) = Wake::channel();
+            let controller = UnifiedSessionController::new(
+                port,
+                Some("sess-1".into()),
+                Some("current-user".into()),
+                wake,
+            );
+            let closed = Arc::new(AtomicBool::new(false));
+            let stop = closed.clone();
+            std::thread::spawn(move || {
+                while changes.recv_blocking().is_ok() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    events.changed();
+                }
+            });
+            LiveChat { controller, closed }
+        }
+
+        #[test]
+        fn live_chat_exports_info_send_stop_approve_dismiss_error_and_leave() {
+            let port = FakeSessionPort::new();
+            {
+                let mut proj = port.projection.lock().unwrap();
+                proj.turns = vec![Arc::new(Turn {
+                    id: "turn-live".into(),
+                    status: "running".into(),
+                    ..Turn::default()
+                })];
+                proj.approvals = vec![Arc::new(Approval {
+                    request_id: "req-1".into(),
+                    turn_id: "turn-live".into(),
+                    kind: "command".into(),
+                    title: "  Run deploy  ".into(),
+                    command: Some("cargo test".into()),
+                    cwd: Some("/workspace".into()),
+                    reason: Some("Verify".into()),
+                    available_decisions: vec!["accept".into(), "acceptForSession".into()],
+                    reply_status: Some("queued".into()),
+                    ..Approval::default()
+                })];
+            }
+            {
+                let mut status = port.status.lock().unwrap();
+                status.running = true;
+                status.pending_prompt = Some("Check status".into());
+            }
+
+            let events = CountingChatEvents::new();
+            let chat = make_live_chat(port.clone(), events.clone());
+
+            assert!(events.wait_until(Duration::from_secs(5), || {
+                let info = chat.info();
+                info.approval.is_some() && info.running
+            }));
+
+            let info = chat.info();
+            assert_eq!(info.session_id.as_deref(), Some("sess-1"));
+            assert_eq!(info.title.as_deref(), Some("Bridge chat"));
+            assert_eq!(info.pending_prompt.as_deref(), Some("Check status"));
+            assert!(info.running);
+            assert!(info.teammate, "owner != current_user should mark teammate");
+            let approval = info.approval.expect("projected approval");
+            assert_eq!(approval.request_id, "req-1");
+            assert_eq!(approval.title, "Run deploy");
+            assert_eq!(approval.command.as_deref(), Some("cargo test"));
+            assert!(approval.can_allow_always);
+            assert!(approval.resolving);
+
+            // send() dispatches text to the session port.
+            chat.send("Hello from mobile".into()).unwrap();
+            assert!(events.wait_until(Duration::from_secs(5), || {
+                !port.submitted.lock().unwrap().is_empty()
+            }));
+            assert_eq!(port.submitted.lock().unwrap()[0].prompt_text(), "Hello from mobile");
+
+            // stop() sends Stop control action while running.
+            chat.stop();
+            assert!(events.wait_until(Duration::from_secs(5), || {
+                port.controls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(_, a)| matches!(a, SessionControlAction::Stop))
+            }));
+
+            // approve() maps Once / Always / Deny to exact protocol decisions.
+            chat.approve("req-1".into(), ApprovalDecision::Once);
+            chat.approve("req-2".into(), ApprovalDecision::Always);
+            chat.approve("req-3".into(), ApprovalDecision::Deny);
+            assert!(events.wait_until(Duration::from_secs(5), || {
+                port.controls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, a)| matches!(a, SessionControlAction::ResolveApproval { .. }))
+                    .count()
+                    >= 3
+            }));
+            let decisions: Vec<(String, bool, Option<String>)> = port
+                .controls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|(_, a)| match a {
+                    SessionControlAction::ResolveApproval {
+                        call_id,
+                        allow,
+                        decision,
+                        ..
+                    } => Some((call_id.clone(), *allow, decision.clone())),
+                    _ => None,
+                })
+                .collect();
+            assert!(decisions.contains(&("req-1".into(), true, Some("accept".into()))));
+            assert!(decisions.contains(&("req-2".into(), true, Some("acceptForSession".into()))));
+            assert!(decisions.contains(&("req-3".into(), false, Some("decline".into()))));
+
+            // Failed submit sets info().error and dismiss_error() clears it.
+            port.fail_submit.store(true, Ordering::SeqCst);
+            chat.send("Will fail".into()).unwrap();
+            assert!(events.wait_until(Duration::from_secs(5), || {
+                chat.info().error.as_deref() == Some("submit rejected")
+            }));
+            chat.dismiss_error();
+            assert_eq!(chat.info().error, None);
+
+            // leave() stops forwarding events.
+            chat.leave();
+            let count_after_leave = events.count.load(Ordering::SeqCst);
+            port.notify();
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(events.count.load(Ordering::SeqCst), count_after_leave);
+        }
+    }
 }

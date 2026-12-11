@@ -547,4 +547,45 @@ fn main() {}
         )));
         assert!(blocks.iter().any(|b| matches!(b, MdBlockInfo::Rule { .. })));
     }
+
+    #[test]
+    fn parse_markdown_handles_empty_images_breaks_mailto_and_footnotes() {
+        assert!(parse_markdown(String::new()).is_empty());
+
+        let md = "\
+Line one  \nLine two\nLine three\n\n\
+![Architecture diagram](https://example.com/arch.png) ![](https://example.com/fallback.png)\n\n\
+Contact [Support](mailto:help@puppyone.ai)[^1]\n\n\
+[^1]: First footnote line.\n";
+        let blocks = parse_markdown(md.into());
+
+        // First paragraph has HardBreak (`  \n`) and SoftBreak (`\n`).
+        let MdBlockInfo::Paragraph { spans: p0, .. } = &blocks[0] else {
+            panic!("expected paragraph 0, got {:?}", blocks[0]);
+        };
+        assert!(p0.iter().any(|s| s.kind == MdSpanKind::HardBreak));
+        assert!(p0.iter().any(|s| s.kind == MdSpanKind::SoftBreak));
+
+        // Images fall back to filename when alt is empty and render italic text.
+        let MdBlockInfo::Paragraph { spans: p1, .. } = &blocks[1] else {
+            panic!("expected paragraph 1, got {:?}", blocks[1]);
+        };
+        assert!(p1.iter().any(|s| s.text == "Architecture diagram" && s.italic));
+        assert!(p1.iter().any(|s| s.text == "fallback.png" && s.italic));
+
+        // Mailto link and footnote ref + footnote definition block.
+        let MdBlockInfo::Paragraph { spans: p2, .. } = &blocks[2] else {
+            panic!("expected paragraph 2, got {:?}", blocks[2]);
+        };
+        assert!(p2.iter().any(|s| matches!(
+            &s.kind,
+            MdSpanKind::Link { url } if url == "mailto:help@puppyone.ai"
+        )));
+        assert!(p2.iter().any(|s| s.kind == MdSpanKind::FootnoteRef));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlockInfo::Footnote { number: 1, spans }
+                if spans.iter().any(|s| s.text.contains("First footnote line."))
+        )));
+    }
 }

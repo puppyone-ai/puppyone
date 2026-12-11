@@ -357,8 +357,9 @@ pub(crate) fn host_session_info(
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
+    use po_contracts::agent::contract::session_port::SessionSummary;
 
     fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {
         SpaceInfo { id: id.into(), name: id.into(), is_default, can_create_projects }
@@ -387,5 +388,81 @@ mod tests {
         assert_eq!(create_error(&services::Error::Status(401)), "Sign in again to make a cloud computer.");
         assert_eq!(create_error(&services::Error::Status(403)), "You can't make cloud computers in this Space.");
         assert_eq!(create_error(&services::Error::Status(500)), "Couldn't make the cloud computer. Try again.");
+    }
+
+    #[test]
+    fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
+        let machines = vec![machines::CloudMachine {
+            id: "org-1".into(),
+            name: "Personal".into(),
+            is_default: true,
+            can_create_projects: true,
+            ..Default::default()
+        }];
+        let entries = vec![
+            catalog::CloudEntry {
+                id: "proj-old".into(),
+                name: "Older".into(),
+                org: Some("org-1".into()),
+                updated: Some(1_000),
+                can_rename: true,
+                can_delete: false,
+                appearance: None,
+            },
+            catalog::CloudEntry {
+                id: "proj-new".into(),
+                name: "Newer".into(),
+                org: Some("org-1".into()),
+                updated: Some(2_000),
+                can_rename: true,
+                can_delete: true,
+                appearance: None,
+            },
+        ];
+        let computers = build_computers(entries, &machines);
+        assert_eq!(computers.len(), 2);
+        assert_eq!(computers[0].id, "proj-new");
+        assert_eq!(computers[0].kind, ComputerKind::Cloud);
+        assert_eq!(computers[0].space_id.as_deref(), Some("org-1"));
+        assert_eq!(computers[0].space_name.as_deref(), Some("Personal"));
+        assert!(computers[0].color.starts_with('#'));
+        assert!(!computers[0].shape.is_empty());
+        assert_eq!(computers[1].id, "proj-old");
+        assert!(!computers[1].can_delete);
+    }
+
+    #[test]
+    fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+        let built_in_chat = SessionSummary {
+            id: "s-1".into(),
+            title: Some("   ".into()),
+            provider_id: None,
+            updated_at: "2026-12-11T01:00:00Z".into(),
+            ..Default::default()
+        };
+        let info = host_session_info("comp-1", &built_in_chat).expect("built-in session");
+        assert_eq!(info.title, "New chat");
+        assert_eq!(info.agent_id, built_in_agent());
+        assert_eq!(info.computer_id, "comp-1");
+
+        let cli_chat = SessionSummary {
+            id: "s-2".into(),
+            title: Some("Fix tests".into()),
+            provider_id: Some("codex".into()),
+            updated_at: "2026-12-11T02:00:00Z".into(),
+            ..Default::default()
+        };
+        let cli_info = host_session_info("comp-1", &cli_chat).expect("codex session");
+        assert_eq!(cli_info.title, "Fix tests");
+        assert_eq!(cli_info.agent_id, "codex");
+
+        let unknown_chat = SessionSummary {
+            id: "s-3".into(),
+            title: Some("Unknown".into()),
+            provider_id: Some("unsupported-agent".into()),
+            updated_at: "2026-12-11T03:00:00Z".into(),
+            ..Default::default()
+        };
+        assert!(host_session_info("comp-1", &unknown_chat).is_none());
     }
 }

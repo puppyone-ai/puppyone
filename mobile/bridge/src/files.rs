@@ -423,9 +423,184 @@ fn version_info(c: &history::Commit, labels: &HashMap<String, Vec<history::Label
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
+    use crate::Change;
+    use po_client::features::session_ports::cloud_computer::Pace;
+    use po_workspace::cloud::auth::{
+        account_fixture, responding_account_fixture, sign_in_fixture,
+    };
+    use po_workspace::workspace::contracts::{
+        Capabilities, Descriptor, Entry, EntryStat, Error as WsError, ErrorKind, Limits,
+        PreviewData, RelativePath, Result as WsResult, Revision, StorageId, TextSnapshot,
+        WriteResult,
+    };
+    use po_workspace::workspace::ports::{
+        DataPort, DocumentStoragePort, Notify, ResourcePort, ResourceWatchPort, WatchSubscription,
+    };
+    use serde_json::json;
     use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    struct RecordingEvents(Mutex<Vec<Change>>);
+    impl crate::MobileEvents for RecordingEvents {
+        fn changed(&self, change: Change) {
+            self.0.lock().unwrap().push(change);
+        }
+    }
+
+    struct InMemoryFilesProvider {
+        descriptor: Descriptor,
+        oversize_image: bool,
+        authority_lost: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl InMemoryFilesProvider {
+        fn new(oversize_image: bool) -> (Self, Arc<std::sync::atomic::AtomicBool>) {
+            let authority_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            (
+                Self {
+                    descriptor: Descriptor {
+                        limits: Limits::LOCAL,
+                        storage: StorageId::new("memory://mobile-files-test/").unwrap(),
+                        name: "MobileTest".into(),
+                        local_root: None,
+                        capabilities: Capabilities {
+                            read: true,
+                            write: false,
+                            preview: true,
+                            ..Default::default()
+                        },
+                    },
+                    oversize_image,
+                    authority_lost: authority_lost.clone(),
+                },
+                authority_lost,
+            )
+        }
+    }
+
+    impl DataPort for InMemoryFilesProvider {
+        fn descriptor(&self) -> Descriptor {
+            self.descriptor.clone()
+        }
+        fn check_authority(&self) -> WsResult<()> {
+            if self.authority_lost.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(WsError::new(ErrorKind::PermissionDenied, "workspace replaced"));
+            }
+            Ok(())
+        }
+        fn list(&self, _: &RelativePath) -> WsResult<Vec<Entry>> {
+            Ok(vec![
+                Entry {
+                    path: RelativePath::new(Path::new(".git")).unwrap(),
+                    name: ".git".into(),
+                    folder: true,
+                    size: None,
+                    modified_ms: None,
+                    empty: Some(false),
+                },
+                Entry {
+                    path: RelativePath::new(Path::new("zeta.rs")).unwrap(),
+                    name: "zeta.rs".into(),
+                    folder: false,
+                    size: Some(256),
+                    modified_ms: Some(1_755_594_000_000),
+                    empty: None,
+                },
+                Entry {
+                    path: RelativePath::new(Path::new("Alpha.md")).unwrap(),
+                    name: "Alpha.md".into(),
+                    folder: false,
+                    size: Some(1024),
+                    modified_ms: Some(1_755_594_000_000),
+                    empty: None,
+                },
+                Entry {
+                    path: RelativePath::new(Path::new("src")).unwrap(),
+                    name: "src".into(),
+                    folder: true,
+                    size: None,
+                    modified_ms: None,
+                    empty: Some(false),
+                },
+                Entry {
+                    path: RelativePath::new(Path::new("docs")).unwrap(),
+                    name: "docs".into(),
+                    folder: true,
+                    size: None,
+                    modified_ms: None,
+                    empty: Some(true),
+                },
+            ])
+        }
+    }
+
+    impl DocumentStoragePort for InMemoryFilesProvider {
+        fn read(&self, path: &RelativePath) -> WsResult<TextSnapshot> {
+            let text = match path.as_path().to_str() {
+                Some("zeta.rs") => "fn main() {}\n",
+                Some("Alpha.md") => "# Alpha\n",
+                _ => return Err(WsError::new(ErrorKind::NotFound, "not found")),
+            };
+            Ok(TextSnapshot {
+                encoding: Default::default(),
+                line_ending: Default::default(),
+                revision: Revision("rev-1".into()),
+                text: text.into(),
+            })
+        }
+        fn write(&self, _: &RelativePath, _: &Revision, _: &str) -> WsResult<WriteResult> {
+            Err(WsError::unsupported())
+        }
+    }
+
+    impl ResourcePort for InMemoryFilesProvider {
+        fn preview(&self, path: &RelativePath) -> WsResult<PreviewData> {
+            if path.as_path() == Path::new("photo.png") {
+                let bytes = if self.oversize_image {
+                    vec![0u8; (MAX_PREVIEW_BYTES as usize) + 1]
+                } else {
+                    vec![0x89, b'P', b'N', b'G']
+                };
+                return Ok(PreviewData::Bytes {
+                    mime: "image/png".into(),
+                    bytes: Arc::from(bytes),
+                });
+            }
+            Err(WsError::new(ErrorKind::NotFound, "not found"))
+        }
+        fn stat_entry(&self, _: &RelativePath) -> WsResult<EntryStat> {
+            Ok(EntryStat {
+                size: 4,
+                is_file: true,
+                readonly: true,
+            })
+        }
+        fn read_head(&self, _: &RelativePath, _: usize) -> WsResult<Vec<u8>> {
+            Ok(vec![0x89, b'P', b'N', b'G'])
+        }
+    }
+
+    impl ResourceWatchPort for InMemoryFilesProvider {
+        fn watch(&self, _: &RelativePath, _: &Revision, _: Notify) -> WsResult<WatchSubscription> {
+            Err(WsError::unsupported())
+        }
+    }
+
+    fn make_shared(
+        broker: Arc<po_workspace::cloud::auth::Broker>,
+    ) -> (Arc<Shared>, Arc<RecordingEvents>) {
+        let events = Arc::new(RecordingEvents(Mutex::new(Vec::new())));
+        let shared = Arc::new(Shared {
+            broker,
+            events: events.clone(),
+            places: Mutex::new(crate::places::State::default()),
+            files: Mutex::default(),
+            agents: crate::agents::AgentsCore::new(Pace::FAST),
+        });
+        (shared, events)
+    }
 
     #[test]
     fn entry_formatting_uses_core_files_browser_formatters() {
@@ -462,5 +637,207 @@ mod tests {
         assert_eq!(folder.size_text, "");
         assert_eq!(folder.modified_text, "");
         assert_eq!(folder.empty, Some(true));
+    }
+
+    #[test]
+    fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
+        let (broker, _browser) = account_fixture();
+        let (shared, events) = make_shared(broker);
+
+        assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
+        assert!(list(&shared, "proj-1", "").is_err());
+        assert!(read(&shared, "proj-1", "zeta.rs").is_err());
+
+        // Wake policy None does not wake a closed computer.
+        open(&shared, "proj-1".into(), None, false);
+        assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
+
+        let (provider, authority_lost) = InMemoryFilesProvider::new(false);
+        let ws = Workspace::from_provider(Arc::new(provider)).unwrap();
+        shared.files.lock().unwrap().insert(
+            "proj-1".into(),
+            Slot {
+                state: FilesState::Ready,
+                workspace: Some(ws.clone()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(state(&shared, "proj-1"), FilesState::Ready);
+
+        // Hidden entries (.git) excluded; folders sorted first, then files case-insensitively.
+        let rows = list(&shared, "proj-1", "").unwrap();
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["docs", "src", "Alpha.md", "zeta.rs"]);
+        assert!(rows[0].folder && rows[0].kind == "folder");
+        assert!(!rows[3].folder && rows[3].kind == "code");
+
+        // read() returns Text for code, Bytes for image, NoPreview for archive.
+        match read(&shared, "proj-1", "zeta.rs").unwrap() {
+            FileContent::Text { text, kind, language } => {
+                assert_eq!(text, "fn main() {}\n");
+                assert_eq!(kind, "code");
+                assert_eq!(language.as_deref(), Some("rust"));
+            }
+            other => panic!("expected Text, got {other:?}"),
+        }
+        match read(&shared, "proj-1", "photo.png").unwrap() {
+            FileContent::Bytes { bytes, mime, kind } => {
+                assert_eq!(bytes, vec![0x89, b'P', b'N', b'G']);
+                assert_eq!(mime, formats::preferred_mime("photo.png").unwrap());
+                assert_eq!(kind, "image");
+            }
+            other => panic!("expected Bytes, got {other:?}"),
+        }
+        match read(&shared, "proj-1", "bundle.zip").unwrap() {
+            FileContent::NoPreview { kind } => assert_eq!(kind, "archive"),
+            other => panic!("expected NoPreview, got {other:?}"),
+        }
+
+        // Losing provider authority makes the next read close the slot and notify Change::Files.
+        authority_lost.store(true, std::sync::atomic::Ordering::Release);
+        assert!(ws.lost());
+        assert!(list(&shared, "proj-1", "").is_err());
+        assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
+        assert!(events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, Change::Files { computer_id } if computer_id == "proj-1")));
+
+        // Oversize image preview fails gracefully.
+        let (big_provider, _) = InMemoryFilesProvider::new(true);
+        let big_ws = Workspace::from_provider(Arc::new(big_provider)).unwrap();
+        shared.files.lock().unwrap().insert(
+            "proj-big".into(),
+            Slot {
+                state: FilesState::Ready,
+                workspace: Some(big_ws),
+                ..Default::default()
+            },
+        );
+        let err = read(&shared, "proj-big", "photo.png").unwrap_err();
+        assert!(err.to_string().contains("Too big"));
+
+        // clear() revokes and removes all slots.
+        clear(&shared);
+        assert_eq!(state(&shared, "proj-big"), FilesState::Closed);
+    }
+
+    #[test]
+    fn versions_and_version_paginate_merge_and_decode_changes() {
+        let (signed_out, _b, _c) = sign_in_fixture();
+        let (out_shared, _) = make_shared(signed_out);
+        assert_eq!(versions(&out_shared, "proj-1", false).unwrap_err().to_string(), "Signed out.");
+        assert_eq!(version(&out_shared, "proj-1", "abc").unwrap_err().to_string(), "Signed out.");
+
+        let snap = "a".repeat(64);
+        let c1 = "1".repeat(40);
+        let c2 = "2".repeat(40);
+        let snap_for_resp = snap.clone();
+        let c1_for_resp = c1.clone();
+        let c2_for_resp = c2.clone();
+        let (broker, _browser) = responding_account_fixture(Arc::new(move |req| {
+            if req.path == "/content/proj-1/commits" {
+                let has_cursor = req.query.iter().any(|(k, _)| k == "cursor");
+                if !has_cursor {
+                    return Ok(json!({
+                        "data": {
+                            "project_id": "proj-1",
+                            "snapshot_id": snap_for_resp,
+                            "head_commit_id": c1_for_resp,
+                            "refs_included": true,
+                            "refs": [{
+                                "ref_name": "refs/heads/main",
+                                "ref_type": "branch",
+                                "commit_id": c1_for_resp
+                            }],
+                            "has_more": true,
+                            "next_cursor": "cursor-2",
+                            "total": 2,
+                            "graph_health": "complete",
+                            "unreadable_commit_ids": [],
+                            "commits": [{
+                                "commit_id": c1_for_resp,
+                                "parent_ids": [c2_for_resp],
+                                "who": "Alice",
+                                "message": "First line\n\nBody details",
+                                "changes": [],
+                                "changes_loaded": false,
+                                "created_at": "2026-12-11T02:00:00Z"
+                            }]
+                        }
+                    }));
+                }
+                return Ok(json!({
+                    "data": {
+                        "project_id": "proj-1",
+                        "snapshot_id": snap_for_resp,
+                        "head_commit_id": c1_for_resp,
+                        "refs_included": false,
+                        "refs": [],
+                        "has_more": false,
+                        "next_cursor": null,
+                        "total": 2,
+                        "graph_health": "complete",
+                        "unreadable_commit_ids": [],
+                        "commits": [{
+                            "commit_id": c2_for_resp,
+                            "parent_ids": [],
+                            "who": "Bob",
+                            "message": "Initial commit",
+                            "changes": [],
+                            "changes_loaded": false,
+                            "created_at": "2026-12-10T01:00:00Z"
+                        }]
+                    }
+                }));
+            }
+            if req.path == "/content/proj-1/commit-detail" {
+                return Ok(json!({
+                    "data": {
+                        "commit_id": c1_for_resp,
+                        "parent_ids": [c2_for_resp],
+                        "who": "Alice",
+                        "message": "First line\n\nBody details",
+                        "changes_loaded": true,
+                        "created_at": "2026-12-11T02:00:00Z",
+                        "changes": [
+                            { "path": "a.txt", "action": "add" },
+                            { "path": "b.txt", "action": "modify" },
+                            { "path": "c.txt", "action": "delete" }
+                        ]
+                    }
+                }));
+            }
+            Err(po_workspace::cloud::auth::Error::Http(404))
+        }));
+
+        let (shared, _) = make_shared(broker);
+        assert!(versions(&shared, "../escape", false).is_err());
+
+        let page1 = versions(&shared, "proj-1", false).unwrap();
+        assert_eq!(page1.total, 2);
+        assert!(page1.has_more);
+        assert_eq!(page1.versions.len(), 1);
+        assert_eq!(page1.versions[0].id, c1);
+        assert_eq!(page1.versions[0].message, "First line");
+        assert_eq!(page1.versions[0].labels, vec!["main"]);
+        assert!(page1.versions[0].current);
+        assert!(!page1.versions[0].changes_loaded);
+
+        let page2 = versions(&shared, "proj-1", true).unwrap();
+        assert!(!page2.has_more);
+        assert_eq!(page2.versions.len(), 2);
+        assert_eq!(page2.versions[1].id, c2);
+
+        let detail = version(&shared, "proj-1", &c1).unwrap();
+        assert!(detail.changes_loaded);
+        assert_eq!(detail.changes.len(), 3);
+        assert_eq!(detail.changes[0].kind, ChangeKind::Added);
+        assert_eq!(detail.changes[1].kind, ChangeKind::Modified);
+        assert_eq!(detail.changes[2].kind, ChangeKind::Deleted);
+        assert_eq!(detail.labels, vec!["main"]);
+        assert!(detail.current);
     }
 }
