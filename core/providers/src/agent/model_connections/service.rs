@@ -548,6 +548,13 @@ impl ModelConnectionService {
         let service = self.clone();
         background_runtime().spawn(async move {
             let opened = run_checkout(gateway.clone(), binding.clone(), pack_id, sandbox).await;
+            // Hand the page to the browser before announcing the wait, so
+            // whoever sees `TopUp::Waiting` knows the checkout is already open.
+            // The callback runs without the state lock held.
+            let still_current = seq == service.state.lock().unwrap().managed.top_up_seq;
+            if let Some(checkout) = opened.as_ref().filter(|_| still_current) {
+                open_url(checkout.url.clone());
+            }
             let current = {
                 let mut state = service.state.lock().unwrap();
                 let current = seq == state.managed.top_up_seq;
@@ -568,7 +575,6 @@ impl ModelConnectionService {
             let Some(checkout) = opened.filter(|_| current) else {
                 return;
             };
-            open_url(checkout.url);
             if let Some(purchase_id) = checkout.purchase_id {
                 service
                     .watch_purchase(gateway, binding, purchase_id, seq)
