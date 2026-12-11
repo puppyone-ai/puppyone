@@ -334,7 +334,7 @@ def main() -> None:
             [str(installed_exe), "--puppyone-host"],
             env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
         )
-        wait_for_file(host_data_dir / "channel1.sock", should_exist=True, timeout=20.0)
+        wait_for_file(host_data_dir / "channel1.sock", should_exist=True, timeout_s=20.0)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(v2_dir))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         port = server.server_address[1]
@@ -401,7 +401,7 @@ def main() -> None:
             env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_v2_dir)},
         )
         try:
-            wait_for_file(host_v2_dir / "channel1.sock", should_exist=True, timeout=20.0)
+            wait_for_file(host_v2_dir / "channel1.sock", should_exist=True, timeout_s=20.0)
             run([uninstaller, "/S"])
             wait_for_file(installed_exe, should_exist=False)
             wait_for_file(install_dir, should_exist=False)
