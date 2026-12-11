@@ -185,6 +185,9 @@ jobs:
         env:
           PUPPYONE_VERIFY_SKIP: ${{ inputs.full && '' || 'release,editor-frames' }}
         run: python3 -B tools/verify.py
+      - name: Verify macOS Rust 0.5.1 to new build OTA upgrade
+        if: ${{ inputs.full }}
+        run: python3 -B tools/release/verify-macos-rust-upgrade.py --candidate-binary target/release/puppy-one-rust
       - name: Print failed test names from verification artifacts
         if: failure()
         run: python3 -B tools/verify.py --summarize-failures

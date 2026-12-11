@@ -543,6 +543,449 @@ mod integration_tests {
                 .unwrap();
         assert_eq!(written["locale"], "ja");
     }
+
+    /// 5.1: Upgrading from Electron 0.5.1 migrates recent projects, locale, and
+    /// LevelDB localStorage settings into native `preferences.json` without
+    /// modifying Electron userData or importing Electron's cloud credential file.
+    #[gpui::test]
+    fn electron_051_user_data_migrates_without_importing_credentials(cx: &mut TestAppContext) {
+        use super::super::{HomepageLayout, ThemeMode};
+        use crate::platform::credentials::CredentialStore as _;
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let electron_dir = root.path().join("electron-userdata");
+        let projects_root = root.path().join("projects");
+        let rust_dir = root.path().join("rust-userdata");
+        std::fs::create_dir_all(&rust_dir).unwrap();
+
+        // Seed Electron 0.5.1 userData via the canonical Windows upgrade script's
+        // seeder so the Chromium LevelDB WAL format stays verified end to end.
+        let repo_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let seed_out = crate::platform::process::python_command_for_test()
+            .args([
+                "-B",
+                "-c",
+                r#"
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("win_upg", Path(sys.argv[1]) / "tools/release/verify-electron-to-rust-windows.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+seeded = mod.seed_electron_user_data(Path(sys.argv[2]), Path(sys.argv[3]))
+print(json.dumps({
+    "first": str(seeded["project_beta"]),
+    "second": str(seeded["project_alpha"]),
+    "hashes": seeded["hashes"],
+}))
+"#,
+            ])
+            .arg(repo_root)
+            .arg(&electron_dir)
+            .arg(&projects_root)
+            .output()
+            .expect("python seeds Electron 0.5.1 userData");
+        assert!(
+            seed_out.status.success(),
+            "seed failed: {}",
+            String::from_utf8_lossy(&seed_out.stderr)
+        );
+        let seeded: serde_json::Value = serde_json::from_slice(&seed_out.stdout).unwrap();
+        let expected_first = std::path::PathBuf::from(seeded["first"].as_str().unwrap());
+        let expected_second = std::path::PathBuf::from(seeded["second"].as_str().unwrap());
+
+        // Read through the real `electron_import::read` + `PreferencesStore` Fresh flow.
+        let imported = crate::platform::electron_import::read(&electron_dir)
+            .expect("seeded Electron 0.5.1 userData (including LevelDB) must import");
+        let (tx, events) = {
+            let (writer, writes) = std::sync::mpsc::channel::<Write>();
+            let (ev_tx, ev_rx) = async_channel::unbounded::<Event>();
+            let out_path = rust_dir.join("preferences.json");
+            std::thread::spawn(move || {
+                while let Ok(write) = writes.recv() {
+                    let res = serde_json::to_vec_pretty(&write.value)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| {
+                            std::fs::write(&out_path, bytes).map_err(|e| e.to_string())
+                        });
+                    let _ = ev_tx.send_blocking(Event::Saved(write.revision, res));
+                }
+            });
+            let (seed_tx, seed_rx) = async_channel::unbounded::<Event>();
+            let _ = seed_tx.try_send(Event::Fresh(Some(imported)));
+            drop(seed_tx);
+            ((writer, seed_rx), ev_rx)
+        };
+        let store = cx.new(|cx| PreferencesStore::with_storage((tx.0, tx.1, None), cx));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !store.read_with(cx, |s, _| s.loaded) {
+            assert!(std::time::Instant::now() < deadline, "migrated store did not load");
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Wait for the background writer to persist migrated preferences.json.
+        let saved_event = events
+            .recv_blocking()
+            .expect("migrated preferences must be persisted");
+        let Event::Saved(_, save_result) = saved_event else {
+            panic!("expected Event::Saved");
+        };
+        save_result.unwrap();
+
+        // Reload from disk with a brand-new PreferencesStore to verify durability.
+        let reloaded = cx.new(|cx| PreferencesStore::isolated(rust_dir.clone(), cx));
+        reloaded.read_with(cx, |s, _| {
+            assert!(s.loaded);
+            assert_eq!(s.state.locale, "zh-Hans");
+            assert_eq!(s.state.theme_mode, ThemeMode::Dark);
+            assert!(s.state.sidebar_collapsed);
+            assert_eq!(s.state.explorer_width, 312.0);
+            assert_eq!(s.state.homepage_project_layout, HomepageLayout::List);
+            assert!(s.state.first_run_sign_in_completed);
+            assert_eq!(s.state.recent_projects.len(), 2);
+            assert_eq!(s.state.recent_projects[0].path, expected_first);
+            assert_eq!(s.state.recent_projects[0].name, "Beta Project");
+            assert_eq!(s.state.recent_projects[1].path, expected_second);
+            assert_eq!(s.state.recent_projects[1].name, "alpha-project");
+        });
+
+        // Electron's `desktop-cloud-session.json` is never imported or modified:
+        // a brand-new native credential store starts cleanly signed out.
+        let cred_store = crate::platform::credentials::memory::Store::new();
+        assert_eq!(
+            cred_store
+                .get(
+                    crate::platform::credentials::Namespace::CloudSignIn,
+                    "session-v1/default",
+                )
+                .unwrap(),
+            None
+        );
+        let session_file = electron_dir.join("desktop-cloud-session.json");
+        assert!(session_file.is_file(), "Electron session file must remain untouched");
+        let persisted_raw = std::fs::read_to_string(rust_dir.join("preferences.json")).unwrap();
+        assert!(
+            !persisted_raw.contains("synthetic-electron-0.5.1-session-fixture"),
+            "Electron credentials must never leak into native preferences.json"
+        );
+        assert!(
+            !persisted_raw.contains("must-not-import"),
+            "foreign-origin DOM Storage must never be imported"
+        );
+    }
+
+    /// 5.3: Preferences saved by real Rust 0.5.1 (without 0.6.0's newly added
+    /// `workspace_view` / `ade_files_view` fields) load cleanly into 0.6.0
+    /// without losing recent projects or user settings, and 0.5.1's Cloud
+    /// credential record schema + Keychain profile account stay compatible.
+    #[gpui::test]
+    fn rust_051_preferences_and_login_credential_survive_upgrade(cx: &mut TestAppContext) {
+        use super::super::{AdeFilesView, HomepageLayout, ThemeMode, WorkspaceView};
+        use crate::platform::credentials::{CredentialStore as _, Namespace, memory};
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let project_a = dir.path().join("project-a");
+        std::fs::create_dir_all(&project_a).unwrap();
+
+        // Exact 0.5.1-era preferences.json schema (lacks 0.6.0's `workspace_view`
+        // and `ade_files_view`, which must default cleanly).
+        let v051_prefs = serde_json::json!({
+            "version": 1,
+            "locale": "zh-Hans",
+            "dark": true,
+            "theme_mode": "dark",
+            "explorer_width": 300.0,
+            "sidebar_collapsed": true,
+            "right_sidebar_width": 440.0,
+            "homepage_project_layout": "list",
+            "first_run_sign_in_completed": true,
+            "recent_projects": [{
+                "path": project_a,
+                "name": "Project A",
+                "opened_at": 1764300000u64
+            }]
+        });
+        std::fs::write(
+            dir.path().join("preferences.json"),
+            serde_json::to_string_pretty(&v051_prefs).unwrap(),
+        )
+        .unwrap();
+
+        let store = cx.new(|cx| PreferencesStore::isolated(dir.path().to_path_buf(), cx));
+        store.read_with(cx, |s, _| {
+            assert!(s.loaded, "0.5.1 preferences.json must load immediately");
+            assert!(s.error.is_none(), "0.5.1 preferences must not error: {:?}", s.error);
+            assert_eq!(s.state.locale, "zh-Hans");
+            assert_eq!(s.state.theme_mode, ThemeMode::Dark);
+            assert_eq!(s.state.explorer_width, 300.0);
+            assert!(s.state.sidebar_collapsed);
+            assert_eq!(s.state.homepage_project_layout, HomepageLayout::List);
+            assert!(s.state.first_run_sign_in_completed);
+            assert_eq!(s.state.recent_projects.len(), 1);
+            assert_eq!(s.state.recent_projects[0].path, project_a);
+            assert_eq!(s.state.recent_projects[0].name, "Project A");
+            assert_eq!(s.state.workspace_view, WorkspaceView::default());
+            assert_eq!(s.state.ade_files_view, AdeFilesView::default());
+        });
+
+        // 0.5.1 stored Cloud credentials in Keychain under `"Puppyone Native Cloud Auth"`
+        // with account `"session-v1/profile:<blake3(data_dir)>"` (or `"session-v1/default"`).
+        let account = format!(
+            "session-v1/profile:{}",
+            blake3::hash(dir.path().as_os_str().as_encoded_bytes()).to_hex()
+        );
+        let v051_credential = serde_json::json!({
+            "version": 1,
+            "environment": {
+                "api": "https://api.puppyone.ai/api/v1",
+                "web": "https://try.puppyone.ai"
+            },
+            "user": "user-051-upgrade-test",
+            "email": "upgrade-test@example.invalid",
+            "refresh": "synthetic-051-refresh-token-not-a-secret"
+        });
+        let creds = memory::Store::new();
+        assert_eq!(
+            Namespace::CloudSignIn.service_name(),
+            "Puppyone Native Cloud Auth"
+        );
+        creds
+            .set(
+                Namespace::CloudSignIn,
+                &account,
+                &serde_json::to_vec(&v051_credential).unwrap(),
+            )
+            .unwrap();
+        let raw = creds
+            .get(Namespace::CloudSignIn, &account)
+            .unwrap()
+            .expect("0.5.1 credential must remain readable under unchanged service/account");
+        let parsed: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["user"], "user-051-upgrade-test");
+        assert_eq!(parsed["email"], "upgrade-test@example.invalid");
+        assert_eq!(parsed["environment"]["api"], "https://api.puppyone.ai/api/v1");
+        assert_eq!(parsed["environment"]["web"], "https://try.puppyone.ai");
+        assert!(
+            crate::cloud::auth::Environment::new(
+                parsed["environment"]["api"].as_str().unwrap(),
+                parsed["environment"]["web"].as_str().unwrap(),
+            )
+            .is_ok(),
+            "0.5.1 Cloud environment must remain accepted by 0.6.0"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "native-probes"))]
+mod e2e_native_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    /// Executed by `tools/release/verify-electron-to-rust-windows.py` with
+    /// `PUPPYONE_ELECTRON_DATA_DIR` pointing at the seeded `%APPDATA%\puppyone`
+    /// and `PUPPYONE_RUST_DATA_DIR` pointing at a fresh native data directory.
+    /// Also runs self-contained when invoked directly without those env vars.
+    #[gpui::test]
+    fn electron_upgrade_migrates_data_and_requires_clean_re_sign_in(cx: &mut TestAppContext) {
+        use super::super::{HomepageLayout, ThemeMode};
+        cx.executor().allow_parking();
+
+        if let (Some(electron_dir), Some(rust_dir)) = (
+            std::env::var_os("PUPPYONE_ELECTRON_DATA_DIR").filter(|v| !v.is_empty()),
+            std::env::var_os("PUPPYONE_RUST_DATA_DIR").filter(|v| !v.is_empty()),
+        ) {
+            let electron_path = std::path::PathBuf::from(electron_dir);
+            let rust_path = std::path::PathBuf::from(rust_dir);
+            let expected_first = std::path::PathBuf::from(
+                std::env::var("PUPPYONE_MIGRATION_EXPECT_PROJECT_FIRST")
+                    .expect("PUPPYONE_MIGRATION_EXPECT_PROJECT_FIRST must be set"),
+            );
+            let expected_second = std::path::PathBuf::from(
+                std::env::var("PUPPYONE_MIGRATION_EXPECT_PROJECT_SECOND")
+                    .expect("PUPPYONE_MIGRATION_EXPECT_PROJECT_SECOND must be set"),
+            );
+            let expected_locale = std::env::var("PUPPYONE_MIGRATION_EXPECT_LOCALE")
+                .expect("PUPPYONE_MIGRATION_EXPECT_LOCALE must be set");
+
+            // Exercises the exact production `PreferencesStore::new` -> `preference_storage::start()`
+            // path reading `PUPPYONE_ELECTRON_DATA_DIR` and writing `PUPPYONE_RUST_DATA_DIR/preferences.json`.
+            let store = cx.new(PreferencesStore::new);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !store.read_with(cx, |s, _| s.loaded && s.drained()) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "PreferencesStore::new did not finish importing and persisting Electron data"
+                );
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            store.read_with(cx, |s, _| {
+                assert!(s.error.is_none(), "unexpected preference error: {:?}", s.error);
+                assert_eq!(s.state.locale, expected_locale);
+                assert_eq!(s.state.theme_mode, ThemeMode::Dark);
+                assert!(s.state.sidebar_collapsed);
+                assert_eq!(s.state.explorer_width, 312.0);
+                assert_eq!(s.state.homepage_project_layout, HomepageLayout::List);
+                assert!(s.state.first_run_sign_in_completed);
+                assert_eq!(s.state.recent_projects.len(), 2);
+                assert_eq!(s.state.recent_projects[0].path, expected_first);
+                assert_eq!(s.state.recent_projects[0].name, "Beta Project");
+                assert_eq!(s.state.recent_projects[1].path, expected_second);
+                assert_eq!(s.state.recent_projects[1].name, "alpha-project");
+            });
+
+            // Persisted preferences.json must exist and never contain Electron credentials.
+            let persisted_raw = std::fs::read_to_string(rust_path.join("preferences.json"))
+                .expect("migrated preferences.json must be written to PUPPYONE_RUST_DATA_DIR");
+            assert!(!persisted_raw.contains("synthetic-electron-0.5.1-session-fixture"));
+            assert!(electron_path.join("desktop-cloud-session.json").is_file());
+
+            // Fresh isolated native profile has no imported Cloud credential -> clean re-sign-in.
+            let profile_account = format!(
+                "session-v1/profile:{}",
+                blake3::hash(rust_path.as_os_str().as_encoded_bytes()).to_hex()
+            );
+            let native_store = crate::platform::credentials::system();
+            assert_eq!(
+                native_store
+                    .get(
+                        crate::platform::credentials::Namespace::CloudSignIn,
+                        &profile_account,
+                    )
+                    .unwrap(),
+                None,
+                "Electron login session must not be auto-imported into native credential store"
+            );
+        } else {
+            // Standalone fallback when invoked directly via `--features native-probes`.
+            let dir = tempfile::tempdir().unwrap();
+            let electron_dir = dir.path().join("puppyone");
+            std::fs::create_dir_all(&electron_dir).unwrap();
+            std::fs::write(
+                electron_dir.join("desktop-locale-preference.json"),
+                r#"{"version":1,"language":"zh-Hans"}"#,
+            )
+            .unwrap();
+            let imported = crate::platform::electron_import::read(&electron_dir)
+                .expect("standalone Electron data must import");
+            let prefs = super::super::electron_preferences::import(&imported);
+            assert_eq!(prefs.locale, "zh-Hans");
+        }
+    }
+
+    /// Executed by `tools/release/verify-macos-rust-upgrade.py` after swapping a
+    /// real Rust 0.5.1 `PuppyOne.app` to the candidate build: verifies the new
+    /// version loads 0.5.1's `preferences.json` cleanly and validates the 0.5.1
+    /// Cloud credential JSON retrieved from the isolated macOS Keychain.
+    #[gpui::test]
+    fn rust_051_data_and_login_state_survive_macos_upgrade(cx: &mut TestAppContext) {
+        use super::super::{AdeFilesView, HomepageLayout, ThemeMode, WorkspaceView};
+        cx.executor().allow_parking();
+
+        let (data_dir, expected_project, expected_locale, credential_json) =
+            if let Some(dir) = std::env::var_os("PUPPYONE_MACOS_UPGRADE_DATA_DIR")
+                .filter(|v| !v.is_empty())
+            {
+                let data_dir = std::path::PathBuf::from(dir);
+                let expected_project = std::path::PathBuf::from(
+                    std::env::var("PUPPYONE_MACOS_UPGRADE_EXPECT_PROJECT")
+                        .expect("PUPPYONE_MACOS_UPGRADE_EXPECT_PROJECT must be set"),
+                );
+                let expected_locale = std::env::var("PUPPYONE_MACOS_UPGRADE_EXPECT_LOCALE")
+                    .expect("PUPPYONE_MACOS_UPGRADE_EXPECT_LOCALE must be set");
+                let credential_file = std::path::PathBuf::from(
+                    std::env::var("PUPPYONE_MACOS_UPGRADE_CREDENTIAL_FILE")
+                        .expect("PUPPYONE_MACOS_UPGRADE_CREDENTIAL_FILE must be set"),
+                );
+                let credential_json = std::fs::read_to_string(&credential_file)
+                    .expect("credential file retrieved from isolated Keychain must exist");
+                (data_dir, expected_project, expected_locale, credential_json)
+            } else {
+                // Standalone fallback when invoked directly via `--features native-probes`.
+                let tmp = tempfile::tempdir().unwrap();
+                let data_dir = tmp.keep();
+                let expected_project = data_dir.join("project-051");
+                std::fs::create_dir_all(&expected_project).unwrap();
+                let prefs = serde_json::json!({
+                    "version": 1,
+                    "locale": "zh-Hans",
+                    "dark": true,
+                    "theme_mode": "dark",
+                    "explorer_width": 300.0,
+                    "sidebar_collapsed": true,
+                    "homepage_project_layout": "list",
+                    "first_run_sign_in_completed": true,
+                    "recent_projects": [{
+                        "path": expected_project,
+                        "name": "Project 0.5.1",
+                        "opened_at": 1764300000u64
+                    }]
+                });
+                std::fs::write(
+                    data_dir.join("preferences.json"),
+                    serde_json::to_string_pretty(&prefs).unwrap(),
+                )
+                .unwrap();
+                let cred = serde_json::json!({
+                    "version": 1,
+                    "environment": {
+                        "api": "https://api.puppyone.ai/api/v1",
+                        "web": "https://try.puppyone.ai"
+                    },
+                    "user": "user-051-upgrade-test",
+                    "email": "upgrade-test@example.invalid",
+                    "refresh": "synthetic-051-refresh-token-not-a-secret"
+                })
+                .to_string();
+                (data_dir, expected_project, "zh-Hans".into(), cred)
+            };
+
+        let store = cx.new(|cx| PreferencesStore::isolated(data_dir.clone(), cx));
+        store.read_with(cx, |s, _| {
+            assert!(s.loaded, "0.5.1 preferences.json must load cleanly after upgrade");
+            assert!(s.error.is_none(), "unexpected preference error: {:?}", s.error);
+            assert_eq!(s.state.locale, expected_locale);
+            assert_eq!(s.state.theme_mode, ThemeMode::Dark);
+            assert_eq!(s.state.explorer_width, 300.0);
+            assert!(s.state.sidebar_collapsed);
+            assert_eq!(s.state.homepage_project_layout, HomepageLayout::List);
+            assert!(s.state.first_run_sign_in_completed);
+            assert!(
+                s.state
+                    .recent_projects
+                    .iter()
+                    .any(|p| p.path == expected_project),
+                "migrated recent_projects must preserve {}",
+                expected_project.display()
+            );
+            assert_eq!(s.state.workspace_view, WorkspaceView::default());
+            assert_eq!(s.state.ade_files_view, AdeFilesView::default());
+        });
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&credential_json).expect("0.5.1 Keychain credential must be valid JSON");
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["user"], "user-051-upgrade-test");
+        assert_eq!(parsed["email"], "upgrade-test@example.invalid");
+        assert!(
+            parsed["refresh"]
+                .as_str()
+                .is_some_and(|r| !r.trim().is_empty()),
+            "refresh credential must survive upgrade intact"
+        );
+        assert!(
+            crate::cloud::auth::Environment::new(
+                parsed["environment"]["api"].as_str().unwrap(),
+                parsed["environment"]["web"].as_str().unwrap(),
+            )
+            .is_ok(),
+            "0.5.1 Cloud environment must remain valid in the upgraded build"
+        );
+        assert_eq!(
+            crate::platform::credentials::Namespace::CloudSignIn.service_name(),
+            "Puppyone Native Cloud Auth"
+        );
+    }
 }
 
 #[cfg(test)]

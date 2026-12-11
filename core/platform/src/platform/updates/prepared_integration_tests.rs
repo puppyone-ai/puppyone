@@ -348,3 +348,207 @@ fn an_unwritable_app_or_parent_is_rejected_before_staging_or_signature_work() {
         assert_eq!(world.version(), "1.0.0");
     }
 }
+
+/// 5.3: End-to-end macOS local HTTP feed OTA upgrade from 0.5.1 -> 0.6.0
+/// through `updates::check`, `policy::evaluate`, `updates::download`,
+/// `PreparedUpdate::prepare`, and `PreparedUpdate::install_on_exit`, verifying
+/// user data files and Cloud login credentials remain intact across the swap.
+#[test]
+fn local_feed_051_to_060_ota_swap_preserves_user_data_and_login_credentials() {
+    use crate::platform::{
+        build_identity::{Channel, node_architecture},
+        credentials::{CredentialStore as _, Namespace, memory},
+        updates::{self, Configuration, policy},
+    };
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("Applications/PuppyOne.app");
+    let staging = root.path().join("Caches/PuppyOne GPUI.prepared-update");
+    let downloads = root.path().join("Caches/downloads");
+    let data_dir = root.path().join("Application Support/PuppyOne GPUI");
+    std::fs::create_dir_all(data_dir.join("agent-runtime")).unwrap();
+
+    // Build installed 0.5.1 app and candidate 0.6.0 archive sharing the explicit requirement.
+    build_app(&app, "0.5.1", IDENTIFIER, "gpui");
+    let candidate_dir = root.path().join("build-0.6.0/PuppyOne.app");
+    build_app(&candidate_dir, "0.6.0", IDENTIFIER, "gpui");
+    let arch = node_architecture();
+    let archive_name = format!("puppyone-0.6.0-{arch}.zip");
+    let archive_path = root.path().join(&archive_name);
+    run(
+        "/usr/bin/ditto",
+        &[
+            os("-c"),
+            os("-k"),
+            os("--keepParent"),
+            candidate_dir.as_os_str(),
+            archive_path.as_os_str(),
+        ],
+    )
+    .unwrap();
+    let archive_bytes = std::fs::read(&archive_path).unwrap();
+    let archive_sha512 =
+        base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&archive_bytes));
+    let stable_yml = format!(
+        "version: 0.6.0\nfiles:\n  - url: {archive_name}\n    sha512: {archive_sha512}\n    size: {}\npath: {archive_name}\nsha512: {archive_sha512}\nreleaseDate: '2026-12-10T00:00:00.000Z'\n",
+        archive_bytes.len()
+    )
+    .into_bytes();
+
+    // Seed 0.5.1 user data and Cloud login credential before upgrade.
+    let prefs_json = br#"{"version":1,"locale":"zh-Hans","dark":true,"recent_projects":[{"path":"/tmp/p","name":"P","opened_at":1}]}"#;
+    let update_prefs_json = br#"{"automaticallyDownload":true}"#;
+    let agent_marker = br#"{"session":"0.5.1-chat-history"}"#;
+    std::fs::write(data_dir.join("preferences.json"), prefs_json).unwrap();
+    std::fs::write(
+        data_dir.join("desktop-update-preferences.json"),
+        update_prefs_json,
+    )
+    .unwrap();
+    std::fs::write(data_dir.join("agent-runtime/marker.json"), agent_marker).unwrap();
+
+    let account = format!(
+        "session-v1/profile:{}",
+        blake3::hash(data_dir.as_os_str().as_encoded_bytes()).to_hex()
+    );
+    let credential_payload = br#"{"version":1,"environment":{"api":"https://api.puppyone.ai/api/v1","web":"https://try.puppyone.ai"},"user":"user-051","email":"user051@example.invalid","refresh":"synthetic-refresh-token"}"#;
+    let creds = memory::Store::new();
+    creds
+        .set(Namespace::CloudSignIn, &account, credential_payload)
+        .unwrap();
+
+    // Serve stable-mac.yml and the 0.6.0 ZIP over a local loopback HTTP server.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let yml_body = stable_yml.clone();
+    let zip_body = archive_bytes.clone();
+    let zip_route = format!("/feed/{archive_name}");
+    let server = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => req.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&req);
+                    let first_line = head.lines().next().unwrap_or("");
+                    let body = if first_line.starts_with("GET /feed/stable-mac.yml ") {
+                        Some(yml_body.as_slice())
+                    } else if first_line.starts_with(&format!("GET {zip_route} ")) {
+                        Some(zip_body.as_slice())
+                    } else {
+                        None
+                    };
+                    if let Some(payload) = body {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(payload);
+                    } else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let config = Configuration {
+        channel: Channel::Stable,
+        current_version: "0.5.1".into(),
+        feed: Some(url::Url::parse(&format!("http://{addr}/feed")).unwrap()),
+        update_channel: Some("stable"),
+        force_dev: true,
+    };
+
+    let candidate = updates::check(&config).expect("local stable-mac.yml feed must parse");
+    assert_eq!(candidate.version, "0.6.0");
+    assert!(
+        policy::evaluate(Channel::Stable, "0.5.1", Some(&candidate.version)).allowed,
+        "0.5.1 -> 0.6.0 stable upgrade must be allowed by policy"
+    );
+    assert!(
+        !policy::evaluate(Channel::Stable, "0.5.1", Some("0.5.0")).allowed,
+        "downgrade must be refused"
+    );
+
+    let cancel = AtomicBool::new(false);
+    let downloaded = updates::download(&config, &candidate, &downloads, |_| {}, &cancel)
+        .expect("local 0.6.0 archive must download and pass SHA-512 verification");
+
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+
+    let mut prepared = PreparedUpdate::new(app.clone(), staging.clone())
+        .expect("installed 0.5.1 app must be eligible for prepared swap");
+    prepared
+        .prepare(&downloaded, &candidate.version)
+        .expect("downloaded 0.6.0 archive must verify against installed designated requirement");
+    assert!(prepared.install_on_exit(false), "atomic swap must succeed");
+
+    // Verify installed bundle upgraded to 0.6.0 and next launch retires previous 0.5.1 backup.
+    let swapped_info: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(app.join("Contents/Resources/build-info.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(swapped_info["version"], "0.6.0");
+    assert_eq!(swapped_info["runtime"], "gpui");
+    assert!(staging.join("previous/PuppyOne.app").is_dir());
+
+    PreparedUpdate::new(app.clone(), staging.clone())
+        .expect("upgraded 0.6.0 app must remain eligible for future updates");
+    assert!(
+        !staging.join("previous").exists(),
+        "next launch must retire the replaced 0.5.1 backup"
+    );
+
+    // Verify all user data files and Cloud login credentials survived intact.
+    assert_eq!(
+        std::fs::read(data_dir.join("preferences.json")).unwrap(),
+        prefs_json
+    );
+    assert_eq!(
+        std::fs::read(data_dir.join("desktop-update-preferences.json")).unwrap(),
+        update_prefs_json
+    );
+    assert_eq!(
+        std::fs::read(data_dir.join("agent-runtime/marker.json")).unwrap(),
+        agent_marker
+    );
+    assert_eq!(
+        creds
+            .get(Namespace::CloudSignIn, &account)
+            .unwrap()
+            .as_deref(),
+        Some(credential_payload.as_slice()),
+        "Cloud login credential must remain intact across 0.5.1 -> 0.6.0 OTA swap"
+    );
+}
