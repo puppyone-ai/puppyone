@@ -128,6 +128,50 @@ fn a_new_cloud_computer_enrolls_with_its_code_and_shares_its_workspace() {
     assert_eq!(host.join().unwrap(), 0);
 }
 
+/// What the launcher on a cloud computer actually runs: its chat records in
+/// the Cloud (`backend/agent-worker/layers/host/install.sh`).
+fn cloud_records_config(data_dir: &Path, api: &str, workspace: &Path) -> HostConfig {
+    let mut config = config(data_dir, api, workspace);
+    config.records = crate::host::config::Records::Cloud;
+    config
+}
+
+#[test]
+fn a_cloud_computer_keeping_its_records_in_the_cloud_enrolls_before_its_engine_starts() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (cloud, api) = cloud(&runtime);
+    let (_temp, data_dir, workspace) = computer();
+    let relay = Relay::default();
+    let host = start(cloud_records_config(&data_dir, &api, &workspace), &relay);
+    // Not a device yet, so it cannot keep Cloud records: it waits for its
+    // code instead of quitting.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!host.is_finished(), "the Host quit before its code arrived");
+
+    std::fs::write(data_dir.join("enroll-code"), format!("{CODE}\n")).unwrap();
+    wait_until("the Host connects as its enrolled device", || {
+        relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
+    });
+    // Enrolled once, then the Host proper serves as that device.
+    let status = status(&data_dir);
+    assert_eq!(status["active"]["deviceId"], DEVICE, "{status}");
+    assert_eq!(
+        cloud
+            .lock()
+            .unwrap()
+            .to("POST", "/api/v1/hosts/devices/enroll")
+            .len(),
+        1
+    );
+    assert!(!data_dir.join("enroll-code").exists());
+    shut_down(&data_dir);
+    assert_eq!(host.join().unwrap(), 0);
+}
+
 #[test]
 fn a_host_waits_for_its_code_and_drops_one_the_cloud_refuses() {
     let runtime = tokio::runtime::Builder::new_multi_thread()

@@ -1,6 +1,7 @@
 [package]
 name = "puppyone-host"
-version.workspace = true
+# Its own version: each Linux build the cloud image pins is a release host-v<version>.
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 publish = false

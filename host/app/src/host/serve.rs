@@ -18,7 +18,7 @@ use super::agent_executor::{
     HOST_VIRTUAL_WINDOW_ID, build_local_host_agent_executor_with_models,
     build_window_host_agent_executor_with_models,
 };
-use super::config::{HostConfig, KeyStorage};
+use super::config::{HostConfig, KeyStorage, Records};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
 use super::publish::install_cloud_publisher;
@@ -28,9 +28,9 @@ use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::model_connections::ModelConnectionService;
 use crate::workspace::hosts::agent_session::{HostAgentSessionService, LocalChannel1Server};
-use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host};
+use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
 use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{Gateways, ProcessMethods};
+use crate::workspace::hosts::service::{Gateways, HostService, ProcessMethods};
 use po_providers::{AgentHostOptions, start_production_host};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,6 +60,26 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
     };
+    // A new cloud computer keeps its chat records in the Cloud as its device:
+    // it enrolls before the engine that keeps them starts.
+    if config.records == Records::Cloud
+        && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
+        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
+    {
+        let enrolling = HostService::new(
+            state_dir(&config.data_dir),
+            vec![config.data_dir.clone()],
+            &config.version,
+            seams.gateways.clone(),
+            keys.clone(),
+            None,
+        );
+        if let Err(error) = enrolling.configure(api) {
+            po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
+            return 1;
+        }
+        super::enrollment::enroll_first(&enrolling, api, enrollment);
+    }
     let records = match records_location(config, keys.clone()) {
         Ok(records) => records,
         Err(error) => {
