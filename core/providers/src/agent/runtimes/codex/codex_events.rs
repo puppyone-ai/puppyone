@@ -196,6 +196,7 @@ pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
                 vec![terminal]
             }
         }
+        "hook/started" | "hook/completed" => normalize_hook_run(method, params, &thread_id, &turn_id),
         "item/started" => normalize_item_lifecycle(item, "started", &thread_id, &turn_id),
         "item/completed" => normalize_item_lifecycle(item, "completed", &thread_id, &turn_id),
         "item/agentMessage/delta" => vec![item_event(
@@ -502,6 +503,65 @@ pub fn normalize_item_lifecycle(
         )],
         _ => Vec::new(),
     }
+}
+
+/// A hook Codex runs inside a turn (`hook/started` / `hook/completed`,
+/// app-server v2 `HookRunSummary`) as a step of that turn, so a turn that
+/// waits on a hook says so instead of looking stuck. Only the hook's event
+/// and outcome go out: never its script path, its output or its message,
+/// which may hold anything. Hooks outside a turn are not shown.
+fn normalize_hook_run(method: &str, params: &Value, thread_id: &Value, turn_id: &Value) -> Vec<Value> {
+    const EVENTS: [&str; 14] = [
+        "preModelRequest",
+        "postModelRequest",
+        "preToolUse",
+        "permissionRequest",
+        "postToolUse",
+        "preCompact",
+        "postCompact",
+        "sessionStart",
+        "sessionEnd",
+        "userPromptSubmit",
+        "subagentStart",
+        "subagentStop",
+        "stop",
+        "interrupt",
+    ];
+    let run = &params["run"];
+    let Some(id) = run["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 128) else {
+        return Vec::new();
+    };
+    if run["scope"] != "turn"
+        || thread_id.as_str().is_none_or(str::is_empty)
+        || turn_id.as_str().is_none_or(str::is_empty)
+    {
+        return Vec::new();
+    }
+    let label = match run["eventName"].as_str().filter(|name| EVENTS.contains(name)) {
+        Some(name) => format!("Hook · {name}"),
+        None => "Hook".to_owned(),
+    };
+    let (kind, status) = match (method, run["status"].as_str()) {
+        ("hook/started", _) => ("tool.started", "running"),
+        (_, Some("completed")) => ("tool.completed", "completed"),
+        (_, Some("failed" | "blocked")) => ("tool.completed", "failed"),
+        (_, Some("stopped")) => ("tool.completed", "cancelled"),
+        _ => return Vec::new(),
+    };
+    vec![item_event(
+        kind,
+        thread_id,
+        turn_id,
+        &json!(format!("hook:{id}")),
+        json!({
+            "kind": "hook",
+            "tool": "hook",
+            "label": label,
+            "status": status,
+            "input": {},
+            "durationMs": run["durationMs"].as_u64(),
+        }),
+    )]
 }
 
 /// `readCodexUserMessageText(item)`.

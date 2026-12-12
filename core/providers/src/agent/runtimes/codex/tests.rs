@@ -68,6 +68,60 @@ fn request(message: Value) -> ConnectionEvent {
 mod integration_tests {
     use super::*;
 
+    /// A hook Codex runs in a turn shows as a step of that turn while it
+    /// runs and settles with its outcome (app-server v2 `hook/started` /
+    /// `hook/completed`); its script path, output and message never leave
+    /// the adapter, and a hook outside a turn is not shown.
+    #[test]
+    fn a_hook_in_a_turn_is_a_visible_step_without_its_script_or_output() {
+        let mut message = json!({"method": "hook/started", "params": {
+            "threadId": "thread", "turnId": "turn",
+            "run": {
+                "id": "hook-1", "eventName": "userPromptSubmit", "handlerType": "command",
+                "executionMode": "sync", "scope": "turn",
+                "sourcePath": "/Users/someone/.codex/private-hook.sh", "source": "user",
+                "displayOrder": 0, "status": "running", "statusMessage": "private message",
+                "startedAt": 1797136271000_u64, "completedAt": null, "durationMs": null,
+                "entries": [{"kind": "stdout", "text": "private output"}]
+            }
+        }});
+        let started = normalize_codex_notification(&message);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["type"], "tool.started");
+        assert_eq!(started[0]["turnId"], "turn");
+        assert_eq!(started[0]["itemId"], "hook:hook-1");
+        assert_eq!(started[0]["payload"]["status"], "running");
+        assert_eq!(started[0]["payload"]["label"], "Hook · userPromptSubmit");
+        assert!(!started[0].to_string().contains("private"));
+
+        message["method"] = json!("hook/completed");
+        message["params"]["run"]["durationMs"] = json!(600_000);
+        for (status, shown) in [
+            ("completed", "completed"),
+            ("failed", "failed"),
+            ("blocked", "failed"),
+            ("stopped", "cancelled"),
+        ] {
+            message["params"]["run"]["status"] = json!(status);
+            let done = normalize_codex_notification(&message);
+            assert_eq!(done[0]["type"], "tool.completed", "{status}");
+            assert_eq!(done[0]["itemId"], started[0]["itemId"], "{status}");
+            assert_eq!(done[0]["payload"]["status"], shown, "{status}");
+            assert_eq!(done[0]["payload"]["durationMs"], 600_000, "{status}");
+            assert!(!done[0].to_string().contains("private"), "{status}");
+        }
+
+        let mut outside_turn = message.clone();
+        outside_turn["params"]["run"]["scope"] = json!("thread");
+        assert!(normalize_codex_notification(&outside_turn).is_empty());
+        let mut no_turn = message.clone();
+        no_turn["params"]["turnId"] = Value::Null;
+        assert!(normalize_codex_notification(&no_turn).is_empty());
+        let mut unknown_event = message;
+        unknown_event["params"]["run"]["eventName"] = json!("/bin/sh -c leak");
+        assert_eq!(normalize_codex_notification(&unknown_event)[0]["payload"]["label"], "Hook");
+    }
+
     #[test]
     fn discovers_workspace_threads_from_the_native_state_index_without_scanning_rollout_transcripts()
      {
