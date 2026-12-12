@@ -1,11 +1,13 @@
 //! Golden sample of the Markdown and CSV viewers' tokens under every
-//! built-in theme, mode and text size, taken from the CSS pipeline (the
-//! Chromium-resolved Neutral snapshot plus each theme's cascade) before the
-//! move to JSON themes. Whatever replaces it must reproduce these values,
-//! except [`FOLLOW_THE_THEME`].
+//! built-in theme, mode and text size, under the names the CSS pipeline
+//! gave them. The JSON themes reproduced that pipeline's values except 99
+//! it had left at Neutral's (selection and editable-table colours its
+//! cascade could not parse); since the CSS pipeline is gone, the sample is
+//! the JSON themes' own and guards against drift.
 //!
 //! `PUPPYONE_UPDATE_THEME_GOLDEN=1` rewrites
-//! `fixtures/themes/golden/documents/<theme id>.json`.
+//! `fixtures/themes/golden/documents/<theme id>.json` after an intended
+//! change.
 use super::*;
 use po_theme::Length;
 use serde_json::{Map, Value, json};
@@ -274,18 +276,6 @@ fn same(want: &Value, got: &Value) -> bool {
     words(raw(want)) == words(raw(got))
 }
 
-/// Values the CSS pipeline left at Neutral's (its cascade dropped a value
-/// it could not parse) and that now follow the theme, as TS painted them.
-const FOLLOW_THE_THEME: [&str; 7] = [
-    "--po-md-selection-inactive-bg",
-    "--po-selection-background",
-    "--po-selection-inactive-background",
-    "--po-editable-table-border",
-    "--po-editable-table-cell-border",
-    "--po-editable-table-handle-border",
-    "--po-editable-table-sticky-header-background",
-];
-
 fn differences(id: &str, want: &Value, got: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for viewer in ["markdown", "csv"] {
@@ -302,10 +292,6 @@ fn differences(id: &str, want: &Value, got: &Value) -> Vec<String> {
                     if !numbers_close(w, g, LENGTH_TOLERANCE) {
                         out.push(format!("{id} {viewer} {variant} {name}: {w} -> {g}"));
                     }
-                } else if g.is_null() {
-                    // Nothing reads it any more (the CSS pipeline's own
-                    // variables, `--po-editable-table-format-*` and the like).
-                    continue;
                 } else if !same(w, g) {
                     out.push(format!("{id} {viewer} {variant} {name}: {w} -> {g}"));
                 }
@@ -339,23 +325,10 @@ fn built_in_document_tokens_match_the_golden_sample() {
         let want: Value = serde_json::from_str(&text).unwrap();
         diff.extend(differences(id, &want, &got));
     }
-    let (fixed, diff): (Vec<String>, Vec<String>) = diff.into_iter().partition(|line| {
-        FOLLOW_THE_THEME
-            .iter()
-            .any(|name| line.contains(&format!(" {name}:")))
-    });
     assert!(
         diff.is_empty(),
         "{} differences:\n{}",
         diff.len(),
         diff.join("\n")
     );
-    if !update {
-        assert_eq!(
-            fixed.len(),
-            99,
-            "values that now follow the theme:\n{}",
-            fixed.join("\n")
-        );
-    }
 }

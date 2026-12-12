@@ -364,7 +364,7 @@ fn mix(args: &[Tok], dark: bool) -> Option<Rgba> {
     Some([rgb[0], rgb[1], rgb[2], alpha * multiplier])
 }
 
-/// `formatColor` (tools/css-tokens.mjs): `#rrggbb` when opaque, otherwise
+/// The product importer's `formatColor`: `#rrggbb` when opaque, otherwise
 /// `rgba(r,g,b,a)` with whole channels and four alpha decimals.
 pub fn format(c: Rgba) -> String {
     let channel = |v: f64| v.round().clamp(0., 255.) as u8;

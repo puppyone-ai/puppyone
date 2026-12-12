@@ -1,8 +1,20 @@
-//! Installed CSS themes (`theme.css` in the Themes Folder) read as po-theme
-//! families: what a theme states, resolved to values under its own cascade.
-//! A Markdown or table value written as a formula over other values
-//! (`var()`) is left to po-theme's rules, which carry the product's own.
-use super::{compiler::APPLICATION_COLOR_TOKENS, contract::Mode, palette, service, value};
+//! CSS themes of earlier versions, for one release: `reader` reads one the
+//! way the product did, and [`family`] turns it into a po-theme family —
+//! what the theme states, resolved to values under its own cascade. A
+//! Markdown or table value written as a formula over other values (`var()`)
+//! is left to po-theme's rules, which carry the product's own. Everything
+//! here, `neutral.css` and `markdown-contract.json` included, goes away
+//! with the conversion.
+mod compiler;
+pub mod contract;
+mod css;
+mod named_colors;
+mod palette;
+pub mod reader;
+mod value;
+
+use compiler::APPLICATION_COLOR_TOKENS;
+use contract::Mode;
 use po_theme::{
     Appearance, Color, Edges, Family, Kind, Length, Markdown, Table, Value as Typed,
     file::ThemeEntry, tokens::style_index,
@@ -32,7 +44,7 @@ const TABLE_NAMES: [(&str, &str); 12] = [
 ];
 
 /// `theme` as a family: one theme per mode it supports.
-pub fn family(theme: &service::Theme) -> Family {
+pub fn family(theme: &reader::Theme) -> Family {
     let themes = [(Mode::Light, false), (Mode::Dark, true)]
         .into_iter()
         .filter(|(mode, _)| theme.modes.contains(mode))
@@ -46,7 +58,7 @@ pub fn family(theme: &service::Theme) -> Family {
     }
 }
 
-fn entry(theme: &service::Theme, dark: bool) -> ThemeEntry {
+fn entry(theme: &reader::Theme, dark: bool) -> ThemeEntry {
     let mode = usize::from(dark);
     let block = |target: &Option<[Vec<(String, String)>; 2]>| {
         target.as_ref().map(|t| t[mode].clone()).unwrap_or_default()
@@ -158,7 +170,7 @@ mod unit_tests {
         application: &[(&str, &str)],
         markdown: &[(&str, &str)],
         csv: &[(&str, &str)],
-    ) -> service::Theme {
+    ) -> reader::Theme {
         let block = |decls: &[(&str, &str)]| {
             let list: Vec<(String, String)> = decls
                 .iter()
@@ -166,7 +178,7 @@ mod unit_tests {
                 .collect();
             Some([list.clone(), list])
         };
-        service::Theme {
+        reader::Theme {
             id: "user.paper".into(),
             name: "Paper".into(),
             version: "1.0.0".into(),
@@ -174,7 +186,7 @@ mod unit_tests {
             modes: vec![Mode::Light],
             targets: Vec::new(),
             compatible_root_theme_ids: Vec::new(),
-            source: service::Source::LocalCss,
+            source: reader::Source::LocalCss,
             application: block(application),
             markdown: block(markdown),
             csv: block(csv),

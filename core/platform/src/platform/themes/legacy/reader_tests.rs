@@ -74,87 +74,6 @@ fn declared(rules: &Option<[Vec<(String, String)>; 2]>, name: &str) -> Vec<Strin
 }
 
 #[test]
-fn the_guide_is_installed_once_and_user_themes_are_left_alone() {
-    let (_dir, data) = fresh();
-    let root = themes(&data);
-    let personal = single_file("com.example.personal", "Personal");
-    write(&root.join("personal.css"), &personal);
-    let service = Service::new(data.clone());
-    let snapshot = service.list().unwrap();
-    assert_eq!(ids(&snapshot), ["com.example.personal"]);
-    let theme = &snapshot.themes[0];
-    assert_eq!(
-        (theme.name.as_str(), theme.source),
-        ("Personal", Source::LocalCss)
-    );
-    assert_eq!(
-        theme.targets,
-        [Target::Application, Target::Markdown, Target::Csv]
-    );
-    let readme = root.join("README.md");
-    assert_eq!(std::fs::read_to_string(&readme).unwrap(), GUIDE);
-    assert_eq!(
-        std::fs::read_to_string(root.join("personal.css")).unwrap(),
-        personal
-    );
-    let css: Vec<_> = std::fs::read_dir(&root)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".css"))
-        .collect();
-    assert_eq!(css, ["personal.css"]);
-    // An edited guide is the person's.
-    write(&readme, "# My theme notes\n");
-    service.list().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&readme).unwrap(),
-        "# My theme notes\n"
-    );
-}
-
-#[test]
-fn a_previous_starter_catalog_gets_the_guide_and_keeps_its_themes() {
-    let (_dir, data) = fresh();
-    let root = themes(&data);
-    write(&root.join(".puppyone-starter-themes-v4"), "4\n");
-    let mine = "/* keep my theme */\nbody { color: rebeccapurple }\n";
-    write(&root.join("forest.css"), mine);
-    Service::new(data).list().unwrap();
-    assert!(
-        std::fs::read_to_string(root.join("README.md"))
-            .unwrap()
-            .contains("Themes Folder")
-    );
-    assert_eq!(
-        std::fs::read_to_string(root.join("forest.css")).unwrap(),
-        mine
-    );
-    assert_eq!(
-        std::fs::read_to_string(root.join(".puppyone-theme-guide-v1")).unwrap(),
-        "1\n"
-    );
-}
-
-#[test]
-fn the_app_installs_only_the_guide() {
-    let (_dir, data) = fresh();
-    let snapshot = Service::new(data.clone()).list().unwrap();
-    assert_eq!(snapshot, Snapshot::default());
-    assert!(
-        std::fs::read_to_string(data.join("themes/README.md"))
-            .unwrap()
-            .contains("Themes Folder")
-    );
-    let shipped = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/themes"));
-    let loose_css: Vec<_> = std::fs::read_dir(shipped)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".css") && n != "markdown-defaults.css")
-        .collect();
-    assert!(loose_css.is_empty(), "{loose_css:?}");
-}
-
-#[test]
 fn manifest_packages_and_metadata_free_token_themes_are_discovered() {
     let (_dir, data) = fresh();
     let root = themes(&data);
@@ -177,7 +96,7 @@ fn manifest_packages_and_metadata_free_token_themes_are_discovered() {
         &root.join("newsprint.css"),
         ":root { --po-md-content-color: #222 }",
     );
-    let snapshot = Service::new(data.clone()).list().unwrap();
+    let snapshot = list(&data);
     assert!(
         snapshot.diagnostics.is_empty(),
         "{:?}",
@@ -235,7 +154,7 @@ fn a_coordinated_single_css_theme_loads_across_its_surfaces() {
   .dark .theme-root { --po-csv-surface-color: #d4e2dc; }
 }",
     );
-    let snapshot = Service::new(data).list().unwrap();
+    let snapshot = list(&data);
     assert!(
         snapshot.diagnostics.is_empty(),
         "{:?}",
@@ -279,7 +198,7 @@ fn a_coordinated_single_css_theme_loads_across_its_surfaces() {
 
 /// The one diagnostic a broken theme leaves, without the data path.
 fn refused(data: &Path) -> Diagnostic {
-    let snapshot = Service::new(data.to_path_buf()).list().unwrap();
+    let snapshot = list(data);
     assert!(snapshot.themes.is_empty(), "{:?}", ids(&snapshot));
     let diagnostic = snapshot.diagnostics[0].clone();
     assert!(!diagnostic.message.contains(&data.display().to_string()));
@@ -367,7 +286,7 @@ fn a_directory_theme_css_needs_metadata_and_theme_json_wins() {
         &root.join("reader/theme.css"),
         &single_file("com.example.css-reader", "CSS Reader"),
     );
-    let snapshot = Service::new(data).list().unwrap();
+    let snapshot = list(&data);
     assert!(
         snapshot.diagnostics.is_empty(),
         "{:?}",
@@ -440,14 +359,6 @@ fn links_out_of_a_package_or_the_data_directory_are_refused() {
         diagnostic.message.contains("escapes its package"),
         "{diagnostic:?}"
     );
-
-    // The themes folder itself redirected out of the data directory.
-    let (_dir, data) = fresh();
-    let outside = tempfile::tempdir().unwrap();
-    symlink(outside.path(), data.join("themes")).unwrap();
-    let error = Service::new(data).list().unwrap_err();
-    assert!(error.contains("theme root"), "{error}");
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -461,7 +372,7 @@ fn invalid_themes_are_isolated_and_duplicates_reported_in_order() {
         &root.join("remote.css"),
         "body { background: url(\"https://example.com/pixel.png\") }",
     );
-    let snapshot = Service::new(data.clone()).list().unwrap();
+    let snapshot = list(&data);
     assert_eq!(ids(&snapshot), ["com.example.duplicate"]);
     assert_eq!(snapshot.themes[0].name, "First");
     assert_eq!(sources(&snapshot), ["b-second", "broken", "remote.css"]);
@@ -471,74 +382,6 @@ fn invalid_themes_are_isolated_and_duplicates_reported_in_order() {
             .iter()
             .all(|d| !d.message.contains(&data.display().to_string()))
     );
-}
-
-#[test]
-fn new_themes_are_revealed_and_the_folder_is_exactly_the_data_directorys() {
-    let (_dir, data) = fresh();
-    let service = Service::new(data.clone());
-    // "Open themes folder" opens this folder and no other.
-    assert_eq!(service.ensure_root().unwrap(), data.join("themes"));
-    assert_eq!(service.directory(), data.join("themes"));
-    let first = service.create().unwrap();
-    let second = service.create().unwrap();
-    assert_eq!(
-        (first.theme_id.as_str(), second.theme_id.as_str()),
-        ("local.user.custom-theme", "local.user.custom-theme-2")
-    );
-    // What is revealed is each new theme.css itself.
-    assert_eq!(first.path, data.join("themes/custom-theme/theme.css"));
-    assert_eq!(second.path, data.join("themes/custom-theme-2/theme.css"));
-    let first_css = std::fs::read_to_string(&first.path).unwrap();
-    assert!(first_css.contains("id: local.user.custom-theme;"));
-    assert!(first_css.contains(".dark .theme-root"));
-    assert!(
-        std::fs::read_to_string(&second.path)
-            .unwrap()
-            .contains("name: Custom Theme 2;")
-    );
-}
-
-#[test]
-fn the_starter_markdown_profile_is_complete_and_edits_load_without_a_rewrite() {
-    let (_dir, data) = fresh();
-    let service = Service::new(data);
-    let created = service.create().unwrap();
-    let source = std::fs::read_to_string(&created.path).unwrap();
-    let markdown = source
-        .split("@puppyone markdown {")
-        .nth(1)
-        .and_then(|rest| rest.split("\n}\n").next())
-        .unwrap();
-    assert_eq!(markdown.trim(), compiler::DEFAULT_MARKDOWN_CSS.trim());
-    let edited = source
-        .replace(
-            "--po-md-inline-code-background: transparent;",
-            "--po-md-inline-code-background: #e1d2c3;",
-        )
-        .replace(
-            "--po-md-code-font: ui-monospace",
-            "--po-md-code-font: \"Example Mono\", ui-monospace",
-        );
-    assert_ne!(edited, source);
-    std::fs::write(&created.path, &edited).unwrap();
-    let snapshot = service.list().unwrap();
-    assert!(
-        snapshot.diagnostics.is_empty(),
-        "{:?}",
-        snapshot.diagnostics
-    );
-    let theme = &snapshot.themes[0];
-    assert_eq!(
-        declared(&theme.markdown, "--po-md-inline-code-background"),
-        ["#e1d2c3"]
-    );
-    assert!(
-        declared(&theme.markdown, "--po-md-code-font")
-            .iter()
-            .all(|v| v.starts_with("\"Example Mono\""))
-    );
-    assert_eq!(std::fs::read_to_string(&created.path).unwrap(), edited);
 }
 
 #[test]
@@ -555,7 +398,7 @@ fn the_legacy_custom_css_folder_stays_and_its_id_is_reserved() {
         LEGACY_CUSTOM_THEME_ID,
         "Impostor",
     );
-    let snapshot = Service::new(data).list().unwrap();
+    let snapshot = list(&data);
     assert!(!ids(&snapshot).contains(&LEGACY_CUSTOM_THEME_ID));
     assert_eq!(
         std::fs::read_to_string(root.join("puppyone-custom-css/markdown.css")).unwrap(),

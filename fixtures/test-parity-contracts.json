@@ -21183,253 +21183,6 @@
       "environment": "loopback HTTP services; the native PuppyOne Agent kernel with temporary profiles"
     },
     {
-      "id": "themes-folder-service",
-      "acceptance": "The Themes Folder installs its guide once (a marker keeps an edited guide, and an older starter catalog gets it without its themes being touched) and ships no CSS of its own. It lists single .css themes, directory theme.css packages (which need @puppyone-theme metadata) and theme.json packages (preferred when both exist), across their Application, Markdown and CSV targets with each mode's first-paint canvas. Fonts injected directly or through an import, links out of a package (a theme.css, a manifest entrypoint, the manifest) and a themes folder redirected out of the data directory are refused; invalid themes are isolated, duplicates reported in folder order, and no diagnostic carries the data path. New themes are numbered, revealed as their own theme.css, carry the complete Markdown profile, and authored edits load without the file being rewritten. The legacy Custom CSS folder stays on disk unloaded and its id is reserved. Imports and embedded assets are bounded. Rust keeps the declarations natively instead of compiling CSS text, so the checks read declarations where TS reads compiled CSS.",
-      "typescript": [
-        {
-          "path": "tests/integration/appearance/themes/electron.theme-service.test.mjs",
-          "sha256": "0fd9edd5c57522fa9af13ac0c38f64513b0dbc7c0aa7ea20bb5276cd6e349d3d",
-          "cases": [
-            {
-              "index": 0,
-              "name": "host-owned CSS theme service > installs the theme guide without copying bundled CSS or changing user themes"
-            },
-            {
-              "index": 1,
-              "name": "host-owned CSS theme service > installs the guide for a previous starter catalog without overwriting themes"
-            },
-            {
-              "index": 2,
-              "name": "host-owned CSS theme service > ships the theme guide without distributable CSS assets"
-            },
-            {
-              "index": 3,
-              "name": "host-owned CSS theme service > discovers manifest packages and metadata-free token themes"
-            },
-            {
-              "index": 4,
-              "name": "host-owned CSS theme service > loads a coordinated single CSS theme across all declared surfaces"
-            },
-            {
-              "index": 5,
-              "name": "host-owned CSS theme service > rejects global font injection from a coordinated theme.css package"
-            },
-            {
-              "index": 6,
-              "name": "host-owned CSS theme service > requires coordinated metadata in a directory theme.css"
-            },
-            {
-              "index": 7,
-              "name": "host-owned CSS theme service > rejects a directory theme.css symlink that escapes its package"
-            },
-            {
-              "index": 8,
-              "name": "host-owned CSS theme service > prefers theme.json when a directory also contains theme.css"
-            },
-            {
-              "index": 9,
-              "name": "host-owned CSS theme service > rejects imported CSS that attempts to inject global fonts"
-            },
-            {
-              "index": 10,
-              "name": "host-owned CSS theme service > isolates invalid themes and reports duplicate IDs deterministically"
-            },
-            {
-              "index": 11,
-              "name": "host-owned CSS theme service > creates and opens only its exact user-data theme directory"
-            },
-            {
-              "index": 12,
-              "name": "host-owned CSS theme service > creates one-file local theme packages and reveals each new theme.css"
-            },
-            {
-              "index": 13,
-              "name": "host-owned CSS theme service > creates a complete editable Markdown profile and reloads authored values without rewriting it"
-            },
-            {
-              "index": 14,
-              "name": "host-owned CSS theme service > keeps a legacy managed Custom CSS directory on disk without loading it"
-            },
-            {
-              "index": 15,
-              "name": "host-owned CSS theme service > reserves the Custom CSS id for the managed package directory"
-            },
-            {
-              "index": 16,
-              "name": "host-owned CSS theme service > rejects a user-data theme root redirected through a symlink"
-            },
-            {
-              "index": 17,
-              "name": "host-owned CSS theme service > rejects manifest entrypoint symlinks that escape a package"
-            },
-            {
-              "index": 18,
-              "name": "host-owned CSS theme service > rejects manifest symlinks that escape a package"
-            },
-            {
-              "index": 19,
-              "name": "host-owned CSS theme service > rejects themes whose aggregate imported CSS exceeds the compilation budget"
-            },
-            {
-              "index": 20,
-              "name": "host-owned CSS theme service > rejects repeated asset expansion before compiled CSS exceeds its output budget"
-            }
-          ]
-        }
-      ],
-      "rust": [
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::the_guide_is_installed_once_and_user_themes_are_left_alone"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::a_previous_starter_catalog_gets_the_guide_and_keeps_its_themes"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::the_app_installs_only_the_guide"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::manifest_packages_and_metadata_free_token_themes_are_discovered"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::a_coordinated_single_css_theme_loads_across_its_surfaces"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::fonts_cannot_be_injected_directly_or_through_an_import"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::a_directory_theme_css_needs_metadata_and_theme_json_wins"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::links_out_of_a_package_or_the_data_directory_are_refused"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::invalid_themes_are_isolated_and_duplicates_reported_in_order"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::new_themes_are_revealed_and_the_folder_is_exactly_the_data_directorys"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::the_starter_markdown_profile_is_complete_and_edits_load_without_a_rewrite"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::the_legacy_custom_css_folder_stays_and_its_id_is_reserved"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::imports_and_embedded_assets_are_bounded"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::tests::the_folder_lists_what_the_product_lists"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::tests::new_themes_are_numbered_selectable_and_complete"
-        }
-      ],
-      "environment": "temporary data directories with real files and symbolic links"
-    },
-    {
-      "id": "builtin-sub-theme-packages",
-      "acceptance": "The app ships the product's six built-in packages, one self-describing theme each, byte for byte (tools/import-theme-contract.mjs --check, run by verify.py and by a tools test that also proves a changed or extra package is caught). Each id matches its package, the builtin order is Neutral, Warm, Graphite, GitHub, Newspaper, Windows XP Luna, every target declares only custom properties and no editor internals, and each Default theme paints a first frame in both modes. Every package declares every Markdown role of the contract with the shared inline-code and code-block defaults. Neutral's Dark chrome is unified and apart from the editor, Warm's Dark header and sidebar mix chrome into the editor, and Graphite's Dark text and syntax colours keep their contrast. Neutral is the fallback under every theme, and no legacy preset palette remains. The Windows XP interface style itself is a recorded gap (windows-xp-interface-style): its package is shipped but cannot be chosen.",
-      "typescript": [
-        {
-          "path": "tests/integration/appearance/themes/builtinSubThemePackages.test.mjs",
-          "sha256": "7b8e2757d6377b108c776bf720911a0c826df3ef7833fb9fbe2c128402f37d98",
-          "cases": [
-            {
-              "index": 0,
-              "name": "built-in Sub Theme package architecture > keeps one self-describing theme.css in every built-in package"
-            },
-            {
-              "index": 1,
-              "name": "built-in Sub Theme package architecture > parses and compiles every package through the same public token boundary"
-            },
-            {
-              "index": 2,
-              "name": "built-in Sub Theme package architecture > keeps the generated runtime registry synchronized"
-            },
-            {
-              "index": 3,
-              "name": "built-in Sub Theme package architecture > declares every Markdown visual role in each file and generates defaults from that file"
-            },
-            {
-              "index": 4,
-              "name": "built-in Sub Theme package architecture > keeps Neutral's Dark chrome unified and distinct from the editor"
-            },
-            {
-              "index": 5,
-              "name": "built-in Sub Theme package architecture > keeps Warm's light shell surfaces from leaking into Dark mode"
-            },
-            {
-              "index": 6,
-              "name": "built-in Sub Theme package architecture > keeps Graphite's Dark text and syntax colors readable"
-            },
-            {
-              "index": 7,
-              "name": "built-in Sub Theme package architecture > removes legacy preset palettes from the global token layer"
-            }
-          ]
-        }
-      ],
-      "rust": [
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::every_package_is_one_self_describing_theme_in_its_place"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::every_package_declares_every_markdown_role"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::neutral_dark_chrome_is_unified_and_apart_from_the_editor"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::warm_light_shell_surfaces_do_not_leak_into_dark"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::graphite_dark_text_and_syntax_stay_readable"
-        },
-        {
-          "package": "python",
-          "python": "tools/test_theme_contract.py",
-          "test": "ThemeContractTests.test_the_shipped_builtin_themes_are_the_products"
-        },
-        {
-          "package": "python",
-          "python": "tools/test_theme_contract.py",
-          "test": "ThemeContractTests.test_a_changed_or_extra_builtin_theme_is_stale"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::palette::tests::the_built_in_themes_project_exactly_as_the_importer_did"
-        },
-        {
-          "package": "po-editor",
-          "features": [
-            "dev-capture"
-          ],
-          "test": "editor::tokens::tests::a_sub_theme_cascades_over_the_neutral_tokens"
-        }
-      ],
-      "environment": "the shipped theme sources; the pinned product checkout for the copy check"
-    },
-    {
       "id": "agent-activity-hooks",
       "acceptance": "Activity names only workspace-relative paths: reads resolve inside the canonicalized workspace (whatever form its root was given in), a missing target is public only as a write, and traversal and links out are dropped; frames with unsafe input are rejected. A tool call claims its files until it ends, and closing the terminal, ending the session or expiry cancel its claims, while foreign providers and unknown sessions claim nothing. The local socket accepts one verified frame per connection and a token belongs to one session and provider; a real Hook process turns a provider event into one authenticated frame, and a terminal Agent's reads reach its window. Every Hook stays off until the person enables it; enabling adds only Puppyone-owned entries (Codex, Claude, Cursor CLI schema) and disabling restores the file; invalid or user-changed entries and unknown config versions are never overwritten but reported for repair, and a moved bridge needs repair until refreshed. The bridge is the app's own hook executable named directly, with no shell interpolation.",
       "typescript": [
@@ -23020,112 +22773,15 @@
         },
         {
           "package": "po-platform",
-          "test": "platform::themes::service::tests::new_themes_are_numbered_selectable_and_complete"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::new_themes_are_revealed_and_the_folder_is_exactly_the_data_directorys"
-        }
-      ],
-      "environment": "a test window with isolated preferences"
-    },
-    {
-      "id": "builtin-theme-surfaces",
-      "acceptance": "Neutral is the fallback: its opaque canvas literals (#fafafa light, #161616 dark) give a window's first paint and its light header and sidebar are #ebebeb, while Warm is a package of its own (#fbfaf7 panel, #f1eee8 header and sidebar). Every built-in package is self-describing and declares only public tokens: no host projections, no private editor selectors. Public Markdown and CSV tokens, the complete syntax palette included, reach the editors through the host document. GitHub and Newspaper declare all ten syntax roles in both modes, Neutral's twenty syntax colours are achromatic, every syntax colour of Neutral, GitHub and Newspaper keeps 4.5:1 over its code block, and no package brings its own fonts (fonts cannot be injected directly or through an import).",
-      "typescript": [
-        {
-          "path": "tests/architecture/appearance/themes/interfaceStyleSources.test.ts",
-          "sha256": "04915d338d4a53758a3e75e989fdc1099d5958337d16df198e893c987cbea79d",
-          "cases": [
-            {
-              "index": 1,
-              "name": "Interface style registry > keeps the native window underlay on the generated first-paint contract"
-            },
-            {
-              "index": 2,
-              "name": "Interface style registry > uses Neutral as the attribute-free fallback and packages Warm independently"
-            }
-          ]
-        },
-        {
-          "path": "tests/architecture/appearance/themes/themeSurfaceArchitecture.test.ts",
-          "sha256": "0059e0d65143fb3bc2dfd5953832f18a834741b575c37fda9ad19e5a77b8390f",
-          "cases": [
-            {
-              "index": 1,
-              "name": "appearance surface boundary > projects product styles through public host tokens consumed by editor-owned CSS"
-            },
-            {
-              "index": 2,
-              "name": "appearance surface boundary > projects the complete Markdown syntax palette through public host tokens"
-            },
-            {
-              "index": 4,
-              "name": "appearance surface boundary > loads built-in Sub Theme CSS through the runtime host without private editor selectors"
-            },
-            {
-              "index": 5,
-              "name": "appearance surface boundary > gives Markdown-focused built-in themes a complete syntax palette in both modes"
-            },
-            {
-              "index": 6,
-              "name": "appearance surface boundary > keeps the Neutral Markdown syntax palette complete and achromatic"
-            },
-            {
-              "index": 7,
-              "name": "appearance surface boundary > keeps every Markdown-focused syntax color at accessible text contrast"
-            },
-            {
-              "index": 8,
-              "name": "appearance surface boundary > keeps product fonts outside the untrusted Sub Theme CSS contract"
-            },
-            {
-              "index": 9,
-              "name": "appearance surface boundary > authors built-ins as self-describing public-token packages"
-            }
-          ]
-        }
-      ],
-      "rust": [
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::neutral_is_the_fallback_and_warm_a_package_of_its_own"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::markdown_syntax_palettes_are_complete_readable_and_bring_no_fonts"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::every_package_is_one_self_describing_theme_in_its_place"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::every_package_declares_every_markdown_role"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::compiler::tests::the_token_lists_match_the_product"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::document::tests::neutral_changes_nothing_and_packs_change_their_tokens"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::document::tests::csv_tokens_follow_the_application_through_the_product_defaults"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::fonts_cannot_be_injected_directly_or_through_an_import"
+          "test": "platform::themes::folder::integration_tests::new_themes_are_numbered_and_read_without_a_problem"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::across_windows::a_new_window_keeps_the_persisted_appearance"
+          "test": "features::sub_theme_catalog::component_tests::every_problem_reads_as_a_sentence"
         }
       ],
-      "environment": "the shipped theme sources; a test window with persisted preferences"
+      "environment": "a test window with isolated preferences"
     },
     {
       "id": "agent-chat-history-ownership",
@@ -46952,418 +46608,6 @@
       ]
     },
     {
-      "id": "appearance-theme-compiler-manifest-and-selection-colors",
-      "acceptance": "The Sub Theme CSS compiler, package manifest contract, single-file theme parser, and selection-color resolver validate schema versions, stable IDs, safe entrypoints, root compatibility, bounded Markdown/CSV/typography tokens, mode capabilities, opaque first-paint tokens, package-local imports, and non-cyclic selection color dependencies while rejecting unsafe selectors, @font-face, external imports, and system colors.",
-      "typescript": [
-        {
-          "path": "tests/unit/appearance/themes/electron.theme-css-compiler.test.mjs",
-          "sha256": "4910226a8cfaea1c6baf75acf8129ea5202d235e98720c043f1318fb813f18ee",
-          "cases": [
-            {
-              "index": 0,
-              "name": "Sub Theme CSS compiler > maps public Markdown tokens onto the host boundary"
-            },
-            {
-              "index": 1,
-              "name": "Sub Theme CSS compiler > resolves explicit size presets and fills missing fields before registration"
-            },
-            {
-              "index": 2,
-              "name": "Sub Theme CSS compiler > preserves base presets through partial Dark and conditional overrides"
-            },
-            {
-              "index": 3,
-              "name": "Sub Theme CSS compiler > validates authored preset values rather than silently falling back"
-            },
-            {
-              "index": 4,
-              "name": "Sub Theme CSS compiler > maps public CSV tokens without exposing editor selectors"
-            },
-            {
-              "index": 5,
-              "name": "Sub Theme CSS compiler > resolves Markdown references at a scoped document boundary in each mode"
-            },
-            {
-              "index": 6,
-              "name": "Sub Theme CSS compiler > maps bounded typography defaults onto a private theme layer"
-            },
-            {
-              "index": 7,
-              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 13.5px"
-            },
-            {
-              "index": 8,
-              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 100px"
-            },
-            {
-              "index": 9,
-              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 1rem"
-            },
-            {
-              "index": 10,
-              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size calc(10px + 1vw)"
-            },
-            {
-              "index": 11,
-              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size 1.5em"
-            },
-            {
-              "index": 12,
-              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size 23.5px"
-            },
-            {
-              "index": 13,
-              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size clamp(20px, 3vw, 32px)"
-            },
-            {
-              "index": 14,
-              "name": "Sub Theme CSS compiler > inlines package-local token imports"
-            },
-            {
-              "index": 15,
-              "name": "Sub Theme CSS compiler > limits application variants to the public color-token allowlist"
-            },
-            {
-              "index": 16,
-              "name": "Sub Theme CSS compiler > derives mode-specific first paint only from opaque public canvas tokens"
-            },
-            {
-              "index": 17,
-              "name": "Sub Theme CSS compiler > supports root-level dark variants while retaining the same host boundary"
-            },
-            {
-              "index": 18,
-              "name": "Sub Theme CSS compiler > enforces declared Color Mode capabilities instead of allowing hidden mode branches"
-            },
-            {
-              "index": 19,
-              "name": "Sub Theme CSS compiler > prevents static application colors from leaking from light into dark mode"
-            },
-            {
-              "index": 20,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: :root h1 { --po-md-content-color: red }"
-            },
-            {
-              "index": 21,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .cm-editor { --po-md-content-color: red }"
-            },
-            {
-              "index": 22,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .markdown-codemirror-editor { --po-md-content-color: red }"
-            },
-            {
-              "index": 23,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root + .outside { --po-md-content-color: red }"
-            },
-            {
-              "index": 24,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root { color: red }"
-            },
-            {
-              "index": 25,
-              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root { --po-md-unknown-token: red }"
-            },
-            {
-              "index": 26,
-              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: @import url(\"https://example.com/theme.css\");"
-            },
-            {
-              "index": 27,
-              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: @font-face { font-family: Reader; src: url(\"./reader.woff2\") }"
-            },
-            {
-              "index": 28,
-              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: :global(body) { --po-md-content-color: red }"
-            },
-            {
-              "index": 29,
-              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: :root { --po-md-h1-size: 4em !important }"
-            }
-          ]
-        },
-        {
-          "path": "tests/unit/appearance/themes/electron.theme-package-contract.test.mjs",
-          "sha256": "e60bb2d30be6029bc90754cd2ac2898d42499f9bd4ebe4416e5ef809b06ee5c6",
-          "cases": [
-            {
-              "index": 0,
-              "name": "CSS theme package manifest > normalizes a valid version 1 manifest"
-            },
-            {
-              "index": 1,
-              "name": "CSS theme package manifest > declares which Root Themes a Sub Theme can extend"
-            },
-            {
-              "index": 2,
-              "name": "CSS theme package manifest > accepts an optional typography target with its own entrypoint"
-            },
-            {
-              "index": 3,
-              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility []"
-            },
-            {
-              "index": 4,
-              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"Default\"]"
-            },
-            {
-              "index": 5,
-              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"windows xp\"]"
-            },
-            {
-              "index": 6,
-              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"default\",\"default\"]"
-            },
-            {
-              "index": 7,
-              "name": "CSS theme package manifest > rejects unsupported schema versions"
-            },
-            {
-              "index": 8,
-              "name": "CSS theme package manifest > rejects unsafe or unstable theme id newsprint"
-            },
-            {
-              "index": 9,
-              "name": "CSS theme package manifest > rejects unsafe or unstable theme id Com.Example.Newsprint"
-            },
-            {
-              "index": 10,
-              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com.example.news print"
-            },
-            {
-              "index": 11,
-              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com/example/newsprint"
-            },
-            {
-              "index": 12,
-              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com..example.newsprint"
-            },
-            {
-              "index": 13,
-              "name": "CSS theme package manifest > rejects unsafe entrypoint ../markdown.css"
-            },
-            {
-              "index": 14,
-              "name": "CSS theme package manifest > rejects unsafe entrypoint styles/markdown.css"
-            },
-            {
-              "index": 15,
-              "name": "CSS theme package manifest > rejects unsafe entrypoint /tmp/markdown.css"
-            },
-            {
-              "index": 16,
-              "name": "CSS theme package manifest > rejects unsafe entrypoint markdown.scss"
-            },
-            {
-              "index": 17,
-              "name": "CSS theme package manifest > requires targets and entrypoints to describe the same surfaces"
-            },
-            {
-              "index": 18,
-              "name": "CSS theme package manifest > rejects unknown targets and invalid modes"
-            }
-          ]
-        },
-        {
-          "path": "tests/unit/appearance/themes/electron.theme-single-file-contract.test.mjs",
-          "sha256": "3acba342a38bb707df17717d9f1ec7091448e10d18586b88688004aafd9355be",
-          "cases": [
-            {
-              "index": 0,
-              "name": "single-file CSS theme contract > extracts metadata and one stylesheet per declared target"
-            },
-            {
-              "index": 1,
-              "name": "single-file CSS theme contract > leaves metadata-free CSS on the legacy Typora-style path"
-            },
-            {
-              "index": 2,
-              "name": "single-file CSS theme contract > keeps reserved built-in identity and compatibility metadata behind the generator boundary"
-            },
-            {
-              "index": 3,
-              "name": "single-file CSS theme contract > rejects coordinated CSS with duplicate metadata"
-            },
-            {
-              "index": 4,
-              "name": "single-file CSS theme contract > rejects coordinated CSS with duplicate target"
-            },
-            {
-              "index": 5,
-              "name": "single-file CSS theme contract > rejects coordinated CSS with unknown target"
-            },
-            {
-              "index": 6,
-              "name": "single-file CSS theme contract > rejects coordinated CSS with rules outside targets"
-            },
-            {
-              "index": 7,
-              "name": "single-file CSS theme contract > rejects coordinated CSS with unknown metadata"
-            },
-            {
-              "index": 8,
-              "name": "single-file CSS theme contract > rejects nested PuppyOne control blocks"
-            },
-            {
-              "index": 9,
-              "name": "single-file CSS theme contract > requires valid stable metadata and at least one target"
-            }
-          ]
-        },
-        {
-          "path": "tests/unit/appearance/themes/selectionColors.test.mjs",
-          "sha256": "42691624e3cc8d9e21d622a0c6d7ed3a6b559b96ae6d8335945bb7721e814836",
-          "cases": [
-            {
-              "index": 0,
-              "name": "theme selection color contract > keeps old themes valid and derives an inactive color from an explicit active override"
-            },
-            {
-              "index": 1,
-              "name": "theme selection color contract > projects markdown overrides and color references together"
-            },
-            {
-              "index": 2,
-              "name": "theme selection color contract > projects csv overrides and color references together"
-            },
-            {
-              "index": 3,
-              "name": "theme selection color contract > preserves explicit inactive colors and the existing terminal override"
-            },
-            {
-              "index": 4,
-              "name": "theme selection color contract > projects real domain references without rewriting quoted font names"
-            },
-            {
-              "index": 5,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value banana"
-            },
-            {
-              "index": 6,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value 12px"
-            },
-            {
-              "index": 7,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value rgb(nope)"
-            },
-            {
-              "index": 8,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value url(./paint.png)"
-            },
-            {
-              "index": 9,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value inherit"
-            },
-            {
-              "index": 10,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value initial"
-            },
-            {
-              "index": 11,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value Highlight"
-            },
-            {
-              "index": 12,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value AccentColor"
-            },
-            {
-              "index": 13,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value color-mix(in srgb, Highlight 20%, transparent)"
-            },
-            {
-              "index": 14,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-unknown)"
-            },
-            {
-              "index": 15,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-text-selection-bg)"
-            },
-            {
-              "index": 16,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-accent, Highlight)"
-            },
-            {
-              "index": 17,
-              "name": "theme selection color contract > rejects invalid or system-dependent selection value device-cmyk(0 0 0 1)"
-            },
-            {
-              "index": 18,
-              "name": "theme selection color contract > checks dependencies even when the theme relies on the default selection recipe"
-            },
-            {
-              "index": 19,
-              "name": "theme selection color contract > requires a defined or fallback domain color rather than emitting an unresolved var"
-            },
-            {
-              "index": 20,
-              "name": "theme selection color contract > rejects a color cycle confined to dark mode and invalid conditional values"
-            }
-          ]
-        }
-      ],
-      "rust": [
-        {
-          "package": "po-platform",
-          "test": "platform::themes::compiler::tests::the_token_lists_match_the_product"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::compiler::tests::selection_colours_follow_their_dependencies"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::compiler::tests::markdown_sizes_complete_from_the_neutral_defaults"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::contract::tests::manifests_follow_the_package_contract"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::css::tests::reads_blocks_statements_and_declarations"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::css::tests::errors_name_the_position_like_postcss"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::document::tests::neutral_changes_nothing_and_packs_change_their_tokens"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::document::tests::csv_tokens_follow_the_application_through_the_product_defaults"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::document::tests::size_roles_follow_the_scale"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::value::tests::colours_evaluate_like_the_browser"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::value::tests::variables_substitute_with_fallbacks"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::manifest_packages_and_metadata_free_token_themes_are_discovered"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::a_coordinated_single_css_theme_loads_across_its_surfaces"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::fonts_cannot_be_injected_directly_or_through_an_import"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::imports_and_embedded_assets_are_bounded"
-        }
-      ]
-    },
-    {
       "id": "appearance-preferences-migration-and-live-runtime",
       "acceptance": "Appearance preferences normalize retired theme IDs, migrate legacy and canonical appearance documents safely, remember Sub Themes independently per effective color mode, propagate theme/scale/file-icon/pointer-cursor changes live across open and newly opened windows, and project built-in theme palettes and local theme catalogs cleanly.",
       "typescript": [
@@ -47589,27 +46833,7 @@
       "rust": [
         {
           "package": "po-platform",
-          "test": "platform::themes::palette::tests::the_built_in_themes_project_exactly_as_the_importer_did"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::tests::the_folder_lists_what_the_product_lists"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::tests::new_themes_are_numbered_selectable_and_complete"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::every_package_is_one_self_describing_theme_in_its_place"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::builtin_tests::warm_light_shell_surfaces_do_not_leak_into_dark"
-        },
-        {
-          "package": "po-platform",
-          "test": "platform::themes::service::parity_tests::the_legacy_custom_css_folder_stays_and_its_id_is_reserved"
+          "test": "platform::themes::legacy::reader::integration_tests::parity_tests::the_legacy_custom_css_folder_stays_and_its_id_is_reserved"
         },
         {
           "package": "po-ui",
@@ -47657,6 +46881,11 @@
           "package": "po-app",
           "target": "puppy-one-rust",
           "test": "app::tests::across_windows::a_new_window_keeps_the_persisted_appearance"
+        },
+        {
+          "package": "po-app",
+          "target": "puppy-one-rust",
+          "test": "features::sub_theme_catalog::component_tests::installed_themes_resolve_per_mode_and_paint"
         }
       ]
     },
@@ -67320,6 +66549,562 @@
             {
               "index": 10,
               "name": "DesktopTooltipLayer > only shows overflow hints when their visible value is clipped"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "themes-folder-service-css-retired",
+      "kind": "out-of-scope",
+      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
+      "typescript": [
+        {
+          "path": "tests/integration/appearance/themes/electron.theme-service.test.mjs",
+          "sha256": "0fd9edd5c57522fa9af13ac0c38f64513b0dbc7c0aa7ea20bb5276cd6e349d3d",
+          "cases": [
+            {
+              "index": 0,
+              "name": "host-owned CSS theme service > installs the theme guide without copying bundled CSS or changing user themes"
+            },
+            {
+              "index": 1,
+              "name": "host-owned CSS theme service > installs the guide for a previous starter catalog without overwriting themes"
+            },
+            {
+              "index": 2,
+              "name": "host-owned CSS theme service > ships the theme guide without distributable CSS assets"
+            },
+            {
+              "index": 3,
+              "name": "host-owned CSS theme service > discovers manifest packages and metadata-free token themes"
+            },
+            {
+              "index": 4,
+              "name": "host-owned CSS theme service > loads a coordinated single CSS theme across all declared surfaces"
+            },
+            {
+              "index": 5,
+              "name": "host-owned CSS theme service > rejects global font injection from a coordinated theme.css package"
+            },
+            {
+              "index": 6,
+              "name": "host-owned CSS theme service > requires coordinated metadata in a directory theme.css"
+            },
+            {
+              "index": 7,
+              "name": "host-owned CSS theme service > rejects a directory theme.css symlink that escapes its package"
+            },
+            {
+              "index": 8,
+              "name": "host-owned CSS theme service > prefers theme.json when a directory also contains theme.css"
+            },
+            {
+              "index": 9,
+              "name": "host-owned CSS theme service > rejects imported CSS that attempts to inject global fonts"
+            },
+            {
+              "index": 10,
+              "name": "host-owned CSS theme service > isolates invalid themes and reports duplicate IDs deterministically"
+            },
+            {
+              "index": 11,
+              "name": "host-owned CSS theme service > creates and opens only its exact user-data theme directory"
+            },
+            {
+              "index": 12,
+              "name": "host-owned CSS theme service > creates one-file local theme packages and reveals each new theme.css"
+            },
+            {
+              "index": 13,
+              "name": "host-owned CSS theme service > creates a complete editable Markdown profile and reloads authored values without rewriting it"
+            },
+            {
+              "index": 14,
+              "name": "host-owned CSS theme service > keeps a legacy managed Custom CSS directory on disk without loading it"
+            },
+            {
+              "index": 15,
+              "name": "host-owned CSS theme service > reserves the Custom CSS id for the managed package directory"
+            },
+            {
+              "index": 16,
+              "name": "host-owned CSS theme service > rejects a user-data theme root redirected through a symlink"
+            },
+            {
+              "index": 17,
+              "name": "host-owned CSS theme service > rejects manifest entrypoint symlinks that escape a package"
+            },
+            {
+              "index": 18,
+              "name": "host-owned CSS theme service > rejects manifest symlinks that escape a package"
+            },
+            {
+              "index": 19,
+              "name": "host-owned CSS theme service > rejects themes whose aggregate imported CSS exceeds the compilation budget"
+            },
+            {
+              "index": 20,
+              "name": "host-owned CSS theme service > rejects repeated asset expansion before compiled CSS exceeds its output budget"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "builtin-sub-theme-packages-css-retired",
+      "kind": "out-of-scope",
+      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
+      "typescript": [
+        {
+          "path": "tests/integration/appearance/themes/builtinSubThemePackages.test.mjs",
+          "sha256": "7b8e2757d6377b108c776bf720911a0c826df3ef7833fb9fbe2c128402f37d98",
+          "cases": [
+            {
+              "index": 0,
+              "name": "built-in Sub Theme package architecture > keeps one self-describing theme.css in every built-in package"
+            },
+            {
+              "index": 1,
+              "name": "built-in Sub Theme package architecture > parses and compiles every package through the same public token boundary"
+            },
+            {
+              "index": 2,
+              "name": "built-in Sub Theme package architecture > keeps the generated runtime registry synchronized"
+            },
+            {
+              "index": 3,
+              "name": "built-in Sub Theme package architecture > declares every Markdown visual role in each file and generates defaults from that file"
+            },
+            {
+              "index": 4,
+              "name": "built-in Sub Theme package architecture > keeps Neutral's Dark chrome unified and distinct from the editor"
+            },
+            {
+              "index": 5,
+              "name": "built-in Sub Theme package architecture > keeps Warm's light shell surfaces from leaking into Dark mode"
+            },
+            {
+              "index": 6,
+              "name": "built-in Sub Theme package architecture > keeps Graphite's Dark text and syntax colors readable"
+            },
+            {
+              "index": 7,
+              "name": "built-in Sub Theme package architecture > removes legacy preset palettes from the global token layer"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "builtin-theme-surfaces-css-retired",
+      "kind": "out-of-scope",
+      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
+      "typescript": [
+        {
+          "path": "tests/architecture/appearance/themes/interfaceStyleSources.test.ts",
+          "sha256": "04915d338d4a53758a3e75e989fdc1099d5958337d16df198e893c987cbea79d",
+          "cases": [
+            {
+              "index": 1,
+              "name": "Interface style registry > keeps the native window underlay on the generated first-paint contract"
+            },
+            {
+              "index": 2,
+              "name": "Interface style registry > uses Neutral as the attribute-free fallback and packages Warm independently"
+            }
+          ]
+        },
+        {
+          "path": "tests/architecture/appearance/themes/themeSurfaceArchitecture.test.ts",
+          "sha256": "0059e0d65143fb3bc2dfd5953832f18a834741b575c37fda9ad19e5a77b8390f",
+          "cases": [
+            {
+              "index": 1,
+              "name": "appearance surface boundary > projects product styles through public host tokens consumed by editor-owned CSS"
+            },
+            {
+              "index": 2,
+              "name": "appearance surface boundary > projects the complete Markdown syntax palette through public host tokens"
+            },
+            {
+              "index": 4,
+              "name": "appearance surface boundary > loads built-in Sub Theme CSS through the runtime host without private editor selectors"
+            },
+            {
+              "index": 5,
+              "name": "appearance surface boundary > gives Markdown-focused built-in themes a complete syntax palette in both modes"
+            },
+            {
+              "index": 6,
+              "name": "appearance surface boundary > keeps the Neutral Markdown syntax palette complete and achromatic"
+            },
+            {
+              "index": 7,
+              "name": "appearance surface boundary > keeps every Markdown-focused syntax color at accessible text contrast"
+            },
+            {
+              "index": 8,
+              "name": "appearance surface boundary > keeps product fonts outside the untrusted Sub Theme CSS contract"
+            },
+            {
+              "index": 9,
+              "name": "appearance surface boundary > authors built-ins as self-describing public-token packages"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "appearance-theme-compiler-manifest-and-selection-colors-css-retired",
+      "kind": "out-of-scope",
+      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
+      "typescript": [
+        {
+          "path": "tests/unit/appearance/themes/electron.theme-css-compiler.test.mjs",
+          "sha256": "4910226a8cfaea1c6baf75acf8129ea5202d235e98720c043f1318fb813f18ee",
+          "cases": [
+            {
+              "index": 0,
+              "name": "Sub Theme CSS compiler > maps public Markdown tokens onto the host boundary"
+            },
+            {
+              "index": 1,
+              "name": "Sub Theme CSS compiler > resolves explicit size presets and fills missing fields before registration"
+            },
+            {
+              "index": 2,
+              "name": "Sub Theme CSS compiler > preserves base presets through partial Dark and conditional overrides"
+            },
+            {
+              "index": 3,
+              "name": "Sub Theme CSS compiler > validates authored preset values rather than silently falling back"
+            },
+            {
+              "index": 4,
+              "name": "Sub Theme CSS compiler > maps public CSV tokens without exposing editor selectors"
+            },
+            {
+              "index": 5,
+              "name": "Sub Theme CSS compiler > resolves Markdown references at a scoped document boundary in each mode"
+            },
+            {
+              "index": 6,
+              "name": "Sub Theme CSS compiler > maps bounded typography defaults onto a private theme layer"
+            },
+            {
+              "index": 7,
+              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 13.5px"
+            },
+            {
+              "index": 8,
+              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 100px"
+            },
+            {
+              "index": 9,
+              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size 1rem"
+            },
+            {
+              "index": 10,
+              "name": "Sub Theme CSS compiler > rejects unsafe or unbounded typography size calc(10px + 1vw)"
+            },
+            {
+              "index": 11,
+              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size 1.5em"
+            },
+            {
+              "index": 12,
+              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size 23.5px"
+            },
+            {
+              "index": 13,
+              "name": "Sub Theme CSS compiler > rejects non-integer Markdown size clamp(20px, 3vw, 32px)"
+            },
+            {
+              "index": 14,
+              "name": "Sub Theme CSS compiler > inlines package-local token imports"
+            },
+            {
+              "index": 15,
+              "name": "Sub Theme CSS compiler > limits application variants to the public color-token allowlist"
+            },
+            {
+              "index": 16,
+              "name": "Sub Theme CSS compiler > derives mode-specific first paint only from opaque public canvas tokens"
+            },
+            {
+              "index": 17,
+              "name": "Sub Theme CSS compiler > supports root-level dark variants while retaining the same host boundary"
+            },
+            {
+              "index": 18,
+              "name": "Sub Theme CSS compiler > enforces declared Color Mode capabilities instead of allowing hidden mode branches"
+            },
+            {
+              "index": 19,
+              "name": "Sub Theme CSS compiler > prevents static application colors from leaking from light into dark mode"
+            },
+            {
+              "index": 20,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: :root h1 { --po-md-content-color: red }"
+            },
+            {
+              "index": 21,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .cm-editor { --po-md-content-color: red }"
+            },
+            {
+              "index": 22,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .markdown-codemirror-editor { --po-md-content-color: red }"
+            },
+            {
+              "index": 23,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root + .outside { --po-md-content-color: red }"
+            },
+            {
+              "index": 24,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root { color: red }"
+            },
+            {
+              "index": 25,
+              "name": "Sub Theme CSS compiler > rejects CSS that crosses the semantic token contract: .theme-root { --po-md-unknown-token: red }"
+            },
+            {
+              "index": 26,
+              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: @import url(\"https://example.com/theme.css\");"
+            },
+            {
+              "index": 27,
+              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: @font-face { font-family: Reader; src: url(\"./reader.woff2\") }"
+            },
+            {
+              "index": 28,
+              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: :global(body) { --po-md-content-color: red }"
+            },
+            {
+              "index": 29,
+              "name": "Sub Theme CSS compiler > rejects unsupported or forceful CSS: :root { --po-md-h1-size: 4em !important }"
+            }
+          ]
+        },
+        {
+          "path": "tests/unit/appearance/themes/electron.theme-package-contract.test.mjs",
+          "sha256": "e60bb2d30be6029bc90754cd2ac2898d42499f9bd4ebe4416e5ef809b06ee5c6",
+          "cases": [
+            {
+              "index": 0,
+              "name": "CSS theme package manifest > normalizes a valid version 1 manifest"
+            },
+            {
+              "index": 1,
+              "name": "CSS theme package manifest > declares which Root Themes a Sub Theme can extend"
+            },
+            {
+              "index": 2,
+              "name": "CSS theme package manifest > accepts an optional typography target with its own entrypoint"
+            },
+            {
+              "index": 3,
+              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility []"
+            },
+            {
+              "index": 4,
+              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"Default\"]"
+            },
+            {
+              "index": 5,
+              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"windows xp\"]"
+            },
+            {
+              "index": 6,
+              "name": "CSS theme package manifest > rejects invalid Root Theme compatibility [\"default\",\"default\"]"
+            },
+            {
+              "index": 7,
+              "name": "CSS theme package manifest > rejects unsupported schema versions"
+            },
+            {
+              "index": 8,
+              "name": "CSS theme package manifest > rejects unsafe or unstable theme id newsprint"
+            },
+            {
+              "index": 9,
+              "name": "CSS theme package manifest > rejects unsafe or unstable theme id Com.Example.Newsprint"
+            },
+            {
+              "index": 10,
+              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com.example.news print"
+            },
+            {
+              "index": 11,
+              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com/example/newsprint"
+            },
+            {
+              "index": 12,
+              "name": "CSS theme package manifest > rejects unsafe or unstable theme id com..example.newsprint"
+            },
+            {
+              "index": 13,
+              "name": "CSS theme package manifest > rejects unsafe entrypoint ../markdown.css"
+            },
+            {
+              "index": 14,
+              "name": "CSS theme package manifest > rejects unsafe entrypoint styles/markdown.css"
+            },
+            {
+              "index": 15,
+              "name": "CSS theme package manifest > rejects unsafe entrypoint /tmp/markdown.css"
+            },
+            {
+              "index": 16,
+              "name": "CSS theme package manifest > rejects unsafe entrypoint markdown.scss"
+            },
+            {
+              "index": 17,
+              "name": "CSS theme package manifest > requires targets and entrypoints to describe the same surfaces"
+            },
+            {
+              "index": 18,
+              "name": "CSS theme package manifest > rejects unknown targets and invalid modes"
+            }
+          ]
+        },
+        {
+          "path": "tests/unit/appearance/themes/electron.theme-single-file-contract.test.mjs",
+          "sha256": "3acba342a38bb707df17717d9f1ec7091448e10d18586b88688004aafd9355be",
+          "cases": [
+            {
+              "index": 0,
+              "name": "single-file CSS theme contract > extracts metadata and one stylesheet per declared target"
+            },
+            {
+              "index": 1,
+              "name": "single-file CSS theme contract > leaves metadata-free CSS on the legacy Typora-style path"
+            },
+            {
+              "index": 2,
+              "name": "single-file CSS theme contract > keeps reserved built-in identity and compatibility metadata behind the generator boundary"
+            },
+            {
+              "index": 3,
+              "name": "single-file CSS theme contract > rejects coordinated CSS with duplicate metadata"
+            },
+            {
+              "index": 4,
+              "name": "single-file CSS theme contract > rejects coordinated CSS with duplicate target"
+            },
+            {
+              "index": 5,
+              "name": "single-file CSS theme contract > rejects coordinated CSS with unknown target"
+            },
+            {
+              "index": 6,
+              "name": "single-file CSS theme contract > rejects coordinated CSS with rules outside targets"
+            },
+            {
+              "index": 7,
+              "name": "single-file CSS theme contract > rejects coordinated CSS with unknown metadata"
+            },
+            {
+              "index": 8,
+              "name": "single-file CSS theme contract > rejects nested PuppyOne control blocks"
+            },
+            {
+              "index": 9,
+              "name": "single-file CSS theme contract > requires valid stable metadata and at least one target"
+            }
+          ]
+        },
+        {
+          "path": "tests/unit/appearance/themes/selectionColors.test.mjs",
+          "sha256": "42691624e3cc8d9e21d622a0c6d7ed3a6b559b96ae6d8335945bb7721e814836",
+          "cases": [
+            {
+              "index": 0,
+              "name": "theme selection color contract > keeps old themes valid and derives an inactive color from an explicit active override"
+            },
+            {
+              "index": 1,
+              "name": "theme selection color contract > projects markdown overrides and color references together"
+            },
+            {
+              "index": 2,
+              "name": "theme selection color contract > projects csv overrides and color references together"
+            },
+            {
+              "index": 3,
+              "name": "theme selection color contract > preserves explicit inactive colors and the existing terminal override"
+            },
+            {
+              "index": 4,
+              "name": "theme selection color contract > projects real domain references without rewriting quoted font names"
+            },
+            {
+              "index": 5,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value banana"
+            },
+            {
+              "index": 6,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value 12px"
+            },
+            {
+              "index": 7,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value rgb(nope)"
+            },
+            {
+              "index": 8,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value url(./paint.png)"
+            },
+            {
+              "index": 9,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value inherit"
+            },
+            {
+              "index": 10,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value initial"
+            },
+            {
+              "index": 11,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value Highlight"
+            },
+            {
+              "index": 12,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value AccentColor"
+            },
+            {
+              "index": 13,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value color-mix(in srgb, Highlight 20%, transparent)"
+            },
+            {
+              "index": 14,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-unknown)"
+            },
+            {
+              "index": 15,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-text-selection-bg)"
+            },
+            {
+              "index": 16,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value var(--po-accent, Highlight)"
+            },
+            {
+              "index": 17,
+              "name": "theme selection color contract > rejects invalid or system-dependent selection value device-cmyk(0 0 0 1)"
+            },
+            {
+              "index": 18,
+              "name": "theme selection color contract > checks dependencies even when the theme relies on the default selection recipe"
+            },
+            {
+              "index": 19,
+              "name": "theme selection color contract > requires a defined or fallback domain color rather than emitting an unresolved var"
+            },
+            {
+              "index": 20,
+              "name": "theme selection color contract > rejects a color cycle confined to dark mode and invalid conditional values"
             }
           ]
         }

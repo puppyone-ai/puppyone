@@ -1,20 +1,19 @@
-//! The Themes Folder (`theme-service.mjs`): `<data dir>/themes` holds
-//! installed Sub Themes as single `.css` files, directories with a
-//! self-describing `theme.css`, or `theme.json` packages. Listing validates
-//! every entry and reports the rejected ones; the product's `+` action writes
-//! a starter `custom-theme/theme.css`.
+//! The CSS theme reader of earlier versions, kept for one release so the
+//! Themes Folder can convert what users installed (`folder`, `legacy`):
+//! single `.css` files, directories with a self-describing `theme.css`, or
+//! packages with a `theme.json` manifest and CSS entrypoints. Reading
+//! validates the way the product did and refuses links out of a package.
 use super::{
     compiler::{self, Loader},
     contract::{self, Mode, Target},
     css,
 };
+use crate::platform::themes::folder::LEGACY_CUSTOM_THEME_ID;
 use std::{
     io,
     path::{Component, Path, PathBuf},
-    sync::Mutex,
 };
 
-const MAX_THEME_ENTRIES: usize = 200;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_CSS_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
@@ -22,13 +21,6 @@ const MAX_THEME_CSS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_THEME_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_THEME_COMPILED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_THEME_IMPORTS: usize = 64;
-const LEGACY_CUSTOM_THEME_DIRECTORY: &str = "puppyone-custom-css";
-pub const LEGACY_CUSTOM_THEME_ID: &str = "local.puppyone.custom-css";
-const THEME_GUIDE_MARKER: &str = ".puppyone-theme-guide-v1";
-const THEME_GUIDE_README: &str = "README.md";
-const CUSTOM_THEME_DIRECTORY: &str = "custom-theme";
-/// `electron/themes/README.md`, copied into the folder once.
-pub const GUIDE: &str = include_str!("../../../../../assets/themes/README.md");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -65,146 +57,6 @@ pub struct Theme {
     pub csv: Option<[Vec<(String, String)>; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub source: String,
-    pub message: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Snapshot {
-    pub themes: Vec<Theme>,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
-pub struct Created {
-    pub theme_id: String,
-    /// The new `theme.css`, revealed in Finder.
-    pub path: PathBuf,
-}
-
-/// One queue per process, like the product's `createThemeQueue` /
-/// `guideInstallQueue`.
-static QUEUE: Mutex<()> = Mutex::new(());
-
-pub struct Service {
-    data_dir: PathBuf,
-}
-
-impl Service {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
-    }
-    pub fn directory(&self) -> PathBuf {
-        self.data_dir.join("themes")
-    }
-    /// Create the folder (inside the data directory, never a link out of it)
-    /// and install the guide once.
-    pub fn ensure_root(&self) -> Result<PathBuf, String> {
-        let message = |e: io::Error| e.to_string();
-        std::fs::create_dir_all(&self.data_dir).map_err(message)?;
-        let data = std::fs::canonicalize(&self.data_dir).map_err(message)?;
-        let themes = self.directory();
-        std::fs::create_dir_all(&themes).map_err(message)?;
-        let root = std::fs::canonicalize(&themes).map_err(message)?;
-        if root != data.join("themes") {
-            return Err("The theme root must remain inside the user-data directory.".into());
-        }
-        let _queue = QUEUE.lock().unwrap_or_else(|p| p.into_inner());
-        if std::fs::symlink_metadata(root.join(THEME_GUIDE_MARKER)).is_err() {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(root.join(THEME_GUIDE_README))
-            {
-                Ok(mut file) => {
-                    io::Write::write_all(&mut file, GUIDE.as_bytes()).map_err(message)?
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.to_string()),
-            }
-            write_atomic(&root, THEME_GUIDE_MARKER, "1\n").map_err(message)?;
-        }
-        Ok(root)
-    }
-    /// `listThemes`.
-    pub fn list(&self) -> Result<Snapshot, String> {
-        let root = self.ensure_root()?;
-        let mut entries: Vec<(String, std::fs::FileType)> = std::fs::read_dir(&root)
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .filter_map(|e| {
-                Some((
-                    e.file_name().to_string_lossy().into_owned(),
-                    e.file_type().ok()?,
-                ))
-            })
-            .filter(|(_, kind)| !kind.is_symlink())
-            .collect();
-        entries.sort_by(|a, b| locale_compare(&a.0, &b.0));
-        entries.truncate(MAX_THEME_ENTRIES);
-        let mut snapshot = Snapshot::default();
-        for (name, kind) in entries {
-            if kind.is_dir() && name == LEGACY_CUSTOM_THEME_DIRECTORY {
-                continue;
-            }
-            let result = load_entry(&root, &name, kind.is_dir()).and_then(|theme| match theme {
-                Some(theme) if snapshot.themes.iter().any(|t| t.id == theme.id) => {
-                    Err(format!("Duplicate theme id: {}.", theme.id))
-                }
-                other => Ok(other),
-            });
-            match result {
-                Ok(Some(theme)) => snapshot.themes.push(theme),
-                Ok(None) => {}
-                Err(message) => snapshot.diagnostics.push(Diagnostic {
-                    source: name,
-                    message: sanitize(&message, &root),
-                }),
-            }
-        }
-        Ok(snapshot)
-    }
-    /// `createTheme`: the first free `custom-theme[-n]/theme.css`.
-    pub fn create(&self) -> Result<Created, String> {
-        let root = self.ensure_root()?;
-        let _queue = QUEUE.lock().unwrap_or_else(|p| p.into_inner());
-        for index in 1..=MAX_THEME_ENTRIES {
-            let directory = if index == 1 {
-                CUSTOM_THEME_DIRECTORY.to_owned()
-            } else {
-                format!("{CUSTOM_THEME_DIRECTORY}-{index}")
-            };
-            let package = root.join(&directory);
-            match std::fs::create_dir(&package) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(node_error(&e, "mkdir", &package)),
-            }
-            let theme_id = format!("local.user.{directory}");
-            let name = if index == 1 {
-                "Custom Theme".to_owned()
-            } else {
-                format!("Custom Theme {index}")
-            };
-            let path = package.join("theme.css");
-            let written = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|mut file| {
-                    io::Write::write_all(&mut file, starter_css(&theme_id, &name).as_bytes())
-                });
-            if let Err(e) = written {
-                let _ = std::fs::remove_dir_all(&package);
-                return Err(node_error(&e, "open", &path));
-            }
-            return Ok(Created { theme_id, path });
-        }
-        Err("The themes directory has reached its package limit.".into())
-    }
-}
-
 /// One entry of a CSS Themes Folder: a `.css` file or a package directory;
 /// `None` for anything else.
 pub fn load_entry(root: &Path, name: &str, is_dir: bool) -> Result<Option<Theme>, String> {
@@ -215,67 +67,6 @@ pub fn load_entry(root: &Path, name: &str, is_dir: bool) -> Result<Option<Theme>
     } else {
         Ok(None)
     }
-}
-
-pub(super) fn write_atomic(directory: &Path, name: &str, content: &str) -> io::Result<()> {
-    let temp = directory.join(format!(
-        ".{name}.{}-{}.tmp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    let result = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .and_then(|mut file| io::Write::write_all(&mut file, content.as_bytes()))
-        .and_then(|()| std::fs::rename(&temp, directory.join(name)));
-    let _ = std::fs::remove_file(&temp);
-    result
-}
-
-/// `createStarterThemeCss`.
-pub fn starter_css(theme_id: &str, name: &str) -> String {
-    format!(
-        "/* Edit public PuppyOne tokens, save, then return to Appearance. */
-@puppyone-theme {{
-  id: {theme_id};
-  name: {name};
-  version: 1.0.0;
-  compatible-root-themes: default;
-  modes: light dark;
-}}
-
-@puppyone application {{
-  :root {{
-    --po-canvas: #fafafa;
-    --po-accent: #2563eb;
-  }}
-
-  .dark .theme-root {{
-    --po-canvas: #161616;
-    --po-accent: #60a5fa;
-  }}
-}}
-
-@puppyone typography {{
-  :root {{
-    --po-text-size-content: 16px;
-    --po-text-size-conversation: 14px;
-    --po-code-font-size: 13px;
-    --po-terminal-font-size: 13px;
-  }}
-}}
-
-@puppyone markdown {{
-{}
-}}
-
-@puppyone csv {{}}
-",
-        compiler::DEFAULT_MARKDOWN_CSS
-    )
 }
 
 /// Node's `fs` error text (`ENOENT: no such file or directory, realpath '…'`),
@@ -290,15 +81,6 @@ fn node_error(error: &io::Error, syscall: &str, path: &Path) -> String {
         _ => return error.to_string(),
     };
     format!("{description}, {syscall} '{}'", path.display())
-}
-
-pub(super) fn sanitize(message: &str, root: &Path) -> String {
-    let mut replaced = message.replace(&root.display().to_string(), "<themes>");
-    if replaced.contains("<themes>\\") {
-        replaced = replaced.replace('\\', "/");
-    }
-    let units: Vec<u16> = replaced.encode_utf16().take(500).collect();
-    String::from_utf16_lossy(&units)
 }
 
 /// `path.resolve(root, dirname(importer), specifier)`, lexically.
@@ -697,50 +479,65 @@ fn humanize(stem: &str) -> String {
     }
 }
 
-/// `String.prototype.localeCompare` (ICU root collation) for file names:
-/// spaces, then punctuation in ICU order, digits, then letters ignoring
-/// case and accents; accents, then case (lower first) break ties.
-pub(super) fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
-    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
-    const PUNCTUATION: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
-    let key = |s: &str| {
-        let mut primary = Vec::new();
-        let mut secondary = Vec::new();
-        let mut tertiary = Vec::new();
-        for c in s.nfd() {
-            if is_combining_mark(c) {
-                if let Some(last) = secondary.last_mut() {
-                    *last = c as u32;
-                }
-                continue;
-            }
-            let weight = if c.is_whitespace() {
-                (0, 0)
-            } else if let Some(i) = PUNCTUATION.find(c) {
-                (1, i as u32)
-            } else if c.is_ascii_digit() {
-                (2, c as u32)
-            } else if c.is_alphabetic() {
-                (3, c.to_lowercase().next().unwrap_or(c) as u32)
-            } else {
-                (4, c as u32)
-            };
-            primary.push(weight);
-            secondary.push(0);
-            tertiary.push(u8::from(c.is_uppercase()));
-        }
-        (primary, secondary, tertiary)
-    };
-    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
-}
-
 #[cfg(test)]
 #[path = "."]
 mod integration_tests {
-    #[path = "service_parity_tests.rs"]
+    #[path = "reader_tests.rs"]
     mod parity_tests;
     use super::*;
+    use crate::platform::themes::folder::{locale_compare, sanitize};
     use core::prelude::v1::test;
+
+    #[derive(Debug, Default, PartialEq)]
+    pub(super) struct Snapshot {
+        pub themes: Vec<Theme>,
+        pub diagnostics: Vec<Diagnostic>,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub(super) struct Diagnostic {
+        pub source: String,
+        pub message: String,
+    }
+
+    /// `<data>/themes` as the product listed it: every entry the reader
+    /// loads, in folder order; what it refuses, and a repeated id, as
+    /// diagnostics.
+    pub(super) fn list(data: &Path) -> Snapshot {
+        std::fs::create_dir_all(data.join("themes")).unwrap();
+        let root = std::fs::canonicalize(data.join("themes")).unwrap();
+        let mut entries: Vec<(String, bool)> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let kind = e.file_type().ok()?;
+                (!kind.is_symlink()).then(|| (e.file_name().to_string_lossy().into_owned(), kind.is_dir()))
+            })
+            .collect();
+        entries.sort_by(|a, b| locale_compare(&a.0, &b.0));
+        entries.truncate(200);
+        let mut snapshot = Snapshot::default();
+        for (name, is_dir) in entries {
+            if is_dir && name == "puppyone-custom-css" {
+                continue;
+            }
+            let result = load_entry(&root, &name, is_dir).and_then(|theme| match theme {
+                Some(theme) if snapshot.themes.iter().any(|t| t.id == theme.id) => {
+                    Err(format!("Duplicate theme id: {}.", theme.id))
+                }
+                other => Ok(other),
+            });
+            match result {
+                Ok(Some(theme)) => snapshot.themes.push(theme),
+                Ok(None) => {}
+                Err(message) => snapshot.diagnostics.push(Diagnostic {
+                    source: name,
+                    message: sanitize(&message, &root),
+                }),
+            }
+        }
+        snapshot
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -773,9 +570,9 @@ mod integration_tests {
                 .join("fixtures/themes/folder"),
             &data.join("themes"),
         );
-        let snapshot = Service::new(data.clone()).list().unwrap();
+        let snapshot = list(&data);
         let oracle: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../fixtures/themes/oracle.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../../../fixtures/themes/oracle.json")).unwrap();
         let ids: Vec<&str> = snapshot.themes.iter().map(|t| t.id.as_str()).collect();
         let expected: Vec<&str> = oracle["themes"]
             .as_array()
@@ -847,53 +644,6 @@ mod integration_tests {
                 assert_eq!(actual.1, expected.1, "{}", actual.0);
             }
         }
-        assert_eq!(
-            std::fs::read_to_string(data.join("themes/README.md")).unwrap(),
-            "ignored\n"
-        );
-        assert!(data.join("themes/.puppyone-theme-guide-v1").exists());
-        let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn new_themes_are_numbered_selectable_and_complete() {
-        let data = temp("create");
-        let service = Service::new(data.clone());
-        let first = service.create().unwrap();
-        let second = service.create().unwrap();
-        assert_eq!(first.theme_id, "local.user.custom-theme");
-        assert_eq!(second.theme_id, "local.user.custom-theme-2");
-        assert!(second.path.ends_with("custom-theme-2/theme.css"));
-        assert_eq!(
-            std::fs::read_to_string(data.join("themes/README.md")).unwrap(),
-            GUIDE
-        );
-        let snapshot = service.list().unwrap();
-        assert!(
-            snapshot.diagnostics.is_empty(),
-            "{:?}",
-            snapshot.diagnostics
-        );
-        let theme = &snapshot.themes[1];
-        assert_eq!(theme.name, "Custom Theme 2");
-        assert_eq!(
-            theme.targets,
-            [
-                Target::Application,
-                Target::Typography,
-                Target::Markdown,
-                Target::Csv
-            ]
-        );
-        let [light, dark] = theme.application.clone().unwrap();
-        assert_eq!(
-            super::super::palette::project(&light, false)["accent"],
-            "#2563eb"
-        );
-        assert_eq!(
-            super::super::palette::project(&dark, true)["canvas"],
-            "#161616"
-        );
         let _ = std::fs::remove_dir_all(&data);
     }
 

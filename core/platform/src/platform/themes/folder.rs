@@ -4,11 +4,11 @@
 //! Schema (`theme.schema.json`), kept current so an editor checks and
 //! completes theme files offline, and the README.
 //!
-//! CSS themes from earlier versions are converted once: the old reader
-//! (`service`) reads one, `legacy` turns it into a family, the family is
-//! written next to it as `<name>.json` and the CSS moves to `css-backup/`.
-//! The conversion goes away one release after JSON themes ship.
-use super::{legacy, service};
+//! CSS themes from earlier versions are converted once: `legacy` reads one
+//! with the old reader and turns it into a family, the family is written
+//! next to it as `<name>.json` and the CSS moves to `css-backup/`. The
+//! conversion goes away one release after JSON themes ship.
+use super::legacy::{self, reader};
 use po_theme::file::{self as theme_file, Family};
 use std::{
     io,
@@ -24,14 +24,18 @@ pub const CSS_BACKUP: &str = "css-backup";
 pub const GUIDE: &str = include_str!("../../../../../assets/themes/README.md");
 const README: &str = "README.md";
 const GUIDE_MARKER: &str = ".puppyone-theme-guide-v2";
+/// How the guide of earlier versions (CSS themes) begins.
+const OLD_GUIDE_TITLE: &str = "# PuppyOne Sub Themes";
 /// The TS app's own compatibility folder: never a theme.
 const LEGACY_CUSTOM_DIRECTORY: &str = "puppyone-custom-css";
+/// The id the TS app gave that folder's CSS; a preference holding it is reset.
+pub const LEGACY_CUSTOM_THEME_ID: &str = "local.puppyone.custom-css";
 const STARTER: &str = "custom-theme";
 const PACKAGE_FILE: &str = "theme.json";
 const MAX_ENTRIES: usize = 200;
 const MAX_THEME_BYTES: u64 = 1024 * 1024;
 
-/// One `create` at a time picks the next free name.
+/// One folder change at a time: the guide, the next free name.
 static QUEUE: Mutex<()> = Mutex::new(());
 
 /// An installed family and the file it came from (relative to the folder).
@@ -96,23 +100,34 @@ impl Folder {
         self.root.clone()
     }
 
-    /// Create the folder, copy this version's guide in once and keep the
-    /// schema current.
+    /// Create the folder (inside the data directory, never a link out of
+    /// it), copy this version's guide in once and keep the schema current.
+    /// A README of the user's own is left alone; the guide of earlier
+    /// versions is replaced.
     pub fn ensure_root(&self) -> Result<PathBuf, String> {
-        let root = self.root.clone();
+        let message = |e: io::Error| e.to_string();
+        let data_dir = self.root.parent().unwrap_or(&self.root);
+        std::fs::create_dir_all(&self.root).map_err(message)?;
+        let data = std::fs::canonicalize(data_dir).map_err(message)?;
+        let root = std::fs::canonicalize(&self.root).map_err(message)?;
+        if root != data.join("themes") {
+            return Err("The themes folder must stay inside the app's data folder.".into());
+        }
         let message = |e: io::Error| sanitize(&e.to_string(), &root);
-        std::fs::create_dir_all(&root).map_err(message)?;
+        let _queue = QUEUE.lock().unwrap_or_else(|p| p.into_inner());
         if std::fs::symlink_metadata(root.join(GUIDE_MARKER)).is_err() {
-            service::write_atomic(&root, README, GUIDE).map_err(message)?;
-            service::write_atomic(&root, GUIDE_MARKER, "2\n").map_err(message)?;
+            let ours = match std::fs::read_to_string(root.join(README)) {
+                Ok(text) => text.starts_with(OLD_GUIDE_TITLE),
+                Err(e) => e.kind() == io::ErrorKind::NotFound,
+            };
+            if ours {
+                write_atomic(&root, README, GUIDE).map_err(message)?;
+            }
+            write_atomic(&root, GUIDE_MARKER, "2\n").map_err(message)?;
         }
         let schema = schema_text();
-        if std::fs::read_to_string(root.join(SCHEMA_FILE))
-            .ok()
-            .as_deref()
-            != Some(&schema)
-        {
-            service::write_atomic(&root, SCHEMA_FILE, &schema).map_err(message)?;
+        if std::fs::read_to_string(root.join(SCHEMA_FILE)).ok().as_deref() != Some(&schema) {
+            write_atomic(&root, SCHEMA_FILE, &schema).map_err(message)?;
         }
         Ok(root)
     }
@@ -245,7 +260,7 @@ fn entries(root: &Path) -> Result<Vec<(String, bool)>, String> {
             !(*is_dir && (name == CSS_BACKUP || name == LEGACY_CUSTOM_DIRECTORY))
         })
         .collect();
-    entries.sort_by(|a, b| service::locale_compare(&a.0, &b.0));
+    entries.sort_by(|a, b| locale_compare(&a.0, &b.0));
     entries.truncate(MAX_ENTRIES);
     Ok(entries)
 }
@@ -303,11 +318,11 @@ fn convert_css(root: &Path, out: &mut Vec<Diagnostic>) {
             report(Message::NameTaken(target));
             continue;
         }
-        let theme = match service::load_entry(root, &name, is_dir) {
+        let theme = match reader::load_entry(root, &name, is_dir) {
             Ok(Some(theme)) => theme,
             Ok(None) => continue,
             Err(e) => {
-                report(Message::NotConverted(service::sanitize(&e, root)));
+                report(Message::NotConverted(sanitize(&e, root)));
                 continue;
             }
         };
@@ -350,9 +365,74 @@ fn keep(root: &Path, name: &str) -> io::Result<()> {
     std::fs::rename(root.join(name), destination)
 }
 
-fn sanitize(message: &str, root: &Path) -> String {
-    service::sanitize(message, root)
+
+/// Write `name` in `directory` through a temporary file.
+fn write_atomic(directory: &Path, name: &str, content: &str) -> io::Result<()> {
+    let temp = directory.join(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut file| io::Write::write_all(&mut file, content.as_bytes()))
+        .and_then(|()| std::fs::rename(&temp, directory.join(name)));
+    let _ = std::fs::remove_file(&temp);
+    result
 }
+
+/// `message` without the folder's own path (`<themes>` instead), at most
+/// 500 UTF-16 units, as Settings shows it.
+pub(crate) fn sanitize(message: &str, root: &Path) -> String {
+    let mut replaced = message.replace(&root.display().to_string(), "<themes>");
+    if replaced.contains("<themes>\\") {
+        replaced = replaced.replace('\\', "/");
+    }
+    let units: Vec<u16> = replaced.encode_utf16().take(500).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// `String.prototype.localeCompare` (ICU root collation) for file names:
+/// spaces, then punctuation in ICU order, digits, then letters ignoring
+/// case and accents; accents, then case (lower first) break ties.
+pub(crate) fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    const PUNCTUATION: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+    let key = |s: &str| {
+        let mut primary = Vec::new();
+        let mut secondary = Vec::new();
+        let mut tertiary = Vec::new();
+        for c in s.nfd() {
+            if is_combining_mark(c) {
+                if let Some(last) = secondary.last_mut() {
+                    *last = c as u32;
+                }
+                continue;
+            }
+            let weight = if c.is_whitespace() {
+                (0, 0)
+            } else if let Some(i) = PUNCTUATION.find(c) {
+                (1, i as u32)
+            } else if c.is_ascii_digit() {
+                (2, c as u32)
+            } else if c.is_alphabetic() {
+                (3, c.to_lowercase().next().unwrap_or(c) as u32)
+            } else {
+                (4, c as u32)
+            };
+            primary.push(weight);
+            secondary.push(0);
+            tertiary.push(u8::from(c.is_uppercase()));
+        }
+        (primary, secondary, tertiary)
+    };
+    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
+}
+
 
 #[cfg(test)]
 #[path = "folder_tests.rs"]

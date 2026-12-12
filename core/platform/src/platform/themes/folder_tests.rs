@@ -57,6 +57,28 @@ fn the_folder_keeps_the_guide_once_and_the_schema_current() {
 }
 
 #[test]
+fn the_old_guide_is_replaced_but_a_readme_of_ones_own_is_not() {
+    for (readme, replaced) in [("# PuppyOne Sub Themes\n\nold guide", true), ("# My notes\n", false)] {
+        let (_dir, data) = fresh();
+        write(&data.join("themes/README.md"), readme);
+        Folder::new(data.clone()).ensure_root().unwrap();
+        let now = std::fs::read_to_string(data.join("themes/README.md")).unwrap();
+        assert_eq!(now == GUIDE, replaced, "{readme}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_themes_folder_linked_out_of_the_data_folder_is_refused() {
+    let (_dir, data) = fresh();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), data.join("themes")).unwrap();
+    let error = Folder::new(data).list().unwrap_err();
+    assert!(error.contains("inside the app"), "{error}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn the_guides_example_is_a_theme_without_a_problem() {
     let example = GUIDE
         .split("```json\n")

@@ -1,12 +1,11 @@
-//! Project an installed Sub Theme's Application declarations onto the native
-//! palette (`Theme::from_tokens`), the way `tools/import-themes.mjs` projects
-//! the built-in ones: the Neutral fallback sits underneath, the theme's
-//! declarations cascade over it, and every `--po-*` the palette reads is
-//! resolved to an sRGB colour.
+//! A CSS theme's Application colours resolved the way the product's cascade
+//! did: Neutral's declarations (`neutral.css`) underneath, the theme's over
+//! them, every `var()` substituted and the result read as an sRGB colour.
 use super::{css, value};
 use std::{collections::HashMap, sync::OnceLock};
 
-/// tools/css-tokens.mjs `PALETTE_TOKENS`.
+/// The colours the product projected onto its palette.
+#[cfg(test)]
 pub const PALETTE_TOKENS: [&str; 75] = [
     "surface-canvas",
     "surface-chrome",
@@ -108,12 +107,12 @@ pub(super) fn semantic_aliases() -> impl Iterator<Item = (&'static str, String)>
         )))
 }
 
-pub const NEUTRAL_CSS: &str = include_str!("../../../../../assets/themes/builtin/default-neutral.css");
+pub const NEUTRAL_CSS: &str = include_str!("neutral.css");
 
 pub type Declarations = Vec<(String, String)>;
 
 /// The `:root` and `.dark .theme-root` blocks of a theme's
-/// `@puppyone application` (`applicationBlocks` in tools/css-tokens.mjs).
+/// `@puppyone application`.
 pub fn application_blocks(text: &str) -> (Declarations, Declarations) {
     let Ok(root) = css::parse(text, "theme.css") else {
         return Default::default();
@@ -168,6 +167,7 @@ pub(super) fn resolve(vars: &HashMap<&str, &str>, name: &str, dark: bool) -> Opt
 /// The palette tokens (`name` without `--po-`, formatted colour) of
 /// `declared` (in cascade order) over the Neutral fallback. A token whose
 /// value the native palette cannot evaluate keeps the Neutral value.
+#[cfg(test)]
 pub fn project(declared: &[(String, String)], dark: bool) -> HashMap<String, String> {
     let (light, dark_blocks) = neutral();
     let mut base: HashMap<&str, &str> = HashMap::new();
@@ -190,65 +190,4 @@ pub fn project(declared: &[(String, String)], dark: bool) -> HashMap<String, Str
             ((*name).to_owned(), value)
         })
         .collect()
-}
-
-#[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn the_built_in_themes_project_exactly_as_the_importer_did() {
-        #[derive(serde::Deserialize)]
-        struct Pack {
-            id: String,
-            light: HashMap<String, String>,
-            dark: HashMap<String, String>,
-        }
-        #[derive(serde::Deserialize)]
-        struct File {
-            packs: Vec<Pack>,
-        }
-        let file: File = serde_json::from_str(include_str!("../../../../../assets/themes.json")).unwrap();
-        let sources = [
-            ("default.neutral", NEUTRAL_CSS),
-            (
-                "default.warm",
-                include_str!("../../../../../assets/themes/builtin/default-warm.css"),
-            ),
-            (
-                "default.graphite",
-                include_str!("../../../../../assets/themes/builtin/default-graphite.css"),
-            ),
-            (
-                "default.github",
-                include_str!("../../../../../assets/themes/builtin/default-github.css"),
-            ),
-            (
-                "default.newspaper",
-                include_str!("../../../../../assets/themes/builtin/default-newspaper.css"),
-            ),
-        ];
-        let normal = |v: &str| {
-            value::tokenize(v)
-                .and_then(|t| value::color(&t, false))
-                .map(value::format)
-                .unwrap_or_else(|| panic!("{v}"))
-        };
-        assert_eq!(file.packs.len(), sources.len());
-        for (id, text) in sources {
-            let pack = file.packs.iter().find(|p| p.id == id).unwrap();
-            let (light, dark) = application_blocks(text);
-            let both: Declarations = light.iter().chain(dark.iter()).cloned().collect();
-            for (expected, projected) in [
-                (&pack.light, project(&light, false)),
-                (&pack.dark, project(&both, true)),
-            ] {
-                assert_eq!(expected.len(), projected.len(), "{id}");
-                for (name, value) in expected {
-                    assert_eq!(normal(value), projected[name], "{id} {name}");
-                }
-            }
-        }
-    }
 }

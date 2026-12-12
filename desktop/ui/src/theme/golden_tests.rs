@@ -1,10 +1,11 @@
-//! Golden sample of every built-in theme's native palette, taken from the
-//! CSS pipeline before the move to JSON themes. Each theme and mode records
-//! the `Theme` the app paints with (plain, and adapted for the ADE View) and
-//! the `--po-*` values handed to web content. Whatever replaces the pipeline
-//! must reproduce it.
+//! Golden sample of every built-in theme's native palette. Each theme and
+//! mode records the `Theme` the app paints with (plain, and adapted for the
+//! ADE View) and the `--po-*` values handed to web content. It was taken
+//! from the CSS pipeline, and the JSON themes reproduced it exactly; that
+//! pipeline is gone, so the sample now guards against drift.
 //!
-//! `PUPPYONE_UPDATE_THEME_GOLDEN=1` rewrites `fixtures/themes/golden/palette.json`.
+//! `PUPPYONE_UPDATE_THEME_GOLDEN=1` rewrites `fixtures/themes/golden/palette.json`
+//! after an intended change.
 use super::*;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;

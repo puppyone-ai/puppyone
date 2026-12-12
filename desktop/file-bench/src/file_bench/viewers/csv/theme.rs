@@ -1,6 +1,5 @@
 //! The CSV viewer's presentation contract, typed (`csv-table-editor.css` and
-//! the shared `editable-table.css`, resolved by
-//! `tools/import-editor-theme.mjs --csv` into assets/editor/csv-theme.json).
+//! the shared `editable-table.css`), over the theme's `table` section.
 use crate::{
     file_bench::{
         engines::table::style::EditableTableStyle,

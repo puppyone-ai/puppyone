@@ -188,7 +188,7 @@ const CSV: [&str; 14] = [
     "--po-editable-table-cell-focus-ring",
 ];
 
-/// `shared/markdown-theme-contract.json` (assets/themes/markdown-contract.json).
+/// `shared/markdown-theme-contract.json` (`markdown-contract.json` next to this file).
 struct MarkdownContract {
     tokens: HashSet<String>,
     size_roles: Vec<String>,
@@ -221,9 +221,7 @@ fn markdown() -> &'static MarkdownContract {
             #[serde(rename = "sizePresets")]
             size_presets: Presets,
         }
-        let file: File = serde_json::from_str(include_str!(
-            "../../../../../assets/themes/markdown-contract.json"
-        ))
+        let file: File = serde_json::from_str(include_str!("markdown-contract.json"))
         .expect("Markdown theme contract");
         let presets = file.size_presets.choices;
         let mut integer_sizes: HashSet<String> = file.integer_sizes.iter().cloned().collect();
@@ -262,7 +260,7 @@ fn markdown() -> &'static MarkdownContract {
 
 /// `DEFAULT_MARKDOWN_THEME_CSS`: the Neutral Markdown profile new themes
 /// start from and partial themes are completed with.
-pub const DEFAULT_MARKDOWN_CSS: &str = include_str!("../../../../../assets/themes/markdown-defaults.css");
+pub const DEFAULT_MARKDOWN_CSS: &str = include_str!("markdown-defaults.css");
 
 const ROOT_ALIASES: [&str; 5] = [".theme-root", ":root", "html", "body", "#write"];
 
