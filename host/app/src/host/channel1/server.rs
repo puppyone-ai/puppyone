@@ -4,7 +4,9 @@
 //! Enforces `Capability::Agent` on every request, isolates durable session/run
 //! state strictly per `folder_id`, deduplicates retries by `request_id`, and
 //! serves cursor-ordered (`after_seq`) events across reconnects.
-use super::artifact_discovery::{WorkspaceArtifactSnapshot, diff_turn_artifacts};
+use super::artifact_discovery::{
+    PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
+};
 use super::protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_V2_OPS, AgentSessionRequest, AgentSessionResponse,
 };
@@ -231,6 +233,7 @@ impl HostRunSink {
         };
         let discovered = pending_scan
             .map(|(before, excluded)| {
+                let before = before.wait();
                 let after = WorkspaceArtifactSnapshot::capture(before.root());
                 diff_turn_artifacts(&before, &after, &self.run_id, &excluded)
             })
@@ -326,6 +329,7 @@ impl HostRunSink {
         };
         let discovered = pending_scan
             .map(|(before, excluded)| {
+                let before = before.wait();
                 let after = WorkspaceArtifactSnapshot::capture(before.root());
                 diff_turn_artifacts(&before, &after, &self.run_id, &excluded)
             })
@@ -362,6 +366,13 @@ impl HostRunSink {
 /// synchronous unit tests can implement [`Self::execute`] and rely on the
 /// default [`Self::start_turn`] bridge.
 pub trait HostAgentExecutor: Send + Sync {
+    /// The executor's engine finds each turn's new artifacts itself (and
+    /// reports them as artifact activities), so Channel 1 does not walk the
+    /// workspace for them too.
+    fn projects_artifacts(&self) -> bool {
+        false
+    }
+
     fn providers(&self) -> Vec<ProviderCapability>;
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError>;
     fn resolve_approval(
@@ -759,7 +770,7 @@ struct FolderStore {
     intents: HashMap<String, blake3::Hash>,
     preparing: HashMap<String, std::sync::Weak<Mutex<()>>>,
     events_by_run: HashMap<String, Vec<RunEvent>>,
-    artifact_snapshots_by_run: HashMap<String, WorkspaceArtifactSnapshot>,
+    artifact_snapshots_by_run: HashMap<String, PendingArtifactSnapshot>,
     staged_refs_by_token: HashMap<String, DraftReference>,
     bg_processes: HashMap<String, BackgroundProcessEntry>,
     next_id: u64,
@@ -2087,10 +2098,16 @@ impl HostAgentSessionService {
         };
 
         drop(reservation);
+        // One walk per turn, never before the receipt: an engine that finds
+        // its turns' artifacts itself is not walked here at all; for any
+        // other executor the walk runs on its own thread and the turn's end
+        // waits for it. The home folder and personal libraries are never
+        // walked (`can_scan`).
         let pre_snapshot = folder_root
             .as_deref()
-            .filter(|root| root.is_dir())
-            .map(WorkspaceArtifactSnapshot::capture);
+            .filter(|_| !self.executor.projects_artifacts())
+            .filter(|root| can_scan(root))
+            .map(PendingArtifactSnapshot::start);
         if let Some(snapshot) = pre_snapshot {
             let mut folders = self.folders.lock().unwrap();
             if let Some(store) = folders.get_mut(folder_id) {

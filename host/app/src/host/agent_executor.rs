@@ -380,6 +380,12 @@ impl RuntimeHostAgentExecutor {
 }
 
 impl HostAgentExecutor for RuntimeHostAgentExecutor {
+    /// The Core walks each turn's workspace and reports new artifacts as
+    /// artifact activities, which the run projector publishes.
+    fn projects_artifacts(&self) -> bool {
+        true
+    }
+
     fn providers(&self) -> Vec<ProviderCapability> {
         self.driver.discover_providers().unwrap_or_default()
     }

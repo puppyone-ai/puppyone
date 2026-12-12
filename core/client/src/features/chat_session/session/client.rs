@@ -134,8 +134,13 @@ fn merge(
     merged.reconnecting = status.reconnecting;
     merged.wake_state = status.wake_state;
     merged.can_release = status.can_release && !merged.submitting;
-    merged.pending_request_id = status.pending_request_id;
-    merged.pending_prompt = status.pending_prompt;
+    // A turn this client sent shows at once, before the machine answers;
+    // it gives way to the machine's own copy once the display has it.
+    if !client_turn_pending(&merged, display) {
+        merged.pending_request_id = status.pending_request_id;
+        merged.pending_prompt = status.pending_prompt;
+        merged.pending_run_id = None;
+    }
     merged.diagnostic = status.diagnostic;
     merged.exceptional_state = status.exceptional_state;
     merged.exceptional_code = status.exceptional_code;
@@ -146,11 +151,24 @@ fn merge(
     merged.agent = status.agent.map(|mut agent| {
         agent.draft = merged.draft.clone();
         agent.draft_mentions = merged.draft_mentions.clone();
+        agent.submitting |= merged.submitting;
+        if merged.pending_request_id.is_some() {
+            agent.pending_prompt.clone_from(&merged.pending_prompt);
+        }
         agent.projection = display.clone();
         agent
     });
     merged.reference_previews = status.reference_previews;
     merged
+}
+
+/// The client sent a turn the display does not show yet.
+fn client_turn_pending(state: &UnifiedSessionState, display: &AgentProjection) -> bool {
+    state.pending_request_id.is_some()
+        && !state
+            .pending_run_id
+            .as_deref()
+            .is_some_and(|run| display.turns.iter().any(|turn| turn.id == run))
 }
 
 /// The chat's session client, the same for every machine.
@@ -219,6 +237,9 @@ impl UnifiedSessionController {
             s.selected_provider_id = next_provider;
             s.error = None;
             s.diagnostic = None;
+            s.pending_request_id = None;
+            s.pending_prompt = None;
+            s.pending_run_id = None;
         });
     }
 
@@ -245,7 +266,21 @@ impl UnifiedSessionController {
         let mut base = self.core.state.lock().unwrap().clone();
         base.capabilities = port.capabilities();
         let pushes = self.core.pushes.load(Ordering::SeqCst);
+        let shown = base
+            .pending_run_id
+            .clone()
+            .filter(|_| !client_turn_pending(&base, &display));
         let mut state = merge(base, status, &display, pushes);
+        if let Some(shown) = shown {
+            // The display shows the sent turn now: it no longer goes out
+            // (unless another turn went out since).
+            let mut own = self.core.state.lock().unwrap();
+            if own.pending_run_id.as_deref() == Some(shown.as_str()) {
+                own.pending_request_id = None;
+                own.pending_prompt = None;
+                own.pending_run_id = None;
+            }
+        }
         match state.agent.as_ref() {
             // A machine that stages references reports them with its state.
             Some(agent) => state.references = agent.references.clone(),

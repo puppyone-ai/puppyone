@@ -27,7 +27,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use po_workspace::workspace::hosts::agent_session::{
-    WorkspaceArtifactSnapshot, diff_turn_artifacts,
+    PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
 };
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
@@ -567,14 +567,15 @@ impl AgentSessionRuntime {
                 }
             }
             EventPayload::TurnStarted(_) => {
+                // The one walk of this turn's workspace before it runs; it
+                // goes on its own thread so the engine (every session's
+                // events, the receipt) never waits for it. The home folder
+                // and personal libraries are never walked (`can_scan`).
                 let workspace_root = session.workspace_root();
-                if !workspace_root.is_empty() {
-                    let root = std::path::Path::new(&workspace_root);
-                    if root.is_dir() {
-                        session.state_mut().active_turn_artifact_snapshot =
-                            Some(WorkspaceArtifactSnapshot::capture(root));
-                    }
-                }
+                let root = std::path::Path::new(&workspace_root);
+                session.state_mut().active_turn_artifact_snapshot =
+                    (!workspace_root.is_empty() && can_scan(root))
+                        .then(|| PendingArtifactSnapshot::start(root));
                 let pending_prompt = session.pending_prompt();
                 if let Some(prompt) = pending_prompt.as_deref() {
                     apply_provisional_title(session, prompt);
@@ -624,7 +625,7 @@ impl AgentSessionRuntime {
                         && let Some(before) = pre_snapshot
                         && let Some(turn_id) = turn.as_deref()
                     {
-                        self.emit_turn_fs_diff_artifacts(session, turn_id, &before);
+                        self.emit_turn_fs_diff_artifacts(session, turn_id, &before.wait());
                     }
                     if is_completed {
                         schedule_auto_title = true;

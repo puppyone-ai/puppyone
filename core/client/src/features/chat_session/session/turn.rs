@@ -6,8 +6,8 @@
 use super::client::UnifiedSessionController;
 use super::state::UnifiedSessionState;
 use crate::agent::contract::session_port::{
-    InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionVisibility,
-    SubmitTurn,
+    InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionPortErrorCode,
+    SessionVisibility, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
 
@@ -86,7 +86,13 @@ impl UnifiedSessionController {
         };
         turn.validate_for(&snap.capabilities)?;
         let request_id = turn.request_id.clone();
+        let prompt = turn.prompt_text();
         self.core.patch(|s| {
+            // The message shows at once, as what is going out (never as a
+            // run: the machine makes the run).
+            s.pending_request_id = Some(request_id.clone());
+            s.pending_prompt = Some(prompt);
+            s.pending_run_id = None;
             s.submitting = true;
             s.draft.clear();
             s.draft_mentions.clear();
@@ -94,19 +100,45 @@ impl UnifiedSessionController {
         });
         port.sync_draft("", &[]);
         let core = self.core.clone();
+        let sent_id = request_id.clone();
         self.dispatch(move || {
             let sent = port.submit(turn);
+            let mut restored = None;
             core.patch(|s| {
                 s.submitting = false;
+                let ours = s.pending_request_id.as_deref() == Some(sent_id.as_str());
                 match sent {
                     Ok(run) => {
                         if s.session_id.is_none() && !run.session_id.is_empty() {
                             s.session_id = Some(run.session_id);
                         }
+                        if ours {
+                            s.pending_run_id = Some(run.id);
+                        }
                     }
-                    Err(err) => s.error = Some(err),
+                    Err(err) => {
+                        if ours {
+                            s.pending_request_id = None;
+                            s.pending_prompt = None;
+                            s.pending_run_id = None;
+                        }
+                        // A refused turn comes back to the composer, unless
+                        // the person already wrote something new. When it may
+                        // have reached the machine after all, it does not:
+                        // sending it again could run it twice.
+                        let maybe_delivered = err.code == SessionPortErrorCode::OutcomeUnknown;
+                        if ours && !maybe_delivered && s.draft.is_empty() {
+                            s.draft = snap.draft.clone();
+                            s.draft_mentions = snap.draft_mentions.clone();
+                            restored = Some((snap.draft.clone(), snap.draft_mentions.clone()));
+                        }
+                        s.error = Some(err);
+                    }
                 }
             });
+            if let Some((draft, mentions)) = restored {
+                port.sync_draft(&draft, &mentions);
+            }
             core.follow();
         });
         Ok(request_id)

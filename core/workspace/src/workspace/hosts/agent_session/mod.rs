@@ -6,7 +6,9 @@
 //! (`puppyone-files`), reusing [`crate::agent::contract::session_port`] with
 //! zero duplicated DTOs.
 pub mod artifact_discovery;
-pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
+pub use artifact_discovery::{
+    FileStamp, PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
+};
 pub mod bridge;
 pub mod client;
 /// Channel 1 golden contract shared with the Cloud's Python client.

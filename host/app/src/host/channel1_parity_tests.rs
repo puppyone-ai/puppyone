@@ -695,3 +695,62 @@ fn channel1_local_socket_covers_all_8_session_operations() {
         }
     );
 }
+
+/// A turn walks its workspace once before and once after it runs, both by
+/// the Core (Channel 1 leaves artifacts to the engine), and the receipt
+/// never waits for a walk, however slow. (This fake engine finishes a
+/// "hello" turn inside its start call, so the receipt is timed on a turn
+/// that keeps running, as a real Agent's does.)
+#[test]
+fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
+    use crate::workspace::hosts::agent_session::artifact_discovery::scan_observer;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("README.md"), "# Walks\n").unwrap();
+    let workspace = crate::platform::paths::canonical_user_path(&workspace).unwrap();
+    let walk = Duration::from_millis(1_500);
+    scan_observer::slow_down(&workspace, walk);
+
+    let (host, server) = start_parity_host(&data);
+    let port = HostClient::local_socket(
+        data.clone(),
+        workspace.to_string_lossy().into_owned(),
+        Some(TEST_VERSION.to_owned()),
+    );
+    port.select_provider("codex");
+
+    // A turn that keeps running: its receipt comes back while the Core
+    // walks the workspace on its own thread.
+    let sent = Instant::now();
+    let running = port
+        .submit(turn_text("walk-1", None, "endless walks"))
+        .expect("submit");
+    let receipt = sent.elapsed();
+    let sid = running.session_id.clone();
+    wait_until("the turn runs", Duration::from_secs(5), || port.status(Some(&sid)).running);
+    port.control(&running.id, SessionControlAction::Stop)
+        .expect("stop");
+    wait_until("the turn stops", Duration::from_secs(10), || !port.status(Some(&sid)).running);
+    let walks_for_stopped_turn = scan_observer::walks(&workspace);
+
+    // A finished turn: one walk before, one after, nothing by Channel 1.
+    port.submit(turn_text("walk-2", Some(sid.clone()), "hello walks"))
+        .expect("submit");
+    wait_until("the walked turn ends", Duration::from_secs(15), || {
+        !port.status(Some(&sid)).running
+            && read_all_assistant_texts(&port, &sid)
+                .iter()
+                .any(|t| t == "Answer to hello walks")
+    });
+    let walks_for_finished_turn = scan_observer::walks(&workspace) - walks_for_stopped_turn;
+    drop(port);
+    runtime().block_on(server.stop());
+    runtime().block_on(host.shutdown());
+
+    assert!(receipt < walk / 2, "the receipt waited {receipt:?} for a walk");
+    assert_eq!(walks_for_stopped_turn, 1, "a stopped turn: the walk before it only");
+    assert_eq!(walks_for_finished_turn, 2, "a finished turn: one walk before, one after");
+}

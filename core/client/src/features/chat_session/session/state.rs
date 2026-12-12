@@ -29,6 +29,9 @@ pub struct UnifiedSessionState {
     pub draft_mentions: Vec<PromptMention>,
     pub pending_request_id: Option<String>,
     pub pending_prompt: Option<String>,
+    /// The run the machine created for the client's own pending turn; the
+    /// pending message gives way once the display shows that run.
+    pub pending_run_id: Option<String>,
     pub shared: bool,
     pub current_user_id: Option<String>,
     pub owner_user_id: Option<String>,

@@ -84,9 +84,10 @@ pub struct SessionState {
     /// hijack each other's live or retired session.
     pub lease_owner: Option<String>,
     /// Pre-turn bounded snapshot of workspace visual/document artifacts used for
-    /// provider-agnostic Turn FS-Diff artifact discovery on turn completion.
+    /// provider-agnostic Turn FS-Diff artifact discovery on turn completion
+    /// (walked on its own thread; the turn's end waits for it).
     pub active_turn_artifact_snapshot:
-        Option<po_workspace::workspace::hosts::agent_session::WorkspaceArtifactSnapshot>,
+        Option<po_workspace::workspace::hosts::agent_session::PendingArtifactSnapshot>,
     /// `true` when this session was initiated remotely and its native CLI
     /// process runs inside `exec::FolderSandbox`. Remote guests may submit new
     /// turns ONLY to sandboxed sessions; unsandboxed local sessions allow
