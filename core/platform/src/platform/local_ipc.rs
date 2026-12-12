@@ -91,6 +91,64 @@ pub struct Listener {
     inner: UnixListener,
     #[cfg(not(unix))]
     inner: TcpListener,
+    #[cfg(not(unix))]
+    endpoint: PathBuf,
+    #[cfg(not(unix))]
+    descriptor: String,
+}
+
+#[cfg(not(unix))]
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Ok(current) = std::fs::read_to_string(&self.endpoint)
+            && current == self.descriptor
+        {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn parse_endpoint_descriptor(text: &str) -> io::Result<(u16, Option<u32>)> {
+    let mut lines = text.lines();
+    let port: u16 = lines
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid control port"))?;
+    let pid = lines.next().and_then(|line| line.trim().parse::<u32>().ok());
+    Ok((port, pid))
+}
+
+#[cfg(not(unix))]
+fn write_endpoint_atomically(endpoint: &Path, descriptor: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    let parent = endpoint.parent().unwrap_or_else(|| Path::new("."));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = parent.join(format!(
+        ".{}.tmp.{}.{}",
+        endpoint
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("ipc"),
+        std::process::id(),
+        stamp
+    ));
+    {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(descriptor.as_bytes())?;
+        file.sync_all()?;
+    }
+    let _ = super::fs::set_private_file_permissions(&temp);
+    if let Err(err) = std::fs::rename(&temp, endpoint) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 impl Listener {
@@ -112,9 +170,13 @@ impl Listener {
         {
             let inner = TcpListener::bind(("127.0.0.1", 0)).await?;
             let port = inner.local_addr()?.port();
-            std::fs::write(endpoint, port.to_string())?;
-            let _ = super::fs::set_private_file_permissions(endpoint);
-            Ok(Self { inner })
+            let descriptor = format!("{port}\n{}", std::process::id());
+            write_endpoint_atomically(endpoint, &descriptor)?;
+            Ok(Self {
+                inner,
+                endpoint: endpoint.to_path_buf(),
+                descriptor,
+            })
         }
     }
 
@@ -136,12 +198,72 @@ pub async fn connect(endpoint: &Path) -> io::Result<Stream> {
     #[cfg(not(unix))]
     {
         let port_text = std::fs::read_to_string(endpoint)?;
-        let port: u16 = port_text
-            .trim()
-            .parse()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid control port"))?;
+        let (port, pid) = parse_endpoint_descriptor(&port_text)?;
+        if let Some(pid) = pid
+            && !super::process::is_alive(pid)
+        {
+            let _ = std::fs::remove_file(endpoint);
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "stale local IPC endpoint (owner process is no longer running)",
+            ));
+        }
         Ok(Stream {
             inner: TcpStream::connect(("127.0.0.1", port)).await?,
         })
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn bind_and_connect_round_trip_and_drop_cleans_up() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = named_endpoint_path(dir.path(), "test.sock");
+        rt.block_on(async {
+            let listener = Listener::bind(&endpoint).await.unwrap();
+            let accept = tokio::spawn(async move { listener.accept().await });
+            let _client = connect(&endpoint).await.unwrap();
+            let _server = accept.await.unwrap().unwrap();
+        });
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn stale_dead_pid_endpoint_fails_fast_and_removes_file() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = named_endpoint_path(dir.path(), "stale.sock");
+        // Spawn a short-lived process so we have a guaranteed-dead PID.
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let dead_pid = child.id();
+        let _ = child.wait();
+        std::fs::write(&endpoint, format!("65530\n{dead_pid}")).unwrap();
+
+        let started = std::time::Instant::now();
+        let err = rt.block_on(connect(&endpoint)).err().expect("stale endpoint must fail");
+        let elapsed = started.elapsed();
+        assert_eq!(err.kind(), io::ErrorKind::ConnectionRefused);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "stale dead-PID endpoint should fail fast without TCP retry stall, took {elapsed:?}"
+        );
+        assert!(
+            !endpoint.exists(),
+            "stale endpoint file should be removed after dead-PID detection"
+        );
     }
 }

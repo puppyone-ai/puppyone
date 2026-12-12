@@ -1106,10 +1106,9 @@ impl AgentHostRuntimeDriver {
         }
     }
 
-    /// Creates a driver attached to the Window process's existing
-    /// [`AgentHostHandle`] without starting a second Agent runtime (Phase 1).
-    /// Root authorization is owned strictly by `SharedAgentScope` via
-    /// `AgentHostHandle::configure_remote_guest`.
+    /// Creates a driver attached to an existing [`AgentHostHandle`] without
+    /// starting a second Agent runtime. Its window is a remote guest limited
+    /// to the shared folders the Host's Channel 1 server resolved.
     pub fn with_handle(handle: AgentHostHandle) -> Self {
         Self::with_handle_and_models(handle, None)
     }
@@ -1122,6 +1121,17 @@ impl AgentHostRuntimeDriver {
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
         Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, true)
+    }
+
+    /// A cloud computer's Channel 1 driver. The computer is its owner's
+    /// alone and only the owner reaches it (through the Cloud), so the
+    /// folder the Channel 1 server resolved opens as the owner's: no guest
+    /// sandbox, the computer itself is the boundary.
+    pub fn with_owner_handle_and_models(
+        handle: AgentHostHandle,
+        model_connections: Option<Arc<ModelConnectionService>>,
+    ) -> Self {
+        Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, false)
     }
 
     /// Local-computer Channel 1 driver running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
@@ -1252,15 +1262,20 @@ impl AgentHostRuntimeDriver {
         Ok(reply)
     }
 
+    /// Opens `root_path` for this driver's window on first use. Remote roots
+    /// come from the Host's Channel 1 server, which hands over only the
+    /// folder it resolved from an active `folder.agent` grant; a guest window
+    /// may use exactly the roots it has been given, sandboxed to them.
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
         let root_str = root_path.to_string_lossy().into_owned();
-        if self.managed_guest_roots {
-            return Ok(root_str);
-        }
         let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {
-            handle.authorize_roots(self.window_id, set.iter().cloned());
+            if self.managed_guest_roots {
+                handle.configure_remote_guest(self.window_id, set.iter().cloned());
+            } else {
+                handle.authorize_roots(self.window_id, set.iter().cloned());
+            }
         }
         Ok(root_str)
     }
@@ -2717,10 +2732,36 @@ pub fn build_window_host_agent_executor_with_models(
     handle: AgentHostHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
 ) -> Arc<dyn HostAgentExecutor> {
-    let driver = Arc::new(AgentHostRuntimeDriver::with_handle_and_models(
-        handle,
-        model_connections,
-    ));
+    build_remote_host_agent_executor_with_models(handle, model_connections, RemoteTurns::Guest)
+}
+
+/// Who turns arriving over Channel 1 (from another computer or the Cloud)
+/// run as on this Host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteTurns {
+    /// A person's computer: another computer is a guest, sandboxed to the
+    /// shared folder (the in-process Built-in Agent refuses it).
+    Guest,
+    /// A cloud computer: only its owner reaches it, so turns run as the
+    /// owner's, Built-in Agent included.
+    Owner,
+}
+
+/// Channel 1 executor backed by the shared [`AgentHostHandle`] and
+/// [`ModelConnectionService`], running remote turns as `turns` says.
+pub fn build_remote_host_agent_executor_with_models(
+    handle: AgentHostHandle,
+    model_connections: Option<Arc<ModelConnectionService>>,
+    turns: RemoteTurns,
+) -> Arc<dyn HostAgentExecutor> {
+    let driver = Arc::new(match turns {
+        RemoteTurns::Guest => {
+            AgentHostRuntimeDriver::with_handle_and_models(handle, model_connections)
+        }
+        RemoteTurns::Owner => {
+            AgentHostRuntimeDriver::with_owner_handle_and_models(handle, model_connections)
+        }
+    });
     Arc::new(RuntimeHostAgentExecutor::new(driver))
 }
 
@@ -3820,10 +3861,92 @@ mod integration_tests {
         assert_eq!(driver.seen_roots.lock().unwrap().as_slice(), &[canonical]);
     }
 
+    /// Sends one turn over real russh to a Host whose Channel 1 executor is
+    /// `turns`, with no window or root set up beforehand, until it ends.
+    /// Answers how it ended, the shared folder, and the sandbox of the Agent
+    /// that took the turn (the last one the engine started).
+    fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>) {
+        use crate::agent::contract::session_port::apply_run_event;
+        let temp = tempfile::tempdir().unwrap();
+        let shared_root = temp.path().join("granted-repo");
+        std::fs::create_dir_all(&shared_root).unwrap();
+        let root = shared_root.canonicalize().unwrap();
+        let sandboxes = Sandboxes::default();
+        let host = start_observed_host(
+            temp.path().join("records/chats.sqlite"),
+            false,
+            sandboxes.clone(),
+        );
+        let executor = build_remote_host_agent_executor_with_models(host.clone(), None, turns);
+        let cloud = fake_with_agent_executor(root.clone(), executor);
+        let hosts = Hosts::new(cloud);
+        let port = runtime()
+            .block_on(hosts.agent_session(FOLDER))
+            .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+            .expect("Channel 1 port over real russh");
+
+        let mut run = port
+            .submit(SubmitTurn {
+                request_id: "req-remote-turn-1".into(),
+                provider_id: Some("codex".into()),
+                parts: vec![InputPart::Text {
+                    text: "Hello from another computer".into(),
+                }],
+                ..SubmitTurn::default()
+            })
+            .expect("the turn is accepted");
+        while !run.state.is_terminal() {
+            for event in port.poll_events(&run.id, run.sequence).expect("events") {
+                apply_run_event(&mut run, &event);
+            }
+        }
+        runtime().block_on(host.shutdown());
+        let sandbox = sandboxes
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("an Agent started");
+        (run.state, root, sandbox)
+    }
+
+    /// Nothing besides the Host opens the shared folder for its engine: the
+    /// folder the Host resolved from the active grant is enough for another
+    /// computer's turn, which runs sandboxed to that folder.
+    #[test]
+    fn another_computers_turn_runs_sandboxed_in_the_shared_folder_with_no_window_open() {
+        let (state, root, sandbox) = remote_turn(RemoteTurns::Guest);
+        assert_eq!(state, DurableRunState::Succeeded);
+        assert_eq!(sandbox, Some(root));
+    }
+
+    /// A cloud computer is its owner's alone: a turn the Cloud sends runs
+    /// with the owner's access (no guest sandbox), so the in-process Built-in
+    /// Agent may take it.
+    #[test]
+    fn a_cloud_computers_turn_runs_as_its_owner() {
+        let (state, _root, sandbox) = remote_turn(RemoteTurns::Owner);
+        assert_eq!(state, DurableRunState::Succeeded);
+        assert_eq!(sandbox, None);
+    }
+
     /// A host whose Agent service records conversations into `db_path`. With
     /// `resume_fails`, every native resume fails, so only the record can
     /// answer a read.
     fn start_recording_host(db_path: PathBuf, resume_fails: bool) -> AgentHostHandle {
+        start_observed_host(db_path, resume_fails, Arc::default())
+    }
+
+    /// Each Agent the engine starts, by the folder it is sandboxed to (none
+    /// when it runs with its owner's access).
+    type Sandboxes = Arc<Mutex<Vec<Option<PathBuf>>>>;
+
+    /// [`start_recording_host`] that also notes each Agent's sandbox in `sandboxes`.
+    fn start_observed_host(
+        db_path: PathBuf,
+        resume_fails: bool,
+        sandboxes: Sandboxes,
+    ) -> AgentHostHandle {
         use crate::agent::application::agent_requests::AgentRequests;
         use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
         use crate::agent::domain::agent_error::AgentError;
@@ -3835,6 +3958,12 @@ mod integration_tests {
                 chat_records: Some(std::rc::Rc::new(ChatRecordStore::open(db_path))),
                 resume_session_error: resume_fails
                     .then(|| AgentError::new("The native conversation is gone.")),
+                on_adapter: Some(std::rc::Rc::new(move |adapter| {
+                    sandboxes
+                        .lock()
+                        .unwrap()
+                        .push(adapter.options.sandbox_folder_root.clone());
+                })),
                 ..HarnessOptions::default()
             });
             Ok(AgentHostServices {
@@ -3862,7 +3991,7 @@ mod integration_tests {
         let temp = tempfile::tempdir().unwrap();
         let shared_root = temp.path().join("granted-repo");
         std::fs::create_dir_all(&shared_root).unwrap();
-        let root = shared_root.canonicalize().unwrap();
+        let root = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
         let root_str = root.to_string_lossy().into_owned();
         let db_path = temp.path().join("machine-a/agent-runtime/chats.sqlite");
 

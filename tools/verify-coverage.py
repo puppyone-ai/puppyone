@@ -67,7 +67,7 @@ def verify(args, env):
     for name, command in commands:
         print(f'Coverage: {name}', flush=True)
         code, output = execute(command, env=env, timeout=1800)
-        (out / f'{name}.log').write_text(output)
+        (out / f'{name}.log').write_text(output, encoding='utf-8')
         checks.append({'name': name, 'exit': code, 'passed': code == 0})
     for index, (package, test) in enumerate(required):
         # Preserve workspace feature unification from the measured build.
@@ -75,34 +75,34 @@ def verify(args, env):
         # exhaust disk while linking a second instrumented editor. The exact
         # libtest validator still requires only the requested test to execute.
         code, output = execute([CARGO, 'llvm-cov', 'test', '--branch', '--no-report', '--locked', '--offline', '--workspace', '--features', 'native-probes', test, '--', '--exact', '--test-threads=1'], env=env, timeout=300)
-        (out / f'native-{index}.log').write_text(output)
+        (out / f'native-{index}.log').write_text(output, encoding='utf-8')
         error = validate_result(test, code, output)
         checks.append({'package': package, 'name': test, 'exit': code, 'passed': error is None, 'error': error})
         print(f'Coverage: {test}: {error or "passed"}', flush=True)
     code, output = execute([CARGO, 'run', '--locked', '--offline', '--manifest-path', 'tools/source-index/Cargo.toml', '--', str(ROOT)], timeout=120)
-    (out / 'source-index.log').write_text(output)
+    (out / 'source-index.log').write_text(output, encoding='utf-8')
     if code:
         raise RuntimeError(f'AST source inventory failed (exit {code}); see {out / "source-index.log"}')
     # Cargo's build messages go to the shared output stream; the JSON begins
     # on its own line after that diagnostic prefix.
     start = output.find('\n{')
     index = json.loads(output[start + 1:] if start >= 0 else output)
-    (out / 'source-index.json').write_text(json.dumps(index, indent=2) + '\n')
+    (out / 'source-index.json').write_text(json.dumps(index, indent=2) + '\n', encoding='utf-8')
     lcov = out / 'workspace.lcov'
     lcov.unlink(missing_ok=True)
     code, output = execute([CARGO, 'llvm-cov', 'report', '--workspace', '--lcov', '--output-path', str(lcov)], env=env, timeout=300)
-    (out / 'export.log').write_text(output)
+    (out / 'export.log').write_text(output, encoding='utf-8')
     if code:
         raise RuntimeError('LLVM coverage export failed')
-    report = measure(lcov.read_text(), index, ROOT)
-    baseline = json.loads(args.baseline.read_text())
+    report = measure(lcov.read_text(encoding='utf-8'), index, ROOT)
+    baseline = json.loads(args.baseline.read_text(encoding='utf-8'))
     errors = failures(report, baseline)
     unchanged = source_hashes() == before
     report.update(compiler=compiler, checks=checks, sourceHashes=before,
                   sourceUnchangedDuringVerification=unchanged,
                   capturedAt=datetime.now(timezone.utc).isoformat(), thresholdFailures=errors,
                   passed=unchanged and all(check['passed'] for check in checks) and not errors)
-    receipt.write_text(json.dumps(report, indent=2) + '\n')
+    receipt.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report['domains'], indent=2))
     for error in errors:
         print(error)

@@ -41,11 +41,13 @@ impl VisibilityToggle {
         }
     }
 
+    #[allow(dead_code)]
     pub fn id_salt(mut self, salt: u64) -> Self {
         self.id_salt = salt;
         self
     }
 
+    #[allow(dead_code)]
     pub fn selectors(
         mut self,
         group: impl Into<SharedString>,

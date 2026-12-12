@@ -6,9 +6,9 @@ pub use managed::{
     ManagedCompute as ComputeWallet, Reason as ComputeReason, TopUp as ComputeTopUp,
     global as global_compute, money,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-capture"))]
 pub(crate) use managed::{install as install_compute, test_support as compute_support};
-#[cfg(test)]
+#[cfg(all(test, feature = "dev-capture"))]
 pub(crate) use store::install_service as install_model_connections_service;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use store::service;

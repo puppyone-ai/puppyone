@@ -373,6 +373,7 @@ pub(super) fn save_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
         let mut out = crate::platform::fs::open_private_create_new(&temp)?;
         out.write_all(bytes)?;
         out.sync_all()?;
+        drop(out);
         std::fs::rename(&temp, file)
     })();
     let _ = std::fs::remove_file(&temp);

@@ -24,38 +24,41 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from source_identity import source_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'artifacts/gpui-verification'
-CARGO = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
+PYTHON = sys.executable or 'python3'
+CARGO = shutil.which('cargo') or str(Path.home() / ('.cargo/bin/cargo.exe' if os.name == 'nt' else '.cargo/bin/cargo'))
 
 # (name, command, lane, checks it reads the output of). Lanes: `light` checks
 # read sources and AST invariants; `cargo` checks build or run Rust; `alone`
 # checks measure time and wait until nothing else runs.
 CHECKS = [
-    ('test-layout', ['python3', '-B', 'tools/check-test-layout.py'], 'light', ()),
-    ('boundaries', ['python3', '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
-    ('core-dependencies', ['python3', '-B', 'tools/check-core-dependencies.py'], 'light', ()),
-    ('provider-names', ['python3', '-B', 'tools/check-provider-names.py'], 'light', ()),
-    ('editor-architecture', ['python3', '-B', 'tools/check-editor-architecture.py'], 'light', ()),
-    ('assets', ['python3', '-B', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
-    ('test-runner', ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_*.py'], 'light', ()),
-    ('release-tools', ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tools/release', '-p', 'test_*.py'], 'light', ()),
+    ('test-layout', [PYTHON, '-B', 'tools/check-test-layout.py'], 'light', ()),
+    ('boundaries', [PYTHON, '-B', 'tools/check-ui-boundaries.py'], 'light', ()),
+    ('platform-boundaries', [PYTHON, '-B', 'tools/check-platform-boundaries.py'], 'light', ()),
+    ('core-dependencies', [PYTHON, '-B', 'tools/check-core-dependencies.py'], 'light', ()),
+    ('provider-names', [PYTHON, '-B', 'tools/check-provider-names.py'], 'light', ()),
+    ('editor-architecture', [PYTHON, '-B', 'tools/check-editor-architecture.py'], 'light', ()),
+    ('assets', [PYTHON, '-B', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
+    ('test-runner', [PYTHON, '-B', '-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_*.py'], 'light', ()),
+    ('release-tools', [PYTHON, '-B', '-m', 'unittest', 'discover', '-s', 'tools/release', '-p', 'test_*.py'], 'light', ()),
     ('clippy', [CARGO, 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'native-probes,live-tests,perf-bench', '--', '-D', 'warnings'], 'cargo', ()),
-    ('viewer-pack', ['python3', '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
-    ('filesystem-case-sensitivity', ['python3', '-B', 'tools/verify-filesystem-case-sensitivity.py'], 'cargo', ()),
-    ('native-editor', ['python3', '-B', 'tools/verify-native-editor.py'], 'cargo', ()),
-    ('coverage', ['python3', '-B', 'tools/verify-coverage.py'], 'cargo', ()),
+    ('viewer-pack', [PYTHON, '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
+    ('filesystem-case-sensitivity', [PYTHON, '-B', 'tools/verify-filesystem-case-sensitivity.py'], 'cargo', ()),
+    ('native-editor', [PYTHON, '-B', 'tools/verify-native-editor.py'], 'cargo', ()),
+    ('coverage', [PYTHON, '-B', 'tools/verify-coverage.py'], 'cargo', ()),
     ('release', [CARGO, 'build', '--locked', '--release'], 'cargo', ()),
-    ('editor-frames', ['python3', '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
+    ('editor-frames', [PYTHON, '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
 ]
 
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.
 LAYER_CHECKS = {
     'architecture': [
-        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
+        c for c in CHECKS if c[0] in ('test-layout', 'boundaries', 'platform-boundaries', 'core-dependencies', 'provider-names', 'editor-architecture', 'assets', 'test-runner', 'release-tools')
     ],
     'unit': [
         ('unit', [CARGO, 'test', '--locked', '--workspace', '--', 'unit_tests::'], 'cargo', ()),
@@ -67,11 +70,11 @@ LAYER_CHECKS = {
         ('integration', [CARGO, 'test', '--locked', '--workspace', '--', 'integration_tests::'], 'cargo', ()),
     ],
     'e2e-native': [
-        ('native-dependencies', ['python3', '-B', 'tools/verify-native-dependencies.py'], 'cargo', ()),
-        ('viewer-pack', ['python3', '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
+        ('native-dependencies', [PYTHON, '-B', 'tools/verify-native-dependencies.py'], 'cargo', ()),
+        ('viewer-pack', [PYTHON, '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
     ],
     'performance': [
-        ('editor-frames', ['python3', '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
+        ('editor-frames', [PYTHON, '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
     ],
 }
 
@@ -133,7 +136,7 @@ def ordered(checks):
 def run(check):
     name, command, _, _ = check
     started = time.monotonic()
-    with (OUT / f'{name}.log').open('w') as log:
+    with (OUT / f'{name}.log').open('w', encoding='utf-8') as log:
         code = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
     return {'name': name, 'exit': code, 'seconds': round(time.monotonic() - started, 1)}
 
@@ -151,15 +154,15 @@ def excerpt(name, flagged=30, last=40):
 
     A gate that runs thousands of tests prints the one that failed long
     before its last line."""
-    text = (OUT / f'{name}.log').read_text(errors='replace').rstrip('\n').splitlines()
+    text = (OUT / f'{name}.log').read_text(encoding='utf-8', errors='replace').rstrip('\n').splitlines()
     failures = [line for line in text[:-last] if FAILURE_LINE.search(line)]
     shown = failures[:flagged] + ([f'… {len(failures) - flagged} more'] if len(failures) > flagged else [])
     return '\n'.join(shown + (['…'] if shown else []) + text[-last:])
 
 
 def dependency_tree():
-    tree = subprocess.check_output([CARGO, 'tree', '--locked'], cwd=ROOT, text=True)
-    (OUT / 'dependencies.txt').write_text(tree)
+    tree = subprocess.check_output([CARGO, 'tree', '--locked'], cwd=ROOT, text=True, encoding='utf-8')
+    (OUT / 'dependencies.txt').write_text(tree, encoding='utf-8')
     problems = []
     if 'gpui-kit v0.8.0' not in tree or 'gpui v0.2.2' in tree:
         problems.append('the app must build on gpui-kit 0.8.0 and not gpui 0.2.2')
@@ -249,7 +252,7 @@ def main():
         'checks': checks, 'skipped': skipped, 'dependencyProblems': problems,
         'sourceUnchangedDuringVerification': unchanged,
     }
-    (OUT / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
+    (OUT / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
     for check in failed:
         print(f'\n──── {check["name"]} (exit {check["exit"]}) · {OUT / (check["name"] + ".log")}')
@@ -280,9 +283,9 @@ def main():
         'sourceHashes': verified_sources,
         'releaseBinarySha256': None if 'release' in skipped else hashlib.sha256((Path(json.loads(
             subprocess.check_output([CARGO, 'metadata', '--locked', '--offline', '--no-deps', '--format-version=1'],
-                                    cwd=ROOT, text=True))['target_directory']) / 'release/puppy-one-rust').read_bytes()).hexdigest(),
+                                    cwd=ROOT, text=True, encoding='utf-8'))['target_directory']) / ('release/puppy-one-rust.exe' if os.name == 'nt' else 'release/puppy-one-rust')).read_bytes()).hexdigest(),
     }
-    (OUT / 'result.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
+    (OUT / 'result.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print('GPUI verification passed.', flush=True)
     return 0
 

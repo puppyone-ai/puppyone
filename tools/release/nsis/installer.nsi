@@ -23,7 +23,26 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Function StopInstalledProcesses
+  IfFileExists "$INSTDIR\${EXECUTABLE_NAME}" 0 done
+  nsExec::ExecToStack `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$t = [System.IO.Path]::GetFullPath('$INSTDIR\${EXECUTABLE_NAME}'); Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and ([System.IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$t) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  Pop $0
+  Pop $1
+  Sleep 300
+  done:
+FunctionEnd
+
+Function un.StopInstalledProcesses
+  IfFileExists "$INSTDIR\${EXECUTABLE_NAME}" 0 done
+  nsExec::ExecToStack `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$t = [System.IO.Path]::GetFullPath('$INSTDIR\${EXECUTABLE_NAME}'); Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and ([System.IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$t) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  Pop $0
+  Pop $1
+  Sleep 300
+  done:
+FunctionEnd
+
 Section "Install"
+  Call StopInstalledProcesses
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
 
@@ -64,6 +83,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  Call un.StopInstalledProcesses
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
   RMDir "$SMPROGRAMS\${PRODUCT_NAME}"

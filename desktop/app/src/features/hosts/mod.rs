@@ -35,7 +35,7 @@ pub use bootstrap::install as install_host_bootstrap;
 pub use host_engine::in_process as engine_in_process;
 pub use host_engine::{
     LocalHostEndpoint, connect_window as connect_host_window, run as run_host_engine,
-    start as start_host,
+    start as start_host, stop_for_update as stop_host_for_update,
 };
 pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
 #[cfg(test)]

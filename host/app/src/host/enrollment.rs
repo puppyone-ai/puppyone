@@ -43,37 +43,68 @@ pub fn watch(host: &Arc<HostService>, api: String, enrollment: Enrollment) {
 fn run(host: Weak<HostService>, api: &str, enrollment: &Enrollment) {
     // The HTTP client's timers live on the Host's runtime.
     let _runtime = runtime().enter();
-    let client = crate::platform::proxy::system(reqwest::Client::builder())
-        .redirect_policy(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .unwrap_or_default();
+    let client = client();
     loop {
         let Some(service) = host.upgrade() else {
             return;
         };
-        if service.enrolled().is_some() {
+        if service.enrolled().is_some() || try_code(&service, &client, api, enrollment) {
             return;
-        }
-        if let Ok(code) = std::fs::read_to_string(&enrollment.code_file) {
-            match enroll(&service, &client, api, enrollment, code.trim()) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(&enrollment.code_file);
-                    return;
-                }
-                Err(Missed::Refused) => {
-                    po_platform::diagnosticln!(
-                        "PuppyOne Host: the Cloud refused this computer's enrollment code"
-                    );
-                    let _ = std::fs::remove_file(&enrollment.code_file);
-                }
-                Err(Missed::Later(error)) => {
-                    po_platform::diagnosticln!("PuppyOne Host could not enroll yet: {error}");
-                }
-            }
         }
         drop(service);
         std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+/// A cloud computer that keeps its chat records in the Cloud keeps them as
+/// its device, so it must be one before its Agent engine starts: it enrolls
+/// first, waiting for its code (looking again every few seconds) as long as
+/// it takes. `service` is configured for `api` and is let go once enrolled;
+/// the Host proper then connects as the device.
+pub fn enroll_first(service: &Arc<HostService>, api: &str, enrollment: &Enrollment) {
+    let _runtime = runtime().enter();
+    let client = client();
+    while service.enrolled().is_none() && !try_code(service, &client, api, enrollment) {
+        std::thread::sleep(LOOK_AGAIN);
+    }
+    service.dispose();
+}
+
+fn client() -> reqwest::Client {
+    crate::platform::proxy::system(reqwest::Client::builder())
+        .redirect_policy(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Tries the code on disk once; true once this Host is a device. A code the
+/// Cloud refuses leaves the disk; anything else is tried again later.
+fn try_code(
+    service: &HostService,
+    client: &reqwest::Client,
+    api: &str,
+    enrollment: &Enrollment,
+) -> bool {
+    let Ok(code) = std::fs::read_to_string(&enrollment.code_file) else {
+        return false;
+    };
+    match enroll(service, client, api, enrollment, code.trim()) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&enrollment.code_file);
+            true
+        }
+        Err(Missed::Refused) => {
+            po_platform::diagnosticln!(
+                "PuppyOne Host: the Cloud refused this computer's enrollment code"
+            );
+            let _ = std::fs::remove_file(&enrollment.code_file);
+            false
+        }
+        Err(Missed::Later(error)) => {
+            po_platform::diagnosticln!("PuppyOne Host could not enroll yet: {error}");
+            false
+        }
     }
 }
 

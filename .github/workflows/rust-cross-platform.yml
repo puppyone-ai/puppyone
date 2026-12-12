@@ -5,6 +5,7 @@ on:
     paths:
       - 'core/**'
       - 'desktop/**'
+      - 'host/**'
       - 'tools/**'
       - 'assets/**'
       - 'fixtures/**'
@@ -20,6 +21,7 @@ on:
     paths:
       - 'core/**'
       - 'desktop/**'
+      - 'host/**'
       - 'tools/**'
       - 'assets/**'
       - 'fixtures/**'
@@ -96,6 +98,19 @@ jobs:
             libfontconfig1-dev \
             libasound2-dev \
             libssl-dev
+      - name: Cache Cargo registry and target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+            rust/tools/source-index/target
+          key: xplat-${{ matrix.label }}-v1-${{ hashFiles('rust/Cargo.lock', 'rust/tools/source-index/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            xplat-${{ matrix.label }}-v1-${{ hashFiles('rust/Cargo.lock', 'rust/tools/source-index/Cargo.lock') }}-
+            xplat-${{ matrix.label }}-v1-
       - name: Install reviewed Rust toolchain and dependencies
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component clippy
@@ -105,6 +120,8 @@ jobs:
       - name: Check test layout and architecture boundaries
         run: |
           python3 -B tools/check-test-layout.py --stats
+          python3 -B tools/check-platform-boundaries.py
+          python3 -B tools/check-core-dependencies.py
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
           python3 -B -m unittest discover -s tools/release -p 'test_*.py'
@@ -139,6 +156,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+      - name: Cache Cargo registry and target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: win-probes-v1-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            win-probes-v1-${{ hashFiles('rust/Cargo.lock') }}-
+            win-probes-v1-
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -173,6 +202,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+      - name: Cache Cargo registry and target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: win-nsis-smoke-v1-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            win-nsis-smoke-v1-${{ hashFiles('rust/Cargo.lock') }}-
+            win-nsis-smoke-v1-
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal

@@ -91,14 +91,16 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
 }
 
+type HistoryStateHook = Rc<RefCell<Option<Box<dyn Fn(&mut ConversationHistoryState)>>>>;
+
 #[derive(Clone, Default)]
 struct FakeHistorySource {
     state: Rc<RefCell<ConversationHistoryState>>,
     watchers: Rc<RefCell<Vec<Wake>>>,
     refreshes: Rc<Cell<usize>>,
     load_mores: Rc<Cell<usize>>,
-    on_refresh: Rc<RefCell<Option<Box<dyn Fn(&mut ConversationHistoryState)>>>>,
-    on_load_more: Rc<RefCell<Option<Box<dyn Fn(&mut ConversationHistoryState)>>>>,
+    on_refresh: HistoryStateHook,
+    on_load_more: HistoryStateHook,
 }
 
 impl FakeHistorySource {

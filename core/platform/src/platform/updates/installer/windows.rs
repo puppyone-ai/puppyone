@@ -79,6 +79,21 @@ for ($i = 0; $i -lt $maxTicks; $i++) {
 if (-not $exited -and (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {
     exit 1
 }
+if ($exe) {
+    $normExe = [System.IO.Path]::GetFullPath($exe)
+    for ($j = 0; $j -lt 20; $j++) {
+        $lingering = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq $normExe)
+        })
+        if ($lingering.Count -eq 0) { break }
+        if ($j -eq 10) {
+            foreach ($p in $lingering) {
+                Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+}
 if (-not $payload -or -not $payload.ToLower().EndsWith('.exe') -or -not (Test-Path -LiteralPath $payload)) {
     exit 1
 }

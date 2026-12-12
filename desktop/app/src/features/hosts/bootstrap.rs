@@ -18,9 +18,9 @@ use po_client::features::local_agent_ports::{
     register_terminal_launch_resolver,
 };
 use po_providers::agent::model_connections::ModelConnectionService;
-use po_workspace::workspace::model_connections::{
-    ModelConnectionsPort, register_model_connections_factory,
-};
+#[cfg(any(test, feature = "dev-capture"))]
+use po_workspace::workspace::model_connections::ModelConnectionsPort;
+use po_workspace::workspace::model_connections::register_model_connections_factory;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Once};
 

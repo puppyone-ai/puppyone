@@ -19,6 +19,9 @@ the shrink-only baseline in `tools/platform-boundary-baseline.json`:
   - P6: No raw `.canonicalize()` / `std::fs::canonicalize()` outside `src/platform/`
         (production code); use `crate::platform::paths::canonical_user_path[_or_self]`
         so Windows `\\?\` verbatim prefixes never leak into UI, preferences, or subprocesses.
+  - P7: No OS `Path::new(&asset_dir).join(...)` on bundled logical asset paths
+        (`agents/acp/...`); bundled asset keys must use POSIX `'/'` separators so
+        Windows never constructs backslash keys that fail `AssetSource::load`.
 
 Usage:
   python3 tools/check-platform-boundaries.py
@@ -50,6 +53,9 @@ HARDCODED_CMD_RE = re.compile(r'"[^"]*\bcmd-[^"]*"')
 FORMAT_DASH_RE = re.compile(r'format!\s*\(\s*"[^"]*\{[^}]+\}-')
 RUNTIME_OS_RE = re.compile(r"\bOs::current\s*\(|\.os\.is_\w+")
 RAW_CANONICALIZE_RE = re.compile(r"\.canonicalize\s*\(|\bstd::fs::canonicalize\b")
+BUNDLED_ASSET_PATH_JOIN_RE = re.compile(
+    r'Path::new\s*\(\s*(?:&?\s*asset_dir|"agents/acp[^"]*")\s*\)\s*\.join\s*\('
+)
 # Explicit production allowlist for P5 (empty by default: prefer named fields
 # on `platform::conventions::Conventions` or `po-platform` capabilities).
 P5_ALLOWLIST: set[str] = set()
@@ -256,6 +262,12 @@ def scan_repository(root: Path) -> list[Violation]:
                     f"P6 {rel}",
                     f"[P6] {rel}: raw `canonicalize()` outside src/platform/; use `crate::platform::paths::canonical_user_path[_or_self]`",
                 )
+            if BUNDLED_ASSET_PATH_JOIN_RE.search(prod):
+                record(
+                    "P7",
+                    f"P7 {rel}",
+                    f"[P7] {rel}: OS `Path::join` used on bundled asset path; join logical asset keys with POSIX `/`",
+                )
 
     for v in scan_manifests(root):
         record(v.rule, v.key, v.message)
@@ -344,6 +356,14 @@ def run_self_tests() -> None:
             },
             {"P6"},
         ),
+        (
+            "P7",
+            {
+                "src/provider_catalog/good_asset.rs": "fn f(asset_dir: &str, rel: &str) -> String { format!(\"{asset_dir}/{rel}\") }\n",
+                "src/provider_catalog/bad_asset.rs": "fn g(asset_dir: &str, rel: &str) -> String { Path::new(&asset_dir).join(rel).to_string_lossy().into_owned() }\n",
+            },
+            {"P7"},
+        ),
     ]
     for label, files, expected in cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +378,7 @@ def run_self_tests() -> None:
                 raise AssertionError(
                     f"Self-test {label} expected {expected}, got {got}: {[v.key for v in found]}"
                 )
-    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P6).")
+    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P7).")
 
 
 def main() -> None:
@@ -452,7 +472,7 @@ def main() -> None:
         sys.exit(source_view.physical("\n".join(errors), real_root))
 
     print(
-        f"Platform boundary verified: P1-P6 checked, {len(current_set)} baseline exemption(s)"
+        f"Platform boundary verified: P1-P7 checked, {len(current_set)} baseline exemption(s)"
     )
 
 

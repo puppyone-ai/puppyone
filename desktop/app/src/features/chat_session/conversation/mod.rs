@@ -133,7 +133,7 @@ pub struct UnifiedChatConversation {
     pub(in crate::features::chat_session) refresh: tokio::sync::mpsc::UnboundedSender<()>,
     /// Tests and captures: the engine behind a recorded local chat (the
     /// fixture knows its type; the chat does not).
-    #[cfg(any(test, feature = "dev-capture"))]
+    #[cfg(feature = "dev-capture")]
     pub(in crate::features::chat_session) fixture_engine: Option<Rc<dyn std::any::Any>>,
     chat_sync_provider: Option<ChatSyncProvider>,
     pub(in crate::features::chat_session) chat_sync_toggle: Option<ChatSyncToggleHook>,
@@ -231,7 +231,7 @@ impl UnifiedChatConversation {
                 ..ChatSetup::default()
             },
             refresh,
-            #[cfg(any(test, feature = "dev-capture"))]
+            #[cfg(feature = "dev-capture")]
             fixture_engine: None,
             chat_sync_provider: None,
             chat_sync_toggle: None,

@@ -499,6 +499,7 @@ pub trait HostAgentExecutor: Send + Sync {
 
     /// Resolves or declines a pending structured question on `run_id`.
     /// Defaults to [`Self::start_resolve_question`].
+    #[allow(clippy::too_many_arguments)]
     fn start_resolve_question_with_rejection(
         &self,
         folder_id: &str,

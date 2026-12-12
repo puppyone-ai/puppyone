@@ -188,7 +188,19 @@ impl AcpRegistryProduct {
         let icon = self
             .icon_path
             .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| {
+                if path.is_absolute() {
+                    path.to_string_lossy().into_owned()
+                } else {
+                    path.components()
+                        .filter_map(|c| match c {
+                            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/")
+                }
+            })
             .unwrap_or_default();
         ProviderSpec {
             id: ProviderId::new(&self.provider_id),

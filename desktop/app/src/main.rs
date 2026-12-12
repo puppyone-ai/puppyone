@@ -211,6 +211,10 @@ fn main() {
         if background {
             capture::run_in_background();
         }
+        // A launch by `puppyone open` waits for its request instead of
+        // restoring the last project, and quits when it opens nothing.
+        let launched_by_cli =
+            std::env::args_os().any(|arg| arg == platform::cli_control::LAUNCH_ARGUMENT);
         features::cloud::account::install(!background, cx);
         features::model_connections::install(features::cloud::account::broker(cx), cx);
         if !background {
@@ -218,7 +222,12 @@ fn main() {
                 app::windows::application_name(),
                 platform::build_identity::current().packaged,
             );
-            features::hosts::start_host(cx);
+            // Do not spawn a persistent Host during transient CLI handshakes
+            // (`--puppyone-cli-launch`): if a window actually opens a chat,
+            // `connect_host_window` starts the Host on demand.
+            if !launched_by_cli {
+                features::hosts::start_host(cx);
+            }
         }
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]
@@ -283,10 +292,6 @@ fn main() {
             }
         })
         .detach();
-        // A launch by `puppyone open` waits for its request instead of
-        // restoring the last project, and quits when it opens nothing.
-        let launched_by_cli =
-            std::env::args_os().any(|arg| arg == platform::cli_control::LAUNCH_ARGUMENT);
         let (cli_outcome_tx, cli_outcome) = async_channel::bounded::<bool>(1);
         if let Some(platform::app_link::SingleInstance::Primary(launches)) = instance {
             cx.spawn(async move |cx| {

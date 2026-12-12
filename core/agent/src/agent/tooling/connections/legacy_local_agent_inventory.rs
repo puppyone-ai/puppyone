@@ -38,9 +38,16 @@ fn locate_with(
         // installation (`managedInstallationCandidate`, macOS only).
         Locator::Path(names) => names
             .iter()
-            .find_map(|name| dirs.iter().map(|dir| dir.join(name)).find(|p| probe(p)))
+            .find_map(|name| {
+                dirs.iter()
+                    .flat_map(|dir| crate::platform::process::executable_candidates(dir, name))
+                    .find(|p| probe(p))
+            })
             .or_else(|| {
-                let home = std::env::var_os("HOME").map(PathBuf::from)?;
+                let home = crate::platform::paths::home_dir();
+                if home.as_os_str().is_empty() {
+                    return None;
+                }
                 crate::platform::local_agent_setup::installer::managed_entry(&home, agent.id)
                     .filter(|p| {
                         crate::platform::conventions::Conventions::current()
@@ -58,7 +65,8 @@ fn locate_with(
             {
                 return Some(path);
             }
-            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let home = crate::platform::paths::home_dir();
+            let home = (!home.as_os_str().is_empty()).then_some(home);
             [
                 Some(PathBuf::from("/Applications")),
                 home.map(|h| h.join("Applications")),

@@ -1,7 +1,7 @@
 //! `tests/integration/agent/runtimes/pi/electron.pi-adapter.test.mjs` and
 //! `tests/unit/agent/runtimes/pi/electron.pi-discovery.test.mjs`.
-#[cfg(unix)]
 use crate::agent::runtime::adapter_commands::AdapterCommand as _;
+#[cfg(unix)]
 use super::pi_discovery::{PiDiscoveryOptions, discover_pi_executable};
 use super::pi_identity::PI_RUNTIME_DESCRIPTOR;
 use super::pi_rpc_adapter::pi_rpc_adapter;

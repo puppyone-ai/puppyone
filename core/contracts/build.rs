@@ -23,7 +23,7 @@ fn main() {
             .filter(|p| p.is_file() && !hidden(p))
             .collect();
         files.sort();
-        let _ = write!(entries, "    BuiltinAcpAgent {{ id: {id:?}, files: &[\n");
+        let _ = writeln!(entries, "    BuiltinAcpAgent {{ id: {id:?}, files: &[");
         for file in files {
             println!("cargo:rerun-if-changed={}", file.display());
             let name = file.file_name().unwrap().to_string_lossy().into_owned();

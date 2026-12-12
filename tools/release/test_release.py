@@ -422,6 +422,8 @@ class WindowsTargetTest(unittest.TestCase):
             self.assertIn(f'!define STAGE_DIR "{stage_define}"', relative)
             self.assertNotIn('!define OUT_FILE "release', relative)
             self.assertIn('Software\\Classes\\${URL_SCHEME}', rendered)
+            self.assertIn('Call StopInstalledProcesses', rendered)
+            self.assertIn('Call un.StopInstalledProcesses', rendered)
             self.assertIn('Section "Uninstall"', rendered)
 
             archive = windows_target.archive_zip(stage_dir, root / 'puppyone-win.zip')

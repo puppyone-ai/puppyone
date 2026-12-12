@@ -254,12 +254,12 @@ pub(super) fn compact_display_path(path: &str, tail: usize) -> String {
 /// home folder, shortened.
 pub(super) fn local_address(path: &std::path::Path) -> Option<Address> {
     let full = super::home::path_for_display(path);
-    let trimmed = full.trim_end_matches('/');
+    let trimmed = full.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() {
         return None;
     }
-    let parent = match trimmed.rfind('/') {
-        Some(0) if trimmed.len() > 1 => "/".to_owned(),
+    let parent = match trimmed.rfind(['/', '\\']) {
+        Some(0) if trimmed.len() > 1 => trimmed[..1].to_owned(),
         Some(cut) if cut > 0 => trimmed[..cut].to_owned(),
         _ => trimmed.to_owned(),
     };
@@ -921,13 +921,17 @@ mod unit_tests {
 
     #[test]
     fn a_local_address_is_the_folder_that_holds_it_shortened() {
-        let home = std::env::var("HOME").unwrap_or_default();
-        if home.starts_with("/Users/") {
-            let address =
-                local_address(&std::path::Path::new(&home).join("Documents/Clients/Acme")).unwrap();
+        let home = crate::platform::paths::home_dir();
+        let home_text = home.to_string_lossy();
+        if home_text.starts_with("/Users/") {
+            let address = local_address(&home.join("Documents/Clients/Acme")).unwrap();
             assert_eq!(address.short, "~/Documents/Clients");
             assert_eq!(address.full, "~/Documents/Clients/Acme");
         }
+        let win_address =
+            local_address(std::path::Path::new(r"C:\Users\dev\Documents\Clients\Acme")).unwrap();
+        assert_eq!(win_address.short, r"C:\…\Documents\Clients");
+        assert_eq!(win_address.full, r"C:\Users\dev\Documents\Clients\Acme");
         assert_eq!(compact_display_path("~/a/b/c/d", 2), "~/…/c/d");
         assert_eq!(compact_display_path("~/a/b", 2), "~/a/b");
         assert_eq!(compact_display_path("/x/y/z/w", 2), "/…/z/w");

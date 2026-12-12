@@ -163,6 +163,77 @@ pub fn hide_console_std(command: &mut Command) {
     let _ = command;
 }
 
+/// Configures a long-lived background daemon `std::process::Command` so it
+/// detaches from the parent console/process group on Windows without flashing
+/// a console window; no-op elsewhere.
+pub fn detach_daemon_std(command: &mut Command) {
+    #[cfg(windows)]
+    windows::detach_daemon_std(command);
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+/// Returns candidate executable paths for `name` inside `dir`, accounting for
+/// Windows executable extensions (`.exe`, `.cmd`, `.bat`) when `name` has none.
+pub fn executable_candidates(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        if Path::new(name).extension().is_some() {
+            return vec![dir.join(name)];
+        }
+        vec![
+            dir.join(format!("{name}.exe")),
+            dir.join(format!("{name}.cmd")),
+            dir.join(format!("{name}.bat")),
+            dir.join(name),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![dir.join(name)]
+    }
+}
+
+/// Builds a `std::process::Command` for invoking an external CLI tool (`npm`,
+/// `npx`, etc.) cross-platform: resolves `.exe`/`.cmd`/`.bat` on Windows (and
+/// invokes `.cmd`/`.bat` via `cmd.exe /d /s /v:off /c`) while hiding console
+/// windows.
+pub fn tool_command(program: &str, args: &[String]) -> Command {
+    #[cfg(windows)]
+    {
+        let resolved = if Path::new(program).components().count() > 1 {
+            std::path::PathBuf::from(program)
+        } else {
+            super::environment::search_dirs()
+                .into_iter()
+                .flat_map(|dir| executable_candidates(&dir, program))
+                .find(|candidate| candidate.is_file())
+                .unwrap_or_else(|| std::path::PathBuf::from(program))
+        };
+        let is_batch = resolved
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        let mut command = if is_batch {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/d", "/s", "/v:off", "/c"]).arg(&resolved).args(args);
+            cmd
+        } else {
+            let mut cmd = Command::new(&resolved);
+            cmd.args(args);
+            cmd
+        };
+        hide_console_std(&mut command);
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = Command::new(program);
+        command.args(args);
+        command
+    }
+}
+
 /// Applies resolved process arguments to a `tokio::process::Command`.
 ///
 /// When `verbatim` is true on Windows (for `.cmd`/`.bat` invocations wrapped
