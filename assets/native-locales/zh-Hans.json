@@ -90,6 +90,7 @@
   "agent.toolStep.ranCommands": "运行了 {value} 条命令",
   "agent.toolStep.showAllLines": "显示全部 {value} 行",
   "agent.toolStep.showLess": "收起",
+  "agent.turn.working": "正在处理…",
   "agent.turn.workingFor": "正在处理 {duration}",
   "cloud.agent.channel.activeSomeone": "同事正在与 {agent} 处理任务…",
   "cloud.agent.channel.activeTeammate": "{name} 正在与 {agent} 处理任务…",

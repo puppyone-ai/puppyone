@@ -526,8 +526,18 @@ pub fn project_durable_runs(
         } else {
             terminal_state(run.state).unwrap_or("completed")
         };
+        // The machine stamps a run when it accepts it and on every change;
+        // a finished run's last stamp is its end. Without a stamp the turn
+        // has no clock, and the chat says so instead of counting from zero.
+        let started_at_ms = crate::clock::date_parse(&run.created_at);
+        let duration_ms = started_at_ms
+            .filter(|_| run.state.is_terminal())
+            .zip(crate::clock::date_parse(&run.updated_at))
+            .and_then(|(start, end)| (end >= start).then_some(end - start));
         turns.push(json!({
             "id": run.id,
+            "startedAtMs": started_at_ms,
+            "durationMs": duration_ms,
             "status": turn_status,
             "startedAtSequence": base_seq,
             "completedAtSequence": run.state.is_terminal().then_some(base_seq + 999),

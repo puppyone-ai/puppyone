@@ -89,6 +89,23 @@ pub fn project_projection_to_durable_runs(
                 _ => DurableRunState::Succeeded,
             }
         };
+        // Each turn keeps its own clock: the engine's start and, once it
+        // finished, start + duration. The session's last change belongs to
+        // no turn in particular, so it only stands in as a live turn's
+        // latest change, never as anyone's start.
+        let started = turn
+            .started_at_ms
+            .filter(|ms| ms.is_finite() && *ms > 0.)
+            .map(|ms| ms as i64);
+        let ended = started
+            .zip(turn.duration_ms.filter(|ms| ms.is_finite() && *ms >= 0.))
+            .and_then(|(start, ms)| start.checked_add(ms as i64));
+        let created_at = started.map(po_contracts::clock::iso_string).unwrap_or_default();
+        let updated_at = match ended {
+            Some(end) => po_contracts::clock::iso_string(end),
+            None if state.is_terminal() => String::new(),
+            None => updated_at.to_owned(),
+        };
         runs.push(DurableRun {
             id: turn.id.clone(),
             session_id: session_id.to_owned(),
@@ -100,8 +117,8 @@ pub fn project_projection_to_durable_runs(
             assistant_text,
             tools,
             questions,
-            created_at: updated_at.to_owned(),
-            updated_at: updated_at.to_owned(),
+            created_at,
+            updated_at,
             ..DurableRun::default()
         });
     }

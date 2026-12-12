@@ -1166,3 +1166,37 @@ fn unconfirmed_interrupt_replaces_the_spinner_until_a_real_terminal() {
     let status = sessions.status(Some("s"));
     assert!(!status.running && !status.stopping && status.exceptional_state.is_none());
 }
+
+/// A turn read from runs keeps the clock its machine stamped: a running turn
+/// shows when it started and no duration, a finished one how long it took,
+/// and a run without a stamp has no clock at all (the chat then says
+/// `Working…` instead of counting from nothing).
+#[test]
+fn a_durable_turn_carries_the_clock_its_machine_stamped() {
+    let mut run = DurableRun {
+        id: "r".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Running,
+        created_at: "2026-12-13T04:31:11.000Z".into(),
+        updated_at: "2026-12-13T04:31:16.250Z".into(),
+        ..Default::default()
+    };
+    let live = project_durable_runs(&[run.clone()], None);
+    assert_eq!(live.turns[0].started_at_ms, Some(1_797_136_271_000.));
+    assert_eq!(live.turns[0].duration_ms, None);
+
+    run.state = DurableRunState::Succeeded;
+    let done = project_durable_runs(&[run.clone()], None);
+    assert_eq!(done.turns[0].started_at_ms, Some(1_797_136_271_000.));
+    assert_eq!(done.turns[0].duration_ms, Some(5_250.));
+
+    let mut skewed = run.clone();
+    skewed.updated_at = "2026-12-13T04:31:10.000Z".into();
+    let skewed = project_durable_runs(&[skewed], None);
+    assert_eq!(skewed.turns[0].duration_ms, None, "an end before the start is no duration");
+
+    run.created_at.clear();
+    let unstamped = project_durable_runs(&[run], None);
+    assert_eq!(unstamped.turns[0].started_at_ms, None);
+    assert_eq!(unstamped.turns[0].duration_ms, None);
+}

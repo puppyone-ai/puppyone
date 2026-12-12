@@ -256,7 +256,11 @@ impl TranscriptModel {
         } else {
             format_agent_duration(summary_duration_ms.unwrap_or(model.total_ms))
         };
-        let header_label = if live {
+        let header_label = if live && !model.clock_known {
+            // The machine has not said when this turn started: no number
+            // rather than a clock that starts from nothing.
+            t("agent.turn.working").to_owned()
+        } else if live {
             tf(
                 "agent.turn.workingFor",
                 &[("duration", Arg::Text(header_duration))],
@@ -279,12 +283,14 @@ impl TranscriptModel {
             // frame: an open timeline's bars grow smoothly; folded, only
             // `Working for 12.3 s` moves.
             let wait = if expanded {
-                LIVE_TIMELINE_FRAME
+                Some(LIVE_TIMELINE_FRAME)
             } else {
-                live_label_change(model.total_ms)
+                model.clock_known.then(|| live_label_change(model.total_ms))
             };
-            let when = cx.background_executor().now() + wait;
-            crate::ui::motion::redraw::redraw_at(when, window, cx);
+            if let Some(wait) = wait {
+                let when = cx.background_executor().now() + wait;
+                crate::ui::motion::redraw::redraw_at(when, window, cx);
+            }
         }
         let table_mode = self.turn_timeline_table.contains(row_id);
         let disclosure_key = format!("turn-timeline:{row_id}");

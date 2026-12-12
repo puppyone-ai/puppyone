@@ -90,6 +90,7 @@
   "agent.toolStep.ranCommands": "{value} 件のコマンドを実行",
   "agent.toolStep.showAllLines": "全 {value} 行を表示",
   "agent.toolStep.showLess": "折りたたむ",
+  "agent.turn.working": "作業中…",
   "agent.turn.workingFor": "{duration} 作業中",
   "cloud.agent.channel.activeSomeone": "チームメンバーが {agent} と作業中…",
   "cloud.agent.channel.activeTeammate": "{name} が {agent} と作業中…",

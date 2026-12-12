@@ -90,6 +90,7 @@
   "agent.toolStep.ranCommands": "{value} commandes exécutées",
   "agent.toolStep.showAllLines": "Afficher les {value} lignes",
   "agent.toolStep.showLess": "Réduire",
+  "agent.turn.working": "En cours…",
   "agent.turn.workingFor": "En cours depuis {duration}",
   "cloud.agent.channel.activeSomeone": "Un collaborateur travaille avec {agent}…",
   "cloud.agent.channel.activeTeammate": "{name} travaille avec {agent}…",

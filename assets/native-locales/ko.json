@@ -90,6 +90,7 @@
   "agent.toolStep.ranCommands": "명령 {value}개 실행됨",
   "agent.toolStep.showAllLines": "전체 {value}줄 보기",
   "agent.toolStep.showLess": "간략히 보기",
+  "agent.turn.working": "작업 중…",
   "agent.turn.workingFor": "{duration} 동안 작업 중",
   "cloud.agent.channel.activeSomeone": "팀원이 {agent}와(과) 작업 중…",
   "cloud.agent.channel.activeTeammate": "{name}님이 {agent}와(과) 작업 중…",

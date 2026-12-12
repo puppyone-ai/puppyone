@@ -420,6 +420,58 @@ fn maps_agent_projection_to_host_execution_output_preserving_media_and_approvals
     assert_eq!(out.tools[0].media[0].mime_type, "image/png");
 }
 
+/// Reopened history keeps each turn's own clock: the engine's start, and
+/// start + duration once finished. The session's last change (much later)
+/// is never a turn's start, so a finished turn without a duration has no
+/// end rather than a made-up one.
+#[test]
+fn history_turns_keep_their_own_clock_not_the_sessions() {
+    let turn = |id: &str, status: &str, started: Value, duration: Value| {
+        json!({
+            "id": id, "status": status, "startedAtSequence": 1,
+            "startedAtMs": started, "durationMs": duration,
+            "completedAtSequence": if status == "running" { Value::Null } else { json!(2) },
+            "partIds": [],
+        })
+    };
+    let display = make_display(json!({
+        "schemaVersion": 1,
+        "sessionState": "active",
+        "lastSequence": 9,
+        "history": { "coverage": "complete", "reason": null },
+        "displayWindow": { "truncated": false },
+        "missingRanges": [],
+        "messages": [], "activities": [], "approvals": [], "questions": [],
+        "turns": [
+            turn("t-1", "completed", json!(1_797_136_271_000_i64), json!(5_250)),
+            turn("t-2", "completed", json!(1_797_136_300_000_i64), Value::Null),
+            turn("t-3", "running", json!(1_797_136_400_000_i64), Value::Null),
+            turn("t-4", "running", Value::Null, Value::Null),
+        ],
+        "parts": [], "rows": [], "connectionStatus": null,
+        "runningTurnId": "t-3",
+        "terminalState": null,
+        "usage": null,
+        "presentation": { "phase": "running", "terminalState": null, "pendingPrompt": null, "submitting": false, "stopping": false }
+    }));
+    let projection = AgentProjection::project(&display, None).unwrap();
+    let session_changed = "2026-12-13T09:00:00.000Z";
+    let runs = project_projection_to_durable_runs("s", Some("codex"), session_changed, 9, &projection);
+    let clocks: Vec<(&str, &str)> = runs
+        .iter()
+        .map(|r| (r.created_at.as_str(), r.updated_at.as_str()))
+        .collect();
+    assert_eq!(
+        clocks,
+        vec![
+            ("2026-12-13T04:31:11.000Z", "2026-12-13T04:31:16.250Z"),
+            ("2026-12-13T04:31:40.000Z", ""),
+            ("2026-12-13T04:33:20.000Z", session_changed),
+            ("", session_changed),
+        ]
+    );
+}
+
 fn make_display(value: Value) -> AgentDisplay {
     AgentDisplay::from_value(&value).expect("valid test display")
 }

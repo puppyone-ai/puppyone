@@ -304,6 +304,28 @@ struct ScenarioOutcome {
     steer_reply: String,
     stop_cleared_running: bool,
     reopened_assistant_count: usize,
+    /// The finished first turn started inside the submit window and lasted
+    /// no longer than it.
+    submit_turn_clocked: bool,
+    /// A running turn shows its start and no duration yet.
+    live_turn_clocked: bool,
+    /// Every reopened turn (read back from the engine's history) has its
+    /// own start, and every finished one its duration.
+    reopened_turns_clocked: bool,
+}
+
+/// Each turn of the session's display: (start, duration, status).
+fn turn_clocks(port: &dyn AgentSessionPort, sid: &str) -> Vec<(Option<f64>, Option<f64>, String)> {
+    let mut followed = FollowedDisplay::default();
+    if let Ok(read) = port.read_display(Some(sid), 0) {
+        followed.apply(read);
+    }
+    followed
+        .display
+        .turns
+        .iter()
+        .map(|t| (t.started_at_ms, t.duration_ms, t.status.clone()))
+        .collect()
 }
 
 fn read_all_assistant_texts(port: &dyn AgentSessionPort, sid: &str) -> Vec<String> {
@@ -384,6 +406,7 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     ));
 
     // 2. Submit turn + idempotency check.
+    let before_submit = po_contracts::clock::now_ms() as f64;
     let r1 = port
         .submit(turn_text("ch1-req-1", None, "hello parity"))
         .expect("submit 1");
@@ -402,6 +425,15 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
         .last()
         .cloned()
         .unwrap_or_default();
+    let after_submit = po_contracts::clock::now_ms() as f64;
+    let submit_turn_clocked = matches!(
+        turn_clocks(&port, &sid).first(),
+        Some((Some(start), Some(duration), _))
+            if *start >= before_submit - 1_000.
+                && *start <= after_submit
+                && *duration >= 0.
+                && *duration <= after_submit - before_submit + 1_000.
+    );
     assert!(
         woken.load(std::sync::atomic::Ordering::SeqCst) > 0,
         "Channel 1 v2 push must wake subscriber"
@@ -561,6 +593,10 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
         .submit(turn_text("ch1-req-stop", Some(sid.clone()), "endless stop"))
         .expect("submit endless for stop");
     wait_until("ch1-stop-run", Duration::from_secs(5), || port.status(Some(&sid)).running);
+    let live_turn_clocked = matches!(
+        turn_clocks(&port, &sid).last(),
+        Some((Some(_), None, status)) if status == "running"
+    );
     let stopped = port
         .control(&r_stop.id, SessionControlAction::Stop)
         .expect("stop turn");
@@ -591,6 +627,16 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     assert!(reopened_texts.iter().any(|t| t == "Answered:rejected"));
     assert!(reopened_texts.iter().any(|t| t == "Steered:focus on tests"));
     let reopened_assistant_count = reopened_texts.len();
+    let reopened = turn_clocks(&port2, &sid);
+    // Each turn's own start: in order, and not one shared stamp.
+    let starts: Vec<f64> = reopened.iter().filter_map(|(start, _, _)| *start).collect();
+    let reopened_turns_clocked = reopened.len() > 1
+        && starts.len() == reopened.len()
+        && starts.windows(2).all(|w| w[0] <= w[1])
+        && starts.first() < starts.last()
+        && reopened
+            .iter()
+            .all(|(_, duration, status)| status == "running" || duration.is_some());
 
     ScenarioOutcome {
         machine_kind: caps.machine_kind,
@@ -606,6 +652,9 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
         steer_reply,
         stop_cleared_running,
         reopened_assistant_count,
+        submit_turn_clocked,
+        live_turn_clocked,
+        reopened_turns_clocked,
     }
 }
 
@@ -640,6 +689,9 @@ fn channel1_local_socket_covers_all_8_session_operations() {
             steer_reply: "Steered:focus on tests".into(),
             stop_cleared_running: true,
             reopened_assistant_count: 6,
+            submit_turn_clocked: true,
+            live_turn_clocked: true,
+            reopened_turns_clocked: true,
         }
     );
 }

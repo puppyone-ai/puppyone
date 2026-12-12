@@ -119,6 +119,10 @@ pub struct TurnTimelineModel {
     pub degraded: bool,
     /// Elapsed wall-clock turn duration in milliseconds (`Worked for X` / `Working for X`).
     pub total_ms: f64,
+    /// A live turn's clock is known (the machine said when it started), so
+    /// `total_ms` is its real elapsed time. Without it a live turn reads
+    /// `Working…`, never a made-up `Working for 0.1 s`.
+    pub clock_known: bool,
     /// Continuous horizontal axis maximum in milliseconds (`>= total_ms`).
     pub span_ms: f64,
     /// Unfilled trailing time (kept at `0.` for smooth continuous growth).
@@ -284,6 +288,7 @@ pub fn build_turn_timeline(input: TurnTimelineInput<'_>) -> TurnTimelineModel {
         .sum::<f64>()
         + user_wait_ms;
 
+    let clock_known = explicit_total.is_some();
     let total_ms = explicit_total
         .unwrap_or_else(|| inferred_from_spans.max(sum_explicit_durations))
         .max(if input.live { 100. } else { 0. });
@@ -396,6 +401,7 @@ pub fn build_turn_timeline(input: TurnTimelineInput<'_>) -> TurnTimelineModel {
         live: input.live,
         degraded: input.degraded,
         total_ms,
+        clock_known,
         span_ms,
         pending_ms,
         ticks_ms,
@@ -1027,6 +1033,66 @@ fn compute_axis(total_ms: f64) -> (f64, Vec<f64>) {
 mod unit_tests {
     use super::*;
     use serde_json::json;
+
+    fn live_turn(started_at_ms: Option<f64>) -> Turn {
+        Turn {
+            id: "turn-1".into(),
+            status: "running".into(),
+            started_at_ms,
+            ..Turn::default()
+        }
+    }
+
+    /// A running turn's clock is its machine's: at 1, 5, 60 and 240 s after
+    /// the start it reads exactly that much, whatever its steps say.
+    #[test]
+    fn a_live_turn_with_a_start_counts_real_elapsed_time() {
+        let start = 1_797_136_271_000.;
+        let turn = live_turn(Some(start));
+        for seconds in [1., 5., 60., 240.] {
+            let model = build_turn_timeline(TurnTimelineInput {
+                turn_id: "turn-1",
+                turn: Some(&turn),
+                summary_duration_ms: None,
+                degraded: false,
+                live: true,
+                now_ms: Some(start + seconds * 1_000.),
+                parts: &[],
+            });
+            assert!(model.clock_known, "{seconds}");
+            assert_eq!(model.total_ms, seconds * 1_000., "{seconds}");
+        }
+    }
+
+    /// Without a start the turn has no clock: the model says so (the chat
+    /// reads `Working…`) instead of passing off its 100 ms drawing floor as
+    /// the time worked.
+    #[test]
+    fn a_live_turn_without_a_start_has_no_clock() {
+        let turn = live_turn(None);
+        for now in [1_797_136_271_000., 1_797_136_511_000.] {
+            let model = build_turn_timeline(TurnTimelineInput {
+                turn_id: "turn-1",
+                turn: Some(&turn),
+                summary_duration_ms: None,
+                degraded: false,
+                live: true,
+                now_ms: Some(now),
+                parts: &[],
+            });
+            assert!(!model.clock_known);
+        }
+        let no_turn = build_turn_timeline(TurnTimelineInput {
+            turn_id: "turn-1",
+            turn: None,
+            summary_duration_ms: None,
+            degraded: false,
+            live: true,
+            now_ms: Some(1_797_136_271_000.),
+            parts: &[],
+        });
+        assert!(!no_turn.clock_known);
+    }
 
     fn activity_part(
         id: &str,
