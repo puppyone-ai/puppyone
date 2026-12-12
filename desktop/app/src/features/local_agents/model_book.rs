@@ -167,6 +167,14 @@ impl ModelBook {
     ) {
         let now = crate::clock::now_ms();
         let previous = self.entries.get(runtime).and_then(|e| e.inspection.clone());
+        // An answer about another Agent is no answer about this one: its
+        // models never go under this Agent's name.
+        let result = result.and_then(|inspection| {
+            match inspection.selected_runtime_id.as_deref() {
+                Some(answered) if answered != runtime => Err(String::new()),
+                _ => Ok(inspection),
+            }
+        });
         let entry = match result {
             Ok(inspection) => classify(inspection, previous, now),
             Err(message) => Entry {
@@ -338,6 +346,25 @@ mod component_tests {
             book.record("codex", Err("The Agent host is unavailable.".into()), cx);
             assert_eq!(book.access("codex"), Some(Access::Unavailable));
             assert!(!book.needs_sign_in("codex"));
+        });
+    }
+
+    /// The book never files one Agent's models under another's name.
+    #[gpui::test]
+    fn an_answer_about_another_agent_is_not_filed_under_this_one(cx: &mut TestAppContext) {
+        let book = cx.new(|_| ModelBook::open(None));
+        book.update(cx, |book, cx| {
+            let mut foreign = ready_with("gemini-3");
+            foreign.selected_runtime_id = Some("antigravity".into());
+            book.record("codex", Ok(foreign), cx);
+            assert!(book.models("codex").is_none());
+            assert_eq!(book.access("codex"), Some(Access::Unavailable));
+
+            let mut own = ready_with("gpt-5.5");
+            own.selected_runtime_id = Some("codex".into());
+            book.record("codex", Ok(own), cx);
+            assert_eq!(book.models("codex").unwrap().models[0].id, "gpt-5.5");
+            assert_eq!(book.access("codex"), Some(Access::Ready));
         });
     }
 

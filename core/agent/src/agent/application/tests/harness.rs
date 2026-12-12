@@ -703,15 +703,20 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     }
 }
 
-struct ReadyDiscoveryFor(&'static str);
+/// Each discovery a multi-runtime harness ran: the runtime, and whether it
+/// was asked to look again past its cache.
+pub type Discoveries = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+
+struct ReadyDiscoveryFor(&'static str, Discoveries);
 
 impl RuntimeDiscovery for ReadyDiscoveryFor {
     fn discover(
         &self,
-        _refresh: bool,
+        refresh: bool,
         _signal: CancelSignal,
     ) -> LocalBoxFuture<'static, AgentResult<Value>> {
         let id = self.0;
+        self.1.lock().unwrap().push((id.to_owned(), refresh));
         Box::pin(async move {
             Ok(json!({
                 "runtimeId": id,
@@ -731,6 +736,12 @@ impl RuntimeDiscovery for ReadyDiscoveryFor {
 /// Builds an [`AgentService`] hosting both `"claude"` and `"codex"` runtimes
 /// over the same workspace for cross-runtime isolation tests.
 pub fn create_multi_runtime_harness() -> Harness {
+    create_observed_multi_runtime_harness(Discoveries::default())
+}
+
+/// [`create_multi_runtime_harness`] that notes each runtime discovery in
+/// `discoveries`.
+pub fn create_observed_multi_runtime_harness(discoveries: Discoveries) -> Harness {
     let adapters: Rc<RefCell<Vec<Rc<FakeAdapter>>>> = Rc::default();
     let make_def = |id: &'static str, name: &'static str| {
         let factory_adapters = adapters.clone();
@@ -747,7 +758,7 @@ pub fn create_multi_runtime_harness() -> Harness {
                 "trust": { "level": "first-party", "publisher": name },
                 "ownership": { "harness": "runtime", "credentials": ["runtime"], "models": "runtime", "billing": ["runtime"], "session": "runtime" }
             }),
-            discovery: Rc::new(ReadyDiscoveryFor(id)),
+            discovery: Rc::new(ReadyDiscoveryFor(id, discoveries.clone())),
             create_adapter: Rc::new(move |adapter_options| {
                 let adapter = Rc::new(FakeAdapter {
                     options: adapter_options,

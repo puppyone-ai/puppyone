@@ -14,8 +14,8 @@
 //!   internal `AgentHostHandle`.
 use crate::agent::contract::dto::{
     AccountState, AgentProjection, ControlCommand, DraftReference, LocalConnectionsSnapshot,
-    OperationFailure, Receipt, RuntimeInspection, SessionControl, SessionFrame, SessionOpenResult,
-    SessionSnapshot,
+    OperationFailure, Receipt, RuntimeInspection, RuntimeReadiness, SessionControl, SessionFrame,
+    SessionOpenResult, SessionSnapshot,
 };
 use crate::agent::contract::operation_error::read_agent_operation_failure;
 use crate::agent::contract::protocol::{
@@ -75,6 +75,21 @@ pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 /// deterministic tests over real `russh` without spawning external CLIs).
 pub trait HostRuntimeDriver: Send + Sync {
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError>;
+    /// One runtime's provider and readiness, inspecting only that runtime
+    /// (see [`HostAgentExecutor::runtime_capabilities`]).
+    fn discover_runtime(
+        &self,
+        runtime_id: &str,
+        _refresh: bool,
+    ) -> Result<(Vec<ProviderCapability>, Option<RuntimeReadiness>), SessionPortError> {
+        Ok((
+            self.discover_providers()?
+                .into_iter()
+                .filter(|provider| provider.id == runtime_id)
+                .collect(),
+            None,
+        ))
+    }
     fn run_turn(
         &self,
         root_path: &Path,
@@ -388,6 +403,14 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
 
     fn providers(&self) -> Vec<ProviderCapability> {
         self.driver.discover_providers().unwrap_or_default()
+    }
+
+    fn runtime_capabilities(
+        &self,
+        runtime_id: &str,
+        refresh: bool,
+    ) -> Result<(Vec<ProviderCapability>, Option<RuntimeReadiness>), SessionPortError> {
+        self.driver.discover_runtime(runtime_id, refresh)
     }
 
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
@@ -1121,6 +1144,14 @@ impl AgentHostRuntimeDriver {
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
         self.inventory()
+    }
+
+    fn discover_runtime(
+        &self,
+        runtime_id: &str,
+        refresh: bool,
+    ) -> Result<(Vec<ProviderCapability>, Option<RuntimeReadiness>), SessionPortError> {
+        self.runtime_inventory(runtime_id, refresh)
     }
 
     fn run_turn(

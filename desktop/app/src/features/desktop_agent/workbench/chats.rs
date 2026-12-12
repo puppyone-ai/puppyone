@@ -13,7 +13,7 @@ use crate::features::chat_session::{
 };
 use crate::features::hosts::LocalHostEndpoint;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
-use crate::features::session_ports::{HostClient, HostHistorySource, inspection_from_capabilities};
+use crate::features::session_ports::{HostClient, HostHistorySource};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
 use crate::workspace::hosts::agent_session::Channel1Handler;
@@ -364,9 +364,10 @@ impl AgentChats {
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+            // Only this Agent is inspected: a model check never waits for
+            // every other Agent on the computer.
             let result = client
-                .discover(refresh)
-                .map(|caps| inspection_from_capabilities(&caps, Some(&runtime_id)))
+                .inspect_runtime(&runtime_id, refresh)
                 .map_err(|error| error.message);
             let _ = tx.send(result);
         });

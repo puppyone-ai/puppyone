@@ -71,7 +71,16 @@ fn default_true() -> bool {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
     // --- v1 operations ---
-    Capabilities,
+    /// The machine's manifest. With `runtime_id`, only that runtime is
+    /// inspected (and `refresh` rereads it past the Host's caches); its
+    /// readiness comes back in `runtime_readiness`. A Host that predates
+    /// these fields ignores them and answers with every runtime.
+    Capabilities {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runtime_id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
+    },
     ListSessions {
         #[serde(default)]
         limit: usize,
@@ -179,7 +188,7 @@ impl AgentSessionRequest {
     /// Wire operation tag matching `#[serde(tag = "op", rename_all = "snake_case")]`.
     pub const fn op_name(&self) -> &'static str {
         match self {
-            Self::Capabilities => "capabilities",
+            Self::Capabilities { .. } => "capabilities",
             Self::ListSessions { .. } => "list_sessions",
             Self::GetRuns { .. } => "get_runs",
             Self::Submit { .. } => "submit",
@@ -206,7 +215,7 @@ impl AgentSessionRequest {
     /// Minimum Channel 1 protocol version required to dispatch this request.
     pub const fn min_protocol_version(&self) -> u32 {
         match self {
-            Self::Capabilities
+            Self::Capabilities { .. }
             | Self::ListSessions { .. }
             | Self::GetRuns { .. }
             | Self::Submit { .. }

@@ -57,7 +57,7 @@ pub struct RuntimeOwnership {
 }
 
 /// `AgentRuntimeReadiness`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RuntimeReadiness {
     #[serde(skip_serializing_if = "Option::is_none")]

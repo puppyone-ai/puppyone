@@ -5,7 +5,7 @@
 use super::controls::{
     SessionClosePolicy, SessionControlChoice, SessionControlKind, SessionControlSpec,
 };
-use crate::agent::contract::dto::Model as RuntimeModel;
+use crate::agent::contract::dto::{Model as RuntimeModel, RuntimeReadiness};
 use crate::agent::contract::provider_catalog::{
     ProviderBillingMode, lookup_provider, provider_billing_mode,
 };
@@ -365,6 +365,11 @@ pub struct MachineCapabilities {
     pub machine_kind: MachineKind,
     #[serde(default)]
     pub providers: Vec<ProviderCapability>,
+    /// The readiness of the one runtime asked about (`capabilities` with a
+    /// `runtime_id`): it says why that runtime has no provider here (not
+    /// signed in, not installed). Absent for the whole manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_readiness: Option<Box<RuntimeReadiness>>,
     #[serde(default)]
     pub attachments: AttachmentCapabilities,
     #[serde(default)]
@@ -404,6 +409,7 @@ impl Default for MachineCapabilities {
         Self {
             machine_kind: MachineKind::Local,
             providers: Vec::new(),
+            runtime_readiness: None,
             attachments: AttachmentCapabilities::default(),
             collaboration: CollaborationCapabilities::default(),
             supports_steer: false,
@@ -428,6 +434,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::Local,
             providers,
+            runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,
                 files: true,
@@ -457,6 +464,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::RemoteHost,
             providers,
+            runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,
                 files: true,
@@ -485,6 +493,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::Cloud,
             providers,
+            runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,
                 files: false,

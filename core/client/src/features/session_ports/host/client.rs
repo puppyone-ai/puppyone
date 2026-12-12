@@ -445,7 +445,7 @@ impl HostClient {
         if let Some(pid) = provider_id.filter(|p| !p.trim().is_empty()) {
             self.select_provider(pid);
         }
-        let _ = self.fetch_capabilities();
+        let _ = self.fetch_capabilities(false);
         let _ = self.shared.sessions.ensure_listed(self, session_id)?;
         self.bind_saved_session(session_id.to_owned(), provider_id.map(str::to_owned));
         Ok(())
@@ -457,9 +457,11 @@ impl HostClient {
         self.shared.bound_session_id.lock().unwrap().clone()
     }
 
-    /// Triggers an immediate capabilities discovery (populates local inspection).
-    pub fn discover(&self, _refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
-        let caps = self.fetch_capabilities()?;
+    /// Triggers an immediate capabilities discovery (populates local
+    /// inspection): of the chat's Agent alone once it has one, `refresh`
+    /// rereading it past the Host's caches.
+    pub fn discover(&self, refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
+        let caps = self.fetch_capabilities(refresh)?;
         *self.shared.initialized.lock().unwrap() = true;
         self.notify_listeners();
         Ok(caps)
@@ -587,8 +589,73 @@ impl HostClient {
             .map_err(|err| self.map_and_reset_on_disconnect(err))
     }
 
-    fn fetch_capabilities(&self) -> Result<MachineCapabilities, SessionPortError> {
-        let mut caps = self.with_client(|c| async move { c.capabilities().await })?;
+    /// The Agent this chat runs, once it is chosen or bound.
+    fn chat_runtime(&self) -> Option<String> {
+        let bound = match &*self.shared.binding_mode.lock().unwrap() {
+            SessionBindingMode::BoundNew { runtime_id }
+            | SessionBindingMode::BoundSaved { runtime_id, .. } => Some(runtime_id.clone()),
+            SessionBindingMode::Unbound => None,
+        };
+        bound
+            .or_else(|| self.shared.selected.lock().unwrap().provider_id.clone())
+            .filter(|id| !id.trim().is_empty())
+    }
+
+    /// The capabilities of `runtime_id` alone: the Host inspects only that
+    /// Agent (`refresh` rereads it past the Host's caches). An older Host
+    /// answers with every Agent; only the asked one is kept, never another.
+    fn runtime_capabilities(
+        &self,
+        runtime_id: &str,
+        refresh: bool,
+    ) -> Result<MachineCapabilities, SessionPortError> {
+        let asked = runtime_id.to_owned();
+        let mut caps =
+            self.with_client(|c| async move { c.runtime_capabilities(asked, refresh).await })?;
+        caps.providers.retain(|provider| provider.id == runtime_id);
+        if caps
+            .runtime_readiness
+            .as_ref()
+            .is_some_and(|r| r.runtime_id.as_deref().is_some_and(|id| id != runtime_id))
+        {
+            caps.runtime_readiness = None;
+        }
+        Ok(caps)
+    }
+
+    /// The chat's Agent's models and sign-in, read now for the person (a
+    /// model check): only that Agent is inspected, and an Agent that cannot
+    /// run here says why instead of borrowing another Agent's models.
+    pub fn inspect_runtime(
+        &self,
+        runtime_id: &str,
+        refresh: bool,
+    ) -> Result<RuntimeInspection, SessionPortError> {
+        let caps = self.runtime_capabilities(runtime_id, refresh)?;
+        let mut inspection = inspection_from_capabilities(&caps, Some(runtime_id));
+        inspection.selected_runtime_id = Some(runtime_id.to_owned());
+        if inspection.runtime.is_none() && inspection.readiness.is_none() {
+            // A Host that predates per-runtime readiness and lists no such
+            // Agent: it cannot run here.
+            inspection.readiness = Some(RuntimeReadiness {
+                runtime_id: Some(runtime_id.to_owned()),
+                provider: runtime_id.to_owned(),
+                status: "error".into(),
+                code: "RUNTIME_INSPECTION_FAILED".into(),
+                selectable: Some(false),
+                ..RuntimeReadiness::default()
+            });
+        }
+        Ok(inspection)
+    }
+
+    /// Reads the machine's capabilities and keeps them for the chat: its
+    /// own Agent's alone once it has one, every Agent's before that.
+    fn fetch_capabilities(&self, refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
+        let mut caps = match self.chat_runtime() {
+            Some(runtime_id) => self.runtime_capabilities(&runtime_id, refresh)?,
+            None => self.with_client(|c| async move { c.capabilities().await })?,
+        };
         if self.shared.connector.machine_kind() == MachineKind::Local {
             let mut local_caps = MachineCapabilities::local(caps.providers.clone(), true, true);
             local_caps.reports_session_state = true;
@@ -596,6 +663,7 @@ impl HostClient {
             local_caps.attachments.staging = true;
             local_caps.protocol_version = caps.protocol_version;
             local_caps.supported_ops = caps.supported_ops.clone();
+            local_caps.runtime_readiness = caps.runtime_readiness.clone();
             caps = local_caps;
         }
         *self.shared.cached_capabilities.lock().unwrap() = Some(caps.clone());
@@ -906,9 +974,12 @@ pub fn inspection_from_capabilities(
             },
         })
         .collect();
-    let active = selected_runtime_id
-        .and_then(|id| caps.providers.iter().find(|p| p.id == id))
-        .or_else(|| caps.providers.first());
+    // An asked runtime is that runtime or nothing: never another Agent's
+    // models under its name.
+    let active = match selected_runtime_id {
+        Some(id) => caps.providers.iter().find(|p| p.id == id),
+        None => caps.providers.first(),
+    };
     let (runtime, readiness, models, modes) = if let Some(provider) = active {
         let descriptor = RuntimeDescriptor {
             id: provider.id.clone(),
@@ -944,7 +1015,14 @@ pub fn inspection_from_capabilities(
         };
         (Some(descriptor), Some(readiness), models, modes)
     } else {
-        (None, None, Vec::new(), None)
+        // The Host's word on why the asked runtime has no provider here.
+        let readiness = caps
+            .runtime_readiness
+            .as_deref()
+            .filter(|r| r.runtime_id.as_deref().is_none_or(|id| Some(id) == selected_runtime_id))
+            .filter(|_| selected_runtime_id.is_some())
+            .cloned();
+        (None, readiness, Vec::new(), None)
     };
     let capabilities = Some(Capabilities {
         streaming_text: true,
@@ -1038,7 +1116,7 @@ impl AgentSessionPort for HostClient {
             caps.attachments.staging = true;
             return caps;
         }
-        match self.fetch_capabilities() {
+        match self.fetch_capabilities(false) {
             Ok(caps) => caps,
             Err(_) => match self.shared.connector.machine_kind() {
                 MachineKind::Local => unreachable!(),
@@ -1353,7 +1431,7 @@ impl AgentSessionPort for HostClient {
             }
             SessionCommand::Prepare => {
                 if self.shared.cached_capabilities.lock().unwrap().is_none() {
-                    let _ = self.fetch_capabilities();
+                    let _ = self.fetch_capabilities(false);
                 }
                 *self.shared.initialized.lock().unwrap() = true;
                 *self.shared.preparation.lock().unwrap() = AgentSessionPreparation::Ready;
@@ -1510,5 +1588,179 @@ mod integration_tests {
         assert_eq!(run.id, "accepted");
         assert_eq!(run.request_id, "unique");
         assert_eq!(connector.0.load(Ordering::SeqCst), 2);
+    }
+
+    /// A Host with `antigravity` and `codex`, where `claude` is installed
+    /// but signed out. `answers_one` is a Host that understands the
+    /// per-runtime question; one that predates it answers with everything.
+    struct Machine {
+        answers_one: bool,
+        asked: Mutex<Vec<(Option<String>, bool)>>,
+    }
+
+    impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
+        fn handle_with_root(
+            &self,
+            _folder: &str,
+            _root: Option<std::path::PathBuf>,
+            request: AgentSessionRequest,
+        ) -> Result<AgentSessionResponse, SessionPortError> {
+            let AgentSessionRequest::Capabilities {
+                runtime_id,
+                refresh,
+            } = request
+            else {
+                return Err(SessionPortError::unsupported("only capabilities"));
+            };
+            self.asked.lock().unwrap().push((runtime_id.clone(), refresh));
+            let provider = |id: &str, model: &str| ProviderCapability {
+                id: id.into(),
+                display_name: id.into(),
+                models: vec![model.into()],
+                ..ProviderCapability::default()
+            };
+            let mut caps = MachineCapabilities::local(
+                vec![provider("antigravity", "gemini-3"), provider("codex", "gpt-5.5")],
+                true,
+                true,
+            );
+            if let Some(id) = runtime_id.filter(|_| self.answers_one) {
+                caps.providers.retain(|p| p.id == id);
+                caps.runtime_readiness = Some(Box::new(if id == "claude" {
+                    RuntimeReadiness {
+                        runtime_id: Some(id.clone()),
+                        provider: id,
+                        status: "installed-not-authenticated".into(),
+                        code: "AUTHENTICATION_REQUIRED".into(),
+                        message: "Sign in to Claude Code.".into(),
+                        ..RuntimeReadiness::default()
+                    }
+                } else {
+                    RuntimeReadiness {
+                        runtime_id: Some(id.clone()),
+                        provider: id,
+                        status: "ready".into(),
+                        code: "READY".into(),
+                        ..RuntimeReadiness::default()
+                    }
+                }));
+            }
+            Ok(AgentSessionResponse::Capabilities { capabilities: caps })
+        }
+    }
+
+    fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
+        let machine = Arc::new(Machine {
+            answers_one,
+            asked: Mutex::default(),
+        });
+        let client = HostClient::duplex_service(
+            machine.clone(),
+            "/workspace".into(),
+            Arc::new(|_| Some("/workspace".into())),
+            MachineKind::Local,
+            Some("/workspace".into()),
+        );
+        (client, machine)
+    }
+
+    fn models(inspection: &RuntimeInspection) -> Vec<String> {
+        inspection.models.iter().map(|m| m.id.clone()).collect()
+    }
+
+    /// A model check asks the Host about that one Agent, passes `refresh`
+    /// on, and gets that Agent's models or the reason it cannot run here
+    /// (a sign-in), never another Agent's.
+    #[test]
+    fn a_model_check_asks_about_its_agent_alone() {
+        let (client, machine) = client_of(true);
+        let codex = client.inspect_runtime("codex", true).unwrap();
+        assert_eq!(models(&codex), ["gpt-5.5"]);
+        assert_eq!(codex.selected_runtime_id.as_deref(), Some("codex"));
+        assert_eq!(codex.readiness.unwrap().code, "READY");
+
+        let claude = client.inspect_runtime("claude", false).unwrap();
+        assert!(claude.models.is_empty(), "never another Agent's models");
+        assert!(claude.runtime.is_none());
+        assert_eq!(claude.selected_runtime_id.as_deref(), Some("claude"));
+        assert_eq!(claude.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
+
+        assert_eq!(
+            *machine.asked.lock().unwrap(),
+            [(Some("codex".to_owned()), true), (Some("claude".to_owned()), false)]
+        );
+    }
+
+    /// A Host that predates the per-runtime question answers with every
+    /// Agent: the check keeps only the asked one, and an Agent missing from
+    /// the answer is a failed check, not the first Agent's models.
+    #[test]
+    fn a_model_check_on_an_older_host_keeps_only_its_agent() {
+        let (client, _) = client_of(false);
+        let codex = client.inspect_runtime("codex", false).unwrap();
+        assert_eq!(models(&codex), ["gpt-5.5"]);
+        let claude = client.inspect_runtime("claude", false).unwrap();
+        assert!(claude.models.is_empty());
+        let readiness = claude.readiness.unwrap();
+        assert_ne!(readiness.status, "ready");
+        assert_eq!(readiness.runtime_id.as_deref(), Some("claude"));
+    }
+
+    /// A chat bound to an Agent reads that Agent's capabilities alone when
+    /// it prepares or opens a saved conversation; a chat with no Agent yet
+    /// still reads every Agent.
+    #[test]
+    fn a_chat_reads_only_its_own_agents_capabilities() {
+        let (client, machine) = client_of(true);
+        client.discover(false).unwrap();
+        client.select_provider("codex");
+        client.discover(true).unwrap();
+        let caps = client.capabilities();
+        assert_eq!(
+            caps.providers.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["codex"]
+        );
+        assert_eq!(
+            *machine.asked.lock().unwrap(),
+            [(None, false), (Some("codex".to_owned()), true)]
+        );
+    }
+
+    /// The chat's own state never shows another Agent's models when its
+    /// Agent is missing (signed out): it shows why instead.
+    #[test]
+    fn a_signed_out_agent_never_borrows_the_first_agents_models() {
+        let mut caps = MachineCapabilities::local(
+            vec![ProviderCapability {
+                id: "antigravity".into(),
+                models: vec!["gemini-3".into()],
+                ..ProviderCapability::default()
+            }],
+            true,
+            true,
+        );
+        let unasked = inspection_from_capabilities(&caps, Some("claude"));
+        assert!(unasked.models.is_empty());
+        assert!(unasked.runtime.is_none());
+        assert!(unasked.readiness.is_none(), "nothing said yet, nothing shown");
+        caps.runtime_readiness = Some(Box::new(RuntimeReadiness {
+            runtime_id: Some("claude".into()),
+            provider: "claude".into(),
+            status: "installed-not-authenticated".into(),
+            code: "AUTHENTICATION_REQUIRED".into(),
+            ..RuntimeReadiness::default()
+        }));
+        let told = inspection_from_capabilities(&caps, Some("claude"));
+        assert!(told.models.is_empty());
+        assert_eq!(told.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
+        // Another runtime's readiness is not this one's.
+        assert!(inspection_from_capabilities(&caps, Some("codex")).readiness.is_none());
+        // With no Agent asked, the first one stands (a chat before its pick).
+        assert_eq!(
+            inspection_from_capabilities(&caps, None)
+                .runtime
+                .map(|r| r.id),
+            Some("antigravity".into())
+        );
     }
 }

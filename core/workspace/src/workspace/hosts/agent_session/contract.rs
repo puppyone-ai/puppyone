@@ -440,7 +440,13 @@ fn requests() -> Vec<(&'static str, AgentSessionRequest)> {
         action,
     };
     vec![
-        ("capabilities", AgentSessionRequest::Capabilities),
+        (
+            "capabilities",
+            AgentSessionRequest::Capabilities {
+                runtime_id: None,
+                refresh: false,
+            },
+        ),
         (
             "list_sessions",
             AgentSessionRequest::ListSessions {
@@ -1059,5 +1065,60 @@ mod unit_tests {
                 "request {name} has the wrong minimum protocol version"
             );
         }
+    }
+
+    /// `capabilities` as Hosts before the per-runtime fields typed it.
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    enum HostBeforeRuntimeFields {
+        Capabilities,
+    }
+
+    /// Asking one runtime's capabilities works with every Host: an older
+    /// Host reads the request as a plain `capabilities` (and answers with
+    /// every runtime), and a newer Host reads an older client's request as
+    /// the whole manifest.
+    #[test]
+    fn a_runtime_capabilities_request_works_with_older_and_newer_hosts() {
+        let asked = serde_json::to_value(AgentSessionRequest::Capabilities {
+            runtime_id: Some("codex".into()),
+            refresh: true,
+        })
+        .unwrap();
+        assert_eq!(
+            asked,
+            json!({"op": "capabilities", "runtime_id": "codex", "refresh": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<HostBeforeRuntimeFields>(asked).unwrap(),
+            HostBeforeRuntimeFields::Capabilities
+        );
+
+        let whole = AgentSessionRequest::Capabilities {
+            runtime_id: None,
+            refresh: false,
+        };
+        assert_eq!(serde_json::to_value(&whole).unwrap(), json!({"op": "capabilities"}));
+        assert_eq!(
+            serde_json::from_value::<AgentSessionRequest>(json!({"op": "capabilities"})).unwrap(),
+            whole
+        );
+
+        // The readiness of the asked runtime travels only when there is one.
+        let mut caps = MachineCapabilities::local(Vec::new(), true, true);
+        assert!(serde_json::to_value(&caps).unwrap().get("runtimeReadiness").is_none());
+        caps.runtime_readiness = Some(Box::new(crate::agent::contract::dto::RuntimeReadiness {
+            runtime_id: Some("codex".into()),
+            provider: "codex".into(),
+            status: "unavailable".into(),
+            code: "AUTHENTICATION_REQUIRED".into(),
+            ..crate::agent::contract::dto::RuntimeReadiness::default()
+        }));
+        let wire = serde_json::to_value(&caps).unwrap();
+        assert_eq!(wire["runtimeReadiness"]["code"], "AUTHENTICATION_REQUIRED");
+        assert_eq!(
+            serde_json::from_value::<MachineCapabilities>(wire).unwrap(),
+            caps
+        );
     }
 }

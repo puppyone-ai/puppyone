@@ -1846,3 +1846,100 @@ fn agent_host_runtime_driver_v2_ops_work_end_to_end_over_channel1() {
     drop(own_lease);
     runtime().block_on(host.shutdown());
 }
+
+/// A Host whose Core hosts the `claude` and `codex` test runtimes; each
+/// runtime discovery it runs is noted in `discoveries`.
+fn start_multi_runtime_host(
+    discoveries: crate::agent::application::tests::harness::Discoveries,
+) -> AgentHostHandle {
+    use crate::agent::application::agent_requests::AgentRequests;
+    use crate::agent::application::tests::harness::create_observed_multi_runtime_harness;
+    use crate::agent::host::agent_host::{AgentHostServices, window_root_authorizer};
+    AgentHostHandle::start(Box::new(move |roots| {
+        let harness = create_observed_multi_runtime_harness(discoveries);
+        Ok(AgentHostServices {
+            requests: AgentRequests {
+                agent_service: std::rc::Rc::new(harness.service.clone()),
+                local_agent_inventory: None,
+                authorize_workspace_root: window_root_authorizer(roots),
+                resolve_workspace_resource: None,
+                attachment_store: None,
+                pick_workspace_paths: None,
+            },
+            service: harness.service,
+            attachment_store: None,
+        })
+    }))
+    .expect("host")
+}
+
+/// Asking about one Agent (a model check, a chat bound to it) inspects that
+/// Agent alone, past the caches when asked to, and its answer names only
+/// that Agent; asking with no Agent still lists every one. A runtime this
+/// computer does not have comes back with no provider rather than another
+/// Agent's.
+#[test]
+fn asking_one_agents_capabilities_inspects_that_agent_alone() {
+    use crate::host::channel1::HostAgentSessionService;
+    use crate::workspace::hosts::agent_session::protocol::{
+        AgentSessionRequest as Request, AgentSessionResponse as Response,
+    };
+    let discoveries = crate::agent::application::tests::harness::Discoveries::default();
+    let host = start_multi_runtime_host(discoveries.clone());
+    let service = HostAgentSessionService::new_local(build_window_host_agent_executor(host.clone()));
+    let ask = |runtime_id: Option<&str>, refresh: bool| {
+        discoveries.lock().unwrap().clear();
+        let request = Request::Capabilities {
+            runtime_id: runtime_id.map(str::to_owned),
+            refresh,
+        };
+        let Response::Capabilities { capabilities } = service.handle(FOLDER, request).unwrap() else {
+            panic!("expected capabilities");
+        };
+        let ids: Vec<String> = capabilities.providers.iter().map(|p| p.id.clone()).collect();
+        let inspected: Vec<(String, bool)> = discoveries.lock().unwrap().clone();
+        (ids, capabilities.runtime_readiness, inspected)
+    };
+
+    let (ids, readiness, inspected) = ask(Some("codex"), false);
+    assert_eq!(ids, ["codex"]);
+    assert!(
+        inspected.iter().all(|(id, _)| id == "codex"),
+        "only codex is inspected: {inspected:?}"
+    );
+    let readiness = readiness.expect("the asked runtime's readiness");
+    assert_eq!(
+        (readiness.runtime_id.as_deref(), readiness.code.as_str()),
+        (Some("codex"), "READY")
+    );
+
+    let (_, _, inspected) = ask(Some("codex"), true);
+    assert!(
+        inspected.contains(&("codex".to_owned(), true)),
+        "refresh reaches the runtime's own discovery: {inspected:?}"
+    );
+
+    let (ids, _, inspected) = ask(Some("claude"), false);
+    assert_eq!(ids, ["claude"]);
+    assert!(inspected.iter().all(|(id, _)| id == "claude"), "{inspected:?}");
+
+    let (ids, _, _) = ask(Some("not-installed"), false);
+    assert!(ids.is_empty(), "never another Agent's provider: {ids:?}");
+
+    let (mut ids, readiness, _) = ask(None, false);
+    ids.sort();
+    assert_eq!(ids, ["claude", "codex"]);
+    assert!(readiness.is_none());
+
+    for invalid in ["", "  ", &"x".repeat(129)] {
+        let refused = service.handle(
+            FOLDER,
+            Request::Capabilities {
+                runtime_id: Some(invalid.to_owned()),
+                refresh: false,
+            },
+        );
+        assert!(refused.is_err(), "{invalid:?}");
+    }
+    runtime().block_on(host.shutdown());
+}

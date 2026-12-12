@@ -271,7 +271,7 @@ pub mod agent_peer {
             -> Result<Response, SessionPortError> {
             let mut runs = self.runs.lock().unwrap();
             Ok(match request {
-                Request::Capabilities => Response::Capabilities {
+                Request::Capabilities { .. } => Response::Capabilities {
                     capabilities: MachineCapabilities::remote_host(self.agent.providers()),
                 },
                 Request::Submit { turn } => {

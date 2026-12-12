@@ -326,7 +326,32 @@ impl RemoteAgentSessionClient {
     }
 
     pub async fn capabilities(&self) -> Result<MachineCapabilities, SessionPortError> {
-        match self.request(AgentSessionRequest::Capabilities).await? {
+        self.query_capabilities(None, false).await
+    }
+
+    /// The manifest for `runtime_id` alone: the Host inspects only that
+    /// runtime (`refresh` rereads it past the Host's caches). A Host that
+    /// predates the request's fields answers with every runtime instead.
+    pub async fn runtime_capabilities(
+        &self,
+        runtime_id: String,
+        refresh: bool,
+    ) -> Result<MachineCapabilities, SessionPortError> {
+        self.query_capabilities(Some(runtime_id), refresh).await
+    }
+
+    async fn query_capabilities(
+        &self,
+        runtime_id: Option<String>,
+        refresh: bool,
+    ) -> Result<MachineCapabilities, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::Capabilities {
+                runtime_id,
+                refresh,
+            })
+            .await?
+        {
             AgentSessionResponse::Capabilities { capabilities } => {
                 *self.negotiated.lock().unwrap() = Some(capabilities.clone());
                 Ok(capabilities)

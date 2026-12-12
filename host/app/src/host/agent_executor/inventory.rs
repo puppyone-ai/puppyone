@@ -2,6 +2,61 @@
 use super::*;
 
 impl AgentHostRuntimeDriver {
+    /// One runtime's provider and readiness. Only that runtime is inspected,
+    /// outside the machine-wide inventory and its lock, so asking about one
+    /// Agent never waits for every other Agent on the computer; `refresh`
+    /// rereads it past the Core's caches (and drops the inventory's). Only
+    /// the readiness's status, code, message and version travel: never the
+    /// account or the provider's diagnostics.
+    pub(super) fn runtime_inventory(
+        &self,
+        runtime_id: &str,
+        refresh: bool,
+    ) -> Result<(Vec<ProviderCapability>, Option<RuntimeReadiness>), SessionPortError> {
+        let response = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery {
+            runtime_id: Some(runtime_id.to_owned()),
+            refresh: refresh.then_some(true),
+            ..RuntimeQuery::default()
+        }))?;
+        let AgentResponse::Inspection(inspection) = response else {
+            return Err(SessionPortError::unavailable(
+                "The runtime inspection did not come back.",
+            ));
+        };
+        let inspected = inspection
+            .selected_runtime_id
+            .as_deref()
+            .or_else(|| inspection.runtime.as_ref().map(|rt| rt.id.as_str()));
+        if inspected.is_some_and(|inspected| inspected != runtime_id) {
+            return Err(SessionPortError::unavailable(
+                "The Host inspected another runtime.",
+            ));
+        }
+        if refresh {
+            *self.cached_providers.lock().unwrap() = None;
+        }
+        let readiness = inspection.readiness.as_ref().map(|r| RuntimeReadiness {
+            runtime_id: Some(runtime_id.to_owned()),
+            provider: runtime_id.to_owned(),
+            status: r.status.clone(),
+            code: r.code.clone(),
+            message: r.message.clone(),
+            version: r.version.clone(),
+            minimum_version: r.minimum_version.clone(),
+            selectable: r.selectable,
+            ..RuntimeReadiness::default()
+        });
+        let providers = if runnable(&inspection) {
+            providers_from_inspection(&inspection, |_| None)
+                .into_iter()
+                .filter(|provider| provider.id == runtime_id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok((providers, readiness))
+    }
+
     pub(super) fn inventory(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
         const PROVIDER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
         let _guard = self.discover_lock.lock().unwrap();

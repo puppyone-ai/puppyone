@@ -11,7 +11,7 @@ use super::protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_V2_OPS, AgentSessionRequest, AgentSessionResponse,
 };
 use crate::agent::contract::dto::{
-    DraftReference, EntryType, ReferenceError, ReferenceKind, ReferenceStatus,
+    DraftReference, EntryType, ReferenceError, ReferenceKind, ReferenceStatus, RuntimeReadiness,
 };
 use crate::agent::contract::session_port::{
     ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
@@ -374,6 +374,24 @@ pub trait HostAgentExecutor: Send + Sync {
     }
 
     fn providers(&self) -> Vec<ProviderCapability>;
+
+    /// One runtime's provider (none when it cannot run here) and its
+    /// readiness, inspecting only that runtime; `refresh` rereads it past
+    /// any cache. The default picks it out of [`Self::providers`].
+    fn runtime_capabilities(
+        &self,
+        runtime_id: &str,
+        _refresh: bool,
+    ) -> Result<(Vec<ProviderCapability>, Option<RuntimeReadiness>), SessionPortError> {
+        Ok((
+            self.providers()
+                .into_iter()
+                .filter(|provider| provider.id == runtime_id)
+                .collect(),
+            None,
+        ))
+    }
+
     fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError>;
     fn resolve_approval(
         &self,
@@ -1271,9 +1289,24 @@ impl HostAgentSessionService {
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
         match request {
-            AgentSessionRequest::Capabilities => Ok(AgentSessionResponse::Capabilities {
+            AgentSessionRequest::Capabilities {
+                runtime_id: None, ..
+            } => Ok(AgentSessionResponse::Capabilities {
                 capabilities: self.capabilities(),
             }),
+            AgentSessionRequest::Capabilities {
+                runtime_id: Some(runtime_id),
+                refresh,
+            } => {
+                if runtime_id.trim().is_empty() || runtime_id.len() > 128 {
+                    return Err(SessionPortError::invalid_input("Invalid runtime id."));
+                }
+                let (providers, readiness) =
+                    self.executor.runtime_capabilities(&runtime_id, refresh)?;
+                let mut capabilities = self.machine_capabilities(providers);
+                capabilities.runtime_readiness = readiness.map(Box::new);
+                Ok(AgentSessionResponse::Capabilities { capabilities })
+            }
             AgentSessionRequest::ListSessions {
                 limit,
                 include_archived,
