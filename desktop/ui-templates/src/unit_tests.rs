@@ -160,3 +160,98 @@ fn each_bundled_json_matches_the_public_official_source() {
     compare!(two_line);
     compare!(tree);
 }
+
+#[path = "../examples/midnight/agent_sidebar/express.rs"]
+mod express;
+
+#[test]
+fn the_poster_is_built_from_native_styled_elements_and_round_trips() {
+    let view = express::view().export().unwrap();
+    let encoded = serde_json::to_vec(&view).unwrap();
+    assert_eq!(package::decode(&encoded, None).unwrap(), view);
+    assert!(view.has_wallpaper());
+    let row = &view.layout.children[1];
+    assert!(row.decorative());
+    assert_eq!(row.kind, Kind::Row);
+    let title = &row.children[0].children[0];
+    assert_eq!(title.value.as_deref(), Some("夜行特急"));
+    let actual = title
+        .paint
+        .apply(gpui_kit::StyleRefinement::default(), true);
+    assert_eq!(actual.text.font_size, Some(px(32.).into()));
+    assert_eq!(actual.text.font_weight, Some(gpui_kit::FontWeight::BOLD));
+    let badge = row.children[1]
+        .paint
+        .apply(gpui_kit::StyleRefinement::default(), true);
+    let expected = gpui_kit::StyleRefinement::default()
+        .rounded_full()
+        .border_2()
+        .size(px(40.));
+    assert_eq!(badge.border_widths, expected.border_widths);
+    assert_eq!(badge.corner_radii, expected.corner_radii);
+    assert_eq!(badge.size, expected.size);
+}
+
+#[test]
+fn decorative_nodes_are_bounded_and_cannot_swallow_actions() {
+    let view = express::view().export().unwrap();
+    let data = serde_json::to_value(&view).unwrap();
+    for bad in [
+        serde_json::json!({"kind":"text","value":"not\nsingle line"}),
+        serde_json::json!({"kind":"text","value":"x".repeat(97)}),
+        serde_json::json!({"kind":"text","value":"arrow","paint":{"font":255}}),
+        serde_json::json!({"kind":"row","paint":{"padding":[0,0,90,0]}}),
+        serde_json::json!({"kind":"text","value":"X","paint":{"position":"absolute"}}),
+        serde_json::json!({"kind":"row","children":[{"kind":"chat_list"}]}),
+        serde_json::json!({"kind":"column","children":[{"kind":"search_box"}]}),
+        serde_json::json!({"kind":"column","children":vec![serde_json::json!({"kind":"text","value":"X"});35]}),
+        serde_json::json!({"kind":"text","value":"X","paint":{"height":121}}),
+    ] {
+        let mut modified = data.clone();
+        modified["layout"]["children"]
+            .as_array_mut()
+            .unwrap()
+            .push(bad);
+        assert!(package::decode(&serde_json::to_vec(&modified).unwrap(), None).is_err());
+    }
+    for invalid in [
+        "../wallpaper.jpg",
+        "/tmp/wallpaper.jpg",
+        "https://example.org/test.jpg",
+    ] {
+        let mut v = view.clone();
+        v.layout.children[0].value = Some(invalid.into());
+        assert!(v.validate().is_err());
+    }
+    for bad in [
+        wallpaper("wallpaper.jpg").w(px(28.)),
+        text("X").absolute(),
+        stack().flex_row().child(wallpaper("wallpaper.jpg")),
+    ] {
+        assert!(
+            sidebar()
+                .child(bad)
+                .child(computer_grid())
+                .child(machine_header())
+                .child(search_box())
+                .child(chat_list(SelectedMachine, SingleLine))
+                .child(account_footer())
+                .export()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_wallpaper_is_bounded_decorative_data_only() {
+    let data = include_bytes!("../examples/midnight/agent_sidebar/wallpaper.jpg");
+    assert!(package::decode_wallpaper(&data[..data.len() / 2]).is_err());
+    assert!(package::decode_wallpaper(&[0xff, 0xd8, 0xff, 0xd9]).is_err());
+    assert!(package::decode_wallpaper(&vec![0; package::MAX_WALLPAPER_BYTES + 1]).is_err());
+    let mut oversized = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut oversized)
+        .encode(&[0; 2049 * 3], 2049, 1, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    assert!(package::decode_wallpaper(&oversized).is_err());
+    assert!(package::decode_wallpaper(data).is_ok());
+}

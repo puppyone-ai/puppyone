@@ -8,6 +8,7 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("examples/official/agent_sidebar"));
     let dir = dir.canonicalize().expect("author source directory");
     println!("cargo:rerun-if-changed={}", dir.display());
+    println!("cargo:rustc-env=SIDEBAR_AUTHOR_DIR={}", dir.display());
     let mut sources: Vec<_> = fs::read_dir(dir)
         .expect("list author sources")
         .map(|entry| entry.unwrap().path())

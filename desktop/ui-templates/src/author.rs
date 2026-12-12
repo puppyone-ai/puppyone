@@ -1,5 +1,6 @@
 //! Only ordinary Rust and GPUI Styled on the author side. Export validates the
 //! resulting style, independent of the chain of methods that produced it.
+use crate::paint::Paint;
 use crate::sidebar::{Button, Header, Kind, Node, Rows, Source, View};
 use gpui_kit::{DefiniteLength, FlexDirection, Length, Pixels, StyleRefinement, Styled, px};
 
@@ -10,6 +11,7 @@ pub struct Sidebar {
     list: Option<(Source, Rows)>,
     header: Option<Header>,
     trailing_gap: Option<Pixels>,
+    value: Option<String>,
 }
 
 impl Styled for Sidebar {
@@ -26,6 +28,7 @@ fn node(kind: Kind) -> Sidebar {
         list: None,
         header: None,
         trailing_gap: None,
+        value: None,
     }
 }
 pub fn sidebar() -> Sidebar {
@@ -34,6 +37,22 @@ pub fn sidebar() -> Sidebar {
 pub fn stack() -> Sidebar {
     node(Kind::Column)
 }
+/// Plain, non-interactive text with the same GPUI Styled API as stacks.
+pub fn text(value: impl Into<String>) -> Sidebar {
+    Sidebar {
+        value: Some(value.into()),
+        ..node(Kind::Text)
+    }
+}
+
+/// The one local background is always below every native control.
+pub fn wallpaper(file: impl Into<String>) -> Sidebar {
+    Sidebar {
+        value: Some(file.into()),
+        ..node(Kind::Wallpaper)
+    }
+}
+
 pub fn computer_grid() -> Sidebar {
     node(Kind::ComputerGrid).gap(px(4.))
 }
@@ -61,8 +80,8 @@ pub fn chat_list(source: Source, rows: Rows) -> Sidebar {
 
 // The package is device-independent: GPUI spacing utilities use a 16px
 // authoring rem. Store concrete logical pixels, not internal GPUI enums.
-const DESIGN_REM: Pixels = px(16.);
-fn pixels(p: Pixels) -> Result<u8, String> {
+pub(crate) const DESIGN_REM: Pixels = px(16.);
+pub(crate) fn pixels(p: Pixels) -> Result<u8, String> {
     let n = f32::from(p);
     if n.is_finite() && n.fract() == 0. && (0. ..=255.).contains(&n) {
         Ok(n as u8)
@@ -105,10 +124,15 @@ impl Sidebar {
     }
 
     fn compile(
-        self,
+        mut self,
         list: &mut Option<(Source, Rows)>,
         header: &mut Option<Header>,
     ) -> Result<Node, String> {
+        let children = self
+            .children
+            .into_iter()
+            .map(|child| child.compile(list, header))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut kind = self.kind;
         let mut allowed = StyleRefinement::default();
         if kind == Kind::Column {
@@ -124,7 +148,14 @@ impl Sidebar {
                 _ => return Err("stack needs flex_row() or flex_col()".into()),
             }
         }
-        if self.style.flex_grow.is_some()
+        let decorative = matches!(kind, Kind::Text | Kind::Column | Kind::Row)
+            && !children.iter().any(|n| n.contains(Kind::ChatList));
+        if kind == Kind::Wallpaper && self.style.size == StyleRefinement::default().size_full().size
+        {
+            allowed = allowed.size_full();
+        }
+        if !decorative
+            && self.style.flex_grow.is_some()
             && matches!(kind, Kind::Column | Kind::Row | Kind::ChatList)
         {
             allowed = allowed.flex_1();
@@ -147,21 +178,19 @@ impl Sidebar {
         } else if self.header.is_some() || self.trailing_gap.is_some() {
             return Err("header controls require a machine header".into());
         }
+        let paint = Paint::capture(&mut self.style, decorative, kind == Kind::Text)?;
         if self.style != allowed {
             return Err(format!(
-                "{kind:?}: unsupported style or unit. Use flex direction, flex_1, gap(px) or header h(px)"
+                "{kind:?}: unsupported GPUI style or unit on this element"
             ));
         }
         if self.list.is_some() {
             *list = self.list;
         }
-        let children = self
-            .children
-            .into_iter()
-            .map(|child| child.compile(list, header))
-            .collect::<Result<_, _>>()?;
         Ok(Node {
             kind,
+            value: self.value,
+            paint,
             gap_px,
             children,
         })

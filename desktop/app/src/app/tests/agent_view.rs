@@ -5933,3 +5933,95 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     });
     assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
 }
+
+#[gpui::test]
+fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::ui_templates;
+    use gpui_kit::{Styled, base::StyledExt};
+    use po_ui_templates::sidebar::{self as sdk, SelectedMachine, SingleLine};
+    use std::fs;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1280.), px(780.)));
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("night/agent_sidebar");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.parent().unwrap().join("manifest.json"),
+        r#"{"schema_version":1,"target":"agent_sidebar","id":"night","views":["express"]}"#,
+    )
+    .unwrap();
+    image::RgbImage::from_pixel(16, 32, image::Rgb([15u8, 20, 35]))
+        .save(dir.join("wallpaper.jpg"))
+        .unwrap();
+    let publish = |flip: bool| {
+        let label = sdk::text("Title").text_size(px(22.)).font_bold();
+        let number = sdk::text("07").size_10().rounded_full().border_2();
+        let row = sdk::stack()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px_4()
+            .py_3();
+        let row = if flip {
+            row.child(number).child(label)
+        } else {
+            row.child(label).child(number)
+        };
+        let template = sdk::sidebar()
+            .child(sdk::wallpaper("wallpaper.jpg").size_full())
+            .child(row)
+            .child(sdk::machine_header())
+            .child(sdk::search_box())
+            .child(sdk::chat_list(SelectedMachine, SingleLine).flex_1())
+            .child(sdk::computer_grid())
+            .child(sdk::account_footer())
+            .export()
+            .unwrap();
+        fs::write(
+            dir.join("express.json"),
+            serde_json::to_vec(&template).unwrap(),
+        )
+        .unwrap();
+    };
+    publish(false);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_template = Some(("night".into(), "express".into()));
+                },
+                cx,
+            )
+        });
+        ui_templates::global(cx).update(cx, |t, cx| t.watch_directory(root.path().to_owned(), cx));
+    });
+    for flip in [false, true] {
+        if flip {
+            publish(true);
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        draw(cx);
+        let number = cx.debug_bounds("template-label-07").unwrap();
+        let label = cx.debug_bounds("template-label-Title").unwrap();
+        let header = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
+        assert_eq!(number.size, size(px(40.), px(40.)));
+        assert_eq!(number.left() < label.left(), flip);
+        assert!(number.bottom() <= header.top());
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-wallpaper").unwrap().size,
+            cx.debug_bounds("agent-sidebar").unwrap().size
+        );
+    }
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+}

@@ -126,3 +126,59 @@ fn view_symlinks_are_rejected_even_if_the_target_is_valid() {
     assert!(snapshot.packages.is_empty());
     assert!(snapshot.errors.contains_key("roomy"));
 }
+
+#[test]
+fn replacing_wallpaper_is_transactional_and_json_edits_reuse_the_texture() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    let publish = |name: &str| {
+        use po_ui_templates::sidebar::*;
+        let template = sidebar()
+            .child(wallpaper("wallpaper.jpg"))
+            .child(text(name))
+            .child(computer_grid())
+            .child(machine_header())
+            .child(search_box())
+            .child(chat_list(SelectedMachine, SingleLine))
+            .child(account_footer())
+            .export()
+            .unwrap();
+        fs::write(&file, serde_json::to_vec(&template).unwrap()).unwrap();
+    };
+    publish("Night");
+    let image = file.with_file_name("wallpaper.jpg");
+    let mut revision = watch::Revision::default();
+    let refresh = |revision: &mut watch::Revision, prior: &Catalog| {
+        revision.refresh(root.path(), prior).unwrap().unwrap()
+    };
+    let missing = refresh(&mut revision, &Catalog::default());
+    assert!(missing.packages.is_empty());
+    let write_image = |color| {
+        let data = image::RgbImage::from_pixel(4, 8, image::Rgb(color));
+        data.save(&image).unwrap();
+    };
+    write_image([255, 0, 0]);
+    let first = refresh(&mut revision, &missing);
+    let texture = |c: &Catalog| {
+        c.packages["roomy"]["computer_grid"]
+            .artwork
+            .as_ref()
+            .unwrap()
+            .image
+            .clone()
+    };
+    let red = texture(&first);
+    assert!(red.as_bytes(0).unwrap()[2] > 240);
+    publish("Serenade");
+    let edited = refresh(&mut revision, &first);
+    assert!(Arc::ptr_eq(&red, &texture(&edited)));
+    fs::write(&image, b"bad").unwrap();
+    let retained = refresh(&mut revision, &edited);
+    assert!(retained.errors.contains_key("roomy"));
+    assert!(Arc::ptr_eq(&red, &texture(&retained)));
+    write_image([0, 0, 255]);
+    let replaced = refresh(&mut revision, &retained);
+    assert!(replaced.errors.is_empty());
+    assert!(!Arc::ptr_eq(&red, &texture(&replaced)));
+    assert!(texture(&replaced).as_bytes(0).unwrap()[0] > 240);
+}

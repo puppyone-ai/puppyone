@@ -54,6 +54,8 @@ impl Default for Header {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Text,
+    Wallpaper,
     Column,
     Row,
     ComputerGrid,
@@ -69,6 +71,10 @@ pub enum Kind {
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::paint::is_default")]
+    pub paint: crate::paint::Paint,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gap_px: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -83,8 +89,75 @@ impl Node {
         self.kind == kind || self.children.iter().any(|c| c.contains(kind))
     }
 
-    fn check(&self, depth: usize, leaves: &mut Vec<Kind>) -> Result<(), String> {
+    pub fn decorative(&self) -> bool {
+        self.kind == Kind::Text
+            || (matches!(self.kind, Kind::Column | Kind::Row) && !self.contains(Kind::ChatList))
+    }
+
+    fn decoration_height(&self, depth: usize, count: &mut usize) -> Result<usize, String> {
         use Kind::*;
+        *count += 1;
+        if depth > 5 || *count > 32 || self.gap_px > 12 {
+            return Err("decoration too deep, large or widely spaced".into());
+        }
+        if self.kind == Text {
+            if self.gap_px != 0
+                || !self.children.is_empty()
+                || !self
+                    .value
+                    .as_ref()
+                    .is_some_and(|s| s.chars().count() <= 96 && !s.chars().any(char::is_control))
+            {
+                return Err("expected a short single-line text leaf".into());
+            }
+            return self.paint.height(true, 0);
+        }
+        if !matches!(self.kind, Column | Row) || self.value.is_some() {
+            return Err("decorations cannot contain native controls".into());
+        }
+        let mut height = 0;
+        for child in &self.children {
+            let h = child.decoration_height(depth + 1, count)?;
+            height = if self.kind == Row {
+                height.max(h)
+            } else {
+                height + h
+            };
+        }
+        if self.kind == Column {
+            height += self.children.len().saturating_sub(1) * usize::from(self.gap_px);
+        }
+        self.paint.height(false, height)
+    }
+
+    fn check(
+        &self,
+        depth: usize,
+        leaves: &mut Vec<Kind>,
+        count: &mut usize,
+        total: &mut usize,
+    ) -> Result<(), String> {
+        use Kind::*;
+        if self.decorative() {
+            if depth != 1 {
+                return Err("decorative blocks belong directly in the sidebar".into());
+            }
+            *total += self.decoration_height(depth, count)?;
+            if *total > 144 {
+                return Err("decorations exceed 144px".into());
+            }
+            return Ok(());
+        }
+        if self.kind == Wallpaper {
+            if depth != 1 || self.value.as_deref() != Some(crate::package::WALLPAPER) {
+                return Err("expected wallpaper.jpg on the root sidebar".into());
+            }
+        } else if self.value.is_some() {
+            return Err("unexpected element content".into());
+        }
+        if !self.paint.background_only() || depth != 0 && self.paint.background.is_some() {
+            return Err("styles on native controls are host-owned".into());
+        }
         if depth > 3 {
             return Err("sidebar nesting exceeds 3".into());
         }
@@ -102,7 +175,7 @@ impl Node {
                     || self
                         .children
                         .iter()
-                        .any(|c| matches!(c.kind, Column | ComputerRail))
+                        .any(|c| !c.decorative() && matches!(c.kind, Column | ComputerRail))
                 {
                     return Err(
                         "columns need a list and cannot directly contain another column or a rail"
@@ -129,7 +202,10 @@ impl Node {
             }
         }
         for child in &self.children {
-            child.check(depth + 1, leaves)?;
+            child.check(depth + 1, leaves, count, total)?;
+            if child.decorative() {
+                *total += usize::from(self.gap_px);
+            }
         }
         Ok(())
     }
@@ -146,13 +222,21 @@ pub struct View {
 }
 
 impl View {
+    pub fn has_wallpaper(&self) -> bool {
+        self.layout.contains(Kind::Wallpaper)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         use Kind::*;
         if self.layout.kind != Column {
             return Err("sidebar root must be a column".into());
         }
         let mut leaves = Vec::new();
-        self.layout.check(0, &mut leaves)?;
+        let (mut count, mut height) = (0, 0);
+        self.layout.check(0, &mut leaves, &mut count, &mut height)?;
+        if height > 144 {
+            return Err("decorations exceed 144px".into());
+        }
         for required in [SearchBox, ChatList, AccountFooter] {
             if !leaves.contains(&required) {
                 return Err(format!("missing {required:?}"));

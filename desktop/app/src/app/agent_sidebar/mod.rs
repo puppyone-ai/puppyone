@@ -181,7 +181,7 @@ pub(super) struct AgentSidebar {
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
     templates: Entity<TemplateStore>,
-    view: std::sync::Arc<po_ui_templates::sidebar::View>,
+    view: std::sync::Arc<ui_templates::SidebarView>,
     /// Cloud Project id currently opening in this window (if any).
     opening_cloud: Option<String>,
     /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
@@ -1587,6 +1587,11 @@ impl Render for AgentSidebar {
                 .read(cx)
                 .resolve(&self.preferences.read(cx).state);
             if !std::sync::Arc::ptr_eq(&self.view, &next) {
+                if let Some(old) = &self.view.artwork
+                    && !next.artwork.as_ref().is_some_and(|art| std::sync::Arc::ptr_eq(art, old))
+                {
+                    let _ = window.drop_image(old.image.clone());
+                }
                 self.view = next;
                 self.layout_dirty = true;
             }
@@ -1652,8 +1657,9 @@ impl Render for AgentSidebar {
             .debug_selector(|| "agent-sidebar".into())
             .relative()
             .size_full()
-            .bg(t.sidebar)
+            .bg(self.view.layout.paint.background.map(rgba).unwrap_or(t.sidebar))
             .text_color(t.sidebar_text)
+            .children(self.render_wallpaper())
             .children(body)
             .children(menu)
             .children(customize_sheet)

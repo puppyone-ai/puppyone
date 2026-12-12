@@ -5,6 +5,30 @@ use std::collections::BTreeSet;
 
 pub const MAX_BYTES: usize = 16 * 1024;
 pub const MAX_VIEWS: usize = 16;
+pub const WALLPAPER: &str = "wallpaper.jpg";
+pub const MAX_WALLPAPER_BYTES: usize = 1024 * 1024;
+
+/// Only a single JPEG frame. Check the bounds before allocating a pixel buffer.
+pub fn decode_wallpaper(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+    if bytes.len() > MAX_WALLPAPER_BYTES || !bytes.ends_with(&[0xff, 0xd9]) {
+        return Err("expected a complete JPEG of at most 1 MiB".into());
+    }
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Jpeg);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || width.saturating_mul(height) > 1024 * 1024 {
+        return Err("wallpaper exceeds 1 megapixel".into());
+    }
+    DynamicImage::from_decoder(decoder)
+        .map(|i| i.into_rgba8())
+        .map_err(|e| e.to_string())
+}
 
 pub fn valid_id(id: &str) -> bool {
     (1..=48).contains(&id.len())

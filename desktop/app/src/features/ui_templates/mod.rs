@@ -14,9 +14,30 @@ mod integration_tests;
 mod load;
 mod watch;
 
-type Views = BTreeMap<String, Arc<View>>;
+/// The image and its layout travel in the same snapshot, also during drag.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SidebarView {
+    spec: View,
+    pub artwork: Option<Arc<Artwork>>,
+}
 
-fn builtin(id: &str) -> Option<&'static Arc<View>> {
+impl std::ops::Deref for SidebarView {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.spec
+    }
+}
+
+/// Reuse one decoded texture across views in a package and JSON-only edits.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Artwork {
+    bytes: Vec<u8>,
+    pub image: Arc<gpui::RenderImage>,
+}
+
+type Views = BTreeMap<String, Arc<SidebarView>>;
+
+fn builtin(id: &str) -> Option<&'static Arc<SidebarView>> {
     static VIEWS: LazyLock<Views> = LazyLock::new(|| {
         macro_rules! view {
             ($name:literal) => {{
@@ -28,10 +49,11 @@ fn builtin(id: &str) -> Option<&'static Arc<View>> {
                 ));
                 (
                     $name.to_owned(),
-                    Arc::new(
-                        po_ui_templates::package::decode(bytes, None)
+                    Arc::new(SidebarView {
+                        spec: po_ui_templates::package::decode(bytes, None)
                             .expect("invalid embedded sidebar data"),
-                    ),
+                        artwork: None,
+                    }),
                 )
             }};
         }
@@ -88,7 +110,7 @@ fn directory() -> PathBuf {
 }
 
 impl TemplateStore {
-    pub fn resolve(&self, prefs: &Preferences) -> Arc<View> {
+    pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
         let exp = &prefs.experimental;
         let official = if let Some((package, id)) = &exp.left_sidebar_template {
             if let Some(view) = self

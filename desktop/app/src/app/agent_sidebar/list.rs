@@ -2262,6 +2262,17 @@ impl AgentSidebar {
             return div().into_any_element();
         };
         let s = self.sessions.read(cx);
+        // Keep the art visible between sessions. Only suppress the decorative
+        // empty label on a single computer, never the search results or actions.
+        let illustrated = self.has_custom_surface();
+        if illustrated
+            && (matches!(row.kind, SidebarRowKind::BottomPad)
+                || (!self.search_open
+                    && self.layout.mode.source == Source::SelectedMachine
+                    && matches!(row.kind, SidebarRowKind::EmptyMachine { .. })))
+        {
+            return div().w_full().h(px(row.height)).into_any_element();
+        }
         let content = self.render_row_kind(s, row, t, cx);
         let slide_y = self.drag.slides.offset(&row.key);
         let machine_guide_x = metric::SIDEBAR_ROW_LEFT_GAP + MACHINE_GUIDE_X;
@@ -2271,6 +2282,7 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(row.height))
+            .when(illustrated, |d| d.bg(self.paper(t)))
             .when_some(row.machine_guide.as_ref(), |d, guide| {
                 d.child(Self::guide_segment(machine_guide_x, guide, t))
             })
