@@ -74,10 +74,11 @@ impl HostAgentExecutor for AnsweringLocalExecutor {
         Ok(HostExecutionMode::Completed)
     }
 
-    fn stop(&self, _folder_id: &str, run_id: &str) -> Result<(), SessionPortError> {
+    fn stop(&self, _folder_id: &str, run_id: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
         if let Some(flag) = self.stops.lock().unwrap().get(run_id) {
             flag.store(true, Ordering::SeqCst);
         }
+        sink.finish(DurableRunState::Stopped, None);
         Ok(())
     }
 }

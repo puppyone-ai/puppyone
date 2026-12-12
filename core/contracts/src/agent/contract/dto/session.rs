@@ -254,6 +254,9 @@ pub struct SessionControl {
     pub queue: Vec<String>,
     #[serde(deserialize_with = "super::lenient::list")]
     pub terminal_turns: Vec<String>,
+    /// Confirmed native outcomes by turn, bounded with terminal_turns.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub terminal_outcomes: std::collections::BTreeMap<String, String>,
     pub pending_submission: Option<PendingSubmission>,
 }
 

@@ -538,3 +538,54 @@ fn a_lost_start_receipt_returns_the_native_confirmed_outcome() {
         h.service.close_all().await.unwrap();
     });
 }
+
+#[test]
+fn lifecycle_queue_receipt_never_claims_the_previous_turn() {
+    run(async {
+        let (h, owner, id) = setup(HarnessOptions {
+            capabilities: Some(json!({"queue":true})),
+            ..Default::default()
+        }).await;
+        h.service.start_turn(&owner,&request(&id,"a"),Some("/workspace")).await.unwrap();
+        let receipt = h.service.start_turn(&owner,&request(&id,"b"),Some("/workspace")).await.unwrap();
+        assert_eq!(receipt["queued"],true);
+        assert!(receipt["turnId"].is_null());
+        h.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn lifecycle_interrupt_deadline_includes_a_silent_provider_rpc() {
+    run_paused(async {
+        let (h, owner, id) = setup(HarnessOptions::default()).await;
+        h.service.start_turn(&owner,&request(&id,"a"),Some("/workspace")).await.unwrap();
+        h.adapter(0).once("interruptTurn", |_| Box::pin(std::future::pending()));
+        let receipt = tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            h.service.interrupt_turn(&owner, &json!({"sessionId":id,"commandId":"stop-a","turnId":"turn-1"}),Some("/workspace"))
+        ).await.expect("a silent adapter must not pin the command forever").unwrap();
+        assert_eq!(receipt["outcomeUnknown"],true);
+        assert_eq!(snapshot(&h,&owner,&id)["control"]["execution"]["activeTurnId"],"turn-1");
+        assert_eq!(h.adapter(0).calls("interruptTurn").len(),1);
+        h.adapter(0).emit(native("turn.interrupted","turn-1",json!({})));
+        assert_eq!(snapshot(&h,&owner,&id)["control"]["terminalOutcomes"]["turn-1"],"interrupted");
+        h.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
+fn lifecycle_stalled_start_keeps_tracking_without_sending_twice() {
+    run_paused(async {
+        let (h, owner, id) = setup(HarnessOptions::default()).await;
+        h.adapter(0).once("startTurn", |_| Box::pin(std::future::pending()));
+        let receipt = tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            h.service.start_turn(&owner,&request(&id,"a"),Some("/workspace"))
+        ).await.expect("a silent adapter must not pin a submission").unwrap();
+        assert_eq!(receipt["outcomeUnknown"],true);
+        assert!(receipt["turnId"].is_null());
+        let _ = h.service.start_turn(&owner,&request(&id,"a"),Some("/workspace")).await;
+        assert_eq!(h.adapter(0).calls("startTurn").len(),1);
+        h.service.close_all().await.unwrap();
+    });
+}

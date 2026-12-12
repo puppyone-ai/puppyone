@@ -57,6 +57,7 @@ pub fn project_agent_control_view(control: &Value) -> Value {
         .set("recoveries", field("recoveries"))
         .set("queue", field("queue"))
         .set("terminalTurns", field("terminalTurns"))
+        .set("terminalOutcomes", control.get("terminalOutcomes").cloned().unwrap_or_else(|| serde_json::json!({})))
         .set("commands", commands)
         .set(
             "interaction",

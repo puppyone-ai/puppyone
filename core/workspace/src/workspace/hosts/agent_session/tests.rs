@@ -1251,3 +1251,107 @@ async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host()
         .expect("event present");
     assert!(matches!(second.kind, RunEventKind::Terminal { .. }));
 }
+
+mod lifecycle {
+    use super::*;
+    use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
+    use crate::agent::contract::session_port::DurableRun;
+    use std::sync::atomic::Ordering;
+
+    #[derive(Default)]
+    struct Recorder {
+        probes: AtomicUsize,
+        stops: AtomicUsize,
+        sinks: Mutex<Vec<HostRunSink>>,
+        history: Mutex<Option<Vec<DurableRun>>>,
+    }
+
+    impl HostAgentExecutor for Recorder {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            self.probes.fetch_add(1, Ordering::SeqCst);
+            vec![]
+        }
+        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+            unreachable!()
+        }
+        fn start_turn(&self, _: HostExecutionContext, sink: HostRunSink) -> Result<HostExecutionMode, SessionPortError> {
+            self.sinks.lock().unwrap().push(sink);
+            Ok(HostExecutionMode::Streaming)
+        }
+        fn stop(&self, _: &str, _: &str, _: HostRunSink) -> Result<(), SessionPortError> {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn get_runs(&self, _: &str, _: Option<&std::path::Path>, _: &str) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+            Ok(self.history.lock().unwrap().clone())
+        }
+    }
+
+    fn turn(id: &str) -> SubmitTurn {
+        SubmitTurn {
+            request_id: id.into(), session_id: Some("s".into()), provider_id: Some("codex".into()),
+            parts: vec![InputPart::Text { text: "hello".into() }], ..Default::default()
+        }
+    }
+
+    fn submit(service: &HostAgentSessionService, folder: &str, id: &str) -> DurableRun {
+        let Response::Run { run } = service.handle(folder, Request::Submit {turn: turn(id)}).unwrap() else {panic!()};
+        run
+    }
+
+    #[test]
+    fn submission_and_replay_never_probe_inventory() {
+        let r = Arc::new(Recorder::default());
+        let service = HostAgentSessionService::new(r.clone());
+        let one = submit(&service, "f", "one");
+        assert_eq!(submit(&service, "f", "one").id, one.id);
+        assert_eq!(r.sinks.lock().unwrap().len(), 1);
+        assert_eq!(r.probes.load(Ordering::SeqCst), 0);
+        service.capabilities();
+        assert_eq!(r.probes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn request_is_bound_to_the_entire_intent_and_run_ids_are_unique_across_folders() {
+        let service = HostAgentSessionService::new(Arc::new(Recorder::default()));
+        let first = submit(&service, "f", "one");
+        for changed in [
+            SubmitTurn {session_id:Some("other".into()), ..turn("one")},
+            SubmitTurn {model_id:Some("other".into()), ..turn("one")},
+            SubmitTurn {provider_id:Some("pi".into()), ..turn("one")},
+        ] {
+            assert!(matches!(service.handle("f", Request::Submit {turn:changed}), Err(e) if e.code == SessionPortErrorCode::Conflict));
+        }
+        assert_ne!(submit(&service, "g", "one").id, first.id);
+    }
+
+    #[test]
+    fn stop_is_a_request_until_core_confirms_the_actual_result() {
+        let r = Arc::new(Recorder::default());
+        let service = HostAgentSessionService::new(r.clone());
+        let one = submit(&service, "f", "one");
+        let stop = || Request::Control {run_id:one.id.clone(), action:SessionControlAction::Stop};
+        assert!(service.handle("g",stop()).is_err());
+        for _ in 0..2 {
+            let Response::Run {run} = service.handle("f",stop()).unwrap() else {panic!()};
+            assert!(run.stop_requested && run.state.is_active());
+        }
+        assert!(r.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None));
+        let Response::Run {run} = service.handle("f",stop()).unwrap() else {panic!()};
+        assert_eq!(run.state,DurableRunState::Succeeded);
+        assert_eq!(r.stops.load(Ordering::SeqCst),1);
+    }
+
+    #[test]
+    fn stale_history_cannot_revive_a_finished_run_or_drop_an_unbound_run() {
+        let r = Arc::new(Recorder::default());
+        let service = HostAgentSessionService::new(r.clone());
+        let one = submit(&service, "f", "one");
+        let two = submit(&service, "f", "two");
+        r.sinks.lock().unwrap()[0].finish(DurableRunState::Stopped, None);
+        *r.history.lock().unwrap() = Some(vec![one]);
+        let Response::Runs {runs} = service.handle("f", Request::GetRuns {session_id:"s".into()}).unwrap() else {panic!()};
+        assert_eq!(runs[0].state,DurableRunState::Stopped);
+        assert_eq!(runs[1].id,two.id);
+    }
+}

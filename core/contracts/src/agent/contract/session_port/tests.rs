@@ -1063,3 +1063,34 @@ fn provider_model_info_carries_reasoning_efforts_and_v1_defaults_compat() {
 }
 
 
+
+#[test]
+fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
+    let sessions = RunSessions::new(None);
+    let executing = DurableRun {
+        id: "run".into(), session_id: "s".into(), state: DurableRunState::Running,
+        stop_requested: true, sequence: 5, ..Default::default()
+    };
+    let queued = DurableRun {id:"later".into(), session_id:"s".into(), state:DurableRunState::Queued, ..Default::default()};
+    sessions.track(&executing);
+    sessions.track(&queued);
+    assert!(sessions.status(Some("s")).stopping);
+    let display = project_durable_runs(&sessions.runs("s"),None);
+    assert_eq!(display.running_turn_id.as_deref(),Some("run"));
+}
+
+#[test]
+fn lifecycle_late_resets_and_history_cannot_revive_a_terminal_run() {
+    let sessions = RunSessions::new(None);
+    let done = DurableRun {
+        id:"r".into(), session_id:"s".into(), state:DurableRunState::Stopped, sequence:5, ..Default::default()
+    };
+    sessions.track(&done);
+    let stale = DurableRun {state: DurableRunState::Running, sequence:10, ..done.clone()};
+    sessions.track(&stale);
+    assert_eq!(sessions.runs("s"),vec![done.clone()]);
+    assert!(!sessions.apply_pushed_event("s",&RunEvent {
+        run_id:"r".into(), seq:10, kind:RunEventKind::Reset {run:Box::new(stale)}
+    }));
+    assert_eq!(sessions.runs("s"),vec![done]);
+}

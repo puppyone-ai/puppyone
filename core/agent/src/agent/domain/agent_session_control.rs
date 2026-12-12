@@ -84,6 +84,7 @@ pub fn create_agent_session_control(
         "commands": [],
         "queue": [],
         "terminalTurns": [],
+        "terminalOutcomes": {},
         "pendingSubmission": null,
         "recoveries": [],
     })
@@ -500,7 +501,8 @@ impl State {
                     .turn_id()
                     .filter(|t| !t.is_empty())
                     .map(str::to_string);
-                self.remember_terminal(turn_id.as_deref());
+                let outcome = kind.turn_outcome().expect("terminal event");
+                self.remember_terminal(turn_id.as_deref(), outcome);
                 let keep = |entry: &Value| {
                     turn_id.is_none()
                         || entry.get("turnId").and_then(Value::as_str) != turn_id.as_deref()
@@ -524,7 +526,6 @@ impl State {
                     if self.execution().get("activeTurnId") == Some(&turn)
                         || self.execution().get("uncertainTurnId") == Some(&turn)
                     {
-                        let outcome = kind.turn_outcome().unwrap_or("completed");
                         self.set(
                             "execution",
                             execution(
@@ -991,7 +992,7 @@ impl State {
         changed
     }
 
-    fn remember_terminal(&mut self, turn_id: Option<&str>) {
+    fn remember_terminal(&mut self, turn_id: Option<&str>, outcome: &str) {
         let Some(turn_id) = turn_id.filter(|t| !t.is_empty()) else {
             return;
         };
@@ -1005,7 +1006,16 @@ impl State {
         }
         turns.push(Value::from(turn_id));
         let excess = turns.len().saturating_sub(MAX_TERMINAL_TURNS);
-        turns.drain(..excess);
+        // Preserve the first fact for a turn even when the next queued
+        // command starts before a subscriber receives the terminal frame.
+        let mut outcomes = self.get("terminalOutcomes").as_object().cloned().unwrap_or_default();
+        for expired in turns.drain(..excess) {
+            if let Some(id) = expired.as_str() {
+                outcomes.remove(id);
+            }
+        }
+        outcomes.insert(turn_id.to_owned(), Value::from(outcome));
+        self.set("terminalOutcomes", outcomes);
         self.set("terminalTurns", turns);
     }
 

@@ -187,12 +187,13 @@ pub trait AgentSessionPort: Send + Sync {
 /// (`event.seq <= run.sequence` on incremental events). `Reset` and `Terminal`
 /// always reconcile authoritatively when `event.seq >= run.sequence`.
 pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
-    if event.run_id != run.id {
+    if event.run_id != run.id || run.state.is_terminal() {
         return false;
     }
     match &event.kind {
         RunEventKind::Reset { run: snapshot } | RunEventKind::Terminal { run: snapshot } => {
-            if event.seq < run.sequence && !snapshot.state.is_terminal() {
+            if snapshot.id != run.id || snapshot.session_id != run.session_id
+                || event.seq < run.sequence {
                 return false;
             }
             *run = (**snapshot).clone();
@@ -263,6 +264,14 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
     }
 }
 
+/// A queued request can be displayed immediately without taking control
+/// (Stop, questions, approvals) away from the executing turn.
+pub(super) fn current_run(runs: &[DurableRun]) -> Option<&DurableRun> {
+    runs.iter().rev().find(|r| r.state.is_active() && r.state != DurableRunState::Queued)
+        .or_else(|| runs.iter().find(|r|r.state == DurableRunState::Queued))
+        .or_else(||runs.last())
+}
+
 fn run_phase(run: Option<&DurableRun>) -> &'static str {
     match run {
         Some(run)
@@ -315,7 +324,7 @@ pub fn project_durable_runs(
     runs: &[DurableRun],
     current_user_id: Option<&str>,
 ) -> AgentProjection {
-    let current = runs.last();
+    let current = current_run(runs);
     let active = current.is_some_and(|run| run.state.is_active());
     let is_shared_session = runs.iter().any(|r| {
         r.visibility == SessionVisibility::Project
@@ -559,7 +568,7 @@ pub fn project_durable_runs(
             "terminalState": presentation_state(current),
             "pendingPrompt": null,
             "submitting": false,
-            "stopping": current.is_some_and(|run| run.stop_requested),
+            "stopping": active && current.is_some_and(|run| run.stop_requested),
         },
     });
     let display =

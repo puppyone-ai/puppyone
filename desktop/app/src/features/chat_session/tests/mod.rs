@@ -546,9 +546,10 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
             Ok(HostExecutionMode::Streaming)
         }
 
-        fn stop(&self, _: &str, _: &str) -> Result<(), SessionPortError> {
+        fn stop(&self, _: &str, _: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
             self.stopped.store(true, Ordering::SeqCst);
-            Ok(())
+            sink.finish(DurableRunState::Stopped, None);
+        Ok(())
         }
     }
 

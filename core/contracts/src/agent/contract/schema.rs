@@ -786,6 +786,15 @@ fn validate_session_control(value: &Value, label: &str, view: bool) -> Contract<
     {
         required_opaque_id(Some(entry), &format!("{label}.terminalTurns[{index}]"))?;
     }
+    if let Some(raw) = control.get("terminalOutcomes") {
+        let known = assert_array(control.get("terminalTurns"), &at("terminalTurns"))?;
+        for (turn, outcome) in assert_record(Some(raw), &at("terminalOutcomes"))? {
+            if !known.iter().any(|id| id.as_str() == Some(turn.as_str())) {
+                return Err(contract_error(&at("terminalOutcomes"), "must reference a terminal turn"));
+            }
+            enum_value(Some(outcome), &at("terminalOutcomes"), &["completed", "failed", "interrupted"])?;
+        }
+    }
     if !js::nullish(control.get("pendingSubmission")) {
         let submission = assert_record(control.get("pendingSubmission"), &at("pendingSubmission"))?;
         required_opaque_id(

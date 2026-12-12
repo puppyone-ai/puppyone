@@ -15,7 +15,7 @@
 //!   (another computer's session server, the memory port); it follows each
 //!   session's runs by sequence from its [`RunSource`] and builds their
 //!   display ([`project_durable_runs`]).
-use super::port::{SessionStatus, apply_run_event, project_durable_runs};
+use super::port::{SessionStatus, apply_run_event, current_run, project_durable_runs};
 use super::types::{DurableRun, DurableRunState, RunEvent, SessionPortError, SessionVisibility};
 use super::wake::TeamSessionMeta;
 use crate::agent::contract::display_state::create_agent_display_patch;
@@ -190,7 +190,7 @@ struct RunSession {
 impl RunSession {
     fn upsert(&mut self, run: &DurableRun) {
         match self.runs.iter_mut().find(|r| r.id == run.id) {
-            Some(known) if run.sequence >= known.sequence || run.state.is_terminal() => {
+            Some(known) if !known.state.is_terminal() && run.sequence >= known.sequence => {
                 *known = run.clone()
             }
             Some(_) => {}
@@ -200,10 +200,8 @@ impl RunSession {
 
     /// The run whose events are still coming.
     fn followed(&self) -> Option<(String, u64)> {
-        self.runs
-            .iter()
-            .rev()
-            .find(|r| r.state.is_active() && r.state != DurableRunState::WaitingApproval)
+        current_run(&self.runs)
+            .filter(|r| r.state.is_active() && r.state != DurableRunState::WaitingApproval)
             .map(|r| (r.id.clone(), r.sequence))
     }
 }
@@ -403,7 +401,7 @@ impl RunSessions {
             .get(session_id)
             .map(|s| s.runs.as_slice())
             .unwrap_or_default();
-        let last = runs.last();
+        let last = current_run(runs);
         let first = runs.first();
         let active = last.is_some_and(|r| r.state.is_active());
         SessionStatus {

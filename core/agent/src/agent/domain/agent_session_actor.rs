@@ -4,7 +4,7 @@
 //! admission, and their receipts re-enter here.
 use super::agent_event_checkpoint::fold_agent_event_checkpoint;
 use super::agent_session_control::{
-    MAX_TERMINAL_TURNS, create_agent_session_control, reduce_agent_session_control, reduce_control,
+    create_agent_session_control, reduce_agent_session_control, reduce_control,
 };
 use super::transcript::display_control::project_agent_display_control;
 use super::transcript::display_projection::ProjectionOptions;
@@ -115,7 +115,6 @@ pub struct AgentSessionActor {
     sequence: i64,
     replay_bytes: usize,
     checkpoint_by_turn: HashMap<String, Vec<AgentEvent>>,
-    terminal_outcome_by_turn: VecDeque<(String, TurnOutcome)>,
 }
 
 /// `new AgentSessionActor({ events, sequence, terminalState, clock })`.
@@ -159,10 +158,8 @@ impl AgentSessionActor {
             sequence,
             replay_bytes,
             checkpoint_by_turn: HashMap::new(),
-            terminal_outcome_by_turn: VecDeque::new(),
         };
-        for (typed, raw) in actor.events.clone().iter().zip(raw_events.iter()) {
-            actor.remember_terminal_outcome(typed);
+        for raw in &raw_events {
             control = reduce_control(&control, &json!({ "type": "event.accepted", "event": raw }))
                 .map_err(err)?;
         }
@@ -228,11 +225,7 @@ impl AgentSessionActor {
     }
     /// Typed terminal outcome for `turn_id`.
     pub fn terminal_outcome_typed(&self, turn_id: &str) -> Option<TurnOutcome> {
-        self.terminal_outcome_by_turn
-            .iter()
-            .rev()
-            .find(|(id, _)| id == turn_id)
-            .map(|(_, outcome)| *outcome)
+        serde_json::from_value(self.control.get("terminalOutcomes")?.get(turn_id)?.clone()).ok()
     }
     /// `actor.terminalOutcome(turnId)`.
     pub fn terminal_outcome(&self, turn_id: &str) -> Option<&str> {
@@ -295,7 +288,6 @@ impl AgentSessionActor {
         self.events = preserved.into_iter().collect();
         self.replay_bytes = preserved_raw.iter().map(count_text_bytes).sum();
         self.checkpoint_by_turn.clear();
-        self.terminal_outcome_by_turn.clear();
         Ok(Commit {
             stream_id,
             base_revision: prev_revision,
@@ -414,7 +406,6 @@ impl AgentSessionActor {
         assert_display(&display).map_err(err)?;
         let display_patch = create_agent_display_patch(&self.display, &display);
         self.display = display;
-        self.remember_terminal_outcome(&typed_envelope);
         self.sequence = typed_envelope.sequence();
         self.replay_bytes += count_text_bytes(&envelope);
         self.events.push_back(typed_envelope.clone());
@@ -477,22 +468,6 @@ impl AgentSessionActor {
                 .set("firstAvailableSequence", first_available)
                 .set("lastSequence", self.sequence)
                 .build(),
-        }
-    }
-
-    fn remember_terminal_outcome(&mut self, event: &AgentEvent) {
-        let Some(turn_id) = event.turn_id().filter(|t| !t.is_empty()) else {
-            return;
-        };
-        let Some(outcome) = event.turn_outcome() else {
-            return;
-        };
-        self.terminal_outcome_by_turn
-            .retain(|(existing, _)| existing != turn_id);
-        self.terminal_outcome_by_turn
-            .push_back((turn_id.to_string(), outcome));
-        while self.terminal_outcome_by_turn.len() > MAX_TERMINAL_TURNS {
-            self.terminal_outcome_by_turn.pop_front();
         }
     }
 

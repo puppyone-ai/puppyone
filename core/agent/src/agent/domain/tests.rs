@@ -1174,3 +1174,21 @@ fn session_exposes_typed_inspection_views_and_canonical_events() {
         Some(crate::agent::contract::dto::TurnOutcome::Completed)
     );
 }
+
+#[test]
+fn lifecycle_keeps_first_confirmed_outcome_per_turn_across_queue_and_replay() {
+    let actor = actor();
+    for (kind, turn) in [
+        ("turn.started", "a"),
+        ("turn.interrupted", "a"),
+        ("turn.started", "b"),
+        ("turn.completed", "a"),
+        ("turn.failed", "b"),
+    ] {
+        append(&actor, native_event(kind, turn, json!({})));
+    }
+    let view = super::agent_control_view::project_agent_control_view(&actor.control());
+    assert_eq!(actor.read(|a|a.terminal_outcome("a").map(str::to_owned)), Some("interrupted".into()));
+    assert_eq!(view["terminalOutcomes"], json!({"a": "interrupted", "b": "failed"}));
+    assert_agent_session_control(&actor.control(), "Agent session control").unwrap();
+}

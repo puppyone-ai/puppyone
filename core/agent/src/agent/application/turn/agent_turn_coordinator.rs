@@ -12,8 +12,8 @@ use super::super::agent_reference_policy::{
     begin_agent_steer_references, prepare_agent_steer_reference_input,
     prepare_agent_turn_reference_input, release_agent_reference_lease,
 };
-use super::super::session::agent_session_runtime::AgentSessionRuntime;
-use super::agent_command_outcome_policy::is_agent_delivery_outcome_unknown;
+use super::super::session::agent_session_runtime::{AgentSessionRuntime, INTERRUPT_CONFIRMATION_TIMEOUT_MS};
+use super::agent_command_outcome_policy::{agent_delivery_outcome_unknown_error, is_agent_delivery_outcome_unknown};
 use super::agent_command_policy::{
     command_fingerprint, command_identity, command_receipt, operation_identity, repeated_command,
     require_command_preconditions, start_command_intent,
@@ -166,7 +166,7 @@ impl AgentTurnCoordinator {
             }))?;
             self.queue.enqueue(context);
             return Ok(
-                json!({ "sessionId": session.id(), "commandId": command_id, "queued": true, "turnId": session.active_turn_id() }),
+                json!({ "sessionId": session.id(), "commandId": command_id, "queued": true, "turnId": null }),
             );
         }
         session.actor.dispatch(json!({
@@ -347,15 +347,21 @@ impl AgentTurnCoordinator {
         let adapter = session
             .adapter()
             .ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
-        if let Err(error) = adapter.interrupt_turn(TurnInterrupt { turn_id: turn_id.clone() }).await {
+        // Count time spent inside the adapter. A missing reply says nothing
+        // about whether the CLI received the command. Keep the feed attached.
+        self.runtime.schedule_interrupt_fallback(&session, &turn_id);
+        let response = tokio::time::timeout(
+            std::time::Duration::from_millis(INTERRUPT_CONFIRMATION_TIMEOUT_MS),
+            adapter.interrupt_turn(TurnInterrupt { turn_id: turn_id.clone() }),
+        ).await.unwrap_or_else(|_| Err(agent_delivery_outcome_unknown_error(
+            "The Agent has not acknowledged the interrupt.",
+        )));
+        if let Err(error) = response {
             let message = redact_secret_text(&error.message);
             if is_agent_delivery_outcome_unknown(&error) {
                 session.actor.dispatch(json!({
                     "type": "command.outcome-unknown", "commandId": command_id, "operationId": operation_id, "error": message,
                 }))?;
-                if session.active_turn_id().as_deref() == Some(turn_id.as_str()) {
-                    self.runtime.schedule_interrupt_fallback(&session, &turn_id);
-                }
                 return Ok(
                     json!({ "sessionId": session.id(), "commandId": command_id, "turnId": turn_id, "interruptRequested": true, "outcomeUnknown": true }),
                 );
@@ -363,7 +369,9 @@ impl AgentTurnCoordinator {
             session.actor.dispatch(json!({
                 "type": "command.rejected", "commandId": command_id, "operationId": operation_id, "error": message,
             }))?;
-            self.runtime.clear_interrupt_fallback(&session);
+            if session.active_turn_id().as_deref() == Some(turn_id.as_str()) {
+                self.runtime.clear_interrupt_fallback(&session);
+            }
             return Err(AgentError::new(message));
         }
         let accepted = session.actor.dispatch(json!({
@@ -387,9 +395,6 @@ impl AgentTurnCoordinator {
             Some(&turn_id),
             "turn-interrupted",
         );
-        if session.active_turn_id().as_deref() == Some(turn_id.as_str()) {
-            self.runtime.schedule_interrupt_fallback(&session, &turn_id);
-        }
         Ok(
             json!({ "sessionId": session.id(), "commandId": command_id, "turnId": turn_id, "interruptRequested": true }),
         )

@@ -433,8 +433,10 @@ pub trait HostAgentExecutor: Send + Sync {
         self.start_resolve_approval(folder_id, run_id, call_id, allow, sink)
     }
 
-    fn stop(&self, _folder_id: &str, _run_id: &str) -> Result<(), SessionPortError> {
-        Ok(())
+    /// Request interruption. Only the executor that observes the outcome
+    /// may complete the run via the sink, including synchronous executors.
+    fn stop(&self, _folder_id: &str, _run_id: &str, _sink: HostRunSink) -> Result<(), SessionPortError> {
+        Err(SessionPortError::unsupported("This executor cannot interrupt a run."))
     }
 
     /// Delivers a mid-turn steering prompt onto an active run.
@@ -763,6 +765,8 @@ struct FolderStore {
     runs_by_session: HashMap<String, Vec<String>>,
     runs_by_id: HashMap<String, DurableRun>,
     runs_by_request: HashMap<String, String>,
+    intents: HashMap<String, blake3::Hash>,
+    preparing: HashMap<String, std::sync::Weak<Mutex<()>>>,
     events_by_run: HashMap<String, Vec<RunEvent>>,
     artifact_snapshots_by_run: HashMap<String, WorkspaceArtifactSnapshot>,
     staged_refs_by_token: HashMap<String, DraftReference>,
@@ -990,7 +994,10 @@ impl HostAgentSessionService {
     }
 
     pub fn capabilities(&self) -> MachineCapabilities {
-        let providers = self.executor.providers();
+        self.machine_capabilities(self.executor.providers())
+    }
+
+    fn machine_capabilities(&self, providers: Vec<ProviderCapability>) -> MachineCapabilities {
         let mut caps = match self.machine_kind {
             MachineKind::Local => {
                 let mut caps = MachineCapabilities::local(providers, true, true);
@@ -1323,21 +1330,31 @@ impl HostAgentSessionService {
                     let store = folders.entry(folder_id.to_owned()).or_default();
                     let mut out = Vec::with_capacity(live_runs.len());
                     let mut ids = Vec::with_capacity(live_runs.len());
+                    // Channel 1 owns the cursor of submitted runs. Native
+                    // history has a different sequence and may lag the feed.
                     for mut run in live_runs {
                         if let Some(existing) = store.runs_by_id.get(&run.id) {
-                            if existing.sequence > run.sequence {
-                                run.sequence = existing.sequence;
-                            }
-                            if !existing.request_id.is_empty() && run.request_id.is_empty() {
-                                run.request_id = existing.request_id.clone();
-                            }
-                            if !existing.prompt.is_empty() && run.prompt.is_empty() {
-                                run.prompt = existing.prompt.clone();
+                            if existing.state.is_terminal() || store.intents.contains_key(&existing.request_id) {
+                                run = existing.clone();
+                            } else {
+                                run.stop_requested |= existing.stop_requested;
+                                run.sequence = run.sequence.max(existing.sequence);
                             }
                         }
                         ids.push(run.id.clone());
                         store.runs_by_id.insert(run.id.clone(), run.clone());
                         out.push(run);
+                    }
+                    // Queued and unconfirmed requests may have no native turn yet.
+                    if let Some(previous) = store.runs_by_session.get(&session_id) {
+                        let seen: HashSet<_> = ids.iter().cloned().collect();
+                        for id in previous {
+                            if !seen.contains(id) && let Some(run) = store.runs_by_id.get(id)
+                                && store.intents.contains_key(&run.request_id) {
+                                ids.push(id.clone());
+                                out.push(run.clone());
+                            }
+                        }
                     }
                     if !ids.is_empty() {
                         store.runs_by_session.insert(session_id.clone(), ids);
@@ -1523,6 +1540,7 @@ impl HostAgentSessionService {
                                     && !run.request_id.is_empty()
                                 {
                                     store.runs_by_request.remove(&run.request_id);
+                                    store.intents.remove(&run.request_id);
                                 }
                                 store.events_by_run.remove(&rid);
                                 store.artifact_snapshots_by_run.remove(&rid);
@@ -1949,25 +1967,35 @@ impl HostAgentSessionService {
         folder_root: Option<PathBuf>,
         turn: SubmitTurn,
     ) -> Result<DurableRun, SessionPortError> {
-        let caps = self.capabilities();
-        turn.validate_for(&caps)?;
+        // Validation needs the machine's transport limits. Discovery and
+        // account checks for other products must never gate this operation.
+        turn.validate_for(&self.machine_capabilities(Vec::new()))?;
+        let mut hasher = blake3::Hasher::new();
+        serde_json::to_writer(&mut hasher, &turn)
+            .map_err(|_| SessionPortError::invalid_input("Invalid turn payload."))?;
+        let intent = hasher.finalize();
 
-        let prompt = turn.prompt_text();
-        let attachments = turn
-            .image_attachments()
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        let now = now_rfc3339();
-
-        // Fast-path idempotency check before allocating a new runtime session.
+        // Only contenders for the very same request wait on session creation.
+        // Never hold the folder store lock while calling into the engine.
+        let gate = {
+            let mut folders = self.folders.lock().unwrap();
+            let store = folders.entry(folder_id.to_owned()).or_default();
+            store.preparing.retain(|_, weak| weak.strong_count() > 0);
+            let slot = store.preparing.entry(turn.request_id.clone()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let gate = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&gate);
+                gate
+            })
+        };
+        let reservation = gate.lock().unwrap();
         {
             let folders = self.folders.lock().unwrap();
             if let Some(store) = folders.get(folder_id)
                 && let Some(existing_id) = store.runs_by_request.get(&turn.request_id)
                 && let Some(existing) = store.runs_by_id.get(existing_id)
             {
-                if existing.prompt != prompt || existing.attachments != attachments {
+                if store.intents.get(&turn.request_id) != Some(&intent) {
                     return Err(SessionPortError::conflict(
                         "Request ID already bound to a different turn payload.",
                     ));
@@ -1976,6 +2004,9 @@ impl HostAgentSessionService {
             }
         }
 
+        let prompt = turn.prompt_text();
+        let attachments = turn.image_attachments().into_iter().cloned().collect();
+        let now = now_rfc3339();
         let prepared_session_id = if turn
             .session_id
             .as_deref()
@@ -1990,24 +2021,15 @@ impl HostAgentSessionService {
         let (run_id, session_id) = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(folder_id.to_owned()).or_default();
-            if let Some(existing_id) = store.runs_by_request.get(&turn.request_id)
-                && let Some(existing) = store.runs_by_id.get(existing_id)
-            {
-                if existing.prompt != prompt || existing.attachments != attachments {
-                    return Err(SessionPortError::conflict(
-                        "Request ID already bound to a different turn payload.",
-                    ));
-                }
-                return Ok(existing.clone());
-            }
-
             let session_id = turn
                 .session_id
                 .clone()
                 .filter(|s| !s.trim().is_empty())
                 .or(prepared_session_id)
                 .unwrap_or_else(|| store.alloc_id("host-session"));
-            let run_id = store.alloc_id("host-run");
+            // Driver bindings span folders and clients can reconnect after restart.
+            let run_id = format!("host-run-{}", uuid::Uuid::new_v4());
+            store.intents.insert(turn.request_id.clone(), intent);
             store
                 .sessions
                 .entry(session_id.clone())
@@ -2044,6 +2066,7 @@ impl HostAgentSessionService {
             (run_id, session_id)
         };
 
+        drop(reservation);
         let pre_snapshot = folder_root
             .as_deref()
             .filter(|root| root.is_dir())
@@ -2086,40 +2109,40 @@ impl HostAgentSessionService {
     ) -> Result<DurableRun, SessionPortError> {
         match action {
             SessionControlAction::Stop => {
-                self.executor.stop(folder_id, run_id)?;
-                let run = {
+                {
                     let mut folders = self.folders.lock().unwrap();
-                    let store = folders
-                        .get_mut(folder_id)
+                    let run = folders.get_mut(folder_id).and_then(|store|store.runs_by_id.get_mut(run_id))
                         .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                    store.artifact_snapshots_by_run.remove(run_id);
-                    let run = store
-                        .runs_by_id
-                        .get_mut(run_id)
-                        .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                    run.stop_requested = true;
-                    if run.state.is_active() {
-                        run.state = DurableRunState::Stopped;
-                        run.updated_at = now_rfc3339();
-                        let mut snap = run.clone();
-                        snap.sequence += 1;
-                        let (event, session_id) = store.append_event(
-                            run_id,
-                            RunEventKind::Terminal {
-                                run: Box::new(snap),
-                            },
-                        );
-                        publish_event_to_subscribers(
-                            &self.subscribers,
-                            folder_id,
-                            &session_id,
-                            &event,
-                        );
+                    if run.state.is_terminal() || run.stop_requested {
+                        return Ok(run.clone());
                     }
-                    store.runs_by_id.get(run_id).cloned().unwrap()
-                };
+                    run.stop_requested = true;
+                }
+                let result = self.executor.stop(folder_id, run_id, self.sink_for(folder_id, run_id));
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders.get_mut(folder_id)
+                    .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                let run = store.runs_by_id.get_mut(run_id)
+                    .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                // A native terminal may have won the race with the RPC.
+                if run.state.is_terminal() {
+                    return Ok(run.clone());
+                }
+                if let Err(error) = result {
+                    if error.code != crate::agent::contract::session_port::SessionPortErrorCode::OutcomeUnknown {
+                        run.stop_requested = false;
+                        return Err(error);
+                    }
+                    run.error_code = Some("interrupt_outcome_unknown".into());
+                }
+                run.updated_at = now_rfc3339();
+                let mut snapshot = run.clone();
+                snapshot.sequence += 1;
+                let (event, session_id) = store.append_event(run_id, RunEventKind::Reset { run: Box::new(snapshot.clone()) });
+                publish_event_to_subscribers(&self.subscribers, folder_id, &session_id, &event);
+                drop(folders);
                 notify_signal(&self.signal);
-                Ok(run)
+                Ok(snapshot)
             }
             SessionControlAction::ResolveApproval {
                 call_id,

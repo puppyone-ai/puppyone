@@ -55,7 +55,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 use tokio::task::spawn_local;
 
-const INTERRUPT_CONFIRMATION_TIMEOUT_MS: u64 = 5_000;
+pub(crate) const INTERRUPT_CONFIRMATION_TIMEOUT_MS: u64 = 5_000;
 const MAX_TURN_DURATION_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1_000.0;
 const MAX_TITLE_SUMMARY_ATTEMPTS: u8 = 2;
 

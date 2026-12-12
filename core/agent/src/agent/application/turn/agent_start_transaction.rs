@@ -88,7 +88,13 @@ pub async fn execute_agent_start_transaction(
             context_references: references.iter().filter(|r| r["kind"] == "workspace-entry").cloned().collect(),
             references: references.clone(),
         };
-        let result = adapter.start_turn(start).await?;
+        // Bound admission only. Once admitted, tool work, approvals and
+        // questions have no wall-clock limit. Never retry an ambiguous send.
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(30), adapter.start_turn(start),
+        ).await.map_err(|_| agent_delivery_outcome_unknown_error(
+            "The Agent has not acknowledged the turn. Check the session before retrying.",
+        ))??;
         let control = session.actor.control();
         if !runtime.is_current(&session)
             || control["adapterGeneration"].as_i64() != Some(adapter_generation)
