@@ -1188,7 +1188,13 @@ fn lifecycle_keeps_first_confirmed_outcome_per_turn_across_queue_and_replay() {
         append(&actor, native_event(kind, turn, json!({})));
     }
     let view = super::agent_control_view::project_agent_control_view(&actor.control());
-    assert_eq!(actor.read(|a|a.terminal_outcome("a").map(str::to_owned)), Some("interrupted".into()));
-    assert_eq!(view["terminalOutcomes"], json!({"a": "interrupted", "b": "failed"}));
+    assert_eq!(
+        actor.read(|a| a.terminal_outcome("a").map(str::to_owned)),
+        Some("interrupted".into())
+    );
+    assert_eq!(
+        view["terminalOutcomes"],
+        json!({"a": "interrupted", "b": "failed"})
+    );
     assert_agent_session_control(&actor.control(), "Agent session control").unwrap();
 }

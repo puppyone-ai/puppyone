@@ -479,6 +479,24 @@ pub struct DurableRun {
     pub updated_at: String,
 }
 
+impl DurableRun {
+    /// The task may still be running. A warning replaces the progress
+    /// indicator while the same run stays subscribed for its actual outcome.
+    pub fn stop_pending(&self) -> bool {
+        self.state.is_active()
+            && self.stop_requested
+            && self.error_code.as_deref() != Some("interrupt_outcome_unknown")
+    }
+
+    pub fn awaiting_confirmation(&self) -> bool {
+        self.state.is_active()
+            && matches!(
+                self.error_code.as_deref(),
+                Some("interrupt_outcome_unknown" | "outcome_unknown")
+            )
+    }
+}
+
 /// Incremental, cursor-ordered event payload emitted by a [`DurableRun`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

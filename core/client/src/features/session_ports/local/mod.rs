@@ -10,9 +10,6 @@
 pub(crate) mod domain;
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 pub(crate) mod fixtures;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 
 pub use domain::agent_workspace_path::resolve_agent_workspace_provider_path;
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]

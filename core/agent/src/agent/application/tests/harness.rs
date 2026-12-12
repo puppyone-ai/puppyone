@@ -536,6 +536,8 @@ pub struct HarnessOptions {
     pub answer_turns: bool,
     /// Optional callback invoked whenever a [`FakeAdapter`] is constructed.
     pub on_adapter: Option<AdapterHook>,
+    /// Observe the adapter that actually answers, excluding standby instances.
+    pub on_answer_turn: Option<AdapterHook>,
 }
 
 pub type AdapterHook = Rc<dyn Fn(&Rc<FakeAdapter>)>;
@@ -558,7 +560,8 @@ impl Harness {
 
 /// [`HarnessOptions::answer_turns`]: each turn answers its prompt and
 /// finishes, or (`endless`) runs until interrupted.
-fn answer_every_turn(adapter: &Rc<FakeAdapter>) {
+fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
+    let answering = Rc::downgrade(adapter);
     let turns = Rc::new(Cell::new(0u32));
     let running = Rc::new(RefCell::new(None::<String>));
     let emit = adapter.emitter();
@@ -566,6 +569,9 @@ fn answer_every_turn(adapter: &Rc<FakeAdapter>) {
     adapter.always.borrow_mut().insert(
         "startTurn",
         Rc::new(move |request: Value| {
+            if let (Some(hook), Some(adapter)) = (&on_turn, answering.upgrade()) {
+                hook(&adapter);
+            }
             turns.set(turns.get() + 1);
             let turn = format!("turn-{}", turns.get());
             let prompt = request["prompt"].as_str().unwrap_or_default().to_owned();
@@ -608,6 +614,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
     let historical_events = options.historical_events.clone();
     let default_provider_title = options.default_provider_title.clone();
     let answer_turns = options.answer_turns;
+    let on_answer_turn = options.on_answer_turn.clone();
     let on_adapter = options.on_adapter.clone();
     let definition = RuntimeDefinition {
         manifest: serde_json::from_str(CODEX_MANIFEST).expect("codex manifest"),
@@ -662,7 +669,7 @@ pub fn create_service_harness(options: HarnessOptions) -> Harness {
                 );
             }
             if answer_turns {
-                answer_every_turn(&adapter);
+                answer_every_turn(&adapter, on_answer_turn.clone());
             }
             if let Some(hook) = &on_adapter {
                 hook(&adapter);

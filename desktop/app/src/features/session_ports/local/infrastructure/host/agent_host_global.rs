@@ -2,7 +2,7 @@
 //! captures only (a capture must leave no Host behind): started when a
 //! window first needs it, and drained before the app quits. The App itself
 //! reaches the PuppyOne Host's engine (`hosts::connect_host_window`).
-use crate::workspace::hosts::agent_session::HostAgentSessionService;
+use puppyone_host::host::channel1::HostAgentSessionService;
 use gpui::{App, Global};
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use std::sync::Arc;

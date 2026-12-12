@@ -15,7 +15,7 @@
 //!   [`SessionPortError::app_not_running`] (`app_not_running`) on Channel 1
 //!   while Channel 2 (`puppyone-files`) keeps serving uninterrupted.
 use super::protocol::{MAX_AGENT_SESSION_LINE_BYTES, WireRequest, WireResponse};
-use super::server::{HostAgentSessionService, RootResolver};
+use super::server::{Channel1Handler, RootResolver};
 use crate::agent::contract::session_port::SessionPortError;
 use crate::platform::{fs as platform_fs, local_ipc};
 use crate::workspace::hosts::identity::save_private;
@@ -163,13 +163,13 @@ async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
 
 /// Window-side local IPC server accepting Channel 1 connections forwarded from
 /// `--puppyone-host` and serving them through the Window process's single
-/// [`HostAgentSessionService`].
+/// [`Channel1Handler`].
 ///
 /// Cleans up `agent-bridge.sock` and `agent-bridge-token` when `shutdown`
 /// becomes `true`.
 pub async fn serve_window_bridge(
     dir: PathBuf,
-    service: Arc<HostAgentSessionService>,
+    service: Arc<dyn Channel1Handler>,
     allow: BridgeAllow,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()> {

@@ -1,17 +1,17 @@
-//! This computer's Channel 1 port (`HostClient::local_socket`) over a real
-//! local Unix-socket `LocalChannel1Server`: runs the shared `AgentSessionPort`
-//! conformance suite with zero `po-agent` or `po-providers` engine linkage.
+//! The same Channel 1 conformance contract over a real Unix socket and an
+//! in-process stream using the Host service and the actual po-client.
 use crate::agent::contract::session_port::conformance::{Fixture, check_port};
 use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRunState, ProviderCapability, RunEventKind, SessionCommand,
     SessionCommandOutcome, SessionPortError,
 };
-use crate::features::session_ports::host::HostClient;
-use crate::workspace::hosts::agent_session::{
+use crate::host::channel1::{
     HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionMode,
-    HostExecutionOutput, HostRunSink, LocalChannel1Server,
+    HostExecutionOutput, HostRunSink,
 };
+use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::remote::runtime;
+use po_client::features::session_ports::host::HostClient;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
@@ -74,7 +74,12 @@ impl HostAgentExecutor for AnsweringLocalExecutor {
         Ok(HostExecutionMode::Completed)
     }
 
-    fn stop(&self, _folder_id: &str, run_id: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
+    fn stop(
+        &self,
+        _folder_id: &str,
+        run_id: &str,
+        sink: HostRunSink,
+    ) -> Result<(), SessionPortError> {
         if let Some(flag) = self.stops.lock().unwrap().get(run_id) {
             flag.store(true, Ordering::SeqCst);
         }
@@ -139,4 +144,37 @@ fn the_local_channel1_port_passes_the_conformance_suite() {
     });
 
     runtime().block_on(server.stop());
+}
+
+#[test]
+fn in_process_channel1_passes_the_same_local_port_conformance_suite() {
+    use crate::agent::contract::session_port::MachineKind;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let service = Arc::new(HostAgentSessionService::new_local(Arc::new(
+        AnsweringLocalExecutor::default(),
+    )));
+    check_port(&Fixture {
+        name: "duplex-channel1",
+        make: Box::new(move || {
+            let path = root.clone();
+            let port = HostClient::duplex_service(
+                service.clone(),
+                root.to_string_lossy().into_owned(),
+                Arc::new(move |_| Some(path.clone())),
+                MachineKind::Local,
+                Some(root.to_string_lossy().into_owned()),
+            );
+            port.select_provider("codex");
+            port.discover(false).unwrap();
+            assert_eq!(
+                port.command(SessionCommand::Prepare).unwrap(),
+                SessionCommandOutcome::Accepted(true)
+            );
+            Arc::new(port)
+        }),
+        quick_prompt: "Hello",
+        endless_prompt: "endless work",
+    });
 }

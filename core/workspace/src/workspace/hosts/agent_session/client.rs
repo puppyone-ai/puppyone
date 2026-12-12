@@ -183,12 +183,9 @@ impl RemoteAgentSessionClient {
                 }
             }
             closed.store(true, Ordering::SeqCst);
-            let mut waiters = pending.lock().unwrap();
-            for (_, tx) in waiters.drain() {
-                let _ = tx.send(Err(SessionPortError::unavailable(
-                    "Remote host Channel 1 connection closed.",
-                )));
-            }
+            // Drop the replies so the sender can distinguish an interrupted
+            // mutation from an explicit pre-admission refusal by the Host.
+            pending.lock().unwrap().clear();
             pending_subscriptions.lock().unwrap().clear();
             subscriptions.lock().unwrap().clear();
         });
@@ -272,6 +269,10 @@ impl RemoteAgentSessionClient {
                 "Remote host Channel 1 channel is closed.",
             ));
         }
+        let mutation = matches!(
+            &request,
+            AgentSessionRequest::Submit { .. } | AgentSessionRequest::Control { .. }
+        );
         let wire = serde_json::to_string(&WireRequest { id, request })
             .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
         if wire.len() > MAX_AGENT_SESSION_LINE_BYTES {
@@ -282,7 +283,7 @@ impl RemoteAgentSessionClient {
 
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        if self.send.send(wire).is_err() {
+        if !self.is_open() || self.send.send(wire).is_err() {
             self.pending.lock().unwrap().remove(&id);
             self.closed.store(true, Ordering::SeqCst);
             return Err(SessionPortError::unavailable(
@@ -292,6 +293,9 @@ impl RemoteAgentSessionClient {
 
         match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
             Ok(Ok(result)) => result,
+            Ok(Err(_)) if mutation => Err(SessionPortError::outcome_unknown(
+                "Channel 1 disconnected after dispatch and before the receipt.",
+            )),
             Ok(Err(_)) => Err(SessionPortError::unavailable(
                 "Remote host Channel 1 channel disconnected.",
             )),
@@ -370,7 +374,9 @@ impl RemoteAgentSessionClient {
     pub async fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         match self.request(AgentSessionRequest::Submit { turn }).await? {
             AgentSessionResponse::Run { run } => Ok(run),
-            _ => Err(SessionPortError::unavailable("Unexpected submit reply.")),
+            _ => Err(SessionPortError::outcome_unknown(
+                "Unexpected submit reply.",
+            )),
         }
     }
 

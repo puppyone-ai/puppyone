@@ -299,6 +299,14 @@ pub trait AgentRuntimeAdapter {
     fn resume_session(&self, request: SessionResume) -> AdapterFuture<'_, ProviderSessionRecord>;
     fn start_turn(&self, request: TurnStart) -> AdapterFuture<'_, TurnStarted>;
     fn interrupt_turn(&self, request: TurnInterrupt) -> AdapterFuture<'_, ()>;
+
+    /// Optional one-shot, read-only check after an interrupt goes unconfirmed.
+    /// Report verified outcomes through the normal event sink. Other adapters
+    /// keep waiting for native events without repeating any command.
+    fn reconcile_turn(&self, _turn_id: String) -> AdapterFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn dispose(&self) -> AdapterFuture<'_, ()>;
 
     /// Whether the optional method `name` exists.

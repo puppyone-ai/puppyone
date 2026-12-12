@@ -16,7 +16,7 @@
 //! Cloud issued for it, and only the host key the Cloud registered for the
 //! device — never trust on first use.
 use super::{
-    agent_session::{HostAgentSessionService, RemoteAgentSessionClient},
+    agent_session::{Channel1Handler, RemoteAgentSessionClient},
     files::{FileService, Folders},
     lines::{self, FilesClient, HostError},
     protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, Capability, FILES_SUBSYSTEM},
@@ -128,7 +128,7 @@ pub struct HostSsh {
     pub agent_bridge_dir: Option<PathBuf>,
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
-    pub agent_sessions: Option<Arc<HostAgentSessionService>>,
+    pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
     channel_stops: Arc<Mutex<HashMap<u64, OpenChannel>>>,
     /// Terminals and Agents other computers run here now (`running`).

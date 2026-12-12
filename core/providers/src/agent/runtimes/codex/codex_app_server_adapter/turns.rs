@@ -138,6 +138,44 @@ impl CodexAppServerAdapter {
         Ok(json!({ "turnId": turn_id, "clientUserMessageId": client_user_message_id }))
     }
 
+    /// One read of the newest turn. A missing page, a different ID, a
+    /// connection change or an in-progress status leaves the run unsettled.
+    pub(super) async fn reconcile_native_turn(&self, turn_id: &str) -> AgentResult<()> {
+        let inner = &self.0;
+        let thread_id = inner.require_thread()?;
+        let connection = inner.require_connection()?;
+        let current = || {
+            !inner.disposed.get()
+                && inner.thread_id.borrow().as_deref() == Some(thread_id.as_str())
+                && inner.active_turn_id.borrow().as_deref() == Some(turn_id)
+                && inner
+                    .require_connection()
+                    .is_ok_and(|c| Rc::ptr_eq(&c, &connection))
+        };
+        if !current() {
+            return Ok(());
+        }
+        let page = connection.request(
+            "thread/turns/list",
+            json!({"threadId": thread_id, "cursor": null, "limit": 1, "sortDirection": "desc", "itemsView": "full"}),
+            RequestOptions::default(),
+        ).await?;
+        let turn = &page["data"][0];
+        if current()
+            && turn["id"].as_str() == Some(turn_id)
+            && matches!(
+                turn["status"].as_str(),
+                Some("completed" | "interrupted" | "failed")
+            )
+        {
+            inner.handle_notification(&json!({
+                "method":"turn/completed",
+                "params":{"threadId":thread_id,"turn":turn},
+            }));
+        }
+        Ok(())
+    }
+
     pub(super) async fn interrupt_turn_inner(&self, request: Value) -> AgentResult<Value> {
         let thread_id = self.0.require_thread()?;
         let turn_id = request.get("turnId").cloned().unwrap_or(Value::Null);

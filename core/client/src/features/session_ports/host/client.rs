@@ -17,7 +17,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::workspace::hosts::agent_session::server::RootResolver;
 use crate::workspace::hosts::agent_session::{
-    AgentSessionClient, HostAgentSessionService, connect_local_socket_with_welcome, server,
+    AgentSessionClient, Channel1Handler, connect_local_socket_with_welcome, server,
 };
 use crate::workspace::hosts::lines::{Allow, HostError};
 use crate::workspace::hosts::remote::{Hosts, runtime};
@@ -218,10 +218,10 @@ impl Channel1Connector for DirectClientTransport {
     }
 }
 
-/// Connects to an in-process [`HostAgentSessionService`] over a Tokio duplex
+/// Connects to an in-process [`Channel1Handler`] over a Tokio duplex
 /// stream (used by tests and `dev-capture` runs without spawning a Host daemon).
 pub struct DuplexServiceTransport {
-    service: Arc<HostAgentSessionService>,
+    service: Arc<dyn Channel1Handler>,
     folder_id: String,
     resolve_root: RootResolver,
     allow: Allow,
@@ -231,7 +231,7 @@ pub struct DuplexServiceTransport {
 
 impl DuplexServiceTransport {
     pub fn new(
-        service: Arc<HostAgentSessionService>,
+        service: Arc<dyn Channel1Handler>,
         folder_id: String,
         resolve_root: RootResolver,
         allow: Allow,
@@ -381,9 +381,9 @@ impl HostClient {
         )))
     }
 
-    /// Connects to an in-process [`HostAgentSessionService`] over a duplex stream.
+    /// Connects to an in-process [`Channel1Handler`] over a duplex stream.
     pub fn duplex_service(
-        service: Arc<HostAgentSessionService>,
+        service: Arc<dyn Channel1Handler>,
         folder_id: String,
         resolve_root: RootResolver,
         machine_kind: MachineKind,
@@ -557,7 +557,9 @@ impl HostClient {
     }
 
     fn client(&self) -> Result<AgentSessionClient, SessionPortError> {
-        if let Some(existing) = self.shared.client.lock().unwrap().clone() {
+        if let Some(existing) = self.shared.client.lock().unwrap().clone()
+            && existing.is_open()
+        {
             return Ok(existing);
         }
         let opened = self.run_async(self.shared.connector.connect())?;
@@ -1087,15 +1089,12 @@ impl AgentSessionPort for HostClient {
         if self.shared.connector.machine_kind() == MachineKind::Local
             && let Some(sid) = turn.session_id.as_deref()
         {
-            let active_run = self
-                .shared
-                .sessions
-                .runs(sid)
-                .into_iter()
-                .rev()
-                .find(|r| {
-                    r.state == DurableRunState::Running && r.questions.is_empty()
-                });
+            let active_run = self.shared.sessions.runs(sid).into_iter().rev().find(|r| {
+                r.state == DurableRunState::Running
+                    && !r.stop_requested
+                    && !r.awaiting_confirmation()
+                    && r.questions.is_empty()
+            });
             let prompt_text = turn.prompt_text();
             if let Some(active) = active_run
                 && active.request_id != turn.request_id
@@ -1120,7 +1119,22 @@ impl AgentSessionPort for HostClient {
                 }
             }
         }
-        let result = self.with_client(|c| async move { c.submit(turn).await });
+        let request_id = turn.request_id.clone();
+        let result = self
+            .with_client(|c| async move { c.submit(turn).await })
+            .or_else(|error| {
+                if error.code != SessionPortErrorCode::OutcomeUnknown {
+                    return Err(error);
+                }
+                // The original submission may already be running. Only read
+                // the receipt, and keep uncertainty if it cannot be verified.
+                let lookup = request_id.clone();
+                self.with_client(|c| async move { c.receipt(lookup).await })
+                    .ok()
+                    .flatten()
+                    .filter(|r| r.request_id == request_id)
+                    .ok_or(error)
+            });
         match result {
             Ok(run) => {
                 if !run.session_id.is_empty() {
@@ -1422,5 +1436,79 @@ impl RunSource for HostClient {
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
         let rid = run_id.to_owned();
         self.with_client(|c| async move { c.poll_events(rid, after_seq).await })
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use crate::workspace::hosts::agent_session::protocol::{
+        AgentSessionRequest, AgentSessionResponse, WireRequest, WireResponse,
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    struct DroppedReply(AtomicU64);
+    impl Channel1Connector for DroppedReply {
+        fn machine_kind(&self) -> MachineKind {
+            MachineKind::RemoteHost
+        }
+        fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
+            let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let (client, server) = tokio::io::duplex(8192);
+                tokio::spawn(async move {
+                    let mut server = BufReader::new(server);
+                    let mut line = String::new();
+                    server.read_line(&mut line).await.unwrap();
+                    let request: WireRequest = serde_json::from_str(&line).unwrap();
+                    if attempt == 0 {
+                        assert!(matches!(
+                            request.request,
+                            AgentSessionRequest::Submit { .. }
+                        ));
+                        return;
+                    }
+                    let AgentSessionRequest::Receipt { request_id } = request.request else {
+                        panic!("only a receipt lookup is safe after dispatch");
+                    };
+                    let receipt = WireResponse {
+                        id: request.id,
+                        error: None,
+                        push: None,
+                        result: Some(AgentSessionResponse::Receipt {
+                            run: Some(DurableRun {
+                                id: "accepted".into(),
+                                session_id: "s".into(),
+                                request_id,
+                                state: DurableRunState::Succeeded,
+                                ..Default::default()
+                            }),
+                        }),
+                    };
+                    let mut line = serde_json::to_vec(&receipt).unwrap();
+                    line.push(b'\n');
+                    server.get_mut().write_all(&line).await.unwrap();
+                });
+                Ok(AgentSessionClient::new(client))
+            })
+        }
+    }
+
+    #[test]
+    fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
+        let connector = Arc::new(DroppedReply(AtomicU64::new(0)));
+        let port = HostClient::from_connector(connector.clone());
+        let run = port
+            .submit(SubmitTurn {
+                request_id: "unique".into(),
+                parts: vec![InputPart::Text {
+                    text: "once".into(),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(run.id, "accepted");
+        assert_eq!(run.request_id, "unique");
+        assert_eq!(connector.0.load(Ordering::SeqCst), 2);
     }
 }

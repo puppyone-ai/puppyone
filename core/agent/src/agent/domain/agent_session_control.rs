@@ -584,6 +584,19 @@ impl State {
                 );
                 true
             }
+            EventPayload::ProviderWarning(warning)
+                if warning.raw.get("code").and_then(Value::as_str)
+                    == Some("INTERRUPT_UNCONFIRMED")
+                    && event.turn_id().is_some()
+                    && event.turn_id() == self.active_turn().and_then(Value::as_str) =>
+            {
+                // A lost interrupt acknowledgement is not a terminal event.
+                // Replacing this execution on a real terminal clears the warning.
+                let mut execution = self.execution().clone();
+                execution["interruptUnconfirmed"] = Value::Bool(true);
+                self.set("execution", execution);
+                true
+            }
             // Content and non-control events still advance the control revision,
             // total-ordering every canonical fact even when control fields stay unchanged.
             EventPayload::SessionUpdated(_)
@@ -1008,7 +1021,11 @@ impl State {
         let excess = turns.len().saturating_sub(MAX_TERMINAL_TURNS);
         // Preserve the first fact for a turn even when the next queued
         // command starts before a subscriber receives the terminal frame.
-        let mut outcomes = self.get("terminalOutcomes").as_object().cloned().unwrap_or_default();
+        let mut outcomes = self
+            .get("terminalOutcomes")
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         for expired in turns.drain(..excess) {
             if let Some(id) = expired.as_str() {
                 outcomes.remove(id);

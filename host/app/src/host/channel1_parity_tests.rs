@@ -16,9 +16,9 @@ use crate::agent::contract::session_port::{
 };
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
 use crate::host::agent_executor::build_local_host_agent_executor_with_models;
+use crate::host::channel1::HostAgentSessionService;
 use crate::workspace::hosts::agent_session::{
-    HostAgentSessionService, LocalChannel1Server, connect_local_socket_with_welcome,
-    probe_local_socket_version,
+    LocalChannel1Server, connect_local_socket_with_welcome, probe_local_socket_version,
 };
 use crate::workspace::hosts::remote::runtime;
 use po_client::features::session_ports::host::HostClient;

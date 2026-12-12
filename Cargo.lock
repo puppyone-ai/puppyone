@@ -7843,12 +7843,15 @@ name = "puppyone-host"
 version = "0.1.3"
 dependencies = [
  "base64",
+ "blake3",
+ "chrono",
  "futures-util",
  "po-client",
  "po-contracts",
  "po-platform",
  "po-providers",
  "po-workspace",
+ "russh",
  "serde",
  "serde_json",
  "sha2 0.10.9",

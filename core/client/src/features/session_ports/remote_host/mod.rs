@@ -5,9 +5,6 @@
 //! HTTP client lives in `workspace/cloud`; this module is the chat's adapter
 //! over it: the port, and its lazily connecting form that names the computer
 //! when PuppyOne is not open there.
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 mod lazy;
 mod port;
 

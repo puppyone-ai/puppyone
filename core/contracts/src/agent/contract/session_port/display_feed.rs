@@ -413,22 +413,26 @@ impl RunSessions {
             }),
             runs_empty: runs.is_empty(),
             running: active,
-            stopping: active && last.is_some_and(|r| r.stop_requested),
+            stopping: last.is_some_and(DurableRun::stop_pending),
             waiting_approval: last.is_some_and(|r| r.state == DurableRunState::WaitingApproval),
             waiting_question: active && last.is_some_and(|r| !r.questions.is_empty()),
             can_release: true,
-            exceptional_state: last
-                .filter(|r| {
-                    matches!(
-                        r.state,
-                        DurableRunState::Failed
-                            | DurableRunState::Conflict
-                            | DurableRunState::OutcomeUnknown
-                    )
-                })
-                .map(|r| r.state.as_str().to_owned()),
+            exceptional_state: last.and_then(|r| {
+                if r.awaiting_confirmation() {
+                    Some(DurableRunState::OutcomeUnknown.as_str().to_owned())
+                } else if matches!(
+                    r.state,
+                    DurableRunState::Failed
+                        | DurableRunState::Conflict
+                        | DurableRunState::OutcomeUnknown
+                ) {
+                    Some(r.state.as_str().to_owned())
+                } else {
+                    None
+                }
+            }),
             exceptional_code: last
-                .filter(|r| !r.state.is_active())
+                .filter(|r| !r.state.is_active() || r.awaiting_confirmation())
                 .and_then(|r| r.error_code.clone()),
             team: TeamSessionMeta {
                 visibility: if runs

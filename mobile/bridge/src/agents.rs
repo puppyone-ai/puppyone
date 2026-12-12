@@ -341,14 +341,12 @@ impl AgentsCore {
         };
         let core = Arc::downgrade(self);
         let project = computer_id.to_owned();
-        let cached_device_id = self
-            .agents
-            .lock()
-            .unwrap()
-            .project(computer_id)
-            .and_then(|p| p.host_device_id.clone());
+        let (cached_device_id, offered) = self.agents.lock().unwrap().project(computer_id)
+            .map(|p| (p.host_device_id.clone(), p.offered.clone()))
+            .unwrap_or_default();
         Ok(Arc::new(
             CloudComputerSessionPort::new(access.hosts, reach, choice)
+                .with_offered(offered)
                 .with_cloud_history(access.client, computer_id.to_owned(), cached_device_id)
                 .on_signed_out(Arc::new(move |agent: &str| {
                     if let Some(core) = core.upgrade() {
@@ -750,15 +748,13 @@ pub fn debug_demo_agents(
 mod integration_tests {
     use super::*;
     use po_contracts::agent::contract::session_port::{
-        AgentSessionPort, DurableRunState, InputPart, ProviderCapability, SessionPortError,
+        AgentSessionPort, InputPart, ProviderCapability, SessionPortError,
         SessionPortErrorCode, SubmitTurn,
     };
     use po_workspace::cloud::auth::model::ApiRequest;
     use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
-    use po_workspace::workspace::hosts::agent_session::{
-        HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
-    };
-    use po_workspace::workspace::hosts::testing::{DEVICE, fake_with_agent_executor};
+    use po_workspace::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
+    use po_workspace::workspace::hosts::testing::DEVICE;
     use serde_json::{Value, json};
     use std::sync::Condvar;
     use std::time::Instant;
@@ -780,7 +776,7 @@ mod integration_tests {
 
     /// The computer's Host: Codex signed in there, the others not.
     struct CloudHost;
-    impl HostAgentExecutor for CloudHost {
+    impl TestAgent for CloudHost {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability {
                 id: "codex".into(),
@@ -790,11 +786,8 @@ mod integration_tests {
                 ..ProviderCapability::default()
             }]
         }
-        fn execute(
-            &self,
-            ctx: HostExecutionContext,
-        ) -> Result<HostExecutionOutput, SessionPortError> {
-            let provider = ctx.turn.provider_id.as_deref().unwrap_or_default();
+        fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
+            let provider = turn.provider_id.as_deref().unwrap_or_default();
             if provider != "codex"
                 && !po_client::features::session_ports::cloud_computer::is_built_in_agent(provider)
             {
@@ -804,12 +797,7 @@ mod integration_tests {
                     false,
                 ));
             }
-            Ok(HostExecutionOutput {
-                assistant_text: format!("{provider} ran {}", ctx.turn.prompt_text()),
-                tools: Vec::new(),
-                state: DurableRunState::Succeeded,
-                error_code: None,
-            })
+            Ok(format!("{provider} ran {}", turn.prompt_text()))
         }
     }
 
@@ -859,7 +847,7 @@ mod integration_tests {
         let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
         let access = Access {
             client: agent_compute_api::Client::new(Arc::new(Cloud)),
-            hosts: Hosts::new(fake_with_agent_executor(root, Arc::new(CloudHost))),
+            hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
         };
         let core = AgentsCore::new(Pace::FAST);
         core.set_access_provider(Arc::new(move || Some(access.clone())));
@@ -1192,7 +1180,7 @@ mod integration_tests {
         let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
         let access = Access {
             client: agent_compute_api::Client::new(cloud.clone()),
-            hosts: Hosts::new(fake_with_agent_executor(root, Arc::new(CloudHost))),
+            hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
         };
         let core = AgentsCore::new(Pace::FAST);
         core.set_access_provider(Arc::new(move || Some(access.clone())));

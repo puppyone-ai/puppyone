@@ -173,15 +173,12 @@ impl Cloud for Fake {
 }
 
 pub fn fake(root: std::path::PathBuf) -> Arc<Fake> {
-    fake_with_agent_executor(
-        root,
-        Arc::new(super::agent_session::DefaultHostAgentExecutor),
-    )
+    fake_with_handler(root,None)
 }
 
-pub fn fake_with_agent_executor(
+pub fn fake_with_handler(
     root: std::path::PathBuf,
-    executor: Arc<dyn super::agent_session::HostAgentExecutor>,
+    handler: Option<Arc<dyn super::agent_session::Channel1Handler>>,
 ) -> Arc<Fake> {
     let (ca, host_key) = (new_key(), new_key());
     let mut host = HostSsh::new(
@@ -197,9 +194,7 @@ pub fn fake_with_agent_executor(
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));
-    host.agent_sessions = Some(Arc::new(
-        super::agent_session::HostAgentSessionService::new(executor),
-    ));
+    host.agent_sessions = handler;
     Arc::new(Fake {
         host,
         ca,
@@ -242,4 +237,80 @@ pub fn install_fixture_providers() {
         launcher("pi", 5, &[Cow::Borrowed(".pi")]),
     ]);
     super::protocol::install_default_agent_launcher("pi");
+}
+
+/// Deterministic, synchronous Channel 1 peer for cloud-client and mobile tests.
+/// The real streaming, lifecycle and transport conformance suites live with Host.
+pub mod agent_peer {
+    use super::{Fake, fake_with_handler};
+    use crate::agent::contract::session_port::{
+        DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
+        SessionSummary, SubmitTurn,
+    };
+    use crate::workspace::hosts::agent_session::{
+        Channel1Handler, protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    };
+    use std::{path::PathBuf, sync::{Arc, Mutex}};
+
+    pub trait Agent: Send + Sync {
+        fn providers(&self) -> Vec<ProviderCapability>;
+        fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError>;
+    }
+
+    struct Peer {
+        agent: Arc<dyn Agent>,
+        runs: Mutex<Vec<DurableRun>>,
+    }
+
+    pub fn fake_with_agent(root: PathBuf, agent: Arc<dyn Agent>) -> Arc<Fake> {
+        fake_with_handler(root, Some(Arc::new(Peer { agent, runs: Mutex::default() })))
+    }
+
+    impl Channel1Handler for Peer {
+        fn handle_with_root(&self, _: &str, _: Option<PathBuf>, request: Request)
+            -> Result<Response, SessionPortError> {
+            let mut runs = self.runs.lock().unwrap();
+            Ok(match request {
+                Request::Capabilities => Response::Capabilities {
+                    capabilities: MachineCapabilities::remote_host(self.agent.providers()),
+                },
+                Request::Submit { turn } => {
+                    let mut run = DurableRun {
+                        id: format!("peer-{}", runs.len()),
+                        session_id: turn.session_id.clone().unwrap_or_else(||format!("chat-{}", runs.len())),
+                        prompt: turn.prompt_text(),
+                        provider_id: turn.provider_id.clone(),
+                        request_id: turn.request_id.clone(),
+                        sequence: 1,
+                        ..Default::default()
+                    };
+                    match self.agent.reply(turn) {
+                        Ok(text) => {
+                            run.assistant_text = text;
+                            run.state = DurableRunState::Succeeded;
+                        }
+                        Err(error) => {
+                            run.error_code = Some(format!("{:?}", error.code));
+                            run.state = DurableRunState::Failed;
+                        }
+                    }
+                    runs.push(run.clone());
+                    Response::Run { run }
+                }
+                Request::GetRuns { session_id } => Response::Runs {
+                    runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
+                },
+                Request::ListSessions { .. } => Response::Sessions {
+                    sessions: runs.iter().map(|r|SessionSummary {
+                        id:r.session_id.clone(), title:Some(r.prompt.clone()),
+                        provider_id:r.provider_id.clone(), ..Default::default()
+                    }).collect(),
+                },
+                Request::Receipt { request_id } => Response::Receipt {
+                    run: runs.iter().find(|r|r.request_id == request_id).cloned(),
+                },
+                _ => return Err(SessionPortError::unsupported("Unsupported test peer operation.")),
+            })
+        }
+    }
 }

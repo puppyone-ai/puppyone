@@ -27,7 +27,8 @@ use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::model_connections::ModelConnectionService;
-use crate::workspace::hosts::agent_session::{HostAgentSessionService, LocalChannel1Server};
+use super::channel1::HostAgentSessionService;
+use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
 use crate::workspace::hosts::remote::runtime;
 use crate::workspace::hosts::service::{Gateways, HostService, ProcessMethods};
@@ -158,11 +159,11 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            executor: Some(build_remote_host_agent_executor_with_models(
+            channel1: Some(Arc::new(HostAgentSessionService::new(build_remote_host_agent_executor_with_models(
                 handle.clone(),
                 Some(models.clone()),
                 remote_turns(&config.records),
-            )),
+            )))),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,

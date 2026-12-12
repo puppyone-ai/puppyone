@@ -157,7 +157,7 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
-    agent_executor: Mutex<Option<Arc<dyn super::agent_session::HostAgentExecutor>>>,
+    channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
@@ -204,7 +204,7 @@ impl HostService {
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
-            agent_executor: Mutex::new(None),
+            channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
             serial: Mutex::new(()),
@@ -212,10 +212,10 @@ impl HostService {
             methods: Mutex::new(None),
         })
     }
-    /// Attaches a host-side Channel 1 [`super::agent_session::HostAgentExecutor`]
+    /// Attaches a host-side Channel 1 [`super::agent_session::Channel1Handler`]
     /// supplied by the composition root (e.g. `po-agent`'s `AgentHostHandle`).
-    pub fn set_agent_executor(&self, executor: Arc<dyn super::agent_session::HostAgentExecutor>) {
-        *self.agent_executor.lock().unwrap() = Some(executor);
+    pub fn set_channel1(&self, executor: Arc<dyn super::agent_session::Channel1Handler>) {
+        *self.channel1.lock().unwrap() = Some(executor);
     }
     pub fn set_notify(&self, notify: Notify) {
         *self.notify.lock().unwrap() = Some(notify);
@@ -411,10 +411,8 @@ impl HostService {
             .sandbox
             .clone()
             .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
-        if let Some(executor) = self.agent_executor.lock().unwrap().clone() {
-            ssh.agent_sessions = Some(Arc::new(
-                super::agent_session::HostAgentSessionService::new(executor),
-            ));
+        if let Some(endpoint) = self.channel1.lock().unwrap().clone() {
+            ssh.agent_sessions = Some(endpoint);
         } else {
             // Phase 1: Host forwards Channel 1 (`puppyone-agent-session`) to
             // the running Window process over the local agent bridge socket

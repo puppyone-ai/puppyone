@@ -66,8 +66,8 @@ pub struct CloudComputerSessionPort {
     reach: Reach,
     choice: Mutex<AgentChoice>,
     host: Mutex<Option<Arc<LazyRemoteAgentSessionPort>>>,
-    /// What the Host said it offers, once asked off the UI thread.
-    offered: Mutex<Option<MachineCapabilities>>,
+    /// The inventory already obtained by the computer picker.
+    offered: Option<MachineCapabilities>,
     sessions: RunSessions,
     signed_out: Option<SignedOut>,
     cloud_history: Option<CloudHistorySource>,
@@ -80,11 +80,18 @@ impl CloudComputerSessionPort {
             reach,
             choice: Mutex::new(choice),
             host: Mutex::default(),
-            offered: Mutex::default(),
+            offered: None,
             sessions: RunSessions::new(None),
             signed_out: None,
             cloud_history: None,
         }
+    }
+
+    /// Selection and explicit refresh own discovery. A first submit, a
+    /// receipt replay and a history read never wait for other CLIs.
+    pub fn with_offered(mut self, providers: Option<Vec<ProviderCapability>>) -> Self {
+        self.offered = providers.map(MachineCapabilities::cloud_computer);
+        self
     }
 
     /// Enables owner-only non-waking history listing & incremental transcript
@@ -141,10 +148,6 @@ impl CloudComputerSessionPort {
             found.name,
         ));
         *self.host.lock().unwrap() = Some(host.clone());
-        let offered = host.capabilities();
-        if !offered.providers.is_empty() {
-            *self.offered.lock().unwrap() = Some(offered);
-        }
         Ok(host)
     }
 
@@ -176,8 +179,6 @@ impl AgentSessionPort for CloudComputerSessionPort {
         let agent = self.agent();
         let mut capabilities = self
             .offered
-            .lock()
-            .unwrap()
             .clone()
             .unwrap_or_else(|| MachineCapabilities::cloud_computer(Vec::new()));
         capabilities.machine_kind = MachineKind::Cloud;

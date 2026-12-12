@@ -6,21 +6,15 @@
 //! (`puppyone-files`), reusing [`crate::agent::contract::session_port`] with
 //! zero duplicated DTOs.
 pub mod artifact_discovery;
+pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
 pub mod bridge;
 pub mod client;
 /// Channel 1 golden contract shared with the Cloud's Python client.
 #[cfg(test)]
 mod contract;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 pub mod local_socket;
 pub mod protocol;
 pub mod server;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_harness;
-
-pub use artifact_discovery::{FileStamp, WorkspaceArtifactSnapshot, diff_turn_artifacts};
 pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_window_bridge};
 pub use client::{AgentSessionClient, EventSubscription, RemoteAgentSessionClient};
 pub use local_socket::{
@@ -32,7 +26,4 @@ pub use protocol::{
     AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_SUBSYSTEM, AGENT_SESSION_V1_OPS,
     AGENT_SESSION_V2_OPS,
 };
-pub use server::{
-    BackgroundStopCallback, DefaultHostAgentExecutor, HostAgentExecutor, HostAgentSessionService,
-    HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
-};
+pub use server::Channel1Handler;

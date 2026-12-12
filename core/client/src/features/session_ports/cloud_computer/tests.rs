@@ -10,11 +10,9 @@ use crate::agent::contract::session_port::{
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::cloud::services::{self, Error};
-use crate::workspace::hosts::agent_session::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
-};
+use crate::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use crate::workspace::hosts::remote::Hosts;
-use crate::workspace::hosts::testing::{DEVICE, fake_with_agent_executor};
+use crate::workspace::hosts::testing::DEVICE;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, Once};
 
@@ -158,11 +156,13 @@ impl services::Transport for Cloud {
 /// not; each turn answers with the Agent and model it ran.
 #[derive(Default)]
 struct CloudHost {
+    probes: Mutex<usize>,
     turns: Mutex<Vec<SubmitTurn>>,
 }
 
-impl HostAgentExecutor for CloudHost {
+impl TestAgent for CloudHost {
     fn providers(&self) -> Vec<ProviderCapability> {
+        *self.probes.lock().unwrap() += 1;
         ["claude", "codex"]
             .into_iter()
             .map(|id| ProviderCapability {
@@ -174,9 +174,9 @@ impl HostAgentExecutor for CloudHost {
             .collect()
     }
 
-    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+    fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
         // GitHub Copilot is installed but nobody signed it in here.
-        if ctx.turn.provider_id.as_deref() == Some("copilot") {
+        if turn.provider_id.as_deref() == Some("copilot") {
             return Err(SessionPortError::new(
                 SessionPortErrorCode::Unauthorized,
                 "Sign in to GitHub Copilot, then try again.",
@@ -185,16 +185,11 @@ impl HostAgentExecutor for CloudHost {
         }
         let answer = format!(
             "{} ran {:?}",
-            ctx.turn.provider_id.clone().unwrap_or_default(),
-            ctx.turn.prompt_text()
+            turn.provider_id.clone().unwrap_or_default(),
+            turn.prompt_text()
         );
-        self.turns.lock().unwrap().push(ctx.turn);
-        Ok(HostExecutionOutput {
-            assistant_text: answer,
-            tools: Vec::new(),
-            state: DurableRunState::Succeeded,
-            error_code: None,
-        })
+        self.turns.lock().unwrap().push(turn);
+        Ok(answer)
     }
 }
 
@@ -205,7 +200,7 @@ fn port_on(
 ) -> (CloudComputerSessionPort, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent_executor(root, host.clone()));
+    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
     let client = Client::new(cloud.clone());
     let reach: Reach = {
         let hosts = hosts.clone();
@@ -251,6 +246,7 @@ fn a_cloud_computers_cli_runs_on_its_host() {
     );
 
     let run = port.submit(say("Fix the build")).unwrap();
+    assert_eq!(*host.probes.lock().unwrap(), 0, "a first cloud turn must not run inventory");
     assert_eq!(*cloud.opened.lock().unwrap(), 1);
     let turns = host.turns.lock().unwrap().clone();
     assert_eq!(turns.len(), 1);
@@ -270,7 +266,7 @@ fn a_cloud_computers_cli_runs_on_its_host() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(answered(&port));
-    // Reached once: the Host now answers with what it has.
+    // Reaching the Host preserves the selected product without inventory discovery.
     assert!(
         port.capabilities()
             .providers
@@ -317,7 +313,7 @@ fn a_cloud_computer_without_a_host_says_so() {
 fn access_on(cloud: &Arc<Cloud>, host: &Arc<CloudHost>) -> (Access, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent_executor(root, host.clone()));
+    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
     (
         Access {
             client: Client::new(cloud.clone()),
@@ -610,7 +606,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
         turns: Mutex<Vec<SubmitTurn>>,
     }
 
-    impl HostAgentExecutor for ReasoningCloudHost {
+    impl TestAgent for ReasoningCloudHost {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability::from_catalog_with_models(
                 "codex",
@@ -628,17 +624,9 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
             )]
         }
 
-        fn execute(
-            &self,
-            ctx: HostExecutionContext,
-        ) -> Result<HostExecutionOutput, SessionPortError> {
-            self.turns.lock().unwrap().push(ctx.turn);
-            Ok(HostExecutionOutput {
-                assistant_text: "done".into(),
-                tools: vec![],
-                state: DurableRunState::Succeeded,
-                error_code: None,
-            })
+        fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
+            self.turns.lock().unwrap().push(turn);
+            Ok("done".into())
         }
     }
 
@@ -646,7 +634,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
     let host = Arc::new(ReasoningCloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent_executor(root, host.clone()));
+    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
     let access = Access {
         client: Client::new(cloud.clone()),
         hosts: hosts.clone(),
@@ -697,7 +685,8 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
         let hosts = hosts.clone();
         Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
     };
-    let port = CloudComputerSessionPort::new(hosts, reach_fn, choice);
+    let port = CloudComputerSessionPort::new(hosts, reach_fn, choice)
+        .with_offered(agents.project("proj-1").unwrap().offered.clone());
     let run = port.submit(say("Analyze architecture")).unwrap();
     assert_eq!(run.state, DurableRunState::Succeeded);
     let status = port.status(Some(&run.session_id));
@@ -754,7 +743,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent_executor(root, host)),
+        hosts: Hosts::new(fake_with_agent(root, host)),
     };
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -917,7 +906,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     let host = Arc::new(CloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent_executor(root, host));
+    let hosts = Hosts::new(fake_with_agent(root, host));
     let client = Client::new(cloud.clone());
     let access = Access {
         client: client.clone(),

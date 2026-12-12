@@ -6,6 +6,7 @@ use crate::agent::contract::session_port::{
     DurableRunState, InputPart, ProviderCapability, SessionControlAction, SessionPortError,
     SessionPortErrorCode, SubmitTurn, project_durable_runs,
 };
+use crate::workspace::hosts::agent_session::*;
 use crate::workspace::hosts::{
     protocol::{Capability, Request},
     ssh::{Access, HostIdentity, HostSsh, new_key, public_line},
@@ -1058,7 +1059,7 @@ async fn channel1_v2_ops_parity_across_local_unix_socket_and_ssh_loopback() {
     });
     let local_service = Arc::new(HostAgentSessionService::new(local_exec));
     let root_for_local = root.clone();
-    let resolve_root: server::RootResolver =
+    let resolve_root: crate::workspace::hosts::agent_session::server::RootResolver =
         Arc::new(move |fid| (fid == FOLDER).then(|| root_for_local.clone()));
     let allow: crate::workspace::hosts::lines::Allow = Arc::new(|cap| cap == Capability::Agent);
     let local_server = local_socket::LocalChannel1Server::bind(
@@ -1253,8 +1254,8 @@ async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host()
 }
 
 mod lifecycle {
-    use super::*;
     use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
+    use super::*;
     use crate::agent::contract::session_port::DurableRun;
     use std::sync::atomic::Ordering;
 
@@ -1271,10 +1272,17 @@ mod lifecycle {
             self.probes.fetch_add(1, Ordering::SeqCst);
             vec![]
         }
-        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
             unreachable!()
         }
-        fn start_turn(&self, _: HostExecutionContext, sink: HostRunSink) -> Result<HostExecutionMode, SessionPortError> {
+        fn start_turn(
+            &self,
+            _: HostExecutionContext,
+            sink: HostRunSink,
+        ) -> Result<HostExecutionMode, SessionPortError> {
             self.sinks.lock().unwrap().push(sink);
             Ok(HostExecutionMode::Streaming)
         }
@@ -1282,20 +1290,35 @@ mod lifecycle {
             self.stops.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
-        fn get_runs(&self, _: &str, _: Option<&std::path::Path>, _: &str) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        fn get_runs(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+            _: &str,
+        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
             Ok(self.history.lock().unwrap().clone())
         }
     }
 
     fn turn(id: &str) -> SubmitTurn {
         SubmitTurn {
-            request_id: id.into(), session_id: Some("s".into()), provider_id: Some("codex".into()),
-            parts: vec![InputPart::Text { text: "hello".into() }], ..Default::default()
+            request_id: id.into(),
+            session_id: Some("s".into()),
+            provider_id: Some("codex".into()),
+            parts: vec![InputPart::Text {
+                text: "hello".into(),
+            }],
+            ..Default::default()
         }
     }
 
     fn submit(service: &HostAgentSessionService, folder: &str, id: &str) -> DurableRun {
-        let Response::Run { run } = service.handle(folder, Request::Submit {turn: turn(id)}).unwrap() else {panic!()};
+        let Response::Run { run } = service
+            .handle(folder, Request::Submit { turn: turn(id) })
+            .unwrap()
+        else {
+            panic!()
+        };
         run
     }
 
@@ -1316,11 +1339,22 @@ mod lifecycle {
         let service = HostAgentSessionService::new(Arc::new(Recorder::default()));
         let first = submit(&service, "f", "one");
         for changed in [
-            SubmitTurn {session_id:Some("other".into()), ..turn("one")},
-            SubmitTurn {model_id:Some("other".into()), ..turn("one")},
-            SubmitTurn {provider_id:Some("pi".into()), ..turn("one")},
+            SubmitTurn {
+                session_id: Some("other".into()),
+                ..turn("one")
+            },
+            SubmitTurn {
+                model_id: Some("other".into()),
+                ..turn("one")
+            },
+            SubmitTurn {
+                provider_id: Some("pi".into()),
+                ..turn("one")
+            },
         ] {
-            assert!(matches!(service.handle("f", Request::Submit {turn:changed}), Err(e) if e.code == SessionPortErrorCode::Conflict));
+            assert!(
+                matches!(service.handle("f", Request::Submit {turn:changed}), Err(e) if e.code == SessionPortErrorCode::Conflict)
+            );
         }
         assert_ne!(submit(&service, "g", "one").id, first.id);
     }
@@ -1330,16 +1364,23 @@ mod lifecycle {
         let r = Arc::new(Recorder::default());
         let service = HostAgentSessionService::new(r.clone());
         let one = submit(&service, "f", "one");
-        let stop = || Request::Control {run_id:one.id.clone(), action:SessionControlAction::Stop};
-        assert!(service.handle("g",stop()).is_err());
+        let stop = || Request::Control {
+            run_id: one.id.clone(),
+            action: SessionControlAction::Stop,
+        };
+        assert!(service.handle("g", stop()).is_err());
         for _ in 0..2 {
-            let Response::Run {run} = service.handle("f",stop()).unwrap() else {panic!()};
+            let Response::Run { run } = service.handle("f", stop()).unwrap() else {
+                panic!()
+            };
             assert!(run.stop_requested && run.state.is_active());
         }
         assert!(r.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None));
-        let Response::Run {run} = service.handle("f",stop()).unwrap() else {panic!()};
-        assert_eq!(run.state,DurableRunState::Succeeded);
-        assert_eq!(r.stops.load(Ordering::SeqCst),1);
+        let Response::Run { run } = service.handle("f", stop()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(run.state, DurableRunState::Succeeded);
+        assert_eq!(r.stops.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1350,8 +1391,67 @@ mod lifecycle {
         let two = submit(&service, "f", "two");
         r.sinks.lock().unwrap()[0].finish(DurableRunState::Stopped, None);
         *r.history.lock().unwrap() = Some(vec![one]);
-        let Response::Runs {runs} = service.handle("f", Request::GetRuns {session_id:"s".into()}).unwrap() else {panic!()};
-        assert_eq!(runs[0].state,DurableRunState::Stopped);
-        assert_eq!(runs[1].id,two.id);
+        let Response::Runs { runs } = service
+            .handle(
+                "f",
+                Request::GetRuns {
+                    session_id: "s".into(),
+                },
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(runs[0].state, DurableRunState::Stopped);
+        assert_eq!(runs[1].id, two.id);
+    }
+
+    #[test]
+    fn concurrent_retries_reserve_one_run_before_session_creation() {
+        let r = Arc::new(Recorder::default());
+        let service = HostAgentSessionService::new(r.clone());
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        submit(&service, "f", "retry").id
+                    })
+                })
+                .collect();
+            let ids: std::collections::HashSet<_> =
+                threads.into_iter().map(|t| t.join().unwrap()).collect();
+            assert_eq!(ids.len(), 1);
+        });
+        assert_eq!(r.sinks.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn histories_never_alias_native_turn_ids_across_sessions() {
+        let recorder = Arc::new(Recorder::default());
+        let service = HostAgentSessionService::new(recorder.clone());
+        for session in ["s-1", "s-2", "s-1"] {
+            *recorder.history.lock().unwrap() = Some(vec![DurableRun {
+                id: "turn-1".into(),
+                session_id: session.into(),
+                state: DurableRunState::Succeeded,
+                ..Default::default()
+            }]);
+            let result = service.handle(
+                "f",
+                Request::GetRuns {
+                    session_id: session.into(),
+                },
+            );
+            if session == "s-2" {
+                assert!(matches!(result, Err(e) if e.code == SessionPortErrorCode::Conflict));
+            } else {
+                let Response::Runs { runs } = result.unwrap() else {
+                    panic!()
+                };
+                assert_eq!(runs[0].session_id, session);
+            }
+        }
     }
 }

@@ -3,16 +3,18 @@
 //! receipts, cursor-resumed events, approvals, revocation, streaming, Stop,
 //! published artifacts, the shared conformance suite, and the lazily
 //! connecting port.
-use super::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};
+use super::test_harness::*;
+use super::*;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     AgentSessionPort, AttachmentKind, DurableRunState, DurableToolCall, InlineAttachment,
     InputPart, MachineKind, ProviderCapability, RunEventKind, RunSource, SessionControlAction,
     SessionPortError, SessionPortErrorCode, SubmitTurn, apply_run_event, project_durable_runs,
 };
-use crate::workspace::hosts::agent_session::test_harness::*;
-use crate::workspace::hosts::agent_session::*;
 use crate::workspace::hosts::protocol::{Capability, Request};
+use po_client::features::session_ports::remote_host::{
+    LazyRemoteAgentSessionPort, RemoteAgentSessionPort,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{
@@ -191,7 +193,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
 fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel1() {
     use crate::workspace::hosts::device::{Opened, open as open_device_folder};
     use crate::workspace::hosts::remote::{Hosts, runtime};
-    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
+    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -199,7 +201,7 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::fs::write(root.join("docs/arch.png"), &png_bytes).unwrap();
 
-    let cloud = fake(root);
+    let cloud = fake_with_agent_executor(root, Arc::new(DefaultHostAgentExecutor));
     let hosts = Hosts::new(cloud);
 
     // Channel 2: open the remote folder as a unified `Workspace` and fetch image bytes!
@@ -364,7 +366,12 @@ impl HostAgentExecutor for StreamingHostExecutor {
         Ok(HostExecutionMode::Streaming)
     }
 
-    fn stop(&self, _folder_id: &str, run_id: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
+    fn stop(
+        &self,
+        _folder_id: &str,
+        run_id: &str,
+        sink: HostRunSink,
+    ) -> Result<(), SessionPortError> {
         if let Some(flag) = self.stop_signals.lock().unwrap().get(run_id) {
             flag.store(true, Ordering::SeqCst);
         }
@@ -709,7 +716,12 @@ impl HostAgentExecutor for ConformanceExecutor {
         Ok(HostExecutionMode::Streaming)
     }
 
-    fn stop(&self, _folder_id: &str, run_id: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
+    fn stop(
+        &self,
+        _folder_id: &str,
+        run_id: &str,
+        sink: HostRunSink,
+    ) -> Result<(), SessionPortError> {
         if let Some(flag) = self.stopped.lock().unwrap().get(run_id) {
             flag.store(true, Ordering::SeqCst);
         }
@@ -762,7 +774,7 @@ async fn the_remote_host_port_passes_the_conformance_suite() {
 /// there shows up, named by the Agent that ran it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_computers_history_lists_its_conversations_over_the_port() {
-    use crate::features::chat_session::{ConversationHistorySource, PortHistory};
+    use po_client::features::chat_session::{ConversationHistorySource, PortHistory};
     let (port, _connection) = conformance_port().await;
     tokio::task::spawn_blocking(move || {
         let run = port
@@ -807,13 +819,13 @@ async fn another_computers_history_lists_its_conversations_over_the_port() {
 fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
     use crate::workspace::hosts::device::{Opened, open as open_device_folder};
     use crate::workspace::hosts::remote::Hosts;
-    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER, fake};
+    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("readme.md"), "# Shared OK").unwrap();
 
-    let cloud = fake(root);
+    let cloud = fake_with_agent_executor(root, Arc::new(DefaultHostAgentExecutor));
     let hosts = Hosts::new(cloud);
 
     // Channel 2 DeviceFolder works seamlessly on the shared Hosts pool.
@@ -844,17 +856,17 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
     );
 
     // Localized AppNotRunning message check (zh-Hans and en).
-    crate::localization::set_current("zh-Hans");
+    po_platform::localization::set_current("zh-Hans");
     assert_eq!(
-        crate::localization::tf(
+        po_platform::localization::tf(
             "hosts.agent.appNotRunning",
             &[("computer", "Mac Studio".into())],
         ),
         "Mac Studio 上 PuppyOne 没开"
     );
-    crate::localization::set_current("en");
+    po_platform::localization::set_current("en");
     assert_eq!(
-        crate::localization::tf(
+        po_platform::localization::tf(
             "hosts.agent.appNotRunning",
             &[("computer", "Mac Studio".into())],
         ),
@@ -867,11 +879,11 @@ fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
     use crate::agent::contract::session_port::{
         ProviderCapability, ProviderModelInfo, SessionControlKind,
     };
-    use crate::workspace::hosts::agent_session::{
+    use crate::host::channel1::{
         HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionOutput,
     };
     use crate::workspace::hosts::remote::{Hosts, runtime};
-    use crate::workspace::hosts::testing::{FOLDER as TEST_FOLDER, fake_with_agent_executor};
+    use crate::workspace::hosts::testing::FOLDER as TEST_FOLDER;
 
     struct EffortExecutor;
     impl HostAgentExecutor for EffortExecutor {

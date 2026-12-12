@@ -158,7 +158,17 @@ pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
             let kind = match status {
                 Some("interrupted") => "turn.interrupted",
                 Some("failed") => "turn.failed",
-                _ => "turn.completed",
+                Some("completed") => "turn.completed",
+                _ => return vec![event(
+                    "provider.warning",
+                    &thread_id,
+                    &turn_id,
+                    json!({
+                        "code": "TURN_STATUS_UNCONFIRMED",
+                        "message": "Codex did not report a final status for this turn.",
+                        "recoverable": true,
+                    }),
+                )],
             };
             let native_message = turn
                 .and_then(|t| t.get("error"))

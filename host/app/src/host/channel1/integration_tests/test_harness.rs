@@ -186,7 +186,8 @@ pub async fn connect_pair(
         folders,
         None,
     );
-    host.agent_sessions = service;
+    host.agent_sessions =
+        service.map(|s| s as Arc<dyn crate::workspace::hosts::agent_session::Channel1Handler>);
 
     let user = new_key();
     let cert = issue_cert(&ca, &user);

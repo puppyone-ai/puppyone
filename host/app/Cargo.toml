@@ -19,6 +19,8 @@ name = "puppyone-host"
 path = "bin/puppyone-host.rs"
 
 [dependencies]
+blake3 = "1.8"
+chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
 po-providers = { path = "../../core/providers" }
@@ -30,9 +32,11 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 url = "2.5"
-uuid = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+po-contracts = { path = "../../core/contracts", features = ["test-support"] }
+russh = { version = "0.65.1", default-features = false, features = ["ring"] }
 po-platform = { path = "../../core/platform", features = ["test-support"] }
 po-providers = { path = "../../core/providers", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }

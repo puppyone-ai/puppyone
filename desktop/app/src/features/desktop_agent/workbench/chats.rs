@@ -16,7 +16,7 @@ use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::session_ports::{HostClient, HostHistorySource, inspection_from_capabilities};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
-use crate::workspace::hosts::agent_session::HostAgentSessionService;
+use crate::workspace::hosts::agent_session::Channel1Handler;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::collections::HashMap;
@@ -31,7 +31,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 enum WindowLink {
     #[cfg(any(test, feature = "dev-capture"))]
-    InProcess(Arc<HostAgentSessionService>),
+    InProcess(Arc<dyn Channel1Handler>),
     Host(LocalHostEndpoint),
 }
 

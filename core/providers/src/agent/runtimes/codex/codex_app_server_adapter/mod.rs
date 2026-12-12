@@ -435,6 +435,9 @@ impl AgentRuntimeAdapter for CodexAppServerAdapter {
         };
         Box::pin(async move { raw.await.map(|_| ()) })
     }
+    fn reconcile_turn(&self, turn_id: String) -> AdapterFuture<'_, ()> {
+        Box::pin(async move { self.reconcile_native_turn(&turn_id).await })
+    }
     fn dispose(&self) -> AdapterFuture<'_, ()> {
         Box::pin(self.dispose_with("Codex app-server adapter closed."))
     }

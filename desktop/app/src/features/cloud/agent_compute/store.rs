@@ -111,12 +111,14 @@ pub fn computer_port(
         }
     })
     .detach();
-    let cached_device_id = store
+    let (cached_device_id, offered) = store
         .read(cx)
         .project(project_id)
-        .and_then(|p| p.host_device_id.clone());
+        .map(|p| (p.host_device_id.clone(), p.offered.clone()))
+        .unwrap_or_default();
     Ok(Arc::new(
         CloudComputerSessionPort::new(access.hosts, reach, choice)
+            .with_offered(offered)
             .with_cloud_history(access.client, project_id.to_owned(), cached_device_id)
             .on_signed_out(Arc::new(move |agent: &str| {
                 let _ = refused.try_send(agent.to_owned());

@@ -397,7 +397,12 @@ impl AgentHostHandle {
             }
             match response.await {
                 Ok(reply) => reply,
-                Err(_) => Err(stopped("The Agent host has stopped.")),
+                // The engine accepted the message. Losing the reply says
+                // nothing about whether its side effects already happened.
+                Err(_) => Err(OperationFailure {
+                    code: "AGENT_REPLY_LOST".into(),
+                    ..stopped("The Agent host stopped before sending a receipt.")
+                }),
             }
         }
     }

@@ -1062,35 +1062,107 @@ fn provider_model_info_carries_reasoning_efforts_and_v1_defaults_compat() {
     assert!(resolved[0].reasoning_efforts.is_empty());
 }
 
-
-
 #[test]
 fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
     let sessions = RunSessions::new(None);
     let executing = DurableRun {
-        id: "run".into(), session_id: "s".into(), state: DurableRunState::Running,
-        stop_requested: true, sequence: 5, ..Default::default()
+        id: "run".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Running,
+        stop_requested: true,
+        sequence: 5,
+        ..Default::default()
     };
-    let queued = DurableRun {id:"later".into(), session_id:"s".into(), state:DurableRunState::Queued, ..Default::default()};
+    let queued = DurableRun {
+        id: "later".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Queued,
+        ..Default::default()
+    };
     sessions.track(&executing);
     sessions.track(&queued);
     assert!(sessions.status(Some("s")).stopping);
-    let display = project_durable_runs(&sessions.runs("s"),None);
-    assert_eq!(display.running_turn_id.as_deref(),Some("run"));
+    let display = project_durable_runs(&sessions.runs("s"), None);
+    assert_eq!(display.running_turn_id.as_deref(), Some("run"));
 }
 
 #[test]
 fn lifecycle_late_resets_and_history_cannot_revive_a_terminal_run() {
     let sessions = RunSessions::new(None);
     let done = DurableRun {
-        id:"r".into(), session_id:"s".into(), state:DurableRunState::Stopped, sequence:5, ..Default::default()
+        id: "r".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Stopped,
+        sequence: 5,
+        ..Default::default()
     };
     sessions.track(&done);
-    let stale = DurableRun {state: DurableRunState::Running, sequence:10, ..done.clone()};
+    let stale = DurableRun {
+        state: DurableRunState::Running,
+        sequence: 10,
+        ..done.clone()
+    };
     sessions.track(&stale);
-    assert_eq!(sessions.runs("s"),vec![done.clone()]);
-    assert!(!sessions.apply_pushed_event("s",&RunEvent {
-        run_id:"r".into(), seq:10, kind:RunEventKind::Reset {run:Box::new(stale)}
-    }));
-    assert_eq!(sessions.runs("s"),vec![done]);
+    assert_eq!(sessions.runs("s"), vec![done.clone()]);
+    assert!(!sessions.apply_pushed_event(
+        "s",
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 10,
+            kind: RunEventKind::Reset {
+                run: Box::new(stale)
+            }
+        }
+    ));
+    assert_eq!(sessions.runs("s"), vec![done]);
+}
+
+#[test]
+fn a_late_confirmation_clears_transient_delivery_errors() {
+    let mut run = DurableRun {
+        id: "r".into(),
+        state: DurableRunState::Running,
+        error_code: Some("outcome_unknown".into()),
+        ..Default::default()
+    };
+    assert!(apply_run_event(
+        &mut run,
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 1,
+            kind: RunEventKind::StateChanged {
+                state: DurableRunState::Running,
+                error_code: None
+            },
+        }
+    ));
+    assert!(run.error_code.is_none());
+}
+
+#[test]
+fn unconfirmed_interrupt_replaces_the_spinner_until_a_real_terminal() {
+    let sessions = RunSessions::new(None);
+    let run = DurableRun {
+        id: "r".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Running,
+        stop_requested: true,
+        error_code: Some("interrupt_outcome_unknown".into()),
+        sequence: 1,
+        ..Default::default()
+    };
+    sessions.track(&run);
+    let status = sessions.status(Some("s"));
+    assert!(status.running && !status.stopping);
+    assert_eq!(status.exceptional_state.as_deref(), Some("outcome_unknown"));
+    assert_eq!(status.exceptional_code, run.error_code);
+    let done = DurableRun {
+        state: DurableRunState::Stopped,
+        sequence: 2,
+        error_code: None,
+        ..run
+    };
+    sessions.track(&done);
+    let status = sessions.status(Some("s"));
+    assert!(!status.running && !status.stopping && status.exceptional_state.is_none());
 }

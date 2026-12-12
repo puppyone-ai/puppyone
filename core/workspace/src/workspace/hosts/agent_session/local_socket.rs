@@ -1,6 +1,6 @@
 //! Local Unix-socket (and Windows loopback) transport for Channel 1
 //! (`puppyone-agent-session`), serving the exact same wire protocol and
-//! [`HostAgentSessionService`] as remote SSH connections.
+//! [`Channel1Handler`] as remote SSH connections.
 //!
 //! Security model (mirroring `workspace::hosts::control` and `bridge`):
 //! - Private `0700` directory, `0600` socket (`channel1.sock`), and `0600`
@@ -11,7 +11,7 @@
 //!   re-checked on every request and push event.
 use super::client::RemoteAgentSessionClient;
 use super::protocol::{AGENT_SESSION_PROTOCOL_VERSION, AGENT_SESSION_V2_OPS};
-use super::server::{HostAgentSessionService, RootResolver};
+use super::server::{Channel1Handler, RootResolver};
 use crate::agent::contract::session_port::SessionPortError;
 use crate::platform::{fs as platform_fs, local_ipc};
 use crate::workspace::hosts::identity::save_private;
@@ -166,7 +166,7 @@ impl LocalChannel1Server {
     /// and starts serving connections using `service`.
     pub async fn bind(
         dir: PathBuf,
-        service: Arc<HostAgentSessionService>,
+        service: Arc<dyn Channel1Handler>,
         resolve_root: RootResolver,
         allow: Allow,
     ) -> io::Result<Self> {
@@ -185,7 +185,7 @@ impl LocalChannel1Server {
     pub async fn bind_with_version(
         dir: PathBuf,
         host_version: String,
-        service: Arc<HostAgentSessionService>,
+        service: Arc<dyn Channel1Handler>,
         resolve_root: RootResolver,
         allow: Allow,
     ) -> io::Result<Self> {

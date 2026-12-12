@@ -192,8 +192,10 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
     }
     match &event.kind {
         RunEventKind::Reset { run: snapshot } | RunEventKind::Terminal { run: snapshot } => {
-            if snapshot.id != run.id || snapshot.session_id != run.session_id
-                || event.seq < run.sequence {
+            if snapshot.id != run.id
+                || snapshot.session_id != run.session_id
+                || event.seq < run.sequence
+            {
                 return false;
             }
             *run = (**snapshot).clone();
@@ -224,9 +226,7 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
                 }
                 RunEventKind::StateChanged { state, error_code } => {
                     run.state = *state;
-                    if error_code.is_some() {
-                        run.error_code = error_code.clone();
-                    }
+                    run.error_code = error_code.clone();
                 }
                 RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
             }
@@ -267,9 +267,11 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
 /// A queued request can be displayed immediately without taking control
 /// (Stop, questions, approvals) away from the executing turn.
 pub(super) fn current_run(runs: &[DurableRun]) -> Option<&DurableRun> {
-    runs.iter().rev().find(|r| r.state.is_active() && r.state != DurableRunState::Queued)
-        .or_else(|| runs.iter().find(|r|r.state == DurableRunState::Queued))
-        .or_else(||runs.last())
+    runs.iter()
+        .rev()
+        .find(|r| r.state.is_active() && r.state != DurableRunState::Queued)
+        .or_else(|| runs.iter().find(|r| r.state == DurableRunState::Queued))
+        .or_else(|| runs.last())
 }
 
 fn run_phase(run: Option<&DurableRun>) -> &'static str {
@@ -568,7 +570,7 @@ pub fn project_durable_runs(
             "terminalState": presentation_state(current),
             "pendingPrompt": null,
             "submitting": false,
-            "stopping": active && current.is_some_and(|run| run.stop_requested),
+            "stopping": current.is_some_and(DurableRun::stop_pending),
         },
     });
     let display =

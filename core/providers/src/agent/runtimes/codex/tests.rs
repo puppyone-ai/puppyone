@@ -938,6 +938,49 @@ mod integration_tests {
     }
 
     #[test]
+    fn interrupt_reconciliation_only_settles_the_matching_native_turn() {
+        run_local(async {
+            for (id, status, settles) in [
+                ("A", "interrupted", true),
+                ("A", "failed", true),
+                ("A", "completed", true),
+                ("A", "inProgress", false),
+                ("A", "unknown", false),
+                ("B", "completed", false),
+            ] {
+                let connection = FakeConnection::new();
+                connection.result(
+                    "thread/turns/list",
+                    json!({"data":[{"id":id,"status":status}]}),
+                );
+                let adapter = adapter(&connection);
+                adapter.connect().await.unwrap();
+                adapter.set_thread_id(Some("thread-1"));
+                adapter.set_active_turn_id(Some("A"));
+                adapter.reconcile_turn("A".into()).await.unwrap();
+                assert_eq!(adapter.active_turn_id().is_none(), settles, "{id}/{status}");
+                let reads = connection.requests_of("thread/turns/list");
+                assert_eq!(reads.len(), 1);
+                assert_eq!(reads[0]["threadId"], "thread-1");
+                assert!(connection.requests_of("turn/interrupt").is_empty());
+                assert!(connection.requests_of("turn/start").is_empty());
+                adapter.dispose().await.unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn malformed_terminal_status_cannot_report_success() {
+        for status in [json!(null), json!("inProgress"), json!("unknown")] {
+            let events = normalize_codex_notification(&json!({
+                "method": "turn/completed",
+                "params": {"threadId":"thread-1","turn":{"id":"A","status":status}}
+            }));
+            assert!(!events.iter().any(|e| e["type"] == "turn.completed"));
+        }
+    }
+
+    #[test]
     fn keeps_the_current_turn_steerable_after_an_older_terminal_notification_arrives_late() {
         run_local(async {
             let connection = FakeConnection::new();

@@ -38,8 +38,8 @@ pub type HostStartedCallback = Box<dyn FnOnce(&Arc<HostService>) + Send>;
 pub struct HostProcessOptions {
     /// Where device keys live.
     pub keys: Keys,
-    /// Channel 1's Agent executor (the Agent engine in this process).
-    pub executor: Option<Arc<dyn super::agent_session::HostAgentExecutor>>,
+    /// The Host's Channel 1 endpoint.
+    pub channel1: Option<Arc<dyn super::agent_session::Channel1Handler>>,
     /// The Cloud deployment to configure at start (`configure(apiBase)`).
     pub deployment: Option<String>,
     /// The Cloud's device gateway (tests pass their own).
@@ -56,7 +56,7 @@ impl Default for HostProcessOptions {
     fn default() -> Self {
         Self {
             keys: keys(),
-            executor: None,
+            channel1: None,
             deployment: None,
             gateways: None,
             gated: true,
@@ -94,8 +94,8 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             Mechanism::detect(),
         );
         host.set_sharing_available(sharing);
-        if let Some(executor) = options.executor {
-            host.set_agent_executor(executor);
+        if let Some(executor) = options.channel1 {
+            host.set_channel1(executor);
         }
         if let Some(started) = options.started {
             started(&host);

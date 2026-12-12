@@ -125,6 +125,8 @@ pub struct ControlExecution {
     pub active_turn_id: Option<String>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]
     pub uncertain_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt_unconfirmed: Option<bool>,
     #[serde(default, deserialize_with = "super::lenient::optional_integer")]
     pub started_at_ms: Option<i64>,
     #[serde(default, deserialize_with = "super::lenient::optional_text")]

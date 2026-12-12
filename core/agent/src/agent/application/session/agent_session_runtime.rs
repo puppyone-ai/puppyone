@@ -988,18 +988,29 @@ impl AgentSessionRuntime {
                 }
                 let name = session.runtime_display_name();
                 runtime.emit(
-                &session,
-                json!({
-                    "type": "provider.warning",
-                    "providerSessionId": session.provider_session_id(),
-                    "turnId": turn,
-                    "payload": {
-                        "message": format!("{name} has not confirmed that the turn stopped. You can end the execution from the execution manager."),
-                        "code": "INTERRUPT_UNCONFIRMED",
-                        "recoverable": true,
-                    },
-                }),
-            );
+                    &session,
+                    json!({
+                        "type": "provider.warning",
+                        "providerSessionId": session.provider_session_id(),
+                        "turnId": turn,
+                        "payload": {
+                            "message": format!("{name} has not confirmed that the turn stopped. You can end the execution from the execution manager."),
+                            "code": "INTERRUPT_UNCONFIRMED",
+                            "recoverable": true,
+                        },
+                    }),
+                );
+                // A provider may verify a lost final notification. Its result
+                // must use the normal, generation-checked native event path.
+                if let Some(adapter) = session.adapter() {
+                    spawn_local(async move {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(INTERRUPT_CONFIRMATION_TIMEOUT_MS),
+                            adapter.reconcile_turn(turn),
+                        )
+                        .await;
+                    });
+                }
             },
         );
         session.state_mut().interrupt_fallback_timer = Some(timer);

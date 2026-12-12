@@ -1154,6 +1154,7 @@ fn reports_an_unconfirmed_interrupt_without_terminating_the_native_task() {
                 .iter()
                 .any(|e| e["payload"]["code"] == "INTERRUPT_UNCONFIRMED")
         );
+        assert_eq!(replay["control"]["execution"]["interruptUnconfirmed"], true);
         assert!(!harness.adapter(0).disposed.get());
         assert_eq!(harness.service.get_session_count(), 1);
         harness.adapter(0).emit(json!({"type": "turn.interrupted", "providerSessionId": "thread-1", "turnId": "turn-1", "payload": {}}));
@@ -1165,6 +1166,7 @@ fn reports_an_unconfirmed_interrupt_without_terminating_the_native_task() {
             after["control"]["execution"],
             json!({"status": "ended", "nativeOutcome": "interrupted"})
         );
+        assert_ne!(after["control"]["execution"]["interruptUnconfirmed"], true);
         harness.service.close_all().await.unwrap();
     });
 }

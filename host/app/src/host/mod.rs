@@ -1,5 +1,6 @@
 //! The Host program's parts (`crate::host::…`).
 pub mod agent_executor;
+pub mod channel1;
 pub mod config;
 pub mod enrollment;
 pub mod file_keys;
