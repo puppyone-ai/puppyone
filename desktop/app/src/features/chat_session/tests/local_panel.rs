@@ -1262,3 +1262,57 @@ fn seeded_launcher_submission_stages_references_and_preserves_mentions(cx: &mut 
         "failed references must preserve the draft in the composer rather than submitting"
     );
 }
+
+/// A live turn that has gone quiet says so above the composer, in one line
+/// that changes at 30 s and 2 min, and goes away once the turn is not live.
+#[gpui::test]
+fn a_quiet_turn_says_what_it_waits_on(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (panel, cx) =
+        cx.add_window_view(|window, cx| UnifiedChatConversation::lab_fixture("chat-empty", window, cx));
+    let lines = |cx: &mut VisualTestContext| {
+        ["hook", "model", "unresponsive"]
+            .into_iter()
+            .filter(|kind| {
+                let selector: &'static str =
+                    Box::leak(format!("agent-turn-wait:{kind}").into_boxed_str());
+                cx.debug_bounds(selector).is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+    let quiet_for = |cx: &mut VisualTestContext, quiet: Duration| {
+        panel.update(cx, |p, cx| {
+            p.session.set_quiet_for(quiet);
+            cx.notify();
+        });
+        draw(cx);
+    };
+    panel.update(cx, |p, cx| {
+        p.fixture_handle().unwrap().patch(|s| {
+            s.projection.running_turn_id = Some("turn-live".into());
+        });
+        cx.notify();
+    });
+    draw(cx);
+    assert!(panel.read_with(cx, |p, _| p.session.snapshot().is_running));
+
+    quiet_for(cx, Duration::from_secs(5));
+    assert!(lines(cx).is_empty(), "a turn quiet for seconds says nothing");
+    quiet_for(cx, Duration::from_secs(31));
+    assert_eq!(lines(cx), ["model"]);
+    quiet_for(cx, Duration::from_secs(121));
+    assert_eq!(lines(cx), ["unresponsive"]);
+
+    panel.update(cx, |p, cx| {
+        p.fixture_handle().unwrap().patch(|s| {
+            s.projection.running_turn_id = None;
+        });
+        cx.notify();
+    });
+    draw(cx);
+    quiet_for(cx, Duration::from_secs(121));
+    assert!(lines(cx).is_empty(), "a finished turn says nothing");
+}

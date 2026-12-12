@@ -29,7 +29,10 @@ impl ControllerCore {
             let mut followed = self.display.lock().unwrap();
             match port.read_display(session_id.as_deref(), followed.revision) {
                 Ok(read) => {
-                    followed.apply(read);
+                    if followed.apply(read) {
+                        drop(followed);
+                        self.saw_progress();
+                    }
                 }
                 Err(err) => {
                     drop(followed);
@@ -38,6 +41,11 @@ impl ControllerCore {
             }
         }
         self.display.lock().unwrap().display.clone()
+    }
+
+    /// The session moved now (it was sent a turn or its display changed).
+    pub(super) fn saw_progress(&self) {
+        self.state.lock().unwrap().last_progress_at = Some(Instant::now());
     }
 
     /// The port's session changed (or may have): read its display again.
@@ -90,6 +98,7 @@ impl ControllerCore {
                 self.patch(|s| s.loading = false);
             }
             if changed {
+                self.saw_progress();
                 self.wake.notify();
                 continue;
             }

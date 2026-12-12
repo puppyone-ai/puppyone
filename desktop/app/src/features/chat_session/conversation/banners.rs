@@ -1,11 +1,12 @@
 //! What sits above the composer, for every machine: a takeover or drop
 //! notice, the compute waking, PuppyOne compute and model connections, a
-//! model switch waiting for confirmation, approvals and questions, a turn
-//! that ended degraded, and provider notices. A teammate's session shows
+//! model switch waiting for confirmation, approvals and questions, what a
+//! quiet turn waits on, a turn that ended degraded, and provider notices. A teammate's session shows
 //! its read-only dock in the composer's place.
 use super::{ChatRead, ReadOnlyTaskDock, UnifiedChatConversation, UnifiedChatEvent};
 use crate::agent::contract::dto::TurnRecovery;
 use crate::agent::contract::session_port::{ComputeWakeState, SessionCommand};
+use crate::features::chat_session::domain::turn_wait::TurnWait;
 use crate::features::chat_session::session::UnifiedSessionState;
 use crate::features::chat_session::{AgentChatViewModel, AgentTheme, ButtonTone, agent_button};
 use crate::localization::{Arg, bidi_isolate, t, tf};
@@ -20,6 +21,7 @@ impl UnifiedChatConversation {
     pub(in crate::features::chat_session) fn build_dock_banners(
         &mut self,
         chat: &ChatRead,
+        wait: Option<&TurnWait>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let ChatRead {
@@ -60,6 +62,31 @@ impl UnifiedChatConversation {
             banners.push(subtle_dock_banner(
                 "hosted-waking-compute-notice",
                 t("cloud.loading.startingWorkspace").to_owned(),
+                m.left.meta,
+                m.right.meta_line_height,
+                a.text_subtle,
+            ));
+        }
+
+        // A live turn gone quiet says what it waits on.
+        if let Some(wait) = wait {
+            let (selector, text) = match wait {
+                TurnWait::Hook { step } => (
+                    "agent-turn-wait:hook",
+                    tf(
+                        "agent.wait.hook",
+                        &[("step", Arg::Text(bidi_isolate(step)))],
+                    ),
+                ),
+                TurnWait::Model => ("agent-turn-wait:model", t("agent.wait.model").to_owned()),
+                TurnWait::Unresponsive => (
+                    "agent-turn-wait:unresponsive",
+                    t("agent.wait.unresponsive").to_owned(),
+                ),
+            };
+            banners.push(subtle_dock_banner(
+                selector,
+                text,
                 m.left.meta,
                 m.right.meta_line_height,
                 a.text_subtle,

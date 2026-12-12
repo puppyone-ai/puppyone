@@ -269,3 +269,35 @@ fn a_message_that_may_have_arrived_is_not_offered_again() {
     wait_for("the refusal arrives", || !client.snapshot().submitting);
     assert_eq!(client.snapshot().draft, "Something new");
 }
+
+/// The quiet clock (when the chat last saw the session move) starts at the
+/// send, stands still while nothing changes, and moves when the display
+/// does.
+#[test]
+fn the_quiet_clock_moves_only_when_the_session_does() {
+    let (client, answer) = held_chat();
+    client.set_draft("Plan the release".into());
+    let before_send = Instant::now();
+    client.submit_draft().expect("sent");
+    let sent = client.snapshot().last_progress_at.expect("the clock starts at the send");
+    assert!(sent >= before_send);
+
+    // The machine has not answered: nothing moves, however often the chat
+    // looks.
+    std::thread::sleep(Duration::from_millis(30));
+    for _ in 0..3 {
+        assert_eq!(client.snapshot().last_progress_at, Some(sent));
+    }
+
+    answer.send(None).unwrap();
+    wait_for("the display shows the turn", || {
+        client.snapshot().last_progress_at.is_some_and(|at| at > sent)
+            && client.snapshot().pending_prompt.is_none()
+    });
+    let moved = client.snapshot().last_progress_at.unwrap();
+    wait_for("the turn settles", || !client.snapshot().is_running);
+    let settled = client.snapshot().last_progress_at.unwrap();
+    assert!(settled >= moved);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(client.snapshot().last_progress_at, Some(settled));
+}

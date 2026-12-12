@@ -302,6 +302,14 @@ impl UnifiedSessionController {
         self.core.current_display(&self.core.current_port())
     }
 
+    /// Makes the session look quiet for `quiet` already: the chat last saw
+    /// it move that long ago.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_quiet_for(&self, quiet: std::time::Duration) {
+        self.core.state.lock().unwrap().last_progress_at =
+            std::time::Instant::now().checked_sub(quiet);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn can_release(&self) -> bool {
         self.snapshot().can_release

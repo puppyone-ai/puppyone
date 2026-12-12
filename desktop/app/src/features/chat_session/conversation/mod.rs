@@ -38,6 +38,7 @@ use crate::agent::contract::session_port::{
     AgentControllerState, AgentSessionPort, SessionClosePolicy,
 };
 use crate::features::agent_bench::CloseDecision;
+use crate::features::chat_session::domain::turn_wait::quiet_turn;
 use crate::features::chat_session::{
     AgentChatViewModel, ChatMessageOrigin, ComposerView, CustomSessionPicker, DocksView,
     EmptyStateView, PickerEvent, ProviderNoticesView, SessionPickers, TranscriptEvent,
@@ -424,8 +425,18 @@ impl UnifiedChatConversation {
 }
 
 impl Render for UnifiedChatConversation {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chat = self.read_chat(Some(cx));
+        let quiet = quiet_turn(
+            &chat.session,
+            &chat.agent,
+            chat.session.last_progress_at.map(|at| at.elapsed()),
+        );
+        if let Some(wait) = quiet.recheck_in {
+            // What a quiet turn says changes at fixed moments: look again then.
+            let when = cx.background_executor().now() + wait;
+            crate::ui::motion::redraw::redraw_at(when, window, cx);
+        }
         let header = build_task_bar(&chat.session);
         let status_items = if chat.view.show_status {
             self.build_status_items(&chat, cx)
@@ -436,7 +447,7 @@ impl Render for UnifiedChatConversation {
         let show_dock = !(chat.view.startup_loading && chat.view.composer_disabled);
         let teammate = chat.session.is_teammate_readonly();
         let dock_banners = if show_dock && !teammate {
-            self.build_dock_banners(&chat, cx)
+            self.build_dock_banners(&chat, quiet.wait.as_ref(), cx)
         } else {
             Vec::new()
         };

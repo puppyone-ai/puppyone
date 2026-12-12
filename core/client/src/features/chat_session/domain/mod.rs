@@ -24,6 +24,7 @@ pub mod stream_presentation;
 pub mod tool_evidence;
 pub mod transcript_rows;
 pub mod turn_timeline;
+pub mod turn_wait;
 pub mod ui_state;
 pub mod view_model;
 

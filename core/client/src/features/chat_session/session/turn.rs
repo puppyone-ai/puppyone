@@ -94,6 +94,8 @@ impl UnifiedSessionController {
             s.pending_prompt = Some(prompt);
             s.pending_run_id = None;
             s.submitting = true;
+            // The quiet clock starts at the send.
+            s.last_progress_at = Some(std::time::Instant::now());
             s.draft.clear();
             s.draft_mentions.clear();
             s.error = None;

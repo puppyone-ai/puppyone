@@ -41,6 +41,12 @@ pub struct UnifiedSessionState {
     pub loading: bool,
     /// A turn runs, by the machine's status or the display.
     pub is_running: bool,
+    /// When this client last saw the session move: it sent a turn, or the
+    /// display changed. A live turn quiet for long says what it waits on
+    /// ([`quiet_turn`]).
+    ///
+    /// [`quiet_turn`]: crate::features::chat_session::domain::turn_wait::quiet_turn
+    pub last_progress_at: Option<std::time::Instant>,
     pub stopping: bool,
     pub resolving: bool,
     pub taking_over: bool,
