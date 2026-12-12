@@ -1,7 +1,7 @@
 //! The Markdown presentation contract, one typed style per element type.
-//! Every value is a product token (`--po-md-*`, editor/tokens.rs) resolved
-//! for one appearance and text scale; lengths the product gives in `em` are
-//! resolved against the font size of the element that consumes them.
+//! Every value comes from the active theme's `markdown` section (po-theme)
+//! at one appearance and text scale; a length given in `em` is resolved
+//! against the font size of the element that consumes it.
 //!
 //! Core element styles live here (surface, body, heading, inline, quote,
 //! list, block chrome); each feature owns its own style next to its widget

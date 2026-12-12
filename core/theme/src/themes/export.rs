@@ -113,7 +113,7 @@ pub fn schema() -> Value {
     };
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://puppyone.app/schema/theme/v1.json",
+        "$id": "https://puppyone.ai/schema/theme/v1.json",
         "title": "PuppyOne theme",
         "type": "object",
         "required": ["id", "name", "themes"],

@@ -4,7 +4,7 @@
 //!
 //! ```json
 //! {
-//!   "$schema": "https://puppyone.app/schema/theme/v1.json",
+//!   "$schema": "./theme.schema.json",
 //!   "id": "user.peach-ranch",
 //!   "name": "Peach Ranch",
 //!   "themes": [{
@@ -256,7 +256,7 @@ mod unit_tests {
     fn a_family_reads_with_its_palette_and_reports_what_it_ignores() {
         let (family, diagnostics) = parse(
             r##"{
-              "$schema": "https://puppyone.app/schema/theme/v1.json",
+              "$schema": "./theme.schema.json",
               "id": "user.peach", "name": "Peach",
               "themes": [{
                 "appearance": "light", "inherits": "default.warm",

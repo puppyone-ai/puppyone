@@ -1,5 +1,5 @@
 {
-  "$schema": "https://puppyone.app/schema/theme/v1.json",
+  "$schema": "../schema/v1.json",
   "id": "default.graphite",
   "name": "Graphite",
   "author": "PuppyOne",
