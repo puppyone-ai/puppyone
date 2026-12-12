@@ -55,8 +55,22 @@ pub fn run(config: &HostConfig) -> i32 {
     run_with(config, Seams::default())
 }
 
+/// [`run`] as this process's whole life: a stop request from the operating
+/// system (SIGTERM from `kill` or launchd, Ctrl-C) shuts the Host down the
+/// way a `shutdown` over its control socket does, so the Agent processes it
+/// started are stopped with it rather than left running on their own. The
+/// `puppyone-host` binary and the desktop's `--puppyone-host` branch run
+/// this; tests run [`run`], which leaves their process's signals alone.
+pub fn run_process(config: &HostConfig) -> i32 {
+    serve(config, Seams::default(), true)
+}
+
 /// [`run`] with `seams` in place of the real Cloud.
 pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
+    serve(config, seams, false)
+}
+
+fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     let keys = match config.keys {
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
@@ -167,6 +181,7 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
+            stop_on_signals,
             started: Some(Box::new(move |service| {
                 *host.lock().unwrap() = std::sync::Arc::downgrade(service);
                 if service.sharing_available() {

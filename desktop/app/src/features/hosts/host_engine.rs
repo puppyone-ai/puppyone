@@ -143,7 +143,7 @@ pub fn stop_for_update(data_dir: &Path) {
 /// keychain and the release gate (which decides only whether it shares
 /// folders). Returns the Host's exit code.
 pub fn run(data_dir: &Path, version: &str) -> i32 {
-    puppyone_host::run(&puppyone_host::HostConfig {
+    puppyone_host::run_process(&puppyone_host::HostConfig {
         data_dir: data_dir.to_path_buf(),
         version: version.to_string(),
         deployment: None,

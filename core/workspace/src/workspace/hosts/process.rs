@@ -50,6 +50,11 @@ pub struct HostProcessOptions {
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
     pub started: Option<HostStartedCallback>,
+    /// Whether an operating-system stop request (SIGTERM, Ctrl-C, ...) shuts
+    /// the Host down like a `shutdown` over its control socket. Only a
+    /// process that is the Host sets it; a test running a Host in its own
+    /// process leaves the test process's signals alone.
+    pub stop_on_signals: bool,
 }
 
 impl Default for HostProcessOptions {
@@ -61,12 +66,15 @@ impl Default for HostProcessOptions {
             gateways: None,
             gated: true,
             started: None,
+            stop_on_signals: false,
         }
     }
 }
 
 /// Runs a Host process for `app_data` until it is asked to shut down (over
-/// its control socket); a second Host for the same state leaves at once.
+/// its control socket, or by the operating system when
+/// [`HostProcessOptions::stop_on_signals`]); a second Host for the same
+/// state leaves at once.
 /// Without the release gate ([`super::AVAILABLE`]) a gated Host still runs
 /// (it serves this computer's own Agents), but never shares a folder.
 pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
@@ -124,8 +132,17 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         });
         let (stop, mut stopped) = tokio::sync::mpsc::unbounded_channel();
         let serving = tokio::spawn(control::serve(dir.clone(), host.clone(), stop));
+        let stop_on_signals = options.stop_on_signals;
+        let asked_by_system = async move {
+            if stop_on_signals {
+                crate::platform::process::stop_requested().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
         tokio::select! {
             _ = stopped.recv() => {}
+            _ = asked_by_system => {}
             served = serving => {
                 if let Ok(Err(error)) = served {
                     po_platform::diagnosticln!("PuppyOne Host failed to start: {error}");

@@ -20,4 +20,4 @@ pub(crate) use po_providers::agent;
 pub(crate) use po_workspace::workspace;
 
 pub use host::config::{HostConfig, KeyStorage, Records};
-pub use host::serve::run;
+pub use host::serve::{run, run_process};

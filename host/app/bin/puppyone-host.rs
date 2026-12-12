@@ -18,5 +18,5 @@ fn main() {
             std::process::exit(2);
         }
     };
-    std::process::exit(puppyone_host::run(&config));
+    std::process::exit(puppyone_host::run_process(&config));
 }

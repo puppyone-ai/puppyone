@@ -8,7 +8,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub use signals::reset_signal_mask;
+pub use signals::{reset_signal_mask, stop_requested};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub use signals::{block_all_signals, blocked_signals};
 

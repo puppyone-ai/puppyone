@@ -24,6 +24,60 @@ pub fn reset_signal_mask() {
     }
 }
 
+/// Resolves once the operating system asks this process to stop: SIGTERM
+/// (`kill`, launchd at logout), SIGINT (Ctrl-C) or SIGHUP on Unix; Ctrl-C,
+/// Ctrl-Break, closing the console or shutting down on Windows. A service
+/// awaits it beside its own stop request so it quits the same way both
+/// times: the processes it started are stopped, not left running without
+/// it. Awaiting it replaces those signals' default action for the rest of
+/// the process's life, so only a process's entry point should.
+pub async fn stop_requested() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{Signal, SignalKind, signal};
+        async fn next(stream: &mut Option<Signal>) {
+            match stream {
+                Some(stream) => {
+                    stream.recv().await;
+                }
+                None => std::future::pending().await,
+            }
+        }
+        let mut terminate = signal(SignalKind::terminate()).ok();
+        let mut interrupt = signal(SignalKind::interrupt()).ok();
+        let mut hangup = signal(SignalKind::hangup()).ok();
+        tokio::select! {
+            _ = next(&mut terminate) => {}
+            _ = next(&mut interrupt) => {}
+            _ = next(&mut hangup) => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+        macro_rules! next {
+            ($listen:expr) => {
+                async {
+                    match $listen {
+                        Ok(mut stream) => {
+                            stream.recv().await;
+                        }
+                        Err(_) => std::future::pending::<()>().await,
+                    }
+                }
+            };
+        }
+        tokio::select! {
+            _ = next!(ctrl_c()) => {}
+            _ = next!(ctrl_break()) => {}
+            _ = next!(ctrl_close()) => {}
+            _ = next!(ctrl_shutdown()) => {}
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::future::pending::<()>().await
+}
+
 /// Makes `command`'s child start with an empty signal mask, whatever thread
 /// spawns it.
 pub(super) fn clean_child_std(command: &mut std::process::Command) {
