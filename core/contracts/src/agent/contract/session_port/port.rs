@@ -187,14 +187,14 @@ pub trait AgentSessionPort: Send + Sync {
 /// (`event.seq <= run.sequence` on incremental events). `Reset` and `Terminal`
 /// always reconcile authoritatively when `event.seq >= run.sequence`.
 pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
-    if event.run_id != run.id || run.state.is_terminal() {
+    if event.run_id != run.id {
         return false;
     }
     match &event.kind {
         RunEventKind::Reset { run: snapshot } | RunEventKind::Terminal { run: snapshot } => {
             if snapshot.id != run.id
                 || snapshot.session_id != run.session_id
-                || event.seq < run.sequence
+                || !takes_record(run, snapshot.state, event.seq)
             {
                 return false;
             }
@@ -205,7 +205,7 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
             true
         }
         other => {
-            if event.seq <= run.sequence {
+            if run.state.is_terminal() || event.seq <= run.sequence {
                 return false;
             }
             run.sequence = event.seq;
@@ -261,6 +261,18 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
         DurableRunState::Stopped => Some("interrupted"),
         DurableRunState::Failed | DurableRunState::Conflict => Some("failed"),
         _ => None,
+    }
+}
+
+/// Whether `known` takes a whole record of itself in `state` at `sequence`.
+/// A finished run never runs again (a late reset or old history cannot
+/// revive it), but a newer record of it that is still finished is its own:
+/// a takeover hands it to another sender, for one.
+pub(super) fn takes_record(known: &DurableRun, state: DurableRunState, sequence: u64) -> bool {
+    if known.state.is_terminal() {
+        state.is_terminal() && sequence > known.sequence
+    } else {
+        sequence >= known.sequence
     }
 }
 

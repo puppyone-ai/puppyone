@@ -1200,3 +1200,71 @@ fn a_durable_turn_carries_the_clock_its_machine_stamped() {
     assert_eq!(unstamped.turns[0].started_at_ms, None);
     assert_eq!(unstamped.turns[0].duration_ms, None);
 }
+
+/// A finished run still takes a newer record of itself that is finished
+/// too (a takeover hands it to another sender), by poll or by push; it
+/// never takes an older one, nor one that would make it run again.
+#[test]
+fn a_finished_run_takes_its_newer_finished_record_but_never_runs_again() {
+    let sessions = RunSessions::new(Some("me".into()));
+    let theirs = DurableRun {
+        id: "r".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Succeeded,
+        sequence: 5,
+        sender_id: Some("alice".into()),
+        visibility: SessionVisibility::Project,
+        ..Default::default()
+    };
+    sessions.track(&theirs);
+    assert_eq!(sessions.status(Some("s")).team.owner_user_id.as_deref(), Some("alice"));
+
+    let mine = DurableRun {
+        sender_id: Some("me".into()),
+        sequence: 6,
+        ..theirs.clone()
+    };
+    sessions.track(&DurableRun {
+        sequence: 5,
+        ..mine.clone()
+    });
+    assert_eq!(sessions.runs("s"), vec![theirs.clone()], "same sequence: not newer");
+    sessions.track(&mine);
+    assert_eq!(sessions.runs("s"), vec![mine.clone()]);
+    assert_eq!(sessions.status(Some("s")).team.owner_user_id.as_deref(), Some("me"));
+
+    let revived = DurableRun {
+        state: DurableRunState::Running,
+        sequence: 9,
+        ..mine.clone()
+    };
+    sessions.track(&revived);
+    assert!(!sessions.apply_pushed_event(
+        "s",
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 9,
+            kind: RunEventKind::Reset {
+                run: Box::new(revived)
+            }
+        }
+    ));
+    assert_eq!(sessions.runs("s"), vec![mine.clone()]);
+
+    let pushed = DurableRun {
+        sender_id: Some("bob".into()),
+        sequence: 7,
+        ..mine
+    };
+    assert!(sessions.apply_pushed_event(
+        "s",
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 7,
+            kind: RunEventKind::Terminal {
+                run: Box::new(pushed.clone())
+            }
+        }
+    ));
+    assert_eq!(sessions.runs("s"), vec![pushed]);
+}

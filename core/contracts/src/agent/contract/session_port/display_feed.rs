@@ -15,7 +15,9 @@
 //!   (another computer's session server, the memory port); it follows each
 //!   session's runs by sequence from its [`RunSource`] and builds their
 //!   display ([`project_durable_runs`]).
-use super::port::{SessionStatus, apply_run_event, current_run, project_durable_runs};
+use super::port::{
+    SessionStatus, apply_run_event, current_run, project_durable_runs, takes_record,
+};
 use super::types::{DurableRun, DurableRunState, RunEvent, SessionPortError, SessionVisibility};
 use super::wake::TeamSessionMeta;
 use crate::agent::contract::display_state::create_agent_display_patch;
@@ -190,9 +192,7 @@ struct RunSession {
 impl RunSession {
     fn upsert(&mut self, run: &DurableRun) {
         match self.runs.iter_mut().find(|r| r.id == run.id) {
-            Some(known) if !known.state.is_terminal() && run.sequence >= known.sequence => {
-                *known = run.clone()
-            }
+            Some(known) if takes_record(known, run.state, run.sequence) => *known = run.clone(),
             Some(_) => {}
             None => self.runs.push(run.clone()),
         }
