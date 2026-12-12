@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Cross-platform boundary guard (puppyone#130).
 
-Enforces Rules P1-P6 across `src/` and workspace `Cargo.toml` manifests against
+Enforces Rules P1-P8 across `src/` and workspace `Cargo.toml` manifests against
 the shrink-only baseline in `tools/platform-boundary-baseline.json`:
   - P1: No `target_os`, `cfg(windows)`, or `cfg(unix)` outside `src/platform/`
         and `src/web_host/backend/` (production code).
@@ -22,6 +22,13 @@ the shrink-only baseline in `tools/platform-boundary-baseline.json`:
   - P7: No OS `Path::new(&asset_dir).join(...)` on bundled logical asset paths
         (`agents/acp/...`); bundled asset keys must use POSIX `'/'` separators so
         Windows never constructs backslash keys that fail `AssetSource::load`.
+  - P8: No process `Command::new` (std or tokio) outside `src/platform/process/`
+        (production code, the platform layer included); build processes with
+        `crate::platform::process::command` / `tokio_command`, which give every
+        child an empty signal mask (a child started from a GCD worker thread
+        would otherwise never hear SIGCHLD or SIGTERM). `Command::new` in a
+        file that never names `process::Command` is an editor command, not a
+        process, and is not checked.
 
 Usage:
   python3 tools/check-platform-boundaries.py
@@ -56,6 +63,10 @@ RAW_CANONICALIZE_RE = re.compile(r"\.canonicalize\s*\(|\bstd::fs::canonicalize\b
 BUNDLED_ASSET_PATH_JOIN_RE = re.compile(
     r'Path::new\s*\(\s*(?:&?\s*asset_dir|"agents/acp[^"]*")\s*\)\s*\.join\s*\('
 )
+PROCESS_COMMAND_RE = re.compile(r"\bprocess\s*::\s*(?:Command\b|\{[^}]*\bCommand\b)")
+COMMAND_NEW_RE = re.compile(r"\bCommand\s*::\s*new\s*\(")
+# The one module that builds processes (P8).
+PROCESS_MODULE = "src/platform/process/"
 # Explicit production allowlist for P5 (empty by default: prefer named fields
 # on `platform::conventions::Conventions` or `po-platform` capabilities).
 P5_ALLOWLIST: set[str] = set()
@@ -234,10 +245,23 @@ def scan_repository(root: Path) -> list[Violation]:
                     f"[P4] {rel}: hardcoded `cmd-` keybinding; use cross-platform `secondary-`",
                 )
 
-            if is_platform_layer(rel) or is_test_file(root, path, cfg_tests, raw):
+            is_test = is_test_file(root, path, cfg_tests, raw)
+            prod = None if is_test else strip_test_mods(raw)
+            if (
+                prod is not None
+                and not rel.startswith(PROCESS_MODULE)
+                and COMMAND_NEW_RE.search(prod)
+                and PROCESS_COMMAND_RE.search(prod)
+            ):
+                record(
+                    "P8",
+                    f"P8 {rel}",
+                    f"[P8] {rel}: process started with `Command::new`; use `crate::platform::process::command` / `tokio_command` (empty signal mask for the child)",
+                )
+
+            if is_platform_layer(rel) or prod is None:
                 continue
 
-            prod = strip_test_mods(raw)
             if OS_CFG_RE.search(prod):
                 record(
                     "P1",
@@ -364,6 +388,19 @@ def run_self_tests() -> None:
             },
             {"P7"},
         ),
+        (
+            "P8",
+            {
+                "src/platform/process/mod.rs": "use std::process::Command;\npub fn command(p: &str) -> Command { Command::new(p) }\n",
+                "src/file_bench/ok_editor_command.rs": "fn f() { let _ = Command::new(\"editor::Save\"); }\n",
+                "src/app/ok_helper.rs": "fn f() { let _ = crate::platform::process::command(\"git\").spawn(); }\n",
+                "src/app/ok_test_mod.rs": "fn f() {}\n#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"git\"); } }\n",
+                "src/workspace/bad_import.rs": "use std::{\n    process::{Command, Stdio},\n};\nfn f() { let _ = Command::new(\"git\").stdin(Stdio::null()).spawn(); }\n",
+                "src/platform/bad_platform.rs": "fn f() { let _ = std::process::Command::new(\"open\").spawn(); }\n",
+                "src/agent/bad_tokio.rs": "fn f() { let _ = tokio::process::Command::new(\"codex\"); }\n",
+            },
+            {"P8"},
+        ),
     ]
     for label, files, expected in cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -378,7 +415,7 @@ def run_self_tests() -> None:
                 raise AssertionError(
                     f"Self-test {label} expected {expected}, got {got}: {[v.key for v in found]}"
                 )
-    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P7).")
+    print(f"Platform boundary self-tests passed ({len(cases)} scenarios covering P1-P8).")
 
 
 def main() -> None:
@@ -472,7 +509,7 @@ def main() -> None:
         sys.exit(source_view.physical("\n".join(errors), real_root))
 
     print(
-        f"Platform boundary verified: P1-P7 checked, {len(current_set)} baseline exemption(s)"
+        f"Platform boundary verified: P1-P8 checked, {len(current_set)} baseline exemption(s)"
     )
 
 

@@ -383,7 +383,7 @@ impl LocalComputers {
                 && record.engine == Engine::Lima
                 && record.desktop_ready
             {
-                let mut stop = std::process::Command::new(path);
+                let mut stop = crate::platform::process::command(path);
                 stop.args(["stop", "-f", &record.instance_name])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())

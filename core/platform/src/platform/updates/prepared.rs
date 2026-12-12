@@ -13,7 +13,6 @@
 //! swap has failed once) there is no prepared update, and updates are
 //! unavailable.
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Reopens the app once the process that swapped it in has exited (copied
 /// verbatim from the product). Paths come from the environment.
@@ -50,7 +49,7 @@ pub struct PreparedUpdate {
 }
 
 fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let output = Command::new(program)
+    let output = crate::platform::process::command(program)
         .args(args)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
@@ -255,7 +254,7 @@ impl PreparedUpdate {
                 .create(true)
                 .append(true)
                 .open(Self::beside(&self.staging, ".log"));
-            let mut command = Command::new("/bin/sh");
+            let mut command = crate::platform::process::command("/bin/sh");
             command
                 .args(["-c", RELAUNCH_SCRIPT])
                 .env_clear()

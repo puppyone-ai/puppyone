@@ -174,7 +174,7 @@ pub fn schedule(
                     if let Some(parent) = path.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
-                    let status = std::process::Command::new("/usr/sbin/screencapture")
+                    let status = crate::platform::process::command("/usr/sbin/screencapture")
                         .args(["-x", "-o", "-l", &id.to_string()])
                         .arg(&path)
                         .status()?;

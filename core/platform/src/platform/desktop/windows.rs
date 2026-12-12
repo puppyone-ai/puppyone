@@ -3,7 +3,7 @@ use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 use windows::{
     Win32::{
@@ -61,7 +61,7 @@ pub(super) fn reveal(path: &Path) -> Result<(), String> {
     // Fallback: invoke Explorer with `/select,<path>`.
     let mut arg = std::ffi::OsString::from("/select,");
     arg.push(path.as_os_str());
-    Command::new("explorer.exe")
+    crate::platform::process::command("explorer.exe")
         .arg(arg)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

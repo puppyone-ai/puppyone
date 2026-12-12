@@ -128,7 +128,7 @@ pub fn signature_of(output: Result<(bool, String), String>) -> Signature {
 #[cfg(target_os = "macos")]
 pub fn signature(app: &Path) -> Signature {
     signature_of(
-        std::process::Command::new("/usr/bin/codesign")
+        crate::platform::process::command("/usr/bin/codesign")
             .args(["-dv", "--verbose=4"])
             .arg(app)
             .output()

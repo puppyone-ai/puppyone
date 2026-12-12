@@ -107,7 +107,7 @@ pub fn hardware_model() -> Option<String> {
         .get_or_init(|| {
             #[cfg(target_os = "macos")]
             {
-                if let Ok(output) = std::process::Command::new("sysctl")
+                if let Ok(output) = crate::platform::process::command("sysctl")
                     .args(["-n", "hw.model"])
                     .output()
                     && output.status.success()

@@ -2,10 +2,15 @@
 //! Job Objects, and bootstrap pipes (`capabilities.md`). No process or pipe is
 //! owned by a view.
 mod pipes;
+mod signals;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
+
+pub use signals::reset_signal_mask;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use signals::{block_all_signals, blocked_signals};
 
 use std::{
     io::Read,
@@ -126,6 +131,24 @@ impl BootstrapPipe {
     }
 }
 
+/// A `std::process::Command` for `program` whose child is born with a clean
+/// signal state whatever thread spawns it (a GCD worker thread blocks nearly
+/// every signal; see `signals`). Every process PuppyOne starts is built here
+/// or with [`tokio_command`]; `tools/check-platform-boundaries.py` rule P8
+/// keeps `Command::new` out of production code beyond `platform/`.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    signals::clean_child_std(&mut command);
+    command
+}
+
+/// [`command`] for a `tokio::process::Command`.
+pub fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    signals::clean_child_tokio(&mut command);
+    command
+}
+
 /// Configures a `std::process::Command` in its own isolated process group.
 pub fn isolate(command: &mut Command) {
     #[cfg(unix)]
@@ -215,11 +238,11 @@ pub fn tool_command(program: &str, args: &[String]) -> Command {
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
         let mut command = if is_batch {
-            let mut cmd = Command::new("cmd.exe");
+            let mut cmd = self::command("cmd.exe");
             cmd.args(["/d", "/s", "/v:off", "/c"]).arg(&resolved).args(args);
             cmd
         } else {
-            let mut cmd = Command::new(&resolved);
+            let mut cmd = self::command(&resolved);
             cmd.args(args);
             cmd
         };
@@ -228,7 +251,7 @@ pub fn tool_command(program: &str, args: &[String]) -> Command {
     }
     #[cfg(not(windows))]
     {
-        let mut command = Command::new(program);
+        let mut command = self::command(program);
         command.args(args);
         command
     }
@@ -363,7 +386,7 @@ pub enum SandboxTool {
 /// `bwrap` on Linux, none on Windows).
 pub fn detect_sandbox() -> Option<SandboxTool> {
     let works = |program: &Path, args: &[&str]| {
-        Command::new(program)
+        self::command(program)
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -665,7 +688,7 @@ fn run_observed_inner(
     }
     let started = Instant::now();
     let cwd = super::paths::process_cwd(root);
-    let mut command = Command::new(executable);
+    let mut command = self::command(executable);
     if clear_environment {
         command.env_clear();
     }

@@ -352,7 +352,7 @@ impl HostLink {
                     Ok(peer) => peer,
                     Err(_) if start && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
-                        let mut command = std::process::Command::new(program);
+                        let mut command = crate::platform::process::command(program);
                         command
                             .arg(HOST_ARGUMENT)
                             .stdin(std::process::Stdio::null())

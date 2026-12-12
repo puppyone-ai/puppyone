@@ -537,7 +537,7 @@ fn run_version(
     timeout: Duration,
     environment: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Result<(), ErrorCode> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     if cancel.load(Ordering::Relaxed) {
         return Err(ErrorCode::Interrupted);
     }
@@ -545,7 +545,7 @@ fn run_version(
         return Err(ErrorCode::Process);
     }
     let executable = std::fs::canonicalize(file).map_err(|_| ErrorCode::Installation)?;
-    let mut command = Command::new(&executable);
+    let mut command = crate::platform::process::command(&executable);
     command
         .arg("--version")
         .current_dir(home)

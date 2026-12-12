@@ -583,7 +583,7 @@ fn spawn_plain(
     output: mpsc::UnboundedSender<(bool, Vec<u8>)>,
     done: mpsc::UnboundedSender<u32>,
 ) -> Result<i32, &'static str> {
-    let mut command = std::process::Command::new(&prepared.program);
+    let mut command = crate::platform::process::command(&prepared.program);
     crate::platform::process::isolate(&mut command);
     let mut child = command
         .args(&prepared.args)

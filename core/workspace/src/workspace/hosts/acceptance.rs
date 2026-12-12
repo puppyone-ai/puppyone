@@ -552,7 +552,7 @@ fn a_folder_this_host_shares_opens_from_typescript() {
         wait("the host online", Duration::from_secs(30), || {
             host.status()["state"] == State::Online.as_str()
         });
-        let output = std::process::Command::new("node")
+        let output = crate::platform::process::command("node")
             .arg(&script)
             .arg(&folder_id)
             .output()

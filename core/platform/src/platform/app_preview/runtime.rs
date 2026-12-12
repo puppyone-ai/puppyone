@@ -14,7 +14,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -700,7 +700,7 @@ impl Runtime {
             root.to_string_lossy().into_owned(),
         );
         let program = resolve_program(&command[0]);
-        let mut process = Command::new(program);
+        let mut process = crate::platform::process::command(program);
         process
             .args(&command[1..])
             .current_dir(crate::platform::paths::process_cwd(&cwd))
@@ -1621,7 +1621,7 @@ http.createServer((req, res) => {\
 
     fn loopback_server_command() -> Vec<String> {
         let works = |bin: &str| {
-            Command::new(bin)
+            std::process::Command::new(bin)
                 .arg("--version")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

@@ -18,7 +18,7 @@ pub(super) fn reduce_motion() -> bool {
     ) {
         return true;
     }
-    std::process::Command::new("gsettings")
+    crate::platform::process::command("gsettings")
         .args(["get", "org.gnome.desktop.interface", "enable-animations"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

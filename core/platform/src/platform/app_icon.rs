@@ -62,7 +62,7 @@ pub fn reexec_in_development_bundle(app_name: &str) {
         };
         use std::os::unix::process::CommandExt as _;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let _ = std::process::Command::new(&bundled_exe)
+        let _ = crate::platform::process::command(&bundled_exe)
             .args(args)
             .env("PUPPYONE_DEV_BUNDLED", "1")
             .exec();
@@ -239,7 +239,7 @@ fn ensure_dev_bundle_icns(resources_dir: &Path) {
         ("icon_512x512.png", "512"),
     ] {
         let out = staging.join(name);
-        let _ = std::process::Command::new("/usr/bin/sips")
+        let _ = crate::platform::process::command("/usr/bin/sips")
             .args(["-z", px, px])
             .arg(&source)
             .arg("--out")
@@ -248,7 +248,7 @@ fn ensure_dev_bundle_icns(resources_dir: &Path) {
             .stderr(std::process::Stdio::null())
             .status();
     }
-    let ok = std::process::Command::new("/usr/bin/iconutil")
+    let ok = crate::platform::process::command("/usr/bin/iconutil")
         .args(["-c", "icns"])
         .arg(&staging)
         .arg("-o")

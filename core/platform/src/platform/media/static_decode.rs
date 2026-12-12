@@ -10,7 +10,6 @@ use super::{
 };
 use std::{
     path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -221,7 +220,7 @@ fn decode_fallback_pixels(
 fn sips_to_png(path: &Path) -> Result<Vec<u8>, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let out = dir.path().join("preview.png");
-    let mut child = Command::new("/usr/bin/sips")
+    let mut child = crate::platform::process::command("/usr/bin/sips")
         .arg("-s")
         .arg("format")
         .arg("png")

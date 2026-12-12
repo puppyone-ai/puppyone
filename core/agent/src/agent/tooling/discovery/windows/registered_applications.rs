@@ -98,7 +98,7 @@ fn registration_keys(application_name: &str) -> [String; 4] {
 }
 
 async fn query_default_registry_value(registry_executable: &str, key: &str) -> Option<String> {
-    let mut command = tokio::process::Command::new(registry_executable);
+    let mut command = crate::platform::process::tokio_command(registry_executable);
     command
         .args(["query", key, "/ve"])
         .stdin(std::process::Stdio::null())

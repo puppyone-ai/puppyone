@@ -2,7 +2,7 @@
 use std::{
     io::Write,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 fn build_uri_list(paths: &[PathBuf]) -> Option<String> {
@@ -16,7 +16,7 @@ fn build_uri_list(paths: &[PathBuf]) -> Option<String> {
 }
 
 fn pipe_to(program: &str, args: &[&str], payload: &[u8]) -> bool {
-    let Ok(mut child) = Command::new(program)
+    let Ok(mut child) = crate::platform::process::command(program)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

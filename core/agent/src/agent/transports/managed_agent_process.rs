@@ -11,7 +11,7 @@ use crate::{
     platform::process::{self, BootstrapPipe, SubtreeGuard},
 };
 use std::path::Path;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 /// Owned parts of a [`ManagedAgentProcess`].
 ///
@@ -85,7 +85,7 @@ pub fn create_managed_agent_process(
                 process::node_platform(),
                 &invocation_env,
             )?;
-            let mut command = Command::new(&invocation.file);
+            let mut command = process::tokio_command(&invocation.file);
             process::apply_tokio_args(
                 &mut command,
                 &invocation.args,
@@ -94,7 +94,7 @@ pub fn create_managed_agent_process(
             command
         }
         None => {
-            let mut command = Command::new(executable_path);
+            let mut command = process::tokio_command(executable_path);
             command.args(args);
             command
         }

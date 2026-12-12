@@ -130,7 +130,7 @@ mod integration_tests {
             "{}::closed_stdio_child_entrypoint",
             module_path!().split_once("::").unwrap().1
         );
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::platform::process::command(std::env::current_exe().unwrap())
             .args([
                 child_test.as_str(),
                 "--exact",

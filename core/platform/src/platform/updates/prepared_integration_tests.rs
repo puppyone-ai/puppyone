@@ -122,7 +122,7 @@ impl World {
     /// the updater acts on the process id alone.
     fn running(&self) -> OwnedChild {
         OwnedChild(
-            Command::new("/bin/sleep")
+            std::process::Command::new("/bin/sleep")
                 .arg("60")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

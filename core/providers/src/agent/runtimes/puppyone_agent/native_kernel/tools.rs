@@ -10,7 +10,6 @@ use serde_json::{Map, Value, json};
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -467,7 +466,7 @@ pub fn execute(
 }
 
 fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(crate::platform::git::git_executable());
+    let mut cmd = crate::platform::process::command(crate::platform::git::git_executable());
     crate::platform::process::hide_console_std(&mut cmd);
     let output = cmd
         .current_dir(crate::platform::paths::process_cwd(root))

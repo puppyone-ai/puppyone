@@ -42,7 +42,7 @@ impl SessionFrameDispatcher {
             .map(|(host_id, b)| (b.turn_id.clone(), host_id.clone()))
             .collect();
         for run in runs {
-            if let Some(outcome) = confirmed_outcome(&control, &run.id) {
+            if let Some(outcome) = confirmed_outcome(control, &run.id) {
                 run.state = outcome;
             } else if control.execution.active_turn_id.as_deref() == Some(&run.id)
                 && run.state.is_terminal()

@@ -2,10 +2,9 @@
 //! (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) and falls back to
 //! GNOME desktop manual proxy settings (`gsettings org.gnome.system.proxy`).
 use super::{Answer, env_proxy_for, has_env_proxy, matches_bypass_list};
-use std::process::Command;
 
 fn gsettings_get(schema: &str, key: &str) -> Option<String> {
-    let out = Command::new("gsettings")
+    let out = crate::platform::process::command("gsettings")
         .args(["get", schema, key])
         .output()
         .ok()?;

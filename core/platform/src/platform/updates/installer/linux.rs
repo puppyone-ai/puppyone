@@ -16,7 +16,7 @@ use std::{
     io::Write as _,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 pub(super) struct Backend {
@@ -144,7 +144,7 @@ impl Backend {
         let _ = std::fs::remove_file(&backup);
         let _ = std::fs::remove_file(&staged);
         if relaunch {
-            let _ = Command::new(&self.appimage)
+            let _ = crate::platform::process::command(&self.appimage)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

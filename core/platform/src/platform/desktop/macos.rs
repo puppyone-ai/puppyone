@@ -2,7 +2,7 @@
 use std::{ffi::OsStr, path::Path, process::Stdio};
 
 fn spawn(args: &[&OsStr]) -> Result<(), String> {
-    std::process::Command::new("/usr/bin/open")
+    crate::platform::process::command("/usr/bin/open")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -38,7 +38,7 @@ pub(super) fn show_about_panel() {
 pub(super) fn send_notification(title: &str, body: &str) {
     // Pass title/body strictly through argv (`on run argv`) so untrusted text
     // can never be evaluated as AppleScript code.
-    let _ = std::process::Command::new("/usr/bin/osascript")
+    let _ = crate::platform::process::command("/usr/bin/osascript")
         .args([
             "-e",
             "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",

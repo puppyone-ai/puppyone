@@ -138,7 +138,7 @@ pub async fn run_bounded_process_probe(
     };
     let invocation = resolve_process_invocation(executable_path, args, &options.platform, env)
         .map_err(|_| failure("could not start."))?;
-    let mut command = tokio::process::Command::new(&invocation.file);
+    let mut command = crate::platform::process::tokio_command(&invocation.file);
     crate::platform::process::apply_tokio_args(
         &mut command,
         &invocation.args,

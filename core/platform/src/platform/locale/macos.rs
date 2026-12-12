@@ -1,6 +1,6 @@
 //! macOS preferred UI languages via `defaults read -g AppleLanguages`.
 pub(super) fn system_languages() -> Vec<String> {
-    let Ok(output) = std::process::Command::new("/usr/bin/defaults")
+    let Ok(output) = crate::platform::process::command("/usr/bin/defaults")
         .args(["read", "-g", "AppleLanguages"])
         .stderr(std::process::Stdio::null())
         .output()

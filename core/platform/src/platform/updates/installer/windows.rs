@@ -16,7 +16,7 @@ use std::{
     ffi::c_void,
     os::windows::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 use windows::{
     Win32::{
@@ -445,7 +445,7 @@ impl Backend {
         };
         let pid = std::process::id();
         let relaunch_flag = if relaunch { "1" } else { "0" };
-        Command::new("powershell.exe")
+        crate::platform::process::command("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -471,6 +471,7 @@ impl Backend {
 mod integration_tests {
     use super::*;
     use crate::platform::build_identity::Channel;
+    use std::process::Command;
 
     fn test_backend(staging: PathBuf, expected_publishers: Vec<String>) -> Backend {
         Backend {
@@ -674,6 +675,7 @@ mod integration_tests {
 mod e2e_native_tests {
     use super::*;
     use crate::platform::build_identity::Channel;
+    use std::process::Command;
 
     /// Executed explicitly by `tools/release/smoke_windows_nsis.py` in Windows CI
     /// against real self-signed Authenticode NSIS installers served over local HTTP.

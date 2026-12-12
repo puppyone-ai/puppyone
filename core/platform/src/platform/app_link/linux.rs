@@ -1,7 +1,7 @@
 //! Linux custom URL scheme registration via XDG `.desktop` entry + `xdg-mime`.
 use std::{
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 fn applications_dir() -> PathBuf {
@@ -34,7 +34,7 @@ pub(super) fn register_scheme(scheme: &str) -> Result<(), String> {
         exe.display()
     );
     std::fs::write(&desktop_path, content).map_err(|e| e.to_string())?;
-    let _ = Command::new("xdg-mime")
+    let _ = crate::platform::process::command("xdg-mime")
         .args([
             "default",
             &desktop_name,

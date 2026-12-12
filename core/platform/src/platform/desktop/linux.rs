@@ -2,7 +2,7 @@
 use std::{ffi::OsStr, path::Path, process::Stdio};
 
 fn xdg_open(target: &OsStr) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
+    crate::platform::process::command("xdg-open")
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -63,7 +63,7 @@ pub(super) fn show_about_panel() {}
 
 #[allow(dead_code)]
 pub(super) fn send_notification(title: &str, body: &str) {
-    let _ = std::process::Command::new("notify-send")
+    let _ = crate::platform::process::command("notify-send")
         .args(["--", title, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

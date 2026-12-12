@@ -74,6 +74,12 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
+    // Whoever started this process (a GCD worker thread in another App,
+    // a launcher that blocks signals) may have handed it a mask that hides
+    // SIGCHLD and SIGTERM; clear it before any thread starts so the App, a
+    // Host run from this executable and every child they start can hear
+    // their children exit and be asked to stop.
+    platform::process::reset_signal_mask();
     features::hosts::install_host_bootstrap();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
