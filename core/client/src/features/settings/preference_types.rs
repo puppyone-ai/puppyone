@@ -246,6 +246,9 @@ pub struct Experimental {
     /// Native only: experimental ADE View left-sidebar layout routing
     /// (`ComputerGrid` default, `Tree`, `ComputerRail`, `MachineSections`, or `TwoLine`).
     pub left_sidebar_layout: LeftSidebarLayout,
+    /// Installed sidebar package and view. None uses the built-in layout above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_sidebar_template: Option<(String, String)>,
     /// Native only: hide computer logos on computer headings in
     /// `MachineSections` and `TwoLine` layouts for a quieter sidebar.
     pub left_sidebar_hide_computer_logo: bool,
@@ -293,6 +296,7 @@ impl Default for Experimental {
             hidden_header: true,
             home_space_layout: HomeSpaceLayout::Arc,
             left_sidebar_layout: LeftSidebarLayout::ComputerGrid,
+            left_sidebar_template: None,
             left_sidebar_hide_computer_logo: false,
             left_sidebar_section_preview_cap: true,
             left_sidebar_rail_two_line: false,

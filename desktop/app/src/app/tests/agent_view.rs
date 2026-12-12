@@ -5795,3 +5795,141 @@ fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext
     assert_eq!(colors_sent(&saves)[2], "#5C8A8A");
     assert!(!unsynced(&view, cx));
 }
+
+/// A new package id and view id, not known to LeftSidebarLayout. Position,
+/// height, action order and reload all go through real GPUI layout.
+#[gpui::test]
+fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestAppContext) {
+    use crate::features::{
+        settings::{LeftSidebarLayout, Page},
+        ui_templates,
+    };
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1280.), px(780.)));
+    let root = tempfile::tempdir().unwrap();
+    let package = root.path().join("roomy");
+    let views = package.join("agent_sidebar");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::write(
+        package.join("manifest.json"),
+        r#"{"schema_version":1,"target":"agent_sidebar","id":"roomy","views":["focus"]}"#,
+    )
+    .unwrap();
+    let file = views.join("focus.json");
+    let mut data = serde_json::json!({
+        "layout":{"kind":"column","children":[
+            {"kind":"machine_header"},{"kind":"search_box"},{"kind":"chat_list"},
+            {"kind":"computer_grid","gap_px":8},{"kind":"account_footer"}
+        ]},
+        "source":"selected_machine", "rows":"single_line",
+        "machine_header":{"height_px":40,"trailing_gap_px":8,"after_title":[],"trailing":["new_chat","more"]}
+    });
+    std::fs::write(&file, data.to_string()).unwrap();
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let card = sessions.update_in(cx, |s, w, cx| {
+        let id = s.add_saved_session_for_test("Keep this session", None);
+        s.show_for_test(&id, w, cx);
+        id
+    });
+    let templates = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                    p.experimental.left_sidebar_template = Some(("roomy".into(), "focus".into()));
+                },
+                cx,
+            )
+        });
+        ui_templates::global(cx)
+    });
+    templates.update(cx, |s, cx| s.watch_directory(root.path().to_owned(), cx));
+    let reload = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    reload(cx);
+    let height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("agent-sidebar-rail-header-local")
+            .unwrap()
+            .size
+            .height
+    };
+    assert_eq!(height(cx), px(40.));
+    let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
+    let list = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    assert!(grid.top() >= list.bottom() - px(0.5));
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    let new_chat = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .unwrap();
+    assert_eq!(more.left() - new_chat.right(), px(8.));
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+
+    std::fs::write(&file, "{").unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(40.));
+    assert!(templates.read_with(cx, |store, _| store.diagnostic().is_some()));
+    data["machine_header"]["height_px"] = 42.into();
+    std::fs::write(&file, data.to_string()).unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(42.));
+    assert!(templates.read_with(cx, |store, _| store.diagnostic().is_none()));
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    let new_chat = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .unwrap();
+    cx.simulate_click(new_chat.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_ne!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card)
+    );
+    assert!(sessions.read_with(cx, |s, _| s.card_for_test("Keep this session").is_some()));
+    std::fs::remove_dir_all(&package).unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(32.));
+    let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
+    assert!(grid.bottom() <= cx.debug_bounds("agent-sidebar-scroll-frame").unwrap().top());
+
+    // Even when a selected pack has gone missing, recovery lives in Settings.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let rail = cx
+        .debug_bounds("experimental-left-sidebar-layout-computer-rail")
+        .unwrap();
+    cx.simulate_click(rail.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let state = &s.prefs.store.read(cx).state.experimental;
+        assert!(state.left_sidebar_template.is_none());
+        assert_eq!(state.left_sidebar_layout, LeftSidebarLayout::ComputerRail);
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+}

@@ -9,7 +9,7 @@ use super::layout::{
 };
 use super::*;
 use crate::app::command::Escape;
-use crate::features::settings::LeftSidebarLayout;
+use po_ui_templates::sidebar::Source;
 
 impl AgentSidebar {
     // ------------------------------------------------------------ search
@@ -1760,15 +1760,14 @@ impl AgentSidebar {
         let selector = format!("agent-sidebar-show-more-{machine_key}");
         let group = SharedString::from(format!("agent-sidebar-show-more-group-{machine_key}"));
         let hover_bg = t.hover;
-        let text_inset =
-            if self.layout.mode == LeftSidebarLayout::TwoLine && self.hide_computer_logo(cx) {
-                metric::SIDEBAR_ROW_CONTENT_LEFT
-                    + SECTION_ICON_ALIGN_INSET
-                    + TWO_LINE_COMPACT_DOT_SLOT
-                    + TWO_LINE_COMPACT_GAP
-            } else {
-                metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
-            };
+        let text_inset = if self.layout.mode.two_line && self.hide_computer_logo(cx) {
+            metric::SIDEBAR_ROW_CONTENT_LEFT
+                + SECTION_ICON_ALIGN_INSET
+                + TWO_LINE_COMPACT_DOT_SLOT
+                + TWO_LINE_COMPACT_GAP
+        } else {
+            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET + AVATAR + AVATAR_GAP
+        };
         let glyph = if expanded {
             Icon::new("chevron-up")
                 .small()
@@ -1899,28 +1898,21 @@ impl AgentSidebar {
     /// are up to date. Skips all work while scrolling when nothing structural
     /// or animated changed.
     pub(super) fn ensure_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.active_layout_mode(cx);
-        let row_stride = theme::sidebar_stride();
-        let heading_height = match mode {
-            LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
-                layout::section_heading_height()
-            }
-            _ => theme::control(),
+        let mode = self.list_mode(cx);
+        let heading_height = if mode.source == Source::MachineSections {
+            layout::section_heading_height()
+        } else {
+            theme::control()
         };
-        let expected_stride = match mode {
-            LeftSidebarLayout::TwoLine => layout::two_line_row_height(),
-            LeftSidebarLayout::ComputerRail if self.rail_two_line(cx) => {
-                layout::two_line_row_height()
-            }
-            LeftSidebarLayout::ComputerGrid if self.grid_two_line(cx) => {
-                layout::two_line_row_height()
-            }
-            _ => row_stride,
+        let row_stride = if mode.two_line {
+            layout::two_line_row_height()
+        } else {
+            theme::sidebar_stride()
         };
         if !self.layout_dirty
             && self.layout.mode == mode
             && !self.motion.is_running()
-            && (self.layout.row_stride - expected_stride).abs() < 0.01
+            && (self.layout.row_stride - row_stride).abs() < 0.01
             && (self.layout.heading_height - heading_height).abs() < 0.01
         {
             return;
@@ -1930,7 +1922,7 @@ impl AgentSidebar {
         let query_owned = self.query(cx);
         let query = query_owned.as_deref();
         let searching = query.is_some();
-        let animate = !cx.reduce_motion() && mode == LeftSidebarLayout::Tree;
+        let animate = !cx.reduce_motion() && mode.source == Source::MachineTree;
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);
@@ -1970,11 +1962,20 @@ impl AgentSidebar {
                 cx,
             )
         };
+        let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
         layout::sync_list_state(
             &self.list_state,
             &self.layout.row_keys,
             &next_layout.row_keys,
         );
+        if let Some(mut top) = anchor
+            && let Some((key, _)) = self.layout.row_keys.get(top.item_ix)
+            && let Some(index) = next_layout.row_keys.iter().position(|(id, _)| id == key)
+        {
+            top.item_ix = index;
+            top.offset_in_item = top.offset_in_item.min(px(next_layout.rows[index].height));
+            self.list_state.scroll_to(top);
+        }
         self.layout = next_layout;
     }
 
@@ -2630,8 +2631,8 @@ impl AgentSidebar {
             .pinned_machine(self.list_state.logical_scroll_top())?;
         let meta = self.layout.machines.get(machine_idx)?;
         let s = self.sessions.read(cx);
-        let heading = match self.layout.mode {
-            LeftSidebarLayout::MachineSections | LeftSidebarLayout::TwoLine => {
+        let heading = match self.layout.mode.source {
+            Source::MachineSections => {
                 let connecting = match meta {
                     MachineMeta::Local { .. }
                     | MachineMeta::Remote { .. }

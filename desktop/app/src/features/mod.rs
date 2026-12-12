@@ -17,6 +17,7 @@ pub mod source_control;
 pub mod sub_theme_catalog;
 pub mod telemetry;
 pub mod terminal;
+pub mod ui_templates;
 pub mod updates;
 
 pub mod agent_bench;

@@ -13,7 +13,10 @@ use crate::{
     localization::t as tr,
     theme::{self, Theme},
     ui::appearance::ActiveAppearance as _,
-    ui::components::{Icon, Segment, SegmentedControl, SettingRow, SettingsSubsection, Switch},
+    ui::components::{
+        Icon, IconButton, Segment, SegmentedControl, Select, SelectOption, SettingRow,
+        SettingsSubsection, Switch,
+    },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -156,8 +159,10 @@ impl SettingsWorkspaceSurface {
 
     /// The ADE View's left sidebar: its layout, the options each layout
     /// brings, and how a card of several chats is marked.
-    pub(super) fn ade_sidebar(&self, state: &Preferences) -> SettingsSubsection {
-        let current_layout = state.experimental.left_sidebar_layout;
+    pub(super) fn ade_sidebar(&self, state: &Preferences, cx: &mut App) -> SettingsSubsection {
+        let templates = crate::features::ui_templates::global(cx);
+        let current_layout = templates.read(cx).settings_layout(state);
+        let selected = state.experimental.left_sidebar_template.clone();
         let layout_segments = [
             (
                 LeftSidebarLayout::ComputerGrid,
@@ -184,10 +189,16 @@ impl SettingsWorkspaceSurface {
                 "settings.experimental.leftSidebarLayout.{key}"
             )))
             .selector(format!("experimental-left-sidebar-layout-{slug}"))
-            .selected(current_layout == choice)
+            .selected(selected.is_none() && current_layout == choice)
             .on_select(move |_, cx| {
                 prefs.update(cx, |p, cx| {
-                    p.change(|p| p.experimental.left_sidebar_layout = choice, cx)
+                    p.change(
+                        |p| {
+                            p.experimental.left_sidebar_layout = choice;
+                            p.experimental.left_sidebar_template = None;
+                        },
+                        cx,
+                    )
                 })
             })
         });
@@ -351,10 +362,60 @@ impl SettingsWorkspaceSurface {
         let mark_control = SegmentedControl::new("leftSidebarCardMark")
             .segments(mark_segments)
             .into_any_element();
-        section.child(
-            SettingRow::new(tr("settings.experimental.leftSidebarCardMark.title"))
-                .control(mark_control),
+        let choices = templates.read(cx).choices();
+        let missing = selected.as_ref().is_some_and(|key| !choices.contains(key));
+        let error = templates
+            .read(cx)
+            .diagnostic()
+            .map(str::to_string)
+            .or_else(|| {
+                missing.then(|| tr("settings.appearance.sidebarTemplate.missing").to_string())
+            });
+        let label = |choice: &Option<(String, String)>| match choice {
+            None => tr("settings.appearance.sidebarTemplate.official").to_string(),
+            Some((pack, view)) => format!("{pack} / {view}"),
+        };
+        let prefs = self.preferences.clone();
+        let select = Select::new("sidebar-template", label(&selected), move |_| {
+            std::iter::once(None)
+                .chain(choices.iter().cloned().map(Some))
+                .map(|choice| {
+                    let prefs = prefs.clone();
+                    SelectOption::new(label(&choice))
+                        .selected(selected == choice)
+                        .on_select(move |_, cx| {
+                            prefs.update(cx, |p, cx| {
+                                p.change(
+                                    |p| p.experimental.left_sidebar_template = choice.clone(),
+                                    cx,
+                                )
+                            })
+                        })
+                })
+                .collect()
+        })
+        .width_range(144., 238.);
+        let open = IconButton::new(
+            "sidebar-template-folder",
+            Icon::product(crate::ui::components::ProductIcon::Folder).small(),
         )
+        .label(tr("settings.appearance.sidebarTemplate.folder"))
+        .on_click(move |_, _, cx| templates.update(cx, |s, cx| s.open_directory(cx)));
+        section
+            .child(
+                SettingRow::new(tr("settings.experimental.leftSidebarCardMark.title"))
+                    .control(mark_control),
+            )
+            .child(
+                SettingRow::new(tr("settings.appearance.sidebarTemplate.title"))
+                    .control(h_flex().gap(px(4.)).child(select).child(open)),
+            )
+            .children(error.map(|error| {
+                div()
+                    .text_size(px(theme::ty().ui.meta))
+                    .text_color(cx.palette().danger)
+                    .child(error)
+            }))
     }
 
     /// The IDE View's window: its Header and what it carries, how files

@@ -9,7 +9,25 @@
 //! `canvas` probes and zero 1-frame lag.
 use super::model::MachineDescriptor;
 use super::*;
-use crate::features::settings::LeftSidebarLayout;
+use po_ui_templates::sidebar::Source;
+
+/// Derived from the view's data requirements, never from a package/file name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ListMode {
+    pub source: Source,
+    pub rail: bool,
+    pub two_line: bool,
+}
+impl ListMode {
+    pub const TREE: Self = Self {
+        source: Source::MachineTree,
+        rail: false,
+        two_line: false,
+    };
+    pub fn aligns_with_machine(self) -> bool {
+        !self.rail && self.source != Source::MachineTree && !self.two_line
+    }
+}
 
 /// Vertical breathing room above the first computer heading in `Default`.
 pub(super) const TOP_PAD: f32 = 8.;
@@ -230,7 +248,7 @@ pub(super) enum SidebarRowKind {
 /// Complete cached flat snapshot of the sidebar list.
 #[derive(Default)]
 pub(super) struct SidebarLayout {
-    pub mode: LeftSidebarLayout,
+    pub mode: ListMode,
     pub rows: Vec<SidebarRow>,
     pub machines: Vec<MachineMeta>,
     /// Resolved computers in sidebar display order (used by `ComputerRail` and
@@ -307,7 +325,7 @@ pub(super) fn sync_list_state(
 /// Helper for assembling rows with monotonic `top` coordinates and post-pass
 /// continuous vertical guide caps.
 pub(super) struct LayoutBuilder {
-    mode: LeftSidebarLayout,
+    mode: ListMode,
     rows: Vec<SidebarRow>,
     machines: Vec<MachineMeta>,
     rail_machines: Vec<MachineDescriptor>,
@@ -318,7 +336,7 @@ pub(super) struct LayoutBuilder {
 }
 
 impl LayoutBuilder {
-    pub(super) fn new(mode: LeftSidebarLayout, row_stride: f32, heading_height: f32) -> Self {
+    pub(super) fn new(mode: ListMode, row_stride: f32, heading_height: f32) -> Self {
         Self {
             mode,
             rows: Vec::new(),
@@ -435,7 +453,7 @@ mod unit_tests {
 
     fn sample_layout() -> SidebarLayout {
         const TEST_HEADING_HEIGHT: f32 = 28.;
-        let mut b = LayoutBuilder::new(LeftSidebarLayout::Tree, 30., TEST_HEADING_HEIGHT);
+        let mut b = LayoutBuilder::new(ListMode::TREE, 30., TEST_HEADING_HEIGHT);
         let m0 = b.push_machine(MachineMeta::Local {
             identity: ComputerIdentity::local_default(),
             folded: None,

@@ -366,7 +366,7 @@ impl SettingsWorkspaceSurface {
                         ),
                     ),
             )
-            .child(self.ade_sidebar(&state))
+            .child(self.ade_sidebar(&state, cx))
             .child(self.ide_window(&state, t))
             .into_any_element()
     }

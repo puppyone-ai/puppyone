@@ -280,6 +280,8 @@ impl SettingsWorkspaceSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let templates = crate::features::ui_templates::global(cx);
+        cx.observe(&templates, |_, _, cx| cx.notify()).detach();
         let compute = crate::features::model_connections::global_compute(cx);
         cx.observe(&compute, |_, _, cx| cx.notify()).detach();
         // Product Analytics follows the process-wide telemetry state.

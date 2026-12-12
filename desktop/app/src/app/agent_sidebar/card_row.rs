@@ -106,11 +106,7 @@ impl AgentSidebar {
             t,
             cx,
         );
-        let align_to_machine = matches!(
-            self.layout.mode,
-            crate::features::settings::LeftSidebarLayout::MachineSections
-                | crate::features::settings::LeftSidebarLayout::ComputerGrid
-        );
+        let align_to_machine = self.layout.mode.aligns_with_machine();
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
@@ -267,7 +263,7 @@ impl AgentSidebar {
             t.sidebar_text
         };
 
-        let in_rail = self.layout.mode == crate::features::settings::LeftSidebarLayout::ComputerRail;
+        let in_rail = self.layout.mode.rail;
         let compact_two_line = self.hide_computer_logo(cx) || in_rail;
         let leading = Self::two_line_leading_dot(&id, info.mark, compact_two_line, ghost);
 

@@ -1,0 +1,128 @@
+use super::*;
+use std::fs;
+
+fn write_pack(root: &std::path::Path) -> PathBuf {
+    let folder = root.join("roomy");
+    fs::create_dir_all(folder.join("agent_sidebar")).unwrap();
+    fs::write(
+        folder.join("manifest.json"),
+        r#"{"schema_version":1,"id":"roomy","target":"agent_sidebar","views":["computer_grid"]}"#,
+    )
+    .unwrap();
+    let path = folder.join("agent_sidebar/computer_grid.json");
+    fs::write(&path, r#"{"machine_header":{"height_px":40}}"#).unwrap();
+    path
+}
+
+#[test]
+fn sparse_override_is_scoped_to_its_official_view_and_round_trips_preferences() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    let mut store = TemplateStore::default();
+    store.catalog = scan(root.path(), &store.catalog).unwrap();
+    let mut state = Preferences::default();
+    assert_eq!(store.resolve(&state), *builtin("computer_grid").unwrap());
+    state.experimental.left_sidebar_template = Some(("roomy".into(), "computer_grid".into()));
+    let saved = serde_json::to_vec(&state).unwrap();
+    let mut state: Preferences = serde_json::from_slice(&saved).unwrap();
+    let snapshot = store.resolve(&state);
+    assert_eq!(snapshot.machine_header.as_ref().unwrap().height_px, 40);
+    assert_eq!(snapshot.layout, builtin("computer_grid").unwrap().layout);
+    state.experimental.left_sidebar_template = Some(("roomy".into(), "tree".into()));
+    assert_eq!(store.resolve(&state), *builtin("tree").unwrap());
+    fs::write(&file, r#"{"machine_header":{"height_px":5}}"#).unwrap();
+    let fresh = scan(root.path(), &Catalog::default()).unwrap();
+    assert!(fresh.packages.is_empty() && fresh.errors.contains_key("roomy"));
+    let retained = scan(root.path(), &store.catalog).unwrap();
+    assert_eq!(retained.packages["roomy"]["computer_grid"], snapshot);
+    fs::write(&file, "{}").unwrap();
+    let reset = scan(root.path(), &retained).unwrap();
+    assert_eq!(
+        reset.packages["roomy"]["computer_grid"],
+        *builtin("computer_grid").unwrap()
+    );
+}
+
+#[test]
+fn cannot_load_an_oversized_file_or_a_path_from_the_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    fs::write(file, vec![b' '; po_ui_templates::package::MAX_BYTES + 1]).unwrap();
+    let rejected = scan(root.path(), &Catalog::default()).unwrap();
+    assert!(rejected.packages.is_empty() && rejected.errors.contains_key("roomy"));
+    fs::write(
+        root.path().join("roomy/manifest.json"),
+        r#"{"schema_version":1,"id":"roomy","target":"agent_sidebar","views":["../escape"]}"#,
+    )
+    .unwrap();
+    let rejected = scan(root.path(), &Catalog::default()).unwrap();
+    assert!(rejected.packages.is_empty() && rejected.errors.contains_key("roomy"));
+}
+
+fn scan(path: &std::path::Path, previous: &Catalog) -> Result<Catalog, String> {
+    watch::Revision::default()
+        .refresh(path, previous)
+        .map(Option::unwrap)
+}
+
+#[test]
+fn unchanged_snapshots_skip_parsing_and_nested_edits_are_detected() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    let mut revision = watch::Revision::default();
+    let current = revision
+        .refresh(root.path(), &Catalog::default())
+        .unwrap()
+        .unwrap();
+    assert!(revision.refresh(root.path(), &current).unwrap().is_none());
+    fs::write(&file, r#"{"machine_header":{"height_px":46}}"#).unwrap();
+    let snapshot = revision.refresh(root.path(), &current).unwrap().unwrap();
+    assert_eq!(
+        snapshot.packages["roomy"]["computer_grid"]
+            .machine_header
+            .as_ref()
+            .unwrap()
+            .height_px,
+        46
+    );
+}
+
+#[test]
+fn a_broken_second_view_cannot_publish_a_partial_package() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    let mut revision = watch::Revision::default();
+    let original = revision
+        .refresh(root.path(), &Catalog::default())
+        .unwrap()
+        .unwrap();
+    fs::write(&file, "{}").unwrap();
+    fs::write(root.path().join("roomy/manifest.json"),
+        r#"{"schema_version":1,"id":"roomy","target":"agent_sidebar","views":["computer_grid","tree"]}"#
+    ).unwrap();
+    let failed = revision.refresh(root.path(), &original).unwrap().unwrap();
+    assert!(failed.errors.contains_key("roomy"));
+    assert_eq!(failed.packages, original.packages);
+    fs::write(file.with_file_name("tree.json"), "{}").unwrap();
+    let repaired = revision.refresh(root.path(), &failed).unwrap().unwrap();
+    assert!(repaired.errors.is_empty());
+    assert_eq!(repaired.packages["roomy"].len(), 2);
+    assert_eq!(
+        repaired.packages["roomy"]["computer_grid"],
+        *builtin("computer_grid").unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn view_symlinks_are_rejected_even_if_the_target_is_valid() {
+    let root = tempfile::tempdir().unwrap();
+    let file = write_pack(root.path());
+    let external = tempfile::NamedTempFile::new().unwrap();
+    fs::write(external.path(), "{}").unwrap();
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(external.path(), &file).unwrap();
+    let snapshot = scan(root.path(), &Catalog::default()).unwrap();
+    assert!(snapshot.packages.is_empty());
+    assert!(snapshot.errors.contains_key("roomy"));
+}

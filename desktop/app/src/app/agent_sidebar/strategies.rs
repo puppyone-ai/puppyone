@@ -1,34 +1,19 @@
-//! Layout strategy builders for [`AgentSidebar`].
-//!
-//! Each experimental [`LeftSidebarLayout`] strategy compiles the shared
-//! [`MachineDescriptor`] view model and [`Sessions`] store into the same flat
-//! virtualized [`SidebarLayout`] consumed by `gpui::list`:
-//! - [`LeftSidebarLayout::ComputerGrid`] (default): Scheme I — 2-column computer
-//!   tile grid on top + selected computer's chat list below.
-//! - [`LeftSidebarLayout::Tree`]: computer tree with vertical indent guides,
-//!   Spaces, and 220ms disclosure animations.
-//! - [`LeftSidebarLayout::ComputerRail`]: Scheme H — minimal vertical computer
-//!   logo rail on the left + selected computer's chat list on the right.
-//! - [`LeftSidebarLayout::MachineSections`]: Scheme E — clean computer sections
-//!   without vertical indent guides, up to 3 preview cards + inline "More (N)".
-//! - [`LeftSidebarLayout::TwoLine`]: Scheme E2 — clean computer sections
-//!   without vertical indent guides + two-line chat rows (logo-only provider mark).
+//! Three native list strategies shared by all sidebar templates.
+use super::layout::ListMode;
 use super::layout::{
     BOTTOM_PAD, CardRowStyle, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
     SECTION_GAP, SECTION_PREVIEW_LIMIT, SECTION_TOP_PAD, SHOW_MORE_HEIGHT, SidebarLayout,
-    SidebarRowKind, Summary, TOP_PAD, two_line_row_height,
+    SidebarRowKind, Summary, TOP_PAD,
 };
 use super::model::MachineDescriptor;
 use super::*;
-use crate::features::settings::LeftSidebarLayout;
+use po_ui_templates::sidebar::Source;
 
 impl AgentSidebar {
-    /// Routes layout construction according to the active experimental
-    /// [`LeftSidebarLayout`] flag.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build_layout_for_mode(
         &self,
-        mode: LeftSidebarLayout,
+        mode: ListMode,
         s: &Sessions,
         machines: &[MachineDescriptor],
         active_hosted: Option<&str>,
@@ -37,8 +22,13 @@ impl AgentSidebar {
         heading_height: f32,
         cx: &Context<Self>,
     ) -> SidebarLayout {
-        match mode {
-            LeftSidebarLayout::Tree => self.build_default_tree_layout(
+        let row_style = if mode.two_line {
+            CardRowStyle::TwoLine
+        } else {
+            CardRowStyle::Standard
+        };
+        match mode.source {
+            Source::MachineTree => self.build_default_tree_layout(
                 s,
                 machines,
                 active_hosted,
@@ -47,45 +37,23 @@ impl AgentSidebar {
                 heading_height,
                 cx,
             ),
-            LeftSidebarLayout::ComputerRail => self.build_selected_machine_layout(
-                LeftSidebarLayout::ComputerRail,
-                self.rail_two_line(cx),
-                s,
-                machines,
-                query,
-                row_stride,
-                heading_height,
-                cx,
-            ),
-            LeftSidebarLayout::ComputerGrid => self.build_selected_machine_layout(
-                LeftSidebarLayout::ComputerGrid,
-                self.grid_two_line(cx),
-                s,
-                machines,
-                query,
-                row_stride,
-                heading_height,
-                cx,
-            ),
-            LeftSidebarLayout::MachineSections => self.build_machine_sections_layout(
+            Source::SelectedMachine => self.build_selected_machine_layout(
                 mode,
-                CardRowStyle::Standard,
+                row_style,
+                s,
+                machines,
+                query,
+                row_stride,
+                heading_height,
+            ),
+            Source::MachineSections => self.build_machine_sections_layout(
+                mode,
+                row_style,
                 s,
                 machines,
                 active_hosted,
                 query,
                 row_stride,
-                heading_height,
-                cx,
-            ),
-            LeftSidebarLayout::TwoLine => self.build_machine_sections_layout(
-                mode,
-                CardRowStyle::TwoLine,
-                s,
-                machines,
-                active_hosted,
-                query,
-                two_line_row_height(),
                 heading_height,
                 cx,
             ),
@@ -177,7 +145,7 @@ impl AgentSidebar {
         heading_height: f32,
         cx: &Context<Self>,
     ) -> SidebarLayout {
-        let mut builder = LayoutBuilder::new(LeftSidebarLayout::Tree, row_stride, heading_height)
+        let mut builder = LayoutBuilder::new(ListMode::TREE, row_stride, heading_height)
             .with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
         let mut has_prev_block = false;
@@ -285,28 +253,22 @@ impl AgentSidebar {
     #[allow(clippy::too_many_arguments)]
     fn build_selected_machine_layout(
         &self,
-        mode: LeftSidebarLayout,
-        two_line: bool,
+        mode: ListMode,
+        style: CardRowStyle,
         s: &Sessions,
         machines: &[MachineDescriptor],
         query: Option<&str>,
-        single_stride: f32,
+        stride: f32,
         heading_height: f32,
-        _cx: &Context<Self>,
     ) -> SidebarLayout {
         let target_machine = self.effective_rail_machine(machines);
-        let (style, stride) = if two_line {
-            (CardRowStyle::TwoLine, two_line_row_height())
-        } else {
-            (CardRowStyle::Standard, single_stride)
-        };
         let mut builder = LayoutBuilder::new(mode, stride, heading_height)
             .with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
             let chats_key = format!("rail-chats-{}", desc.key);
-            let align_to_machine = mode == LeftSidebarLayout::ComputerGrid;
+            let align_to_machine = !mode.rail;
             let empty_indent = if align_to_machine {
                 SECTION_ICON_ALIGN_INSET
             } else {
@@ -344,7 +306,7 @@ impl AgentSidebar {
     #[allow(clippy::too_many_arguments)]
     fn build_machine_sections_layout(
         &self,
-        mode: LeftSidebarLayout,
+        mode: ListMode,
         row_style: CardRowStyle,
         s: &Sessions,
         machines: &[MachineDescriptor],

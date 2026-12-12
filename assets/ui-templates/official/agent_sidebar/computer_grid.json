@@ -1,0 +1,35 @@
+{
+  "layout": {
+    "kind": "column",
+    "children": [
+      {
+        "kind": "computer_grid",
+        "gap_px": 4
+      },
+      {
+        "kind": "machine_header"
+      },
+      {
+        "kind": "search_box"
+      },
+      {
+        "kind": "chat_list"
+      },
+      {
+        "kind": "account_footer"
+      }
+    ]
+  },
+  "source": "selected_machine",
+  "rows": "single_line",
+  "machine_header": {
+    "height_px": 32,
+    "after_title": [
+      "more"
+    ],
+    "trailing": [
+      "new_chat"
+    ],
+    "trailing_gap_px": 2
+  }
+}
