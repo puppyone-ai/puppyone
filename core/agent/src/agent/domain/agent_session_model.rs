@@ -85,7 +85,7 @@ pub struct SessionState {
     pub lease_owner: Option<String>,
     /// Pre-turn bounded snapshot of workspace visual/document artifacts used for
     /// provider-agnostic Turn FS-Diff artifact discovery on turn completion
-    /// (walked on its own thread; the turn's end waits for it).
+    /// (walked off-thread with a bounded wait at turn completion).
     pub active_turn_artifact_snapshot:
         Option<po_workspace::workspace::hosts::agent_session::PendingArtifactSnapshot>,
     /// `true` when this session was initiated remotely and its native CLI

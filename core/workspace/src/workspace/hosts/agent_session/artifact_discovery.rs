@@ -16,7 +16,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_SCAN_DEPTH: usize = 6;
 const MAX_SCAN_ENTRIES: usize = 8_000;
@@ -37,19 +37,20 @@ pub fn can_scan(root: &Path) -> bool {
 }
 
 fn scannable(root: &Path, home: &Path) -> bool {
+    if root.as_os_str().is_empty() || home.as_os_str().is_empty() {
+        return false;
+    }
     let Ok(root) = crate::platform::paths::canonical_user_path(root) else {
         return false;
     };
     if !root.is_dir() {
         return false;
     }
-    if home.as_os_str().is_empty() {
-        return true;
-    }
     let Ok(home) = crate::platform::paths::canonical_user_path(home) else {
-        return true;
+        return false;
     };
-    !home.starts_with(&root)
+    home.is_dir()
+        && !home.starts_with(&root)
         && !PERSONAL_LIBRARIES
             .iter()
             .any(|library| root.starts_with(home.join(library)))
@@ -118,7 +119,7 @@ impl WorkspaceArtifactSnapshot {
 }
 
 /// A pre-turn snapshot taken on its own thread: starting a turn (and the
-/// receipt for it) never waits for the walk. The turn's end waits for it.
+/// receipt for it) never waits for the walk.
 #[derive(Clone, Debug)]
 pub struct PendingArtifactSnapshot {
     root: PathBuf,
@@ -153,6 +154,38 @@ impl PendingArtifactSnapshot {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Keep slow filesystems off the session thread. Both walks and HTML title
+    /// reads share one completion budget. Results must precede the terminal
+    /// event, so a late worker cannot publish files into a subsequent turn.
+    pub fn finish_within(
+        self,
+        run_id: String,
+        excluded: HashSet<String>,
+        budget: Duration,
+    ) -> Vec<RunArtifact> {
+        let deadline = Instant::now() + budget;
+        let remaining = move || deadline.saturating_duration_since(Instant::now());
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::Builder::new()
+            .name("turn-artifact-diff".into())
+            .spawn(move || {
+                let after = WorkspaceArtifactSnapshot::capture(&self.root);
+                let (lock, ready) = &*self.slot;
+                let (mut slot, _) = ready
+                    .wait_timeout_while(lock.lock().unwrap(), remaining(), |s| s.is_none())
+                    .unwrap();
+                let Some(before) = slot.take() else { return };
+                drop(slot);
+                if !remaining().is_zero() {
+                    let _ = tx.send(diff_turn_artifacts(&before, &after, &run_id, &excluded));
+                }
+            });
+        if worker.is_err() {
+            return Vec::new();
+        }
+        rx.recv_timeout(remaining()).unwrap_or_default()
     }
 
     /// The snapshot, once the walk is done.
