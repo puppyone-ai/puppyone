@@ -736,6 +736,12 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
     assert!(cx.debug_bounds("launcher-agent-claude").is_some());
     assert!(cx.debug_bounds("launcher-agent-github-copilot").is_some());
     assert!(cx.debug_bounds("cloud-computer-sign-in").is_some());
+    // The picker positions its action after measuring the menu.
+    cx.run_until_parked();
+    draw(cx);
+    let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
+    cx.simulate_mouse_move(sign_in, None, Modifiers::none());
+    draw(cx);
     let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
 
     // The card's one button opens the sign-in there and closes the menu.
@@ -1262,6 +1268,11 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
         });
         let activate: &'static str =
             Box::leak(format!("agent-setup-activate:{suggested}").into_boxed_str());
+        cx.run_until_parked();
+        draw(cx);
+        let open = cx.debug_bounds(activate).expect("setup offers an Agent");
+        cx.simulate_mouse_move(open.center(), None, Modifiers::none());
+        draw(cx);
         let open = cx.debug_bounds(activate).expect("setup offers an Agent");
         cx.simulate_click(open.center(), Modifiers::none());
         cx.update(|window, cx| {
@@ -1271,6 +1282,8 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
             cx.update(|window, cx| window.focused(cx).is_some()),
             "the dialog has the keyboard"
         );
+        cx.run_until_parked();
+        draw(cx);
         let cancel = cx.debug_bounds("activation-cancel").expect("the dialog");
         cx.simulate_click(cancel.center(), Modifiers::none());
         cx.run_until_parked();
