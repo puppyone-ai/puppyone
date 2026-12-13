@@ -4985,14 +4985,6 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let grid_local = cx
         .debug_bounds("agent-sidebar-grid-machine-local")
         .expect("This Mac square tile appears in ComputerGrid");
-    // The mark is one quiet ink; the computer's own colour is a dot under it.
-    let grid_dot = cx
-        .debug_bounds("agent-sidebar-livery-dot-grid-local")
-        .expect("the computer's colour shows as a dot under its mark");
-    assert!(
-        grid_local.contains(&grid_dot.center()) && grid_dot.top() > grid_local.center().y,
-        "the livery dot sits under the mark inside its tile ({grid_dot:?} in {grid_local:?})"
-    );
     let grid_header = cx
         .debug_bounds("agent-sidebar-rail-header-local")
         .expect("Selected computer header renders below ComputerGrid");

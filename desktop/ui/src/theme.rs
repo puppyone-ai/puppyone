@@ -182,15 +182,6 @@ pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
 pub fn sidebar_machine_ink(dark: bool) -> Rgba {
     rgb(sidebar_machine_mark(dark))
 }
-/// A computer's livery as the small dot under its one-colour sidebar tile:
-/// as is on light grounds, lifted toward white on dark ones so it still shows.
-pub fn sidebar_livery_dot(color: u32, dark: bool) -> Rgba {
-    if dark {
-        tint(rgb(color), 0.62)
-    } else {
-        rgb(color)
-    }
-}
 /// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
 pub const fn sidebar_machine_mark(dark: bool) -> u32 {
     if dark { 0x9D9890 } else { 0x857F76 }
