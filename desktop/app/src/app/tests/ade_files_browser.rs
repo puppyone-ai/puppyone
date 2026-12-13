@@ -9,7 +9,19 @@ use core::prelude::v1::test;
 fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_preview(
     cx: &mut TestAppContext,
 ) {
+    check_drawer_navigation(cx, false);
+}
+
+#[gpui::test]
+fn afterglow_drawer_controls_keep_the_same_navigation_and_preview(cx: &mut TestAppContext) {
+    check_drawer_navigation(cx, true);
+}
+
+fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     let (view, cx) = setup(cx);
+    if custom {
+        use_afterglow(&view, cx, true);
+    }
     cx.update(|_, cx| cx.set_reduce_motion(true));
     command(
         &view,
@@ -32,9 +44,9 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     .unwrap();
 
     view.update_in(cx, |s, w, cx| {
-        s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(root.clone()))
-        });
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())));
         s.receive(w, cx);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -48,7 +60,10 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
         }) {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "folder failed to list");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "folder failed to list"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
@@ -57,7 +72,30 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     cx.run_until_parked();
     draw(cx);
 
-    assert!(cx.debug_bounds("ade-files-toolbar").is_some());
+    if custom {
+        let tab = cx.debug_bounds("inspector-tab-files").unwrap();
+        let crumbs = cx.debug_bounds("ade-files-crumbs").unwrap();
+        let drawer = cx.debug_bounds("ade-files-browser").unwrap();
+        assert!(tab.top() > crumbs.bottom());
+        assert!(
+            crumbs.top() - drawer.top() < px(40.),
+            "{crumbs:?} in {drawer:?}"
+        );
+        assert!(cx.debug_bounds("ade-files-grid").unwrap().top() - drawer.top() < px(96.));
+        for (button, expected) in [
+            ("ade-view-list", "ade-files-list"),
+            ("ade-view-tree", "ade-files-tree"),
+            ("ade-view-grid", "ade-files-grid"),
+        ] {
+            let b = cx.debug_bounds(button).unwrap();
+            cx.simulate_click(b.center(), Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+            assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+        }
+    } else {
+        assert!(cx.debug_bounds("ade-files-toolbar").is_some());
+    }
     assert!(cx.debug_bounds("ade-files-nav-back").is_some());
     assert!(cx.debug_bounds("ade-files-nav-forward").is_some());
     assert!(cx.debug_bounds("ade-files-crumbs").is_some());
@@ -82,7 +120,13 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
 
     // Clicking the magnifying glass replaces breadcrumbs inline in Row 2 with
     // the search box while keeping Back/Forward on the left; Esc closes it.
-    let toolbar_bounds = cx.debug_bounds("ade-files-toolbar").unwrap();
+    let toolbar_bounds = cx
+        .debug_bounds(if custom {
+            "ade-files-browser"
+        } else {
+            "ade-files-toolbar"
+        })
+        .unwrap();
     let search_btn = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
     cx.simulate_click(search_btn, Modifiers::none());
     draw(cx);
@@ -106,14 +150,20 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     let more_btn = cx.debug_bounds("inspector-computer-more").unwrap().center();
     cx.simulate_click(more_btn, Modifiers::none());
     draw(cx);
-    let list_item = cx.debug_bounds("inspector-menu-view-list").unwrap().center();
+    let list_item = cx
+        .debug_bounds("inspector-menu-view-list")
+        .unwrap()
+        .center();
     cx.simulate_click(list_item, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-files-list").is_some());
     assert!(cx.debug_bounds("ade-files-grid").is_none());
     view.read_with(cx, |s, cx| {
-        assert_eq!(s.prefs.store.read(cx).state.ade_files_view, AdeFilesView::List);
+        assert_eq!(
+            s.prefs.store.read(cx).state.ade_files_view,
+            AdeFilesView::List
+        );
     });
 
     // Switch to Outline (Tree) view via `...`: reuses Explorer where folders
@@ -121,22 +171,38 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     let more_btn = cx.debug_bounds("inspector-computer-more").unwrap().center();
     cx.simulate_click(more_btn, Modifiers::none());
     draw(cx);
-    let tree_item = cx.debug_bounds("inspector-menu-view-tree").unwrap().center();
+    let tree_item = cx
+        .debug_bounds("inspector-menu-view-tree")
+        .unwrap()
+        .center();
     cx.simulate_click(tree_item, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-files-tree").is_some());
     assert!(cx.debug_bounds("ade-files-count").is_none());
-    assert!(
-        cx.debug_bounds("tree-row-glyph:dashboard").is_none(),
-        "Tree view folder rows use the disclosure chevron only (no folder glyph)"
+    // The native view only has the disclosure. Afterglow explicitly
+    // requests a glyph for folders too. Both bind to the same folder.
+    assert_eq!(
+        cx.debug_bounds("tree-row-glyph:dashboard").is_some(),
+        custom
     );
+    if custom {
+        let first = cx.debug_bounds("tree-row-name:dashboard").unwrap();
+        let second = cx.debug_bounds("tree-row-name:README.md").unwrap();
+        assert!(
+            (f32::from(second.center().y - first.center().y).abs() - 36.).abs() < 1.0,
+            "{first:?} {second:?}"
+        );
+    }
     assert!(
         cx.debug_bounds("tree-row-glyph:README.md").is_some(),
         "Tree view file rows render the unified `FileIcon::file` glyph"
     );
     view.read_with(cx, |s, cx| {
-        assert_eq!(s.prefs.store.read(cx).state.ade_files_view, AdeFilesView::Tree);
+        assert_eq!(
+            s.prefs.store.read(cx).state.ade_files_view,
+            AdeFilesView::Tree
+        );
     });
 
     // Switch back to Icons (Grid) via inline Computer Settings, then return to Files.
@@ -158,7 +224,10 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     draw(cx);
     assert!(cx.debug_bounds("ade-files-grid").is_some());
 
-    let folder_tile = cx.debug_bounds("ade-files-item:dashboard").unwrap().center();
+    let folder_tile = cx
+        .debug_bounds("ade-files-item:dashboard")
+        .unwrap()
+        .center();
     cx.simulate_click(folder_tile, Modifiers::none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
@@ -190,7 +259,10 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     cx.simulate_click(fwd_btn, Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_some());
-    assert!(cx.debug_bounds("ade-files-item:dashboard/dashboard.html").is_some());
+    assert!(
+        cx.debug_bounds("ade-files-item:dashboard/dashboard.html")
+            .is_some()
+    );
 
     // Click `dashboard.html` -> opens Surface::Preview keeping the exact same
     // Row 2 `<` `>` + `root › dashboard › dashboard.html` breadcrumb format.
@@ -229,6 +301,14 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
         "preview header keeps the full folder › file breadcrumb trail"
     );
 
+    if custom {
+        let panel = cx.debug_bounds("context-preview-bar").unwrap();
+        let back = cx.debug_bounds("context-preview-back").unwrap();
+        assert!(
+            back.top() > panel.center().y,
+            "custom navigation sits below the live editor"
+        );
+    }
     // Click `<` Back in the preview bar -> returns to `dashboard/` in Grid mode,
     // and `>` Forward re-opens `dashboard.html`.
     let back = cx.debug_bounds("context-preview-back").unwrap().center();
@@ -668,6 +748,17 @@ fn ade_files_browser_grid_plan_a_fixed_pitch_and_reflow_glide(cx: &mut TestAppCo
 fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
     cx: &mut TestAppContext,
 ) {
+    check_live_editor(cx,false);
+}
+
+#[gpui::test]
+fn afterglow_changes_the_preview_frame_without_reopening_markdown_or_images(
+    cx: &mut TestAppContext,
+) {
+    check_live_editor(cx, true);
+}
+
+fn check_live_editor(cx: &mut TestAppContext, custom: bool) {
     let (view, cx) = setup(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     command(
@@ -691,9 +782,9 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
     std::fs::write(root.join("media/sample.png"), png.into_inner()).unwrap();
 
     view.update_in(cx, |s, w, cx| {
-        s.session.docs.update(cx, |d, _| {
-            d.begin(Intent::OpenFolder(root.clone()))
-        });
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())));
         s.receive(w, cx);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -707,7 +798,10 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         }) {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "folder failed to list");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "folder failed to list"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
@@ -729,7 +823,10 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         if cx.debug_bounds("ade-files-item:notes/guide.md").is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "notes subfolder did not list");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "notes subfolder did not list"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let md_tile = cx
@@ -745,10 +842,30 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         if cx.debug_bounds("context-preview-bar").is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "markdown preview did not open");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "markdown preview did not open"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+    if custom {
+        settle_cloud(&view, cx, "loaded Markdown", &|s, cx| {
+            s.session.docs.read(cx).opened().is_some() && !s.files(cx).busy()
+        });
+        let identity = |s: &Shell, cx: &App| {
+            (
+                s.editor.entity_id(),
+                s.editor.read(cx).front.entity_id(),
+                s.session.docs.read(cx).active_slot(),
+            )
+        };
+        let original = view.read_with(cx, identity);
+        let before = cx.debug_bounds("context-preview-back").unwrap();
+        use_afterglow(&view, cx, true);
+        assert_eq!(view.read_with(cx, identity), original);
+        assert!(cx.debug_bounds("context-preview-back").unwrap().top() > before.bottom());
+    }
     // Unified Row 2 breadcrumb path bar format: `<` `>` + `root › notes › guide.md`.
     assert!(cx.debug_bounds("context-preview-forward").is_some());
     assert!(cx.debug_bounds("context-preview-crumbs").is_some());
@@ -774,7 +891,10 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         if cx.debug_bounds("context-preview-bar").is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "forward did not reopen markdown preview");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "forward did not reopen markdown preview"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
@@ -796,7 +916,10 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         if cx.debug_bounds("ade-files-item:media/sample.png").is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "media subfolder did not list");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "media subfolder did not list"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let png_tile = cx
@@ -812,8 +935,80 @@ fn ade_files_browser_opens_markdown_and_image_previews_and_returns_cleanly(
         if cx.debug_bounds("context-preview-bar").is_some() {
             break;
         }
-        assert!(std::time::Instant::now() < deadline, "image preview did not open");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "image preview did not open"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+}
+
+#[gpui::test]
+fn afterglow_right_pages_keep_their_native_routes_and_clear_styles_on_workspace_switch(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::WorkspaceView;
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    use_afterglow(&view, cx, true);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.sidebar.clone());
+    sidebar.update(cx, |s, cx| {
+        s.open_url("https://example.invalid/".into(), cx)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let button = |key, cx: &mut VisualTestContext| {
+        cx.debug_bounds(key)
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .center()
+    };
+    assert!(button("context-browser-open-external", cx).x < button("context-browser-reload", cx).x);
+    let target = button("context-browser-back", cx);
+    cx.simulate_click(target, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Files, cx)));
+    let target = button("inspector-tab-history", cx);
+    cx.simulate_click(target, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("drawer-git-page").is_some());
+    view.update(cx, |s, cx| {
+        s.context.source_control.update(cx, |git, cx| {
+            use crate::platform::git::{Change, Snapshot};
+            git.receive_snapshot_for_test(
+                Snapshot {
+                    branch: "main".into(),
+                    head: "demo".into(),
+                    changes: vec![Change {
+                        path: "draft.md".into(),
+                        original: None,
+                        index: ' ',
+                        worktree: 'M',
+                    }],
+                    ..Default::default()
+                },
+                cx,
+            );
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("drawer-history-record").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.context.source_control.read(cx).drawer_skin.is_some())
+    });
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.context.source_control.read(cx).drawer_skin.is_none())
+    });
+    assert!(cx.debug_bounds("drawer-git-page").is_none());
 }

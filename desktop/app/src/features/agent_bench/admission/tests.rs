@@ -39,6 +39,7 @@ impl AgentBenchItem for Item {
     }
     fn retained(&self, _: &App) -> RetainedItem {
         match self.kind {
+            ItemKind::Panel=>RetainedItem::Panel{package:"test".into(),panel:"poster".into(),instance:"1".into()},
             ItemKind::Terminal => RetainedItem::Terminal {
                 title: "Prepared".into(),
                 runtime: None,

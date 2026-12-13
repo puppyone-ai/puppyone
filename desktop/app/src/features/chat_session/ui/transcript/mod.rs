@@ -3,20 +3,21 @@
 //! and keyboard bindings.
 mod activity;
 mod assistant_message;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod component_tests;
 mod fade;
 mod jump_latest;
 mod live_tail;
 mod message_footer;
+mod message_layout;
 mod parts;
-mod scroll_state;
-mod stream;
-mod sync;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod component_tests;
 #[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
 #[path = "tests/perf_bench.rs"]
 mod perf_bench_tests;
+mod scroll_state;
+mod stream;
+mod sync;
 pub mod transcript_layout;
 // Which rows a turn shows is core's; the layout and drawing are here.
 pub use crate::features::chat_session::domain::transcript_rows;

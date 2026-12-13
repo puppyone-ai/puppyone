@@ -74,6 +74,9 @@ pub(in crate::app) struct ActiveComputerBadge {
 /// Dedicated outer right-drawer view for `WorkspaceView::Agent` (ADE View).
 pub(super) struct ContextDrawer {
     context: ContextHandles,
+    templates: Entity<crate::features::ui_templates::TemplateStore>,
+    skin_retry: bool,
+    agent_shell: bool,
     files_browser: Entity<FilesBrowser>,
     browser: Entity<BrowserPane>,
     preferences: Entity<PreferencesStore>,
@@ -102,6 +105,8 @@ impl ContextDrawer {
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
+        let templates = crate::features::ui_templates::global(cx);
+        cx.observe(&templates, |s, _, cx| s.sync_skin(cx)).detach();
         let explorer = context.explorer.clone();
         let prefs = preferences.clone();
         let fb_panes = panes.clone();
@@ -134,11 +139,18 @@ impl ContextDrawer {
             .detach();
         cx.observe(&context.host_tools, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+        cx.observe(&preferences, |s, _, cx| {
+            s.sync_skin(cx);
+            cx.notify();
+        })
+        .detach();
         let machines = crate::features::cloud::global_machines(cx);
         cx.observe(&machines, |_, _, cx| cx.notify()).detach();
-        Self {
+        let mut drawer = Self {
             context,
+            skin_retry: false,
+            agent_shell: false,
+            templates,
             files_browser,
             browser,
             preferences,
@@ -151,7 +163,49 @@ impl ContextDrawer {
             actions_menu_open: false,
             preview_crumbs_menu_open: false,
             settings_appearance_open: false,
+        };
+        drawer.sync_skin(cx);
+        drawer
+    }
+
+    /// Commit the same immutable snapshot to the parent and cached browser.
+    /// Never move the active drop target while a file is in flight.
+    fn sync_skin(&mut self, cx: &mut Context<Self>) {
+        let choice = &self
+            .preferences
+            .read(cx)
+            .state
+            .experimental
+            .workbench_template;
+        let skin = self.templates.read(cx).skin(choice.as_deref());
+        if std::sync::Arc::ptr_eq(&self.files_browser.read(cx).skin, &skin) {
+            return;
         }
+        if cx.has_active_drag() {
+            if !self.skin_retry {
+                self.skin_retry = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(100))
+                        .await;
+                    let _ = this.update(cx, |s, cx| {
+                        s.skin_retry = false;
+                        s.sync_skin(cx);
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        self.files_browser.update(cx, |s, cx| {
+            s.apply_skin(skin.clone(), cx);
+        });
+        self.browser.update(cx, |b, cx| {
+            b.skin = skin;
+            cx.notify();
+        });
+        self.sync_borrowed_views(cx);
+        cx.notify();
     }
 
     pub fn clear_collapsing(&mut self, cx: &mut Context<Self>) {
@@ -166,9 +220,52 @@ impl ContextDrawer {
         cx.notify();
     }
 
-    pub fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
-        if self.surface != surface {
+    // Only style the borrowed instance currently mounted in the Agent
+    // drawer. A switch to the Files shell must also clear every override.
+    fn sync_borrowed_views(&self, cx: &mut App) {
+        use po_ui_templates::surface::Region::*;
+        let skin = self.files_browser.read(cx).skin.clone();
+        let defaults = crate::features::ui_templates::official();
+        let active = self.agent_shell.then_some(self.surface);
+        let changed = |region| skin.layout(region) != defaults.layout(region);
+        macro_rules! bind {
+            ($owner:ident, $surface:ident, $enabled:expr) => {{
+                let view = &self.context.$owner;
+                let wanted = active == Some(Surface::$surface) && ($enabled);
+                let current = &view.read(cx).drawer_skin;
+                if wanted != current.is_some()
+                    || current
+                        .as_ref()
+                        .is_some_and(|old| !std::sync::Arc::ptr_eq(old, &skin))
+                {
+                    view.update(cx, |s, cx| {
+                        s.drawer_skin = wanted.then(|| skin.clone());
+                        cx.notify();
+                    });
+                }
+            }};
+        }
+        // Keep a page wallpaper visible underneath default tree rows too.
+        bind!(
+            explorer,
+            Files,
+            changed(FileTree) || skin.has_background(Files) || skin.has_background(Drawer)
+        );
+        bind!(source_control, Git, changed(Git) || changed(Record));
+        bind!(
+            cloud_history,
+            CloudHistory,
+            changed(History) || changed(Record)
+        );
+        bind!(host_tools, HostTools, changed(HostTools));
+        bind!(cloud_screen, Screen, changed(Screen) || changed(Drawer));
+    }
+
+    pub fn set_surface(&mut self, surface: Surface, agent_shell: bool, cx: &mut Context<Self>) {
+        if self.surface != surface || self.agent_shell != agent_shell {
+            self.agent_shell = agent_shell;
             self.surface = surface;
+            self.sync_borrowed_views(cx);
             self.actions_menu_open = false;
             self.preview_crumbs_menu_open = false;
             self.settings_appearance_open = false;
@@ -278,7 +375,11 @@ impl ContextDrawer {
         {
             cloud_entries.insert(
                 0,
-                (pid.to_owned(), tr("cloud.home.location.cloud").to_owned(), false),
+                (
+                    pid.to_owned(),
+                    tr("cloud.home.location.cloud").to_owned(),
+                    false,
+                ),
             );
         }
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _, _)| id.as_str()).collect();
@@ -374,16 +475,14 @@ impl ContextDrawer {
                 tr(crate::platform::conventions::Conventions::current().this_computer_label_key)
                     .to_owned()
             });
-        let busy = sessions_entity
-            .as_ref()
-            .is_some_and(|sessions| {
-                let s = sessions.read(cx);
-                s.library()
-                    .cards
-                    .iter()
-                    .filter(|c| c.machine == Machine::Local)
-                    .any(|c| s.card_busy(c))
-            });
+        let busy = sessions_entity.as_ref().is_some_and(|sessions| {
+            let s = sessions.read(cx);
+            s.library()
+                .cards
+                .iter()
+                .filter(|c| c.machine == Machine::Local)
+                .any(|c| s.card_busy(c))
+        });
         ResolvedComputer {
             key: "local".into(),
             label: local_label,
@@ -396,7 +495,6 @@ impl ContextDrawer {
         }
     }
 
-
     /// Workspace-relative path of the active or loading document in `Preview`.
     fn preview_path(&self, cx: &App) -> Option<PathBuf> {
         let docs = self.context.docs.read(cx);
@@ -406,7 +504,6 @@ impl ContextDrawer {
             .or_else(|| docs.opened().map(|(_, p)| p))?;
         (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
     }
-
 }
 
 impl Render for ContextDrawer {
@@ -423,22 +520,13 @@ impl Render for ContextDrawer {
                 .child(self.context.host_tools.clone())
                 .into_any_element();
         }
+        use po_ui_templates::surface::{Region, Slot};
+        let skin = self.files_browser.read(cx).skin.clone();
+        let root = skin.root(Region::Drawer);
         let body = match self.surface {
             Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
             Surface::Preview => match self.preview_path(cx) {
-                Some(relative) => v_flex()
-                    .size_full()
-                    .bg(cx.palette().canvas)
-                    .child(self.render_preview_path(relative, cx))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(self.context.editor.clone()),
-                    )
-                    .into_any_element(),
+                Some(relative) => self.render_preview(relative, cx),
                 None => self.render_empty_preview(cx),
             },
             Surface::Browser => self.browser.clone().into_any_element(),
@@ -474,14 +562,21 @@ impl Render for ContextDrawer {
                 .cached(fill())
                 .into_any_element(),
         };
-        v_flex()
+        let frame = v_flex()
             .id("inspector-drawer")
             .debug_selector(|| "inspector-drawer".into())
             .size_full()
             .pl(seam_inset)
             .bg(self.surface_bg(cx))
-            .child(self.render_header(cx))
-            .child(div().relative().flex_1().min_h_0().w_full().child(body))
+            .relative()
+            .overflow_hidden()
+            .when(root.slot == Slot::Row, |d| d.flex_row())
+            .gap(px(root.gap as f32))
+            .children(skin.background(Region::Drawer));
+        root.paint
+            .without_background()
+            .apply(frame, false)
+            .children(self.render_frame(root, body, cx))
             .into_any_element()
     }
 }

@@ -7,6 +7,21 @@ use core::prelude::v1::test;
 fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion(
     cx: &mut TestAppContext,
 ) {
+    check_stable_stream(cx, None);
+}
+
+#[gpui::test]
+fn studio_stream_stays_stable_through_partial_code_fence_and_completion(cx: &mut TestAppContext) {
+    check_stable_stream(cx, Some(crate::features::ui_templates::studio_skin()));
+}
+#[gpui::test]
+fn afterglow_stream_keeps_row_height_and_identity_after_completion(cx: &mut TestAppContext) {
+    check_stable_stream(cx, Some(crate::features::ui_templates::afterglow_skin()));
+}
+fn check_stable_stream(
+    cx: &mut TestAppContext,
+    skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
+) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
@@ -42,6 +57,15 @@ fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion
     show(&view, stream_text("第一段中文说明文字。\n", false), cx);
     settle_stream(cx);
     let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
+    if let Some(skin) = skin {
+        view.update(cx, |s, cx| s.set_skin(skin, cx));
+        draw(cx);
+        assert!(cx.debug_bounds("agent-template-indicator").is_some());
+        assert_eq!(
+            row_id,
+            view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone())
+        );
+    }
     let row_sel = leak(format!("agent-row:{row_id}"));
     let h_single = cx.debug_bounds(row_sel).expect("row bounds").size.height;
 
@@ -142,6 +166,19 @@ fn live_tail_disappearance_does_not_reset_scroll_when_scrolled_up(cx: &mut TestA
     assert!(!view.read_with(cx, |v, _| v.following()));
     let before_top = view.read_with(cx, |v, _| v.list.logical_scroll_top());
     assert!(before_top.item_ix > 0, "scrolled mid-list: {before_top:?}");
+
+    view.update(cx, |v, cx| {
+        v.set_skin(crate::features::ui_templates::studio_skin(), cx)
+    });
+    draw(cx);
+    draw(cx);
+    let themed = view.read_with(cx, |v, _| v.list.logical_scroll_top());
+    assert_eq!(
+        (before_top.item_ix, before_top.offset_in_item),
+        (themed.item_ix, themed.offset_in_item),
+        "restyling a scrolled conversation must preserve its anchor"
+    );
+    assert!(!view.read_with(cx, |v, _| v.following()));
 
     // Now the live-tail disappears (working becomes false -> next.len() < previous.len()).
     let projection_idle = projected(events);

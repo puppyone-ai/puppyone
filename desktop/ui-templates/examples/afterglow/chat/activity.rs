@@ -1,0 +1,40 @@
+use gpui_kit::{Styled, px, rgb, rgba};
+use po_ui_templates::surface::*;
+pub fn view() -> Widget {
+    activity()
+        .rounded_md()
+        .px_3()
+        .py_1()
+        .bg(rgba(0x20173edb))
+        .border_1()
+        .border_color(rgba(0xb790ff99))
+        .child(
+            stack()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(activity_icon())
+                .child(
+                    activity_title()
+                        .text_size(px(13.))
+                        .text_color(rgb(0xffc692)),
+                )
+                .child(
+                    activity_duration()
+                        .text_size(px(11.))
+                        .text_color(rgb(0x72f2eb)),
+                )
+                .child(
+                    activity_status()
+                        .text_size(px(11.))
+                        .text_color(rgb(0xe7ceff)),
+                )
+                .child(expand_button()),
+        )
+        .child(
+            activity_summary()
+                .text_size(px(12.))
+                .text_color(rgb(0xcdc4e1)),
+        )
+        .child(activity_body())
+}

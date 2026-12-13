@@ -5795,3 +5795,571 @@ fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext
     assert_eq!(colors_sent(&saves)[2], "#5C8A8A");
     assert!(!unsynced(&view, cx));
 }
+
+/// A new package id and view id, not known to LeftSidebarLayout. Position,
+/// height, action order and reload all go through real GPUI layout.
+#[gpui::test]
+fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestAppContext) {
+    use crate::features::{
+        settings::{LeftSidebarLayout, Page},
+        ui_templates,
+    };
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1280.), px(780.)));
+    let root = tempfile::tempdir().unwrap();
+    let package = root.path().join("roomy");
+    let views = package.join("agent_sidebar");
+    std::fs::create_dir_all(&views).unwrap();
+    std::fs::write(
+        package.join("manifest.json"),
+        r#"{"schema_version":1,"target":"agent_sidebar","id":"roomy","views":["focus"]}"#,
+    )
+    .unwrap();
+    let file = views.join("focus.json");
+    let mut data = serde_json::json!({
+        "layout":{"kind":"column","children":[
+            {"kind":"machine_header"},{"kind":"search_box"},{"kind":"chat_list"},
+            {"kind":"computer_grid","gap_px":8},{"kind":"account_footer"}
+        ]},
+        "source":"selected_machine", "rows":"single_line",
+        "machine_header":{"height_px":40,"trailing_gap_px":8,"after_title":[],"trailing":["new_chat","more"]}
+    });
+    std::fs::write(&file, data.to_string()).unwrap();
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let card = sessions.update_in(cx, |s, w, cx| {
+        let id = s.add_saved_session_for_test("Keep this session", None);
+        s.show_for_test(&id, w, cx);
+        id
+    });
+    let templates = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                    p.experimental.left_sidebar_template = Some(("roomy".into(), "focus".into()));
+                },
+                cx,
+            )
+        });
+        ui_templates::global(cx)
+    });
+    templates.update(cx, |s, cx| s.watch_directory(root.path().to_owned(), cx));
+    let reload = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    reload(cx);
+    let height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("agent-sidebar-rail-header-local")
+            .unwrap()
+            .size
+            .height
+    };
+    assert_eq!(height(cx), px(40.));
+    let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
+    let list = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    assert!(grid.top() >= list.bottom() - px(0.5));
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    let new_chat = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .unwrap();
+    assert_eq!(more.left() - new_chat.right(), px(8.));
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+
+    std::fs::write(&file, "{").unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(40.));
+    assert!(templates.read_with(cx, |store, _| store.diagnostic().is_some()));
+    data["machine_header"]["height_px"] = 42.into();
+    std::fs::write(&file, data.to_string()).unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(42.));
+    assert!(templates.read_with(cx, |store, _| store.diagnostic().is_none()));
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    let new_chat = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .unwrap();
+    cx.simulate_click(new_chat.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_ne!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card)
+    );
+    assert!(sessions.read_with(cx, |s, _| s.card_for_test("Keep this session").is_some()));
+    std::fs::remove_dir_all(&package).unwrap();
+    reload(cx);
+    assert_eq!(height(cx), px(32.));
+    let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
+    assert!(grid.bottom() <= cx.debug_bounds("agent-sidebar-scroll-frame").unwrap().top());
+
+    // Even when a selected pack has gone missing, recovery lives in Settings.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let rail = cx
+        .debug_bounds("experimental-left-sidebar-layout-computer-rail")
+        .unwrap();
+    cx.simulate_click(rail.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        let state = &s.prefs.store.read(cx).state.experimental;
+        assert!(state.left_sidebar_template.is_none());
+        assert_eq!(state.left_sidebar_layout, LeftSidebarLayout::ComputerRail);
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+}
+
+#[gpui::test]
+fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::ui_templates;
+    use gpui_kit::{Styled, base::StyledExt};
+    use po_ui_templates::sidebar::{self as sdk, SelectedMachine, SingleLine};
+    use std::fs;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1280.), px(780.)));
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("night/agent_sidebar");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.parent().unwrap().join("manifest.json"),
+        r#"{"schema_version":1,"target":"agent_sidebar","id":"night","views":["express"]}"#,
+    )
+    .unwrap();
+    image::RgbImage::from_pixel(16, 32, image::Rgb([15u8, 20, 35]))
+        .save(dir.join("wallpaper.jpg"))
+        .unwrap();
+    let publish = |flip: bool| {
+        let label = sdk::text("Title").text_size(px(22.)).font_bold();
+        let number = sdk::text("07").size_10().rounded_full().border_2();
+        let row = sdk::stack()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px_4()
+            .py_3();
+        let row = if flip {
+            row.child(number).child(label)
+        } else {
+            row.child(label).child(number)
+        };
+        let template = sdk::sidebar()
+            .child(sdk::wallpaper("wallpaper.jpg").size_full())
+            .child(row)
+            .child(sdk::machine_header())
+            .child(sdk::search_box())
+            .child(sdk::chat_list(SelectedMachine, SingleLine).flex_1())
+            .child(sdk::computer_grid())
+            .child(sdk::account_footer())
+            .export()
+            .unwrap();
+        fs::write(
+            dir.join("express.json"),
+            serde_json::to_vec(&template).unwrap(),
+        )
+        .unwrap();
+    };
+    publish(false);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_template = Some(("night".into(), "express".into()));
+                },
+                cx,
+            )
+        });
+        ui_templates::global(cx).update(cx, |t, cx| t.watch_directory(root.path().to_owned(), cx));
+    });
+    for flip in [false, true] {
+        if flip {
+            publish(true);
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        draw(cx);
+        let number = cx.debug_bounds("template-label-07").unwrap();
+        let label = cx.debug_bounds("template-label-Title").unwrap();
+        let header = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
+        assert_eq!(number.size, size(px(40.), px(40.)));
+        assert_eq!(number.left() < label.left(), flip);
+        assert!(number.bottom() <= header.top());
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-wallpaper").unwrap().size,
+            cx.debug_bounds("agent-sidebar").unwrap().size
+        );
+    }
+    let more = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-local")
+        .unwrap();
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+}
+
+#[gpui::test]
+fn community_panel_keeps_its_tab_across_reload_and_removal(cx: &mut TestAppContext) {
+    use crate::features::{
+        agent_bench::{ItemKind, RetainedItem},
+        ui_templates::install_for_test,
+    };
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let tmp = tempfile::tempdir().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("desk");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut b = Bundle {
+        id: "desk".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    b.panels.insert(
+        "time".into(),
+        panel()
+            .child(local_time())
+            .child(toggle_details())
+            .child(details().child(running_count()).child(waiting_count()))
+            .child(new_chat_button())
+            .export(Region::Panel)
+            .unwrap(),
+    );
+    std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        install_for_test(cx, tmp.path())
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let (wb, launcher, sessions) = view.read_with(cx, |s, _| {
+        (
+            s.agent.bench.clone(),
+            s.agent.launcher.clone(),
+            s.agent.sessions.clone(),
+        )
+    });
+    let tab = wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    assert!(cx.debug_bounds("launcher-panel-picker").is_some());
+    view.update_in(cx, |_, window, cx| {
+        launcher.update(cx, |l, cx| {
+            l.open_panel(tab.group.unwrap(), tab.tab, "desk", "time", window, cx)
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let saved = wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    assert_eq!(saved.kind, Some(ItemKind::Panel));
+    assert!(
+        matches!(&saved.retained,Some(RetainedItem::Panel{panel,instance,..}) if panel=="time"&&!instance.is_empty())
+    );
+    assert_eq!(sessions.read_with(cx, |s, _| s.rows_for_test()).len(), 1);
+    assert!(cx.debug_bounds("panel-Clock").is_some());
+    assert!(cx.debug_bounds("panel-RunningCount").is_none());
+    let point = cx.debug_bounds("panel-toggle").unwrap().center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-RunningCount").is_some());
+    cx.update(|_, cx| install_for_test(cx, empty.path()));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-missing").is_some());
+    cx.update(|_, cx| install_for_test(cx, tmp.path()));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-WaitingCount").is_some());
+    assert_eq!(
+        wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].retained.clone()),
+        saved.retained
+    );
+    let card = sessions.read_with(cx, |s, _| s.shown().unwrap().to_owned());
+    let point = cx.debug_bounds("panel-open-chat").unwrap().center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(wb.read_with(cx, |w, _| w.active_blank_launcher().is_some()));
+    assert_eq!(sessions.read_with(cx, |s, _| s.rows_for_test()).len(), 1);
+
+    // A stale menu cannot consume a draft that was typed after it opened.
+    let (group, draft) = wb.read_with(cx, |s, _| s.active_blank_launcher().unwrap());
+    wb.update_in(cx, |s, w, cx| s.focus_active(w, cx));
+    cx.simulate_input("unfinished");
+    launcher.update_in(cx, |s, w, cx| {
+        s.open_panel(group, draft, "desk", "time", w, cx)
+    });
+    assert_eq!(
+        wb.read_with(cx, |s, _| s.active_blank_launcher()),
+        Some((group, draft))
+    );
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let shown = wb.read_with(cx, |w, cx| {
+        w.global_tabs(cx)
+            .into_iter()
+            .find(|t| t.tab == tab.tab)
+            .unwrap()
+    });
+    let group = shown.group.unwrap();
+    let name = Box::leak(format!("workbench-pane-name-{group}").into_boxed_str());
+    let point = cx.debug_bounds(name).unwrap().center();
+    cx.simulate_mouse_move(point, None, Modifiers::none());
+    draw(cx);
+    let close = Box::leak(format!("workbench-pane-close-{group}").into_boxed_str());
+    let point = cx
+        .debug_bounds(close)
+        .expect("panel offers to close")
+        .center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(wb.read_with(cx, |w, cx| {
+        w.global_tabs(cx).iter().all(|t| t.tab != tab.tab)
+    }));
+    assert!(sessions.read_with(cx, |s, _| s.rows_for_test()).is_empty());
+}
+
+#[gpui::test]
+fn theme_changes_leave_a_chat_a_terminal_and_a_poster_in_their_own_panes(cx: &mut TestAppContext) {
+    use crate::features::{
+        agent_bench::{AgentBenchEvent, Edge, ItemKind, RetainedItem},
+        terminal::{TerminalItem, TerminalView},
+        ui_templates::install_for_test,
+    };
+    use crate::platform::terminal::Terminal;
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("desk");
+    std::fs::create_dir_all(&path).unwrap();
+    let mut bundle = Bundle {
+        id: "desk".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    bundle.panels.insert(
+        "poster".into(),
+        panel()
+            .child(text("My own page"))
+            .export(Region::Panel)
+            .unwrap(),
+    );
+    bundle.templates.insert(
+        Region::PaneHeader,
+        header_actions()
+            .child(split_down())
+            .child(split_right())
+            .child(close_pane())
+            .export(Region::PaneHeader)
+            .unwrap(),
+    );
+    std::fs::write(
+        path.join("manifest.json"),
+        serde_json::to_vec(&bundle).unwrap(),
+    )
+    .unwrap();
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1600.), px(1040.)));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        install_for_test(cx, folder.path());
+    });
+    let (bench, launcher, sessions) = view.read_with(cx, |s, _| {
+        (
+            s.agent.bench.clone(),
+            s.agent.launcher.clone(),
+            s.agent.sessions.clone(),
+        )
+    });
+    let card = sessions.update_in(cx, |s, window, cx| {
+        let card = s.add_saved_session_for_test("Keep this chat", None);
+        s.show_for_test(&card, window, cx);
+        card
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let chat = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let split = |cx: &mut VisualTestContext, tab, edge| {
+        bench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Split { tab, edge }));
+        cx.run_until_parked();
+        draw(cx);
+        bench.read_with(cx, |w, _| w.active_blank_launcher().expect("new pane"))
+    };
+    let (g, term) = split(cx, chat, Edge::Right);
+    let terminal = view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal.clone(), "repo".into(), None);
+        bench.update(cx, |b, cx| {
+            b.place(g, Some(term), std::rc::Rc::new(item), cx).unwrap()
+        });
+        terminal.downgrade()
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let (g, poster) = split(cx, term, Edge::Bottom);
+    launcher.update_in(cx, |s, w, cx| {
+        s.open_panel(g, poster, "desk", "poster", w, cx)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let original = bench.read_with(cx, |b, _| b.shown_panes().unwrap());
+    let ids = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(ids.len(), 3);
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("workbench-{name}-{g}").into_boxed_str())
+    };
+    for choice in [Some("desk"), None] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = choice.map(str::to_owned),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let center = cx.debug_bounds(selector("group-content")).unwrap().center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        draw(cx);
+        let down = cx.debug_bounds(selector("pane-split-down")).unwrap();
+        let right = cx.debug_bounds(selector("pane-split-right")).unwrap();
+        assert_eq!(down.left() < right.left(), choice.is_some());
+        assert!(cx.debug_bounds("panel-Text").is_some());
+        assert!(terminal.upgrade().is_some());
+        assert_eq!(sessions.read_with(cx, |s, _| s.tabs_for_test(&card)), ids);
+        bench.read_with(cx,|b,cx|{
+            assert!(b.shown_panes().unwrap().same(&original));
+            let tabs=b.global_tabs(cx);
+            assert!(tabs.iter().any(|t|t.tab==chat &&matches!(t.retained,Some(RetainedItem::Chat{..}))));
+            assert!(tabs.iter().any(|t|t.tab==term &&t.kind==Some(ItemKind::Terminal)));
+            assert!(tabs.iter().any(|t|t.tab==poster &&t.kind==Some(ItemKind::Panel)));
+        });
+    }
+}
+
+#[gpui::test]
+fn afterglow_more_does_not_activate_the_reordered_chat_card(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        crate::features::ui_templates::install_afterglow(cx);
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = Some("afterglow".into()),
+                cx,
+            )
+        })
+    });
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let id = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Saved target", None);
+        cx.notify();
+        id
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let row = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    let more = cx
+        .debug_bounds(Box::leak(
+            format!("agent-template-more-{id}").into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(more.left() > row.center().x);
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(!sessions.read_with(cx, |s, _| s.is_open_for_test(&id)));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(sessions.read_with(cx, |s, _| s.is_open_for_test(&id)));
+}
+
+#[gpui::test]
+fn afterglow_plus_creates_a_sibling_without_replacing_the_active_terminal(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::platform::terminal::Terminal;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let tab = workbench.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        workbench.update(cx, |wb, cx| {
+            wb.place(
+                tab.group.unwrap(),
+                Some(tab.tab),
+                std::rc::Rc::new(item),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows.len(), 1, "the terminal is listed: {rows:?}");
+
+    let card = sidebar.read_with(cx, |s, _| s.shown_for_test().unwrap());
+    let original = sidebar.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(original.len(), 1);
+    cx.update(|_, cx| crate::features::ui_templates::install_afterglow(cx));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = Some("afterglow".into()),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let button = cx.debug_bounds("template-add-terminal").unwrap();
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let next = sidebar.read_with(cx, |s, _| s.tabs_for_test(&card));
+    workbench.update(cx, |w, cx| w.shutdown(cx));
+    assert_eq!(next.len(), 2);
+    assert!(next.contains(&original[0]));
+}

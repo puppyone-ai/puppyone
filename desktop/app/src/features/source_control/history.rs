@@ -157,6 +157,7 @@ fn compact(value: u64) -> String {
 /// Cloud History sidebar, which maps Cloud commits to the same summaries
 /// (`CloudWorkspaceHistorySidebar` → `GitHistoryTimeline`).
 pub(super) trait TimelineHost: Sized + 'static {
+    fn record_skin(&self) -> Option<&crate::features::ui_templates::Skin>;
     fn timeline_rows(&self) -> &[TimelineRow];
     fn timeline_commits(&self) -> &[CommitSummary];
     /// The commit whose detail is open.
@@ -358,7 +359,18 @@ fn commit_row<H: TimelineHost>(host: &H, index: usize, cx: &mut Context<H>) -> A
                         .justify_center()
                         .gap(px(2.))
                         .overflow_hidden()
-                        .child(
+                        .child(if let Some(skin) = host.record_skin() {
+                            skin.record(
+                                message,
+                                Some(
+                                    div()
+                                        .truncate()
+                                        .child(commit.author_name.clone())
+                                        .into_any_element(),
+                                ),
+                                stat.map(IntoElement::into_any_element),
+                            )
+                        } else {
                             h_flex()
                                 .w_full()
                                 .min_w_0()
@@ -374,8 +386,9 @@ fn commit_row<H: TimelineHost>(host: &H, index: usize, cx: &mut Context<H>) -> A
                                         .group_hover(group, move |s| s.text_color(t.text))
                                         .child(message),
                                 )
-                                .children(stat),
-                        )
+                                .children(stat)
+                                .into_any_element()
+                        })
                         .children(files),
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.open_commit(index, cx))),
@@ -428,6 +441,12 @@ fn file_preview(change: &CommitChange, icon_theme: &str, t: crate::theme::Theme)
 }
 
 impl TimelineHost for SourceControl {
+    fn record_skin(&self) -> Option<&crate::features::ui_templates::Skin> {
+        self.drawer_skin.as_deref().filter(|skin| {
+            skin.custom(po_ui_templates::surface::Region::Record)
+                .is_some()
+        })
+    }
     fn timeline_rows(&self) -> &[TimelineRow] {
         &self.timeline
     }

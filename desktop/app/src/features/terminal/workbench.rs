@@ -140,6 +140,15 @@ impl TerminalItem {
 }
 
 impl AgentBenchItem for TerminalItem {
+    fn composing(&self, _: &mut Window, cx: &mut App) -> bool {
+        self.view.read(cx).editing()
+    }
+    fn set_skin(&self, skin: std::sync::Arc<crate::features::ui_templates::Skin>, cx: &mut App) {
+        self.view.update(cx, |s, cx| {
+            s.apply_skin(skin, &self.title, !self.ephemeral, cx)
+        });
+    }
+
     fn kind(&self) -> ItemKind {
         ItemKind::Terminal
     }
@@ -237,6 +246,8 @@ impl AgentBenchItem for TerminalItem {
     }
 
     fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
+        let bench = cx.weak_entity();
+        self.view.update(cx, |s, _| s.bench = Some(bench));
         cx.observe(&self.view, |_, _, cx| cx.notify())
     }
 }

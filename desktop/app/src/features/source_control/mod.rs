@@ -7,14 +7,14 @@
 //! the format-aware `diff` registry).
 mod cloud_history;
 pub(crate) use cloud_history::{relative_time, short_date};
+#[cfg(test)]
+#[path = "sidebar_tests.rs"]
+mod component_tests;
 mod diff;
 mod failure;
 mod history;
 mod panel_layout;
 mod refresh;
-#[cfg(test)]
-#[path = "sidebar_tests.rs"]
-mod component_tests;
 
 pub use cloud_history::{CloudHistory, CloudHistoryEvent};
 
@@ -291,6 +291,7 @@ const MAX_VISIBLE_ROWS: usize = 9;
 const SECTION_BODY_TOP_GAP: f32 = 2.;
 const SECTION_DIVIDER_HEIGHT: f32 = 12.;
 pub struct SourceControl {
+    pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     root: Option<PathBuf>,
     epoch: u64,
     cancel: Arc<AtomicBool>,
@@ -406,6 +407,7 @@ impl SourceControl {
         })
         .detach();
         Self {
+            drawer_skin: None,
             root: None,
             epoch: 0,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -972,13 +974,22 @@ impl SourceControl {
             "source-control.action.discardPath",
             &[("path", change.path.clone().into())],
         );
-        let entry = SidebarRow::new(SharedString::from(format!(
-            "git-row-{panel:?}-{}",
-            change.path
-        )))
-        .variant(RowVariant::List)
-        .leading(FileIcon::file(change.path.clone(), self.icon_theme.clone()))
-        .child(
+        let label = if let Some(skin) = self
+            .drawer_skin
+            .as_ref()
+            .filter(|s| s.custom(po_ui_templates::surface::Region::Record).is_some())
+        {
+            skin.record(
+                name,
+                Some(
+                    div()
+                        .truncate()
+                        .child(change.path.clone())
+                        .into_any_element(),
+                ),
+                Some(div().child(status.to_string()).into_any_element()),
+            )
+        } else {
             h_flex()
                 .flex_1()
                 .min_w_0()
@@ -993,8 +1004,16 @@ impl SourceControl {
                         .line_height(px(m.ui.micro))
                         .text_color(t.text_disabled)
                         .child(status.to_string()),
-                ),
-        )
+                )
+                .into_any_element()
+        };
+        let entry = SidebarRow::new(SharedString::from(format!(
+            "git-row-{panel:?}-{}",
+            change.path
+        )))
+        .variant(RowVariant::List)
+        .leading(FileIcon::file(change.path.clone(), self.icon_theme.clone()))
+        .child(label)
         // Every unstaged change can be discarded; an untracked file is
         // deleted (`discardWorkspaceGitPaths`).
         .when(owned && !staged && !change.conflict(), |row| {
@@ -1883,21 +1902,51 @@ impl Render for SourceControl {
                 .on_click(cx.listener(|s, _, _, cx| s.open_history(cx))),
             );
         }
-        let pane = pane.child(header).child(self.section_resize_tracking(cx));
+        use po_ui_templates::surface::{Region, Slot};
+        let tracker = self.section_resize_tracking(cx);
+        let body = self.render_changes_body(window, cx);
+        if let Some(skin) = &self.drawer_skin
+            && skin.custom(Region::Git).is_some()
+        {
+            return skin
+                .page(
+                    Region::Git,
+                    [
+                        (Slot::GitToolbar, header.into_any_element()),
+                        (
+                            Slot::ChangesViewport,
+                            v_flex()
+                                .size_full()
+                                .min_h_0()
+                                .child(tracker)
+                                .child(body)
+                                .into_any_element(),
+                        ),
+                    ],
+                )
+                .text_color(t.text)
+                .debug_selector(|| "drawer-git-page".into());
+        }
+        pane.child(header).child(tracker).child(body)
+    }
+}
+impl SourceControl {
+    fn render_changes_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
         if self.detail.is_some() {
-            return pane.child(self.detail_view(cx));
+            return self.detail_view(cx);
         }
         if self.history_open {
-            return pane.child(self.history_view(cx));
+            return self.history_view(cx).into_any_element();
         }
         if let Some(snapshot) = self.snapshot.clone() {
-            return pane.child(self.changes_list(&snapshot, window, cx));
+            return self.changes_list(&snapshot, window, cx).into_any_element();
         }
         let not_repo = self.root.is_some() && self.repository_absent;
         if not_repo {
             // `GitRepositorySetupAction`.
-            return pane.child(
-                Self::centered_note(tr("source-control.history.inactive"), t).child(
+            return Self::centered_note(tr("source-control.history.inactive"), t)
+                .child(
                     operation_button(
                         "git-init",
                         "plus",
@@ -1911,20 +1960,21 @@ impl Render for SourceControl {
                     )
                     .debug_selector(|| "git-init".into())
                     .on_click(cx.listener(|s, _, _, cx| s.operation(Operation::Init, cx))),
-                ),
-            );
+                )
+                .into_any_element();
         }
         if let Some(error) = self.error.clone() {
-            return pane.child(self.error_banner(error, cx));
+            return self.error_banner(error, cx).into_any_element();
         }
-        pane.child(Self::centered_note(
+        Self::centered_note(
             if self.root.is_some() {
                 tr("source-control.status.readingGit")
             } else {
                 tr("source-control.sync.noLocalRepository")
             },
             t,
-        ))
+        )
+        .into_any_element()
     }
 }
 

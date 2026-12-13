@@ -125,6 +125,18 @@ fn drag_selection_inside_cached_host_repaints_focuses_and_copies_across_messages
         "selecting text must move focus from sibling input to TranscriptView"
     );
 
+    let selected = view.read_with(cx, |v, cx| v.selection.selected_text(cx));
+    // Reflow the selected messages without losing the document range.
+    view.update(cx, |v, cx| {
+        v.set_skin(crate::features::ui_templates::studio_skin(), cx)
+    });
+    draw(cx);
+    assert!(view.read_with(cx, |v, cx| v.selection.has_selection(cx)));
+
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.selection.selected_text(cx)),
+        selected
+    );
     // Cmd+C copies user bubble, all 12 markdown paragraphs in order, code block, and final reply.
     cx.simulate_keystrokes("secondary-c");
     let copied = cx
@@ -153,6 +165,19 @@ fn drag_selection_inside_cached_host_repaints_focuses_and_copies_across_messages
             < copied.find("Final assistant reply").unwrap(),
         "reading order must never collide across messages: {copied:?}"
     );
+
+    // Return to the geometry used for the original pointer hit tests below.
+    view.update(cx, |v, cx| {
+        v.set_skin(crate::features::ui_templates::official(), cx)
+    });
+    draw(cx);
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.selection.selected_text(cx)),
+        selected
+    );
+    let final_row = cx
+        .debug_bounds(leak(format!("agent-row:{}", rows[2])))
+        .expect("final assistant row after restoring the official template");
 
     // Escape clears the selection cleanly without re-entrancy panics.
     cx.simulate_keystrokes("escape");

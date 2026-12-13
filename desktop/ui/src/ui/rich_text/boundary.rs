@@ -20,7 +20,10 @@ pub(super) struct PaintedRun {
 }
 
 #[inline]
-pub(super) fn to_layout_space(window_point: Point<Pixels>, visual_offset_y: Pixels) -> Point<Pixels> {
+pub(super) fn to_layout_space(
+    window_point: Point<Pixels>,
+    visual_offset_y: Pixels,
+) -> Point<Pixels> {
     Point::new(window_point.x, window_point.y - visual_offset_y)
 }
 
@@ -173,14 +176,19 @@ pub(super) fn copy_selected_text(
 
     // Project every visible run live against the current snapshot so Cmd+C is
     // always up to date even before the next paint pass.
+    let preserved = frame.reflow_ranges(snapshot.anchor(), snapshot.cursor());
     let mut visible_rows: Vec<(usize, String)> = Vec::new();
     for run in &frame.runs {
-        let Some(range) = project_run_range(
-            &run.text,
-            &run.layout,
-            to_layout_space(anchor_pt, run.visual_offset_y),
-            to_layout_space(cursor_pt, run.visual_offset_y),
-        ) else {
+        let range = match &preserved {
+            Some(ranges) => ranges.get(&(run.row_index, run.local_index)).cloned(),
+            None => project_run_range(
+                &run.text,
+                &run.layout,
+                to_layout_space(anchor_pt, run.visual_offset_y),
+                to_layout_space(cursor_pt, run.visual_offset_y),
+            ),
+        };
+        let Some(range) = range else {
             continue;
         };
         let slice = &run.text[range];
@@ -231,11 +239,7 @@ pub(super) fn stitch_offscreen_span(
     if start_b.row_index == end_b.row_index {
         let lo = start_b.suffix_start.min(end_b.prefix_end);
         let hi = start_b.suffix_start.max(end_b.prefix_end);
-        return start_b
-            .row_text
-            .get(lo..hi)
-            .unwrap_or_default()
-            .to_owned();
+        return start_b.row_text.get(lo..hi).unwrap_or_default().to_owned();
     }
     let mut sections = Vec::new();
     if !start_b.suffix().is_empty() {

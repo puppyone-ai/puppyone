@@ -1,0 +1,18 @@
+[package]
+name = "po-ui-templates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "puppyone-template"
+path = "cli/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+gpui-kit = "=0.8.0"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

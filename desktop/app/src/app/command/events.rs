@@ -1804,6 +1804,7 @@ impl Shell {
             // The Agent sidebar (`Sessions`) arranges panes and cards.
             AgentBenchEvent::PaneDropped { .. }
             | AgentBenchEvent::CardDropped { .. }
+            | AgentBenchEvent::NewTerminalBeside(_)
             | AgentBenchEvent::Split { .. }
             | AgentBenchEvent::Close(_)
             | AgentBenchEvent::GlobalTabClosed(_)

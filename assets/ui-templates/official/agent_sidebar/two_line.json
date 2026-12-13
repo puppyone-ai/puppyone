@@ -1,0 +1,21 @@
+{
+  "layout": {
+    "kind": "column",
+    "children": [
+      {
+        "kind": "new_chat_row"
+      },
+      {
+        "kind": "search_box"
+      },
+      {
+        "kind": "chat_list"
+      },
+      {
+        "kind": "account_footer"
+      }
+    ]
+  },
+  "source": "machine_sections",
+  "rows": "two_line"
+}

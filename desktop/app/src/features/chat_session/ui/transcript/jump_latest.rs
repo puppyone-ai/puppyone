@@ -22,6 +22,7 @@ use std::rc::Rc;
 type Handler = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(super) struct JumpLatestOverlay {
+    pub(super) fade: bool,
     list: ListState,
     scroll: ScrollBridge,
     on_jump: Handler,
@@ -34,6 +35,7 @@ impl JumpLatestOverlay {
         on_jump: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
+            fade: true,
             list,
             scroll,
             on_jump: Rc::new(on_jump),
@@ -150,7 +152,9 @@ impl Render for JumpLatestOverlay {
         div()
             .absolute()
             .inset_0()
-            .child(transcript_top_fade(&self.list, a.canvas))
+            .when(self.fade, |d| {
+                d.child(transcript_top_fade(&self.list, a.canvas))
+            })
             .child(crate::ui::scrollbar::vertical(
                 "agent-transcript-scrollbar",
                 &self.list,

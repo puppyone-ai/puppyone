@@ -8,7 +8,19 @@ use core::prelude::v1::test;
 fn ade_files_browser_empty_state_is_unified_across_icons_list_and_tree_and_creates_files(
     cx: &mut TestAppContext,
 ) {
+    check_empty_folder(cx, false);
+}
+
+#[gpui::test]
+fn afterglow_empty_folder_keeps_file_creation_in_every_view(cx: &mut TestAppContext) {
+    check_empty_folder(cx, true);
+}
+
+fn check_empty_folder(cx: &mut TestAppContext, custom: bool) {
     let (view, cx) = setup(cx);
+    if custom {
+        use_afterglow(&view, cx, true);
+    }
     cx.update(|_, cx| cx.set_reduce_motion(true));
     command(
         &view,

@@ -31,6 +31,11 @@ where
 /// unrecognized IDs without error so removed products render as "Removed Agent".
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RetainedItem {
+    Panel {
+        package: String,
+        panel: String,
+        instance: String,
+    },
     Launcher,
     Chat {
         #[serde(alias = "provider_id", deserialize_with = "deserialize_provider_id")]
@@ -60,6 +65,7 @@ impl RetainedItem {
         match self {
             Self::Launcher => None,
             Self::Chat { .. } => Some(ItemKind::Chat),
+            Self::Panel { .. } => Some(ItemKind::Panel),
             Self::Terminal { .. } => Some(ItemKind::Terminal),
         }
     }
@@ -70,7 +76,7 @@ impl RetainedItem {
         po_provider_catalog::install();
         match self {
             Self::Chat { runtime, .. } => !is_registered_provider(runtime.as_str()),
-            Self::Launcher | Self::Terminal { .. } => false,
+            Self::Launcher | Self::Panel { .. } | Self::Terminal { .. } => false,
         }
     }
 
@@ -83,7 +89,7 @@ impl RetainedItem {
             Self::Terminal { runtime, .. } => runtime
                 .as_ref()
                 .and_then(|id| provider_catalog::canonical_icon_key(id.as_str())),
-            Self::Launcher => None,
+            Self::Launcher | Self::Panel { .. } => None,
         }
     }
 
@@ -98,6 +104,7 @@ impl RetainedItem {
                 }
             }
             Self::Chat { title, .. } | Self::Terminal { title, .. } => title.clone(),
+            Self::Panel { package, panel, .. } => format!("{package} / {panel}"),
         }
     }
 }

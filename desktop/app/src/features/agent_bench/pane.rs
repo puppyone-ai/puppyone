@@ -169,7 +169,7 @@ impl AgentBench {
                         item.provider_icon_key()
                             .unwrap_or_else(|| SHELL_MARK.to_owned()),
                     ),
-                    RetainedItem::Launcher => None,
+                    RetainedItem::Launcher | RetainedItem::Panel { .. } => None,
                 };
                 (icon, item.title().into())
             }
@@ -442,38 +442,38 @@ impl AgentBench {
                         edge: Edge::Bottom,
                     });
                 let close_label = is_terminal.then_some("puppytwo.pane.closeTerminal");
-                let actions = h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(1.))
-                    .when_some(beside, |a, event| {
-                        a.child(pane_action(
+                use po_ui_templates::surface::{Region, Slot};
+                let skin = self.active_skin();
+                let header = skin.root(Region::PaneHeader);
+                let mut actions = header.paint.apply(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(f32::from(header.gap).min(6.))),
+                    false,
+                );
+                for node in &header.children {
+                    let (action, event, label) = match node.slot {
+                        Slot::SplitRight => (PaneAction::SplitRight, beside.clone(), None),
+                        Slot::SplitDown => (PaneAction::SplitDown, under.clone(), None),
+                        Slot::Close => (
+                            PaneAction::Close,
+                            Some(AgentBenchEvent::Close(tab)),
+                            close_label,
+                        ),
+                        _ => continue,
+                    };
+                    if let Some(event) = event {
+                        actions = actions.child(pane_action(
                             group,
-                            PaneAction::SplitRight,
+                            action,
                             event,
-                            None,
+                            label,
                             action_color,
                             cx,
-                        ))
-                    })
-                    .when_some(under, |a, event| {
-                        a.child(pane_action(
-                            group,
-                            PaneAction::SplitDown,
-                            event,
-                            None,
-                            action_color,
-                            cx,
-                        ))
-                    })
-                    .child(pane_action(
-                        group,
-                        PaneAction::Close,
-                        AgentBenchEvent::Close(tab),
-                        close_label,
-                        action_color,
-                        cx,
-                    ));
+                        ));
+                    }
+                }
                 pane_bar = pane_bar.child(actions);
             }
             bar = bar.child(pane_bar);

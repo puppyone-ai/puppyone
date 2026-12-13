@@ -46,7 +46,10 @@ impl CellPaint {
             text: if text.is_empty() { " ".into() } else { text },
             font,
             fg,
-            bg: (bg != ground(t)).then_some(bg),
+            // A program may explicitly paint the default RGB. Keep those
+            // cells opaque on top of artwork, also in alternate buffers.
+            bg: (selection.is_some() || cell.inverse() || cell.bgcolor() != vt100::Color::Default)
+                .then_some(bg),
             // The hovered link is underlined (`WebLinksAddon` decoration).
             underline: cell.underline() || linked,
         })

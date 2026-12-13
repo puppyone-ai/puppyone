@@ -1140,3 +1140,54 @@ fn closing_last_tab_emits_closed_last_tab_and_folds_empty_secondary_splits(
     assert!(cx.debug_bounds("launcher-heading").is_none());
     assert!(cx.debug_bounds("launcher-composer-input").is_none());
 }
+
+#[gpui::test]
+fn pane_content_repaints_without_replacing_a_live_item(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let (bench, cx) = cx.add_window_view(AgentBench::new);
+    let closes = Rc::new(Cell::new(0));
+    let (tab, original) = bench.update(cx, |s, cx| {
+        s.show(root.path().to_path_buf(), cx);
+        let view = cx.new(|_| ProbeView { draft: "unfinished".into() });
+        let content = s.content(Rc::new(Probe {
+            kind: ItemKind::Chat, view: view.clone(), closes: closes.clone(),
+            presentation: Default::default(),
+        }), cx);
+        let p = s.project_mut().unwrap();
+        p.loading = false;
+        let tab = p.layout.add(0);
+        p.content.insert(tab, content);
+        p.layout.activate(0, tab);
+        cx.notify();
+        (tab, view)
+    });
+    for _ in 0..3 {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("workbench-group-content-0").is_some());
+        bench.update(cx, |s, cx| {
+            let mounted = s.project().unwrap().content[&tab].item().unwrap().view();
+            assert_eq!(mounted.entity_id(), original.entity_id());
+            assert_eq!(original.read(cx).draft, "unfinished");
+            cx.notify();
+        });
+    }
+    assert_eq!(closes.get(), 0);
+}
+
+#[test]
+fn panel_activity_counts_only_one_state_per_visible_chat() {
+    let mut counts = CardActivity::default();
+    counts.observe(false, false);
+    counts.observe(true, true);
+    counts.observe(false, true);
+    counts.observe(true, false);
+    assert_eq!(
+        counts,
+        CardActivity {
+            running: 1,
+            waiting: 2
+        }
+    );
+}

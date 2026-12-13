@@ -105,6 +105,7 @@ struct Changes {
 }
 
 pub struct HostTools {
+    pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     target: Option<Target>,
     pub tool: Option<Tool>,
     launcher: &'static str,
@@ -122,6 +123,7 @@ impl HostTools {
         });
         cx.observe(&message, |_, _, cx| cx.notify()).detach();
         Self {
+            drawer_skin: None,
             target: None,
             tool: None,
             launcher: launchers().first().copied().unwrap_or("shell"),
@@ -640,6 +642,29 @@ impl Render for HostTools {
             Some(tool) => self.render_terminal(tool, cx),
             None => div().into_any_element(),
         };
+        use po_ui_templates::surface::{Region, Slot};
+        if let Some(skin) = &self.drawer_skin {
+            let mut items = vec![
+                (
+                    Slot::ComputerName,
+                    div()
+                        .truncate()
+                        .child(tf("hosts.tools.title", &[("host", host.into())]))
+                        .into_any_element(),
+                ),
+                (Slot::ToolTabs, self.render_tabs(cx).into_any_element()),
+                (Slot::ToolViewport, content),
+            ];
+            if self.tool == Some(Tool::Agent) {
+                items.push((
+                    Slot::ToolLauncher,
+                    self.render_launcher(cx).into_any_element(),
+                ));
+            }
+            return skin
+                .page(Region::HostTools, items)
+                .debug_selector(|| "host-tools".into());
+        }
         v_flex()
             .debug_selector(|| "host-tools".into())
             .size_full()

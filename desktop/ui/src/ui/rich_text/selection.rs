@@ -39,6 +39,8 @@ struct CachedRowRuns {
 
 #[derive(Default)]
 pub(super) struct SelectionFrame {
+    /// A template reflow changes pixel positions while the selected document stays the same.
+    pub(super) reflowed: bool,
     /// Visible glyph-bearing bounds (clipped to active content masks).
     pub(super) text_bounds: Vec<Bounds<Pixels>>,
     /// Visible laid-out text runs in reading order (including held composited rows).
@@ -198,8 +200,7 @@ impl SelectionFrame {
         for (&row_index, row) in &self.cached_rows {
             for (local_index, entry) in row.runs.iter().enumerate() {
                 let visible = entry.raw_bounds.intersect(&viewport);
-                let visible_non_empty =
-                    visible.size.width > px(0.) && visible.size.height > px(0.);
+                let visible_non_empty = visible.size.width > px(0.) && visible.size.height > px(0.);
                 let doc_order = self.runs.len() as u64;
                 if visible_non_empty || row.visual_offset_y == px(0.) {
                     self.runs.push(PaintedRun {
@@ -223,7 +224,64 @@ impl SelectionFrame {
         }
     }
 
+    /// Re-project byte offsets within each row, independent of new wrapping and insets.
+    /// Once an endpoint moves the normal pointer projection takes over again.
+    pub(super) fn reflow_ranges(
+        &self,
+        anchor: gpui_kit::base::TextSelectionEndpoint,
+        cursor: gpui_kit::base::TextSelectionEndpoint,
+    ) -> Option<HashMap<(usize, usize), Range<usize>>> {
+        if !self.reflowed {
+            return None;
+        }
+        let a = self
+            .anchor_boundary
+            .as_ref()
+            .filter(|a| a.endpoint == Some(anchor))?;
+        let b = self
+            .cursor_boundary
+            .as_ref()
+            .filter(|b| b.endpoint == Some(cursor))?;
+        let (start, end) = if (a.row_index, a.prefix_end) <= (b.row_index, b.prefix_end) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let mut ranges = HashMap::new();
+        let mut row = None;
+        let mut offset = 0usize;
+        for run in &self.runs {
+            let ix = run.row_index;
+            if ix < start.row_index || ix > end.row_index {
+                continue;
+            }
+            if row != Some(ix) {
+                offset = 0;
+                row = Some(ix);
+            }
+            if offset != 0 && !run.text.is_empty() {
+                offset += run.join_before.len();
+            }
+            let lo = if ix == start.row_index {
+                start.suffix_start.saturating_sub(offset)
+            } else {
+                0
+            };
+            let hi = if ix == end.row_index {
+                end.prefix_end.saturating_sub(offset).min(run.text.len())
+            } else {
+                run.text.len()
+            };
+            if lo < hi && run.text.get(lo..hi).is_some() {
+                ranges.insert((ix, run.local_index), lo..hi);
+            }
+            offset += run.text.len();
+        }
+        Some(ranges)
+    }
+
     pub(super) fn invalidate_cached_rows(&mut self) {
+        self.reflowed = false;
         self.cached_rows.clear();
         self.touched_rows.clear();
         self.prev_row_tops.clear();
@@ -231,10 +289,22 @@ impl SelectionFrame {
     }
 
     pub(super) fn invalidate_cached_rows_from(&mut self, start_row: usize) {
+        if self
+            .anchor_boundary
+            .as_ref()
+            .is_some_and(|b| b.row_index >= start_row)
+            || self
+                .cursor_boundary
+                .as_ref()
+                .is_some_and(|b| b.row_index >= start_row)
+        {
+            self.reflowed = false;
+        }
         self.cached_rows.retain(|&ix, _| ix < start_row);
     }
 
     pub(super) fn clear_boundaries(&mut self) {
+        self.reflowed = false;
         self.anchor_boundary = None;
         self.cursor_boundary = None;
     }
@@ -357,6 +427,13 @@ impl DocumentSelection {
     ) {
         self.row_count.set(count);
         *self.row_text.borrow_mut() = Some(Rc::new(provider));
+    }
+
+    /// Discard stale glyph positions but retain the logical range for the same rows.
+    pub fn prepare_reflow(&self) {
+        let mut frame = self.frame.borrow_mut();
+        frame.invalidate_cached_rows();
+        frame.reflowed = frame.anchor_boundary.is_some() && frame.cursor_boundary.is_some();
     }
 
     /// Drops retained per-row selection geometry after a full list reset.

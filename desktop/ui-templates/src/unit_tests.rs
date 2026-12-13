@@ -1,0 +1,791 @@
+use crate::{
+    package::{self, Manifest},
+    sidebar::*,
+};
+use gpui_kit::{Styled, px};
+
+fn grid() -> View {
+    sidebar()
+        .child(computer_grid())
+        .child(machine_header())
+        .child(search_box())
+        .child(chat_list(SelectedMachine, SingleLine).flex_1())
+        .child(account_footer())
+        .export()
+        .unwrap()
+}
+
+#[test]
+fn public_sdk_round_trips_and_merges_only_requested_fields() {
+    let official = grid();
+    let bytes = serde_json::to_vec(&official).unwrap();
+    assert_eq!(package::decode(&bytes, None).unwrap(), official);
+    assert_eq!(package::decode(b"{}", Some(&official)).unwrap(), official);
+    let mut expected = official.clone();
+    expected.machine_header.as_mut().unwrap().height_px = 44;
+    assert_eq!(
+        package::decode(br#"{"machine_header":{"height_px":44}}"#, Some(&official)).unwrap(),
+        expected
+    );
+    assert!(package::decode(b"{}", None).is_err());
+}
+
+#[test]
+fn invalid_actions_styles_and_structures_never_reach_render() {
+    let official = grid();
+    for bad in [
+        r#"{"on_click":"run"}"#,
+        r#"{"rows":"script"}"#,
+        r#"{"source":"machine_tree"}"#,
+        r#"{"machine_header":{"height_px":0}}"#,
+        r#"{"machine_header":{"height_px":49}}"#,
+        r#"{"machine_header":{"trailing_gap_px":13}}"#,
+        r#"{"machine_header":{"after_title":[]}}"#,
+        r#"{"machine_header":{"after_title":["more"],"trailing":["more"]}}"#,
+        r#"{"machine_header":{"after_title":[],"trailing":["execute","new_chat"]}}"#,
+        r#"{"machine_header":{"after_title":[],"trailing":[]}}"#,
+        r#"{"layout":{"kind":"column","children":[]}}"#,
+        r#"{"layout":{"kind":"row","children":[{"kind":"chat_list"}]}}"#,
+    ] {
+        assert!(
+            package::decode(bad.as_bytes(), Some(&official)).is_err(),
+            "accepted {bad}"
+        );
+    }
+    let mut view = official.clone();
+    view.layout.children.push(view.layout.children[3].clone());
+    assert!(view.validate().is_err());
+    let mut view = official.clone();
+    view.layout.children.remove(3);
+    assert!(view.validate().is_err());
+    let mut view = official;
+    view.layout.children[0].gap_px = 100;
+    assert!(view.validate().is_err());
+}
+
+#[test]
+fn invalid_ids_and_versions_rejected_before_file_access() {
+    for id in ["", ".", "../tree", "a/b", "a\\b", "A", "foo.rs", "tree\0"] {
+        assert!(!package::valid_id(id));
+    }
+    let valid = r#"{"schema_version":1,"id":"roomy","target":"agent_sidebar","views":["focus"]}"#;
+    assert!(Manifest::parse(valid.as_bytes(), "roomy").is_ok());
+    assert!(Manifest::parse(valid.as_bytes(), "other").is_err());
+    for bad in [
+        valid.replace(":1", ":2"),
+        valid.replace("focus", "../tree"),
+        valid.replace("focus", "focus\",\"focus"),
+        valid.replace("agent_sidebar", "workspace"),
+    ] {
+        assert!(Manifest::parse(bad.as_bytes(), "roomy").is_err());
+    }
+}
+
+#[test]
+fn bounded_parser_rejects_truncated_and_deep_inputs() {
+    let bytes = serde_json::to_vec(&grid()).unwrap();
+    for n in 0..bytes.len() {
+        assert!(package::decode(&bytes[..n], None).is_err());
+    }
+    assert!(package::decode(&vec![b' '; package::MAX_BYTES + 1], None).is_err());
+    let deep = format!("{}0{}", "[".repeat(500), "]".repeat(500));
+    assert!(package::decode(deep.as_bytes(), None).is_err());
+}
+
+#[test]
+fn unsupported_gpui_properties_and_units_fail_at_export() {
+    for grid in [
+        computer_grid().hidden(),
+        computer_grid().w_full(),
+        computer_grid().gap(px(-1.)),
+        computer_grid().gap(px(f32::NAN)),
+        computer_grid().gap(px(3.5)),
+    ] {
+        assert!(
+            sidebar()
+                .child(grid)
+                .child(machine_header())
+                .child(search_box())
+                .child(chat_list(SelectedMachine, SingleLine))
+                .child(account_footer())
+                .export()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn gpui_spacing_helpers_export_in_design_pixels() {
+    let view = sidebar()
+        .gap_2()
+        .child(computer_grid().gap_1())
+        .child(machine_header().h_10())
+        .child(search_box())
+        .child(chat_list(SelectedMachine, SingleLine))
+        .child(account_footer())
+        .export()
+        .unwrap();
+    assert_eq!(view.layout.gap_px, 8);
+    assert_eq!(view.layout.children[0].gap_px, 4);
+    assert_eq!(view.machine_header.unwrap().height_px, 40);
+}
+
+#[test]
+fn each_bundled_json_matches_the_public_official_source() {
+    macro_rules! compare {
+        ($name:ident) => {{
+            mod $name {
+                include!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/examples/official/agent_sidebar/",
+                    stringify!($name),
+                    ".rs"
+                ));
+            }
+            let expected = include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/ui-templates/official/agent_sidebar/",
+                stringify!($name),
+                ".json"
+            ));
+            assert_eq!(
+                $name::view().export().unwrap(),
+                package::decode(expected, None).unwrap()
+            );
+        }};
+    }
+    compare!(computer_grid);
+    compare!(computer_rail);
+    compare!(machine_sections);
+    compare!(two_line);
+    compare!(tree);
+}
+
+#[path = "../examples/midnight/agent_sidebar/express.rs"]
+mod express;
+
+#[test]
+fn the_poster_is_built_from_native_styled_elements_and_round_trips() {
+    let view = express::view().export().unwrap();
+    let encoded = serde_json::to_vec(&view).unwrap();
+    assert_eq!(package::decode(&encoded, None).unwrap(), view);
+    assert!(view.has_wallpaper());
+    let row = &view.layout.children[1];
+    assert!(row.decorative());
+    assert_eq!(row.kind, Kind::Row);
+    let title = &row.children[0].children[0];
+    assert_eq!(title.value.as_deref(), Some("夜行特急"));
+    let actual = title
+        .paint
+        .apply(gpui_kit::StyleRefinement::default(), true);
+    assert_eq!(actual.text.font_size, Some(px(32.).into()));
+    assert_eq!(actual.text.font_weight, Some(gpui_kit::FontWeight::BOLD));
+    let badge = row.children[1]
+        .paint
+        .apply(gpui_kit::StyleRefinement::default(), true);
+    let expected = gpui_kit::StyleRefinement::default()
+        .rounded_full()
+        .border_2()
+        .size(px(40.));
+    assert_eq!(badge.border_widths, expected.border_widths);
+    assert_eq!(badge.corner_radii, expected.corner_radii);
+    assert_eq!(badge.size, expected.size);
+}
+
+#[test]
+fn decorative_nodes_are_bounded_and_cannot_swallow_actions() {
+    let view = express::view().export().unwrap();
+    let data = serde_json::to_value(&view).unwrap();
+    for bad in [
+        serde_json::json!({"kind":"text","value":"not\nsingle line"}),
+        serde_json::json!({"kind":"text","value":"x".repeat(97)}),
+        serde_json::json!({"kind":"text","value":"arrow","paint":{"font":255}}),
+        serde_json::json!({"kind":"row","paint":{"padding":[0,0,90,0]}}),
+        serde_json::json!({"kind":"text","value":"X","paint":{"position":"absolute"}}),
+        serde_json::json!({"kind":"row","children":[{"kind":"chat_list"}]}),
+        serde_json::json!({"kind":"column","children":[{"kind":"search_box"}]}),
+        serde_json::json!({"kind":"column","children":vec![serde_json::json!({"kind":"text","value":"X"});35]}),
+        serde_json::json!({"kind":"text","value":"X","paint":{"height":121}}),
+    ] {
+        let mut modified = data.clone();
+        modified["layout"]["children"]
+            .as_array_mut()
+            .unwrap()
+            .push(bad);
+        assert!(package::decode(&serde_json::to_vec(&modified).unwrap(), None).is_err());
+    }
+    for invalid in [
+        "../wallpaper.jpg",
+        "/tmp/wallpaper.jpg",
+        "https://example.org/test.jpg",
+    ] {
+        let mut v = view.clone();
+        v.layout.children[0].value = Some(invalid.into());
+        assert!(v.validate().is_err());
+    }
+    for bad in [
+        wallpaper("wallpaper.jpg").w(px(28.)),
+        text("X").absolute(),
+        stack().flex_row().child(wallpaper("wallpaper.jpg")),
+    ] {
+        assert!(
+            sidebar()
+                .child(bad)
+                .child(computer_grid())
+                .child(machine_header())
+                .child(search_box())
+                .child(chat_list(SelectedMachine, SingleLine))
+                .child(account_footer())
+                .export()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_wallpaper_is_bounded_decorative_data_only() {
+    let data = include_bytes!("../examples/midnight/agent_sidebar/wallpaper.jpg");
+    assert!(package::decode_wallpaper(&data[..data.len() / 2]).is_err());
+    assert!(package::decode_wallpaper(&[0xff, 0xd8, 0xff, 0xd9]).is_err());
+    assert!(package::decode_wallpaper(&vec![0; package::MAX_WALLPAPER_BYTES + 1]).is_err());
+    let mut oversized = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut oversized)
+        .encode(&[0; 2049 * 3], 2049, 1, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    assert!(package::decode_wallpaper(&oversized).is_err());
+    assert!(package::decode_wallpaper(data).is_ok());
+}
+
+#[test]
+fn typed_templates_keep_content_and_actions_in_their_own_regions() {
+    use crate::surface::*;
+    assert!(pane().child(pane_content()).export(Region::Pane).is_err());
+    assert!(
+        pane()
+            .child(pane_header())
+            .child(pane_content())
+            .child(pane_content())
+            .export(Region::Pane)
+            .is_err()
+    );
+    assert!(panel().child(message_body()).export(Region::Panel).is_err());
+    assert!(
+        panel()
+            .child(wallpaper("../../private.jpg"))
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(text("hide").absolute())
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        assistant_message()
+            .child(message_actions())
+            .export(Region::AssistantMessage)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(new_chat_button())
+            .child(new_chat_button())
+            .export(Region::Panel)
+            .is_err()
+    );
+    let mut too_big = panel();
+    for _ in 0..96 {
+        too_big = too_big.child(text("limit"))
+    }
+    assert!(too_big.export(Region::Panel).is_err());
+    let frame = panel()
+        .child(local_time())
+        .child(toggle_details())
+        .child(details().child(running_count()))
+        .export(Region::Panel)
+        .unwrap();
+    assert!(frame.validate(Region::Layout).is_err());
+}
+#[test]
+fn the_embedded_workbench_is_a_public_v2_package() {
+    let bundle = crate::bundle::Bundle::parse(
+        include_bytes!("../../../assets/ui-templates/official/workbench.json"),
+        "official",
+    )
+    .unwrap();
+    assert_eq!(bundle.templates.len(), 27);
+    assert_eq!(bundle.sidebar.len(), 5);
+    let mut invalid = serde_json::to_value(&bundle).unwrap();
+    invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
+    assert!(
+        crate::bundle::Bundle::parse(&serde_json::to_vec(&invalid).unwrap(), "official").is_err()
+    );
+}
+
+#[test]
+fn official_workbench_templates_match_the_checked_in_gpui_builders() {
+    use crate::{bundle::Bundle, surface::Region};
+    let embedded = Bundle::parse(
+        include_bytes!("../../../assets/ui-templates/official/workbench.json"),
+        "official",
+    )
+    .unwrap();
+    macro_rules! compare {
+        ($area:literal,$source:ident,$region:ident) => {
+            mod $source {
+                include!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/examples/official/",
+                    $area,
+                    "/",
+                    stringify!($source),
+                    ".rs"
+                ));
+            }
+            assert_eq!(
+                embedded.templates[&Region::$region],
+                $source::view().export(Region::$region).unwrap()
+            );
+        };
+    }
+    compare!("agent_bench", workbench, Workbench);
+    compare!("agent_bench", pane, Pane);
+    compare!("agent_bench", pane_header, PaneHeader);
+    compare!("agent_bench", launcher, Launcher);
+    compare!("chat", layout, Layout);
+    compare!("chat", composer, Composer);
+    compare!("chat", user_message, UserMessage);
+    compare!("chat", assistant_message, AssistantMessage);
+    compare!("chat", activity, Activity);
+    compare!("chat", markdown, Markdown);
+    compare!("agent_sidebar/components", chat_card, ChatCard);
+    {
+        compare!("context_drawer/files", layout, Files);
+        compare!("context_drawer/files", card, FileCard);
+    }
+    {
+        compare!("context_drawer/files", tree, FileTree);
+    }
+    {
+        compare!("context_drawer/files", state, FileState);
+    }
+    {
+        compare!("context_drawer/files", preview, Preview);
+    }
+    {
+        compare!("context_drawer/screen", layout, Screen);
+    }
+    {
+        compare!("context_drawer/screen", activation, ScreenActivation);
+    }
+    {
+        compare!("context_drawer/browser", layout, Browser);
+    }
+    {
+        compare!("context_drawer/history", git, Git);
+    }
+    {
+        compare!("context_drawer/history", layout, History);
+    }
+    {
+        compare!("context_drawer/history", record, Record);
+    }
+    {
+        compare!("context_drawer/settings", layout, ComputerSettings);
+    }
+    {
+        compare!("context_drawer/host_tools", layout, HostTools);
+    }
+    compare!("terminal", theme, TerminalTheme);
+    {
+        compare!("terminal", layout, Terminal);
+    }
+    {
+        compare!("context_drawer", layout, Drawer);
+    }
+}
+
+#[test]
+fn split_actions_accept_old_or_new_but_never_mount_twice() {
+    use crate::surface::*;
+    let form = |leading: Widget| {
+        composer()
+            .child(attachments())
+            .child(text_editor())
+            .child(leading)
+            .child(
+                stack()
+                    .flex_row()
+                    .child(spacer())
+                    .child(model_picker())
+                    .child(primary_action()),
+            )
+    };
+    let split = || {
+        stack()
+            .flex_row()
+            .child(sync_toggle())
+            .child(attach_button())
+            .child(visibility_toggle())
+    };
+    let current = form(split()).export(Region::Composer).unwrap();
+    let old = form(stack().flex_row().child(leading_actions()))
+        .export(Region::Composer)
+        .unwrap();
+    for layout in [current, old] {
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let decoded: Layout = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(layout, decoded);
+        decoded.validate(Region::Composer).unwrap();
+    }
+    assert!(
+        form(split().child(leading_actions()))
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(split().child(sync_toggle()))
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(split())
+            .child(text_editor())
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(stack().flex_row().child(attach_button()))
+            .export(Region::Composer)
+            .is_err()
+    );
+}
+
+#[test]
+fn component_data_rejects_invalid_placement_and_duplicate_native_targets() {
+    use crate::surface::*;
+    let bad = [
+        (Region::ChatCard, chat_card().child(chat_subtitle())),
+        (
+            Region::ChatCard,
+            chat_card().child(card_body()).child(chat_title()),
+        ),
+        (Region::Terminal, terminal_page().child(shell_icon())),
+        (
+            Region::Terminal,
+            terminal_page()
+                .child(terminal_grid())
+                .child(terminal_grid()),
+        ),
+        (
+            Region::Terminal,
+            terminal_page().child(terminal_grid().w(px(1.))),
+        ),
+        (
+            Region::TerminalTheme,
+            terminal_theme().terminal_font("bad\nfont"),
+        ),
+        (
+            Region::TerminalTheme,
+            terminal_theme().child(terminal_grid()),
+        ),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(active_surface())
+                .child(files_button()),
+        ),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(drawer_header())
+                .child(active_surface())
+                .child(more_button()),
+        ),
+        (
+            Region::Files,
+            files_page().child(file_viewport()).child(search_button()),
+        ),
+        (
+            Region::FileCard,
+            file_card().child(file_name()).child(search_button()),
+        ),
+        (
+            Region::UserMessage,
+            user_message()
+                .child(message_body())
+                .child(message_actions())
+                .child(copy_button()),
+        ),
+        (
+            Region::UserMessage,
+            user_message()
+                .child(message_body())
+                .child(copy_button())
+                .child(streaming_indicator()),
+        ),
+        (
+            Region::Activity,
+            activity().child(activity_body()).child(activity_title()),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(code_block().child(stack().flex_row().child(code_language()))),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(
+                code_block().child(
+                    stack()
+                        .flex_row()
+                        .child(copy_button())
+                        .child(new_terminal_button()),
+                ),
+            ),
+        ),
+    ];
+    for (region, tree) in bad {
+        assert!(tree.export(region).is_err(), "{region:?}")
+    }
+}
+
+#[test]
+fn malformed_region_invalidates_the_entire_serialized_package() {
+    use crate::bundle::Bundle;
+    use crate::surface::*;
+    let mut bundle = Bundle {
+        schema_version: 2,
+        id: "check".into(),
+        ..Default::default()
+    };
+    for (r, w) in [
+        (Region::Terminal, terminal_page().child(terminal_grid())),
+        (Region::ChatCard, chat_card().child(chat_title())),
+        (
+            Region::Files,
+            files_page().child(files_toolbar()).child(file_viewport()),
+        ),
+        (
+            Region::AssistantMessage,
+            assistant_message()
+                .child(message_body())
+                .child(copy_button()),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(
+                code_block().child(
+                    stack()
+                        .flex_row()
+                        .child(code_language())
+                        .child(copy_button()),
+                ),
+            ),
+        ),
+    ] {
+        bundle.templates.insert(r, w.export(r).unwrap());
+    }
+    let bytes = serde_json::to_vec(&bundle).unwrap();
+    assert_eq!(Bundle::parse(&bytes, "check").unwrap(), bundle);
+    for r in bundle.templates.keys() {
+        let mut broken: Bundle = serde_json::from_slice(&bytes).unwrap();
+        let root = &mut broken.templates.get_mut(r).unwrap().root;
+        root.children.push(root.children[0].clone());
+        assert!(Bundle::parse(&serde_json::to_vec(&broken).unwrap(), "check").is_err());
+    }
+}
+
+#[test]
+fn one_transcript_can_share_a_row_with_tasks_while_the_dock_moves() {
+    use crate::surface::*;
+    let layout = || chat_page().child(dock()).child(status_region());
+    let row = || stack().flex_row().child(transcript_region().flex_1());
+    assert!(
+        layout()
+            .child(row().child(task_bar()))
+            .export(Region::Layout)
+            .is_ok()
+    );
+    assert!(
+        layout()
+            .child(task_bar())
+            .child(row().child(dock()))
+            .export(Region::Layout)
+            .is_err()
+    );
+    assert!(
+        layout()
+            .child(task_bar())
+            .child(row().child(transcript_region()))
+            .export(Region::Layout)
+            .is_err()
+    );
+}
+
+#[test]
+fn flat_and_grouped_drawer_sources_resolve_to_the_same_region() {
+    use crate::surface::Region;
+    for (old, new, expected) in [
+        ("files", "layout", Region::Files),
+        ("file_card", "card", Region::FileCard),
+    ] {
+        assert_eq!(
+            Region::from_source("context_drawer", old).unwrap(),
+            expected
+        );
+        assert_eq!(
+            Region::from_source("context_drawer/files", new).unwrap(),
+            expected
+        );
+    }
+    assert!(Region::from_source("context_drawer/files/..", "layout").is_err());
+}
+
+#[test]
+fn drawer_layouts_validate_real_control_ownership_and_multiplicity() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px, rgb};
+    let live = || {
+        screen_page()
+            .child(control_button())
+            .child(display_options())
+            .child(screen_viewport().flex_1())
+    };
+    assert!(
+        live()
+            .child(screenshot_button())
+            .child(reconnect_button())
+            .export(Region::Screen)
+            .is_ok()
+    );
+    for (region, invalid) in [
+        (Region::Screen, live().child(screen_viewport())),
+        (Region::Screen, live().child(editor_viewport())),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(files_button())
+                .child(more_button())
+                .child(collapse_button())
+                .child(active_surface())
+                .child(screen_viewport()),
+        ),
+        (
+            Region::Screen,
+            screen_page()
+                .child(control_button())
+                .child(display_options())
+                .child(stack().h(px(40.)).child(stack().child(screen_viewport()))),
+        ),
+        (
+            Region::Screen,
+            screen_page()
+                .child(screen_viewport())
+                .child(display_options()),
+        ),
+        (Region::Screen, live().child(native_body())),
+        (
+            Region::Screen,
+            live().child(power_button()).child(power_button()),
+        ),
+        (
+            Region::ScreenActivation,
+            screen_activation()
+                .child(notice_title())
+                .child(notice_action()),
+        ),
+        (
+            Region::Browser,
+            browser_page()
+                .child(browser_viewport())
+                .child(back_button()),
+        ),
+        (
+            Region::FileTree,
+            file_tree_row()
+                .child(expand_button())
+                .child(file_name())
+                .child(tree_indent().w(px(99.))),
+        ),
+        (
+            Region::Preview,
+            preview_page()
+                .child(back_button())
+                .child(editor_viewport())
+                .child(editor_viewport()),
+        ),
+        (Region::FileState, files_state().child(notice_body())),
+        (
+            Region::Record,
+            history_record().child(record_title()).child(power_button()),
+        ),
+        (
+            Region::Git,
+            git_page()
+                .child(changes_viewport())
+                .child(history_toolbar()),
+        ),
+        (
+            Region::History,
+            history_page()
+                .child(history_viewport())
+                .child(history_toolbar()),
+        ),
+        (
+            Region::ComputerSettings,
+            settings_page().child(delete_computer()),
+        ),
+        (
+            Region::HostTools,
+            host_tools_page().child(tool_tabs()).child(tool_viewport()),
+        ),
+        (
+            Region::HostTools,
+            host_tools_page()
+                .child(native_body())
+                .hover_bg(rgb(0xffffff)),
+        ),
+    ] {
+        assert!(
+            invalid.export(region).is_err(),
+            "accepted invalid {region:?}"
+        );
+    }
+}
+
+#[test]
+fn untrusted_data_cannot_rebind_a_screen_action_to_another_page() {
+    use crate::{bundle::Bundle, surface::*};
+    let mut bundle = Bundle {
+        schema_version: 2,
+        id: "monitor".into(),
+        ..Default::default()
+    };
+    let layout = screen_page()
+        .child(screen_viewport())
+        .child(control_button())
+        .child(display_options())
+        .child(power_button())
+        .export(Region::Screen)
+        .unwrap();
+    bundle.templates.insert(Region::Screen, layout);
+    let encode = |b: &Bundle| serde_json::to_vec(b).unwrap();
+    Bundle::parse(&encode(&bundle), "monitor").unwrap();
+    for slot in [
+        Slot::DeleteComputer,
+        Slot::NewTerminal,
+        Slot::NewChat,
+        Slot::ScreenViewport,
+        Slot::EditorViewport,
+    ] {
+        bundle
+            .templates
+            .get_mut(&Region::Screen)
+            .unwrap()
+            .root
+            .children[3]
+            .slot = slot;
+        assert!(Bundle::parse(&encode(&bundle), "monitor").is_err());
+    }
+}

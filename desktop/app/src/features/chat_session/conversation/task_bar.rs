@@ -1,6 +1,6 @@
 //! Started collaborative task header bar (`TaskBar`): renders task execution
 //! status on the left and optional teammate owner + visibility badge on the
-//! right, aligned strictly to [`super::CHAT_COLUMN_MAX`] and [`super::CHAT_GUTTER`].
+//! right, aligned with the active conversation column.
 use super::super::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 use crate::features::chat_session::AgentTheme;
 use crate::localization::{Arg, bidi_isolate, t, tf};
@@ -39,6 +39,8 @@ pub struct TaskOwner {
 /// Pure presentation header bar for started collaborative tasks.
 #[derive(IntoElement)]
 pub struct TaskBar {
+    width: f32,
+    gutter: f32,
     status: TaskBarStatus,
     owner: Option<TaskOwner>,
     visibility: TaskVisibility,
@@ -47,10 +49,18 @@ pub struct TaskBar {
 impl TaskBar {
     pub fn new(status: TaskBarStatus, visibility: TaskVisibility) -> Self {
         Self {
+            width: CHAT_COLUMN_MAX,
+            gutter: CHAT_GUTTER,
             status,
             owner: None,
             visibility,
         }
+    }
+
+    pub fn column(mut self, width: f32, gutter: f32) -> Self {
+        self.width = width;
+        self.gutter = gutter;
+        self
     }
 
     pub fn owner(mut self, owner: Option<TaskOwner>) -> Self {
@@ -173,8 +183,9 @@ impl RenderOnce for TaskBar {
 
         let row = h_flex()
             .w_full()
-            .max_w(px(CHAT_COLUMN_MAX))
+            .max_w(px(self.width))
             .mx_auto()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(10.))
@@ -190,7 +201,7 @@ impl RenderOnce for TaskBar {
         div()
             .w_full()
             .flex_shrink_0()
-            .px(px(CHAT_GUTTER))
+            .px(px(self.gutter))
             .py(px(7.))
             .border_b_1()
             .border_color(a.border_subtle)

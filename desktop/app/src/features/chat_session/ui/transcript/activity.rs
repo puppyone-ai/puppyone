@@ -109,27 +109,88 @@ impl TranscriptModel {
         let step_open = expanded && has_detail;
         let disclosure = self.disclosures.frame(&disclosure_key, step_open);
         let detail_height = self.disclosures.height_slot(&disclosure_key);
-        let line = step_line(
-            StepLine {
-                id: SharedString::from(format!("tool-step-{key}")),
-                icon: step_icon(format!("step-{key}"), shell.icon, &a),
-                title: shell.title.clone(),
-                subject: shell
-                    .subject
-                    .as_ref()
-                    .map(|subject| subject_element(subject, &a)),
-                metadata: shell
-                    .metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata_element(metadata, &a)),
-                expandable: has_detail,
-                expanded: step_open,
-                disclosure,
-                active: shell.active(),
-                nested,
-            },
-            &a,
-        );
+        use crate::features::chat_session::domain::activity_presentation::format_agent_duration;
+        use crate::features::ui_templates as parts;
+        use po_ui_templates::surface::{Region, Slot};
+        let root = self.skin.root(Region::Activity);
+        let custom = root.find(Slot::ActivityTitle).is_some();
+        let line = if custom {
+            let items = parts::children(root, |n| {
+                Some(match n.slot {
+                    Slot::ActivityIcon => {
+                        parts::decorate(n, step_icon(format!("step-{key}"), shell.icon, &a))
+                    }
+                    Slot::ActivityTitle => parts::label(n, shell.title.clone()),
+                    Slot::ActivitySummary => {
+                        if let Some(summary) = shell.summary.as_ref().filter(|s| !s.is_empty()) {
+                            parts::label(n, summary.clone())
+                        } else {
+                            n.paint
+                                .apply(div().min_w_0().overflow_hidden(), true)
+                                .child(subject_element(shell.subject.as_ref()?, &a))
+                                .into_any_element()
+                        }
+                    }
+                    Slot::ActivityDuration => {
+                        let duration = part
+                            .duration_ms
+                            .or_else(|| part.detail.view().finite("durationMs"))
+                            .filter(|v| v.is_finite() && *v >= 0.)?;
+                        parts::label(n, format_agent_duration(duration))
+                    }
+                    Slot::ActivityStatus if !shell.status.is_empty() => {
+                        let label = match shell.status.as_str() {
+                            "completed" => crate::localization::t("agent.status.completed"),
+                            "failed" | "error" => crate::localization::t("agent.status.failed"),
+                            _ if shell.active() => crate::localization::t("agent.status.running"),
+                            other => other,
+                        };
+                        parts::label(n, label.to_owned())
+                    }
+                    Slot::Expand if has_detail => parts::decorate(
+                        n,
+                        Icon::new("chevron-right")
+                            .with_size(px(14.))
+                            .color(a.text_muted)
+                            .rotate(disclosure.openness * std::f32::consts::FRAC_PI_2)
+                            .into_any_element(),
+                    ),
+                    _ => return None,
+                })
+            });
+            v_flex()
+                .id(SharedString::from(format!("tool-step-{key}")))
+                .w_full()
+                .min_w_0()
+                .gap(px(root.gap as f32))
+                .when(has_detail, |d| {
+                    d.cursor(theme::clickable_cursor())
+                        .hover(move |d| d.bg(a.row_hover))
+                })
+                .children(items)
+        } else {
+            step_line(
+                StepLine {
+                    id: SharedString::from(format!("tool-step-{key}")),
+                    icon: step_icon(format!("step-{key}"), shell.icon, &a),
+                    title: shell.title.clone(),
+                    subject: shell
+                        .subject
+                        .as_ref()
+                        .map(|subject| subject_element(subject, &a)),
+                    metadata: shell
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata_element(metadata, &a)),
+                    expandable: has_detail,
+                    expanded: step_open,
+                    disclosure,
+                    active: shell.active(),
+                    nested,
+                },
+                &a,
+            )
+        };
         let line = line.debug_selector({
             let selector = format!("agent-step:{part_id}");
             move || selector
@@ -308,15 +369,36 @@ impl TranscriptModel {
                 .into_any_element();
             disclosure_reveal(wrapped, disclosure, detail_height)
         });
-        v_flex()
+        let frame = v_flex()
             .min_w_0()
-            .when(!in_group, |d| {
-                d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM))
+            .when(!in_group, |d| d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM)));
+        if !custom {
+            return frame
+                .child(line)
+                .children(viewed_strip)
+                .children(detail)
+                .into_any_element();
+        }
+        let content = (viewed_strip.is_some() || detail.is_some()).then(|| {
+            let d = v_flex()
+                .w_full()
+                .min_w_0()
+                .children(viewed_strip)
+                .children(detail);
+            d.when_some(root.find(Slot::ActivityBody), |d, n| {
+                n.paint.apply(d, false)
             })
-            .child(line)
-            .children(viewed_strip)
-            .children(detail)
-            .into_any_element()
+        });
+        let frame = frame.gap(px(root.gap as f32));
+        if root
+            .children
+            .first()
+            .is_some_and(|n| n.slot == Slot::ActivityBody)
+        {
+            frame.children(content).child(line).into_any_element()
+        } else {
+            frame.child(line).children(content).into_any_element()
+        }
     }
 
     /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled

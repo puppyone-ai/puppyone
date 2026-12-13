@@ -245,6 +245,31 @@ mod unit_tests {
     }
 
     #[test]
+    fn panels_round_trip_alongside_a_chat_without_a_runtime_or_provider() {
+        let mut library = Library::default();
+        let card = card("chat");
+        let id = card.id.clone();
+        library.insert_first(card);
+        let mut session = Session::draft(None);
+        let item = RetainedItem::Panel {
+            package: "desk".into(),
+            panel: "poster".into(),
+            instance: "42".into(),
+        };
+        session.saved = Some(item.clone());
+        let session_id = session.id.clone();
+        assert!(library.add_session(&id, session, None));
+        let restored = read_library(to_saved(&library).unwrap()).unwrap();
+        assert_eq!(restored.card(&id).unwrap().sessions.len(), 2);
+        assert_eq!(
+            restored.session(&session_id).unwrap().saved.as_ref(),
+            Some(&item)
+        );
+        assert_eq!(item.provider_icon_key(), None);
+        assert!(!item.is_removed_provider());
+    }
+
+    #[test]
     fn saved_library_leaves_new_sessions_out_and_reads_version_one() {
         let mut l = Library::default();
         let a = card("a");

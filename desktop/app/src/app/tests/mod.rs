@@ -332,3 +332,20 @@ impl Shell {
         self.cloud.read(cx).place_menu(&items, cx)
     }
 }
+
+/// Exercise the same installed bundle and preference path as appearance settings.
+fn use_afterglow(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
+    if enabled {
+        cx.update(|_, cx| crate::features::ui_templates::install_afterglow(cx));
+    }
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = enabled.then(|| "afterglow".to_owned()),
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+}

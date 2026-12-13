@@ -58,6 +58,7 @@ pub enum DockEvent {
 impl EventEmitter<DockEvent> for DocksView {}
 
 pub struct DocksView {
+    column: f32,
     data: DocksInput,
     scroll: ScrollHandle,
     /// `AgentQuestionDock`'s answers per question index, per request.
@@ -68,6 +69,7 @@ pub struct DocksView {
 impl Default for DocksView {
     fn default() -> Self {
         Self {
+            column: super::CHAT_COLUMN_MAX,
             data: DocksInput::default(),
             scroll: ScrollHandle::new(),
             question_answers: HashMap::new(),
@@ -77,6 +79,10 @@ impl Default for DocksView {
 }
 
 impl DocksView {
+    pub(crate) fn set_column(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.column = width;
+        cx.notify();
+    }
     pub fn set_input(&mut self, data: DocksInput, cx: &mut Context<Self>) {
         self.data = data;
         cx.notify();
@@ -87,7 +93,7 @@ impl DocksView {
             .id("agent-interaction-dock")
             .relative()
             .w_full()
-            .max_w(px(super::CHAT_COLUMN_MAX))
+            .max_w(px(self.column))
             .mx_auto()
             .max_h(px(360.))
             .overflow_y_scroll()

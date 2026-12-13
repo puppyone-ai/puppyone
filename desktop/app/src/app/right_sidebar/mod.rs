@@ -366,8 +366,9 @@ impl RightSidebar {
         let surface = self.surface;
         self.files_shell
             .update(cx, |shell, cx| shell.set_surface(surface, cx));
-        self.context_drawer
-            .update(cx, |drawer, cx| drawer.set_surface(surface, cx));
+        self.context_drawer.update(cx, |drawer, cx| {
+            drawer.set_surface(surface, self.is_agent_shell(), cx)
+        });
     }
 
     /// `Screen` tab appears next to `Files` in the ADE Right Sidebar for Cloud

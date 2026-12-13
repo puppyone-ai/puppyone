@@ -130,7 +130,14 @@ impl CloudScreen {
         let on_stage = shown.place == Place::Stage && !shown.moving;
         let (rect, radius) = (pose.rect, pose.radius);
         self.live_display_rect.set(Some(rect));
-        let bezel = if self.expanded {
+        let inline = self.drawer_skin.is_some() && !self.expanded;
+        let custom = inline
+            && self
+                .drawer_skin
+                .as_ref()
+                .and_then(|skin| skin.custom(po_ui_templates::surface::Region::Screen))
+                .is_some();
+        let bezel = if self.expanded || custom {
             modal_bezel_rect(rect)
         } else {
             bezel_rect(stage, rect)
@@ -146,13 +153,11 @@ impl CloudScreen {
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
         let failed =
             !stream_off && !machine_asleep && !local_starting && self.phase == StreamPhase::Failed;
-        let has_live_picture = !stream_off
-            && !machine_asleep
-            && !local_starting
-            && !failed
-            && self.surface.is_some();
+        let has_live_picture =
+            !stream_off && !machine_asleep && !local_starting && !failed && self.surface.is_some();
 
-        let off_glass = stream_off || machine_asleep || (self.display_sleeping && !has_live_picture);
+        let off_glass =
+            stream_off || machine_asleep || (self.display_sleeping && !has_live_picture);
         let mut live_viewport = div()
             .id("cloud-screen-live")
             .debug_selector(|| "cloud-screen-live".into())
@@ -394,14 +399,15 @@ impl CloudScreen {
         screen = screen.child(live_viewport);
         // Physical monitor controls stay mounted whenever the monitor chassis is
         // visible — never disappearing while sleeping, off, waking, or connecting.
-        let toolbar = self.screen_toolbar(entity, bezel, clip, pose.opacity, now, cx);
+        let toolbar =
+            (!custom).then(|| self.screen_toolbar(entity, bezel, clip, pose.opacity, now, cx));
         let container = div()
             .absolute()
-            .left(px(clip.x))
-            .top(px(clip.y))
+            .left(px(if inline { 0. } else { clip.x }))
+            .top(px(if inline { 0. } else { clip.y }))
             .w(px(clip.w))
             .h(px(clip.h))
-            .when(shown.moving, |d| d.overflow_hidden());
+            .when(shown.moving || inline, |d| d.overflow_hidden());
         if self.expanded {
             let dismiss_bg = entity.clone();
             let dismiss_btn = entity.clone();
@@ -447,11 +453,11 @@ impl CloudScreen {
                             ),
                     )
                     .child(screen)
-                    .child(toolbar)
+                    .children(toolbar)
                     .into_any_element(),
             )
         } else {
-            Some(container.child(screen).child(toolbar).into_any_element())
+            Some(container.child(screen).children(toolbar).into_any_element())
         }
     }
 

@@ -28,20 +28,31 @@ impl ComposerView {
         view: &ComposerInput,
         _a: &AgentTheme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let mut items: Vec<AnyElement> = Vec::new();
+    ) -> [Option<AnyElement>; 3] {
+        let mut items = [None, None, None];
         if view.accepts_files {
-            items.push(
+            items[0] = Some(
                 IconButton::new(
                     "agent-panel-attach",
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
+                .debug_selector(|| "agent-template-attach".into())
                 .label(t("agent.reference.addFromComputer"))
                 .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
                 .color(cx.palette().ink_secondary())
+                .when_some(
+                    self.skin
+                        .root(po_ui_templates::surface::Region::Composer)
+                        .find(po_ui_templates::surface::Slot::Attach),
+                    |button, node| {
+                        node.paint
+                            .apply(button, false)
+                            .when_some(node.paint.ink().map(rgba), |b, c| b.color(c))
+                    },
+                )
                 .disabled(view.composer_disabled)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::PickFiles)))
                 .into_any_element(),
@@ -49,7 +60,7 @@ impl ComposerView {
         }
         if let Some(is_shared) = view.team_visibility {
             let weak = cx.weak_entity();
-            items.push(
+            items[1] = Some(
                 VisibilityToggle::new(is_shared, move |shared, _, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(ComposerEvent::SetShared(shared)));
                 })
@@ -58,26 +69,14 @@ impl ComposerView {
         }
         if let Some(chat_sync) = view.chat_sync.clone() {
             let weak = cx.weak_entity();
-            items.push(
+            items[2] = Some(
                 ChatSyncToggle::new(chat_sync, move |synced, _, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(ComposerEvent::SetChatSync(synced)));
                 })
                 .into_any_element(),
             );
         }
-        match items.len() {
-            0 => None,
-            1 => items.pop(),
-            _ => Some(
-                h_flex()
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .items_center()
-                    .gap(px(6.))
-                    .children(items)
-                    .into_any_element(),
-            ),
-        }
+        items
     }
 
     /// Trailing send/stop action via the shared [`composer_primary_button`].
@@ -107,15 +106,21 @@ impl ComposerView {
             submitting: view.submitting,
             submittable: view.submittable,
         };
-        composer_primary_button("agent-panel-primary", "agent-composer-action", &state, a)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(if running {
-                    ComposerEvent::Stop
-                } else {
-                    ComposerEvent::Submit
-                });
-            }))
-            .into_any_element()
+        composer_primary_button(
+            "agent-panel-primary",
+            "agent-composer-action",
+            &state,
+            a,
+            &self.skin,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.emit(if running {
+                ComposerEvent::Stop
+            } else {
+                ComposerEvent::Submit
+            });
+        }))
+        .into_any_element()
     }
 
     /// The session trigger in the composer's bottom row (model, reasoning,

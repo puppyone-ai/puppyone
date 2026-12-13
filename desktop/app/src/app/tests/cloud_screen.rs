@@ -964,6 +964,17 @@ fn settings_computer_page_loads_workbench_and_syncs_live_screen(cx: &mut TestApp
 
 #[gpui::test]
 fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut TestAppContext) {
+    check_agent_screen(cx,false);
+}
+
+#[gpui::test]
+fn afterglow_docked_screen_follows_the_measured_viewport_and_keeps_its_stream(
+    cx: &mut TestAppContext,
+) {
+    check_agent_screen(cx, true);
+}
+
+fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     let api: Responder = Arc::new(|req| {
         let path = req.path.as_str();
         Ok(if path.ends_with("/workbench/screen/session") {
@@ -994,7 +1005,10 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
     });
     let hold_open = Arc::new(AtomicBool::new(true));
     let hold_ws = hold_open.clone();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let opened = connections.clone();
     let screen_ws: ScreenResponder = Arc::new(move |_, _| {
+        opened.fetch_add(1, Ordering::AcqRel);
         let (client_sock, server_sock) = ScreenSocket::pair();
         spawn_rfb_frame_server(server_sock, hold_ws.clone());
         Ok(client_sock)
@@ -1045,6 +1059,70 @@ fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut
         live.origin.x,
         layout.auxiliary
     );
+
+    if custom {
+        let count = connections.load(Ordering::Acquire);
+        use_afterglow(&view, cx, true);
+        assert!(cx.debug_bounds("drawer-screen-page").is_some());
+        for width in [1120., 1280.] {
+            cx.simulate_resize(size(px(width), px(820.)));
+            draw(cx);
+            let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
+            let display = cx.debug_bounds("cloud-screen-live").unwrap();
+            let action = cx.debug_bounds("cloud-screen-toolbar-control").unwrap();
+            assert!(stage.top() >= action.bottom(), "{stage:?} {action:?}");
+            assert!(
+                f32::from(display.center().y - stage.center().y).abs() < 1.1,
+                "display {display:?} must be centered in {stage:?}"
+            );
+            assert!(
+                display.left() >= stage.left()
+                    && display.right() <= stage.right()
+                    && display.top() >= stage.top()
+                    && display.bottom() <= stage.bottom(),
+                "{stage:?} {display:?}"
+            );
+            view.read_with(cx, |s, cx| {
+                let screen = s.cloud.read(cx).screen.read(cx);
+                assert!(screen.has_live_frame());
+                assert_eq!(screen.pointer_at(action.center()), None);
+                assert_eq!(
+                    screen.pointer_at(display.origin + point(px(1.), px(1.))),
+                    Some((0, 0))
+                );
+                assert_eq!(
+                    screen.pointer_at(point(display.right() - px(1.), display.top() + px(1.))),
+                    Some((3, 0))
+                );
+                assert_eq!(
+                    screen.pointer_at(point(display.left() + px(1.), display.bottom() - px(1.))),
+                    Some((0, 1))
+                );
+                assert_eq!(
+                    screen.pointer_at(point(display.center().x, display.top() - px(2.))),
+                    None
+                );
+                assert_eq!(
+                    screen.pointer_at(display.bottom_right() - point(px(1.), px(1.))),
+                    Some((3, 1))
+                );
+            });
+        }
+        click_selector(cx, "cloud-screen-toolbar-control");
+        view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
+        click_selector(cx, "cloud-screen-release-control");
+        view.read_with(cx, |s, cx| {
+            assert!(!s.cloud.read(cx).screen_interactive(cx))
+        });
+        click_selector(cx, "cloud-screen-screenshot");
+        assert!(cx.read_from_clipboard().is_some());
+        click_selector(cx, "cloud-screen-expand");
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        click_selector(cx, "cloud-screen-expand");
+        assert!(cx.debug_bounds("drawer-screen-page").is_some());
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
+        assert_eq!(connections.load(Ordering::Acquire), count);
+    }
 
     // Switching back to Files closes CloudScreen cleanly.
     let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();

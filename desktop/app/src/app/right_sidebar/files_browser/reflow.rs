@@ -27,6 +27,7 @@ pub(super) const GRID_PAD_TOP: f32 = 6.;
 pub(super) const GRID_PAD_BOTTOM: f32 = 12.;
 pub(super) const GRID_TILE_WIDTH: f32 = 82.;
 pub(super) const GRID_COL_GAP: f32 = 4.;
+#[cfg(test)]
 pub(super) const GRID_CELL_STEP: f32 = GRID_TILE_WIDTH + GRID_COL_GAP; // 86.
 pub(super) const GRID_ROW_HEIGHT: f32 = 85.;
 pub(super) const GRID_REFLOW_DURATION: Duration = Duration::from_millis(240);
@@ -41,58 +42,80 @@ fn ease(t: f32) -> f32 {
     cubic_bezier(0.2, 0.8, 0.2, 1.0, t.clamp(0.0, 1.0))
 }
 
-/// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
-/// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
-/// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
-pub(super) fn grid_columns(pane_width: f32) -> usize {
-    if !pane_width.is_finite() || pane_width <= 0. {
-        return 4;
-    }
-    let inner = (pane_width - 2. * GRID_PAD_X).max(GRID_TILE_WIDTH);
-    ((inner + GRID_COL_GAP) / GRID_CELL_STEP).floor().max(1.) as usize
+/// Layout and animation must project the same row and column coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GridGeometry {
+    pub width: f32,
+    pub pitch: f32,
 }
-
-/// Canonical `(x, y)` slot position for `idx` in a `cols`-column Grid,
-/// measured relative to the grid's padded inner origin `(GRID_PAD_X, GRID_PAD_TOP)`.
-#[inline]
-pub(super) fn slot_pos(idx: usize, cols: usize) -> (f32, f32) {
-    let cols = cols.max(1);
-    let row = idx / cols;
-    let col = idx % cols;
-    (col as f32 * GRID_CELL_STEP, row as f32 * GRID_ROW_HEIGHT)
-}
-
-/// Computes the new `scroll_top` when reflowing from `old_cols` to `new_cols`:
-/// - If already at the top (`old_scroll_top <= 0.5`), stays pinned at `0.0`.
-/// - Otherwise preserves the top-left visible item (`anchor_row * old_cols`)
-///   at its exact vertical sub-row offset, clamped to the new scroll range.
-pub(super) fn anchored_scroll_top(
-    old_scroll_top: f32,
-    old_cols: usize,
-    new_cols: usize,
-    item_count: usize,
-    viewport_height: f32,
-) -> f32 {
-    if old_scroll_top <= 0.5 || item_count == 0 {
-        return 0.0;
+impl Default for GridGeometry {
+    fn default() -> Self {
+        Self {
+            width: GRID_TILE_WIDTH,
+            pitch: GRID_ROW_HEIGHT,
+        }
     }
-    let old_cols = old_cols.max(1);
-    let new_cols = new_cols.max(1);
-    let old_inner_top = (old_scroll_top - GRID_PAD_TOP).max(0.0);
-    let anchor_row = (old_inner_top / GRID_ROW_HEIGHT).floor() as usize;
-    let sub_row_px = old_scroll_top - (GRID_PAD_TOP + anchor_row as f32 * GRID_ROW_HEIGHT);
-    let anchor_idx = (anchor_row * old_cols).min(item_count - 1);
-    let new_anchor_row = anchor_idx / new_cols;
-    let desired = GRID_PAD_TOP + new_anchor_row as f32 * GRID_ROW_HEIGHT + sub_row_px;
+}
+impl GridGeometry {
+    /// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
+    /// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
+    /// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
+    pub(super) fn grid_columns(self, pane_width: f32) -> usize {
+        if !pane_width.is_finite() || pane_width <= 0. {
+            return 4;
+        }
+        let inner = (pane_width - 2. * GRID_PAD_X).max(self.width);
+        ((inner + GRID_COL_GAP) / (self.width + GRID_COL_GAP))
+            .floor()
+            .max(1.) as usize
+    }
 
-    let new_rows = item_count.div_ceil(new_cols);
-    let content_height = GRID_PAD_TOP + GRID_PAD_BOTTOM + new_rows as f32 * GRID_ROW_HEIGHT;
-    let max_scroll = if viewport_height > 0.0 {
-        (content_height - viewport_height).max(0.0)
-    } else {
-        desired.max(0.0)
-    };
-    desired.clamp(0.0, max_scroll)
+    /// Canonical `(x, y)` slot position for `idx` in a `cols`-column Grid,
+    /// measured relative to the grid's padded inner origin `(GRID_PAD_X, GRID_PAD_TOP)`.
+    #[inline]
+    pub(super) fn slot_pos(self, idx: usize, cols: usize) -> (f32, f32) {
+        let cols = cols.max(1);
+        let row = idx / cols;
+        let col = idx % cols;
+        (
+            col as f32 * (self.width + GRID_COL_GAP),
+            row as f32 * self.pitch,
+        )
+    }
+
+    /// Computes the new `scroll_top` when reflowing from `old_cols` to `new_cols`:
+    /// - If already at the top (`old_scroll_top <= 0.5`), stays pinned at `0.0`.
+    /// - Otherwise preserves the top-left visible item (`anchor_row * old_cols`)
+    ///   at its exact vertical sub-row offset, clamped to the new scroll range.
+    pub(super) fn anchored_scroll_top(
+        self,
+        old_scroll_top: f32,
+        old_cols: usize,
+        new_cols: usize,
+        item_count: usize,
+        viewport_height: f32,
+    ) -> f32 {
+        if old_scroll_top <= 0.5 || item_count == 0 {
+            return 0.0;
+        }
+        let old_cols = old_cols.max(1);
+        let new_cols = new_cols.max(1);
+        let old_inner_top = (old_scroll_top - GRID_PAD_TOP).max(0.0);
+        let anchor_row = (old_inner_top / self.pitch).floor() as usize;
+        let sub_row_px = old_scroll_top - (GRID_PAD_TOP + anchor_row as f32 * self.pitch);
+        let anchor_idx = (anchor_row * old_cols).min(item_count - 1);
+        let new_anchor_row = anchor_idx / new_cols;
+        let desired = GRID_PAD_TOP + new_anchor_row as f32 * self.pitch + sub_row_px;
+
+        let new_rows = item_count.div_ceil(new_cols);
+        let content_height = GRID_PAD_TOP + GRID_PAD_BOTTOM + new_rows as f32 * self.pitch;
+        let max_scroll = if viewport_height > 0.0 {
+            (content_height - viewport_height).max(0.0)
+        } else {
+            desired.max(0.0)
+        };
+        desired.clamp(0.0, max_scroll)
+    }
 }
 
 /// One weighted historical layout term in a mid-flight FLIP snapshot.
@@ -132,6 +155,7 @@ impl ActiveReflow {
 /// with zero frame demand and `O(1)` memory regardless of folder size.
 #[derive(Clone, Debug, Default)]
 pub(super) struct GridReflow {
+    pub geometry: GridGeometry,
     last_cols: Option<usize>,
     active: Option<ActiveReflow>,
 }
@@ -279,11 +303,11 @@ impl GridReflow {
             return (0.0, 0.0);
         }
 
-        let (to_x, to_y) = slot_pos(idx, anim.to_cols);
+        let (to_x, to_y) = self.geometry.slot_pos(idx, anim.to_cols);
         let to_vy = to_y - anim.to_scroll_top;
         let (mut from_x, mut from_vy) = (0.0f32, 0.0f32);
         for term in &anim.from_terms {
-            let (tx, ty) = slot_pos(idx, term.cols);
+            let (tx, ty) = self.geometry.slot_pos(idx, term.cols);
             from_x += term.weight * tx;
             from_vy += term.weight * (ty - term.scroll_top);
         }
@@ -314,10 +338,10 @@ impl GridReflow {
 
         let mut candidates: Vec<usize> = Vec::new();
         for term in &anim.from_terms {
-            let r_start = ((term.scroll_top - GRID_PAD_TOP) / GRID_ROW_HEIGHT)
+            let r_start = ((term.scroll_top - GRID_PAD_TOP) / self.geometry.pitch)
                 .floor()
                 .max(0.0) as usize;
-            let r_end = ((term.scroll_top + viewport_height) / GRID_ROW_HEIGHT)
+            let r_end = ((term.scroll_top + viewport_height) / self.geometry.pitch)
                 .ceil()
                 .max(0.0) as usize;
             let start = r_start.saturating_mul(term.cols).min(item_count);
@@ -341,11 +365,11 @@ impl GridReflow {
         let vis_bottom = vis_top + viewport_height;
         let mut out = Vec::with_capacity(candidates.len());
         for idx in candidates {
-            let (to_x, to_y) = slot_pos(idx, anim.to_cols);
+            let (to_x, to_y) = self.geometry.slot_pos(idx, anim.to_cols);
             let (dx, dy) = self.tile_offset(idx, now);
             let cur_x = to_x + dx;
             let cur_y = to_y + dy;
-            if cur_y + GRID_ROW_HEIGHT > vis_top && cur_y < vis_bottom {
+            if cur_y + self.geometry.pitch > vis_top && cur_y < vis_bottom {
                 out.push((idx, cur_x, cur_y));
             }
         }
@@ -380,11 +404,35 @@ mod unit_tests {
     }
 
     #[test]
+    fn custom_cell_pitch_matches_animation_and_scroll_anchor() {
+        let g = GridGeometry {
+            width: 112.,
+            pitch: 68.,
+        };
+        assert_eq!(g.grid_columns(366.), 3);
+        assert_eq!(g.slot_pos(4, 3), (116., 68.));
+        assert_eq!(
+            g.anchored_scroll_top(GRID_PAD_TOP + 68. * 4., 3, 2, 90, 200.),
+            GRID_PAD_TOP + 68. * 6.
+        );
+        let mut animator = GridReflow {
+            geometry: g,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        animator.sync_columns(3, 0., 0., false, now);
+        animator.sync_columns(2, 0., 0., false, now);
+        let (dx, dy) = animator.tile_offset(2, now);
+        approx(dx, 232.);
+        approx(dy, -68.);
+    }
+
+    #[test]
     fn responsive_grid_columns_follow_plan_a_fixed_pitch() {
-        assert_eq!(grid_columns(560.), 6);
-        assert_eq!(grid_columns(420.), 4);
-        assert_eq!(grid_columns(320.), 3);
-        assert_eq!(grid_columns(120.), 1);
+        assert_eq!(GridGeometry::default().grid_columns(560.), 6);
+        assert_eq!(GridGeometry::default().grid_columns(420.), 4);
+        assert_eq!(GridGeometry::default().grid_columns(320.), 3);
+        assert_eq!(GridGeometry::default().grid_columns(120.), 1);
     }
 
     #[test]
@@ -441,7 +489,7 @@ mod unit_tests {
         // Capture visual positions at t1 = t0 + 90ms right before 4 -> 5 retarget
         let t1 = t0 + Duration::from_millis(90);
         let visual_at = |r: &GridReflow, idx: usize, cols: usize, now: Instant| {
-            let (sx, sy) = slot_pos(idx, cols);
+            let (sx, sy) = GridGeometry::default().slot_pos(idx, cols);
             let (dx, dy) = r.tile_offset(idx, now);
             (sx + dx, sy + dy)
         };
@@ -491,7 +539,7 @@ mod unit_tests {
 
         // 1,000 items, scrolled to row 100 (+12px sub-row offset) -> anchor item 400.
         let old_scroll = GRID_PAD_TOP + 100.0 * GRID_ROW_HEIGHT + 12.0;
-        let new_scroll = anchored_scroll_top(old_scroll, 4, 5, 1000, 600.0);
+        let new_scroll = GridGeometry::default().anchored_scroll_top(old_scroll, 4, 5, 1000, 600.0);
         // Item 400 moves from row 100 (4 cols) to row 80 (5 cols), preserving +12px!
         approx(new_scroll, GRID_PAD_TOP + 80.0 * GRID_ROW_HEIGHT + 12.0);
 
@@ -507,7 +555,10 @@ mod unit_tests {
         approx(dy4, GRID_ROW_HEIGHT);
 
         // Staying at top stays pinned at 0.0.
-        assert_eq!(anchored_scroll_top(0.0, 4, 5, 1000, 600.0), 0.0);
+        assert_eq!(
+            GridGeometry::default().anchored_scroll_top(0.0, 4, 5, 1000, 600.0),
+            0.0
+        );
     }
 
     #[test]

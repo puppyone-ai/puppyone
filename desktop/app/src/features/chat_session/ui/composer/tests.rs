@@ -599,3 +599,81 @@ fn composer_respects_shared_chat_column_max_width(cx: &mut TestAppContext) {
         "composer action stays inside centered {col_max}px column: {action:?}"
     );
 }
+
+#[gpui::test]
+fn studio_switch_preserves_the_active_editor_and_submits_once(cx: &mut TestAppContext) {
+    check_editor_switch(cx, crate::features::ui_templates::studio_skin());
+}
+
+#[gpui::test]
+fn afterglow_split_controls_preserve_editor_and_submit_once(cx: &mut TestAppContext) {
+    check_editor_switch(cx, crate::features::ui_templates::afterglow_skin());
+}
+
+fn check_editor_switch(
+    cx: &mut TestAppContext,
+    skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+) {
+    let (composer, log, cx) = setup(cx);
+    cx.simulate_resize(size(px(920.), px(480.)));
+    cx.simulate_input("你好");
+    let before = composer.read_with(cx, |s, _| s.input.entity_id());
+    composer.update(cx, |s, cx| s.set_skin(skin, cx));
+    draw(cx);
+    let input = cx.debug_bounds("agent-composer-input").unwrap();
+    let send = cx.debug_bounds("agent-composer-action").unwrap();
+    assert!(
+        input.right() <= send.left(),
+        "editor {input:?} should sit beside send {send:?}"
+    );
+    assert_eq!(text(&composer, cx), "你好");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("世界");
+    composer.update(cx, |s, cx| {
+        s.set_skin(crate::features::ui_templates::official(), cx)
+    });
+    draw(cx);
+    assert_eq!(text(&composer, cx), "你好\n世界");
+    assert_eq!(composer.read_with(cx, |s, _| s.input.entity_id()), before);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(log.borrow().iter().filter(|l| *l == "submit").count(), 1);
+}
+
+#[gpui::test]
+fn afterglow_controls_follow_capabilities_and_running_state(cx: &mut TestAppContext) {
+    let (composer, log, cx) = setup(cx);
+    composer.update_in(cx, |c, w, cx| {
+        c.set_skin(crate::features::ui_templates::afterglow_skin(), cx);
+        c.set_input(
+            ComposerInput {
+                accepts_files: true,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    let attach = cx.debug_bounds("agent-template-attach").unwrap();
+    let send = cx.debug_bounds("agent-composer-action").unwrap();
+    assert!(attach.top() < send.top());
+    cx.simulate_click(attach.center(), Modifiers::none());
+    cx.simulate_click(send.center(), Modifiers::none());
+    assert_eq!(log.borrow().as_slice(), ["pick files"]);
+    composer.update_in(cx, |c, w, cx| {
+        c.set_input(
+            ComposerInput {
+                accepts_files: false,
+                running: true,
+                ..Default::default()
+            },
+            w,
+            cx,
+        );
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("agent-template-attach").is_none());
+    let stop = cx.debug_bounds("agent-composer-action").unwrap();
+    cx.simulate_click(stop.center(), Modifiers::none());
+    assert_eq!(log.borrow().as_slice(), ["pick files", "stop"]);
+}

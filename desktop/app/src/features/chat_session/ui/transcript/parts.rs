@@ -9,9 +9,7 @@ use super::super::tool_group_presentation::AgentTranscriptRow;
 use super::activity::STEP_BOTTOM;
 use super::assistant_message::ANSWER_TOP;
 use super::turn_header::TURN_LIVE_KIND;
-use super::view::{
-    CONTENT_INSET, CONTENT_MAX, INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView,
-};
+use super::view::{CONTENT_INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::format_agent_duration;
 use crate::features::chat_session::domain::turn_timeline::{
@@ -111,7 +109,7 @@ impl TranscriptModel {
         let a = AgentTheme::new(&palette);
         let last = index + 1 == self.row_signatures.len();
         let content_width =
-            (self.scroll.width() - 2. * INSET).clamp(0., CONTENT_MAX + 2. * CONTENT_INSET);
+            (self.scroll.width() - 2. * self.skin.gutter()).clamp(0., self.skin.width());
         let row_id = self
             .rows
             .get(index)
@@ -152,6 +150,18 @@ impl TranscriptModel {
                         ),
                     }
                 };
+                let activity = self.skin.root(po_ui_templates::surface::Region::Activity);
+                let body = if !matches!(row.row.kind.as_str(), "user" | "assistant")
+                    && activity.paint != Default::default()
+                {
+                    activity
+                        .paint
+                        .apply(div().w_full().min_w_0(), false)
+                        .child(body)
+                        .into_any_element()
+                } else {
+                    body
+                };
                 (body, entrance, self.row_gap(index))
             }
             None => (self.render_live_tail(weak, cx), None, 0.),
@@ -169,8 +179,8 @@ impl TranscriptModel {
             .debug_selector(move || format!("agent-row:{row_id}"))
             .w_full()
             .min_w_0()
-            .pl(px(INSET))
-            .pr(px(INSET))
+            .pl(px(self.skin.gutter()))
+            .pr(px(self.skin.gutter()))
             .when(index == 0, |d| d.pt(px(PAD_TOP)))
             .children(notice)
             .pb(px(gap + tail_padding + if last { PAD_BOTTOM } else { 0. }))
@@ -178,7 +188,7 @@ impl TranscriptModel {
                 div()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(CONTENT_MAX + 2. * CONTENT_INSET))
+                    .max_w(px(self.skin.width()))
                     .mx_auto()
                     .when_some(entrance, |d, opacity| {
                         d.opacity(opacity).debug_selector(move || entering)
@@ -475,7 +485,11 @@ const LIVE_TIMELINE_FRAME: std::time::Duration = std::time::Duration::from_micro
 /// (`format_timeline_duration` rounds to tenths of a second for the first
 /// minute, then to whole seconds).
 fn live_label_change(total_ms: f64) -> std::time::Duration {
-    let ms = if total_ms.is_finite() { total_ms.max(0.) } else { 0. };
+    let ms = if total_ms.is_finite() {
+        total_ms.max(0.)
+    } else {
+        0.
+    };
     let wait = if ms < 60_000. {
         // …and the label turns into `1m 0s` at the minute.
         (100. - (ms + 50.) % 100.).min(60_000. - ms)

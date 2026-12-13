@@ -131,6 +131,7 @@ pub(in crate::app) enum ExplorerEvent {
 }
 
 pub(in crate::app) struct Explorer {
+    pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
     /// The window whose terminals' Agent file activity rows show.
@@ -225,6 +226,7 @@ impl Explorer {
             }
         });
         Self {
+            drawer_skin: None,
             session,
             preferences,
             presence_owner: String::new(),
@@ -316,7 +318,7 @@ impl Explorer {
             tree.id,
             tree.revision,
             &tree.rows,
-            theme::sidebar_stride(),
+            self.tree_stride(),
             animate,
         );
         if moving {
@@ -407,7 +409,7 @@ impl Explorer {
         }
         let session = self.session.read(cx);
         let offset = f32::from(session.scroll().0.borrow().base_handle.offset().y);
-        let row = (y - list.y - 12. - offset) / theme::sidebar_stride();
+        let row = (y - list.y - 12. - offset) / self.tree_stride();
         (row >= 0.)
             .then_some(row as usize)
             .filter(|index| *index < session.tree().rows.len())
@@ -537,7 +539,7 @@ impl Render for Explorer {
             .size_full()
             .flex()
             .flex_col()
-            .bg(self.surface_bg(t))
+            .when(self.drawer_skin.is_none(), |d| d.bg(self.surface_bg(t)))
             .when(pinned, |d| {
                 d.child(
                     div()

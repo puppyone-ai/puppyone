@@ -86,98 +86,7 @@ impl AgentBench {
             }) if group == id => Some((edge, allowed)),
             _ => None,
         };
-        let content = match g
-            .active
-            .and_then(|tab| self.project().unwrap().content.get(&tab))
-        {
-            Some(Content::Retained(item)) => {
-                let item = item.clone();
-                let tab = g.active.unwrap();
-                let title = item.title();
-                if item.is_removed_provider() {
-                    v_flex()
-                        .p(px(20.))
-                        .gap(px(12.))
-                        .child(title)
-                        .child(
-                            div()
-                                .text_color(t.muted)
-                                .child(crate::localization::t("native.agent.removed")),
-                        )
-                        .child(
-                            div()
-                                .text_color(t.subtle)
-                                .child(crate::localization::t("native.agent.removedDetail")),
-                        )
-                        .into_any_element()
-                } else {
-                    v_flex()
-                        .p(px(20.))
-                        .gap(px(12.))
-                        .child(title)
-                        .child(
-                            div()
-                                .text_color(t.muted)
-                                .child(crate::localization::t("native.agent.retainedDetail")),
-                        )
-                        .child(
-                            h_flex().child(
-                                Button::new(("resume-retained", tab))
-                                    .variant(ButtonVariant::OutlinePrimary)
-                                    .icon("rotate-ccw")
-                                    .label(crate::localization::t(
-                                        if matches!(item, RetainedItem::Terminal { .. }) {
-                                            "terminal.launcher.shell.action"
-                                        } else {
-                                            "agent.readiness.reconnect"
-                                        },
-                                    ))
-                                    .on_click(cx.listener(move |s, _, w, cx| {
-                                        s.reopen(id, tab, item.clone(), w, cx)
-                                    })),
-                            ),
-                        )
-                        .into_any_element()
-                }
-            }
-            Some(Content::Item { item, .. }) => {
-                div().size_full().child(item.view()).into_any_element()
-            }
-            Some(Content::Launcher) => match self.host.clone() {
-                Some(host) => {
-                    let tab_root = g
-                        .active
-                        .and_then(|tab| self.tab_root(tab).cloned())
-                        .or_else(|| self.root().cloned());
-                    let can_chat = tab_root.as_deref().map_or_else(
-                        || self.can_create(ItemKind::Chat),
-                        |r| self.can_create_for(r, ItemKind::Chat),
-                    );
-                    let can_terminal = tab_root.as_deref().map_or_else(
-                        || self.can_create(ItemKind::Terminal),
-                        |r| self.can_create_for(r, ItemKind::Terminal),
-                    );
-                    let context = LauncherContext {
-                        group: id,
-                        tab: g.active,
-                        root: tab_root,
-                        width,
-                        can_chat,
-                        can_terminal,
-                        global: self.is_showing_global(),
-                        ade_view: self.global_tabs,
-                    };
-                    host.launcher(context, window, cx)
-                }
-                None => div().into_any_element(),
-            },
-            None => match (self.pending_card.as_ref(), self.host.clone()) {
-                (Some(pending), Some(host)) => host
-                    .pending_view(pending, window, cx)
-                    .unwrap_or_else(|| div().size_full().bg(t.agent()).into_any_element()),
-                _ => div().size_full().bg(t.agent()).into_any_element(),
-            },
-        };
+        let content = self.render_pane_content(id, g.active, width, window, cx);
         let group = v_flex()
             .id(("group", id))
             .size_full()
@@ -185,8 +94,8 @@ impl AgentBench {
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .bg(t.agent())
             .children(header);
+        let group = self.pane_surface(group, &t);
         let group = if panes {
             self.pane_drop_zone(id, group, cx)
         } else {
@@ -608,6 +517,14 @@ impl Render for AgentBench {
                 .into_any_element()
         };
         let context_menu = self.render_context_menu(cx);
+        let skin = self.active_skin();
+        let surface = skin.root(po_ui_templates::surface::Region::Workbench);
+        let content = surface
+            .paint
+            .without_background()
+            .apply(div().size_full().relative().overflow_hidden(), false)
+            .children(skin.background(po_ui_templates::surface::Region::Workbench))
+            .child(content);
         div()
             .size_full()
             .bg(t.agent())

@@ -107,6 +107,7 @@ pub use domain::session_controls::{
 pub use domain::view_model::{AgentChatRuntime, AgentChatViewModel, derive_agent_chat_runtime};
 
 // Reusable GPUI chat UI primitives
+pub(crate) use ui::composer::ComposerSlots;
 pub use ui::composer::{
     ComposerEvent, ComposerInput, ComposerView, CustomSessionPicker, attachment_thumbnail,
     can_submit, mime_for,

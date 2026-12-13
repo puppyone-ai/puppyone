@@ -1,8 +1,15 @@
 //! `TerminalView`: one PTY session as a GPUI view.
 use super::*;
 mod input;
+mod template;
+use crate::features::ui_templates::{self, Skin};
+use po_ui_templates::surface::{CursorShape, Region};
 
 pub struct TerminalView {
+    pub(super) bench: Option<WeakEntity<crate::features::agent_bench::AgentBench>>,
+    skin: std::sync::Arc<Skin>,
+    item_title: String,
+    allow_new: bool,
     terminal: Terminal,
     parser: vt100::Parser,
     queries: queries::Queries,
@@ -79,7 +86,9 @@ impl TerminalView {
                     #[cfg(test)]
                     crate::features::hosts::install_host_bootstrap();
                     let mut launch =
-                        po_client::features::local_agent_ports::resolve_terminal_launch_now(launcher)?;
+                        po_client::features::local_agent_ports::resolve_terminal_launch_now(
+                            launcher,
+                        )?;
                     launch.args.extend(args.iter().map(|arg| (*arg).to_owned()));
                     Some(launch.into_shell_agent())
                 };
@@ -125,7 +134,8 @@ impl TerminalView {
                                     if !s.startup.covered() {
                                         s.startup_timer.take();
                                     }
-                                    let handled = s.queries.colors(&bytes, &cx.palette());
+                                    let palette = s.terminal_palette(cx.palette());
+                                    let handled = s.queries.colors(&bytes, &palette);
                                     // Replies enter this session's input queue before output
                                     // reaches its screen or the next paint notification.
                                     let answered = handled
@@ -245,6 +255,10 @@ impl TerminalView {
             failure: None,
             marked: String::new(),
             grid: Grid::default(),
+            skin: ui_templates::official(),
+            bench: None,
+            item_title: String::new(),
+            allow_new: false,
             history: 0,
             scrolled_at: None,
             scrollbar_timer: false,
@@ -265,9 +279,7 @@ impl TerminalView {
             // Agent CLIs run inside the same login shell host.
             shell: crate::platform::terminal::shell::ShellHost::system(None)
                 .map(|host| host.display_shell)
-                .unwrap_or_else(|_| {
-                    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
-                }),
+                .unwrap_or_else(|_| std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())),
             drop_failed: false,
             relaunch: None,
             wake: None,
@@ -442,7 +454,9 @@ impl TerminalView {
     #[cfg(feature = "dev-capture")]
     pub fn lab_fixture(cx: &mut Context<Self>) -> Self {
         let mut view = Self::assemble(Terminal::disconnected_for_test(), false, true, cx);
-        view.lab_output = Some(include_bytes!("../../../../../../fixtures/terminal-session.ansi"));
+        view.lab_output = Some(include_bytes!(
+            "../../../../../../fixtures/terminal-session.ansi"
+        ));
         view
     }
     /// Dev-capture: an Agent CLI whose title reports work.
@@ -555,14 +569,20 @@ impl Focusable for TerminalView {
 }
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = cx.palette();
+        let t = self.terminal_palette(cx.palette());
+        let theme = self.skin.layout(Region::TerminalTheme);
+        let shape = theme
+            .metrics
+            .terminal
+            .as_ref()
+            .map(|p| p.shape)
+            .unwrap_or_default();
         let entity = cx.entity();
         let paint_entity = entity.clone();
-        v_flex()
+        let frame = v_flex()
             .relative()
             .size_full()
             .min_h_0()
-            .bg(ground(&t))
             .text_color(t.terminal_fg)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -570,223 +590,235 @@ impl Render for TerminalView {
             .on_action(cx.listener(|s, _: &crate::ui::input::Copy, _, cx| s.copy(cx)))
             .on_action(cx.listener(|s, _: &crate::ui::input::SelectAll, _, cx| s.select_all(cx)))
             .on_action(|_: &crate::ui::input::Undo, _, _| {})
-            .on_action(|_: &crate::ui::input::Redo, _, _| {})
+            .on_action(|_: &crate::ui::input::Redo, _, _| {});
+        let surface = div()
+            .id("terminal-surface")
+            .relative()
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(crate::theme::alpha(t.accent, 0.06)))
+            .drag_over::<crate::ui::resource_drag::ResourceDrag>(move |s, _, _, _| {
+                s.bg(crate::theme::alpha(t.accent, 0.06))
+            })
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, window, cx| {
+                s.insert_paths(Some(paths.paths().to_vec()), window, cx);
+                cx.stop_propagation();
+            }))
+            .on_drop(cx.listener(
+                |s, drag: &crate::ui::resource_drag::ResourceDrag, window, cx| {
+                    s.insert_paths(drag.local_paths(), window, cx);
+                    cx.stop_propagation();
+                },
+            ))
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .when(self.hover_link.is_some(), |d| d.cursor_pointer())
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
+                s.hovered = *hovered;
+                if !*hovered {
+                    s.thumb_hover = false;
+                }
+                cx.notify();
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_scroll_wheel(cx.listener(Self::scroll))
             .child(
-                div()
-                    .id("terminal-surface")
-                    .relative()
-                    .drag_over::<ExternalPaths>(move |s, _, _, _| {
-                        s.bg(crate::theme::alpha(t.accent, 0.06))
-                    })
-                    .drag_over::<crate::ui::resource_drag::ResourceDrag>(move |s, _, _, _| {
-                        s.bg(crate::theme::alpha(t.accent, 0.06))
-                    })
-                    .on_drop(cx.listener(|s, paths: &ExternalPaths, window, cx| {
-                        s.insert_paths(Some(paths.paths().to_vec()), window, cx);
-                        cx.stop_propagation();
-                    }))
-                    .on_drop(cx.listener(
-                        |s, drag: &crate::ui::resource_drag::ResourceDrag, window, cx| {
-                            s.insert_paths(drag.local_paths(), window, cx);
-                            cx.stop_propagation();
-                        },
-                    ))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .when(self.hover_link.is_some(), |d| d.cursor_pointer())
-                    .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
-                        s.hovered = *hovered;
-                        if !*hovered {
-                            s.thumb_hover = false;
-                        }
-                        cx.notify();
-                    }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
-                    .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
-                    .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_scroll_wheel(cx.listener(Self::scroll))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                let grid = Grid::measure(window, cx);
-                                entity.update(cx, |s, _| {
-                                    s.bounds = bounds;
-                                    let (rows, cols) = fit(
-                                        f32::from(bounds.size.width),
-                                        f32::from(bounds.size.height),
-                                        &grid,
-                                    );
-                                    s.grid = grid;
-                                    if s.parser.screen().size() != (rows, cols) {
-                                        s.activity.begin_presentation_refresh(Instant::now());
-                                        s.selection = None;
-                                        s.hover_link = None;
-                                        s.parser.set_size(rows, cols);
-                                        s.terminal.resize(rows, cols);
-                                    }
-                                    #[cfg(feature = "dev-capture")]
-                                    if let Some(output) = s.lab_output.take() {
-                                        s.parser.process(output);
-                                        s.history = history(&mut s.parser);
-                                    }
-                                });
-                            },
-                            move |bounds, _, window, cx| {
-                                let s = paint_entity.read(cx);
-                                let focus = s.focus.clone();
-                                let screen = s.parser.screen();
-                                let marked = s.marked.clone();
-                                let grid = s.grid.clone();
-                                let scrollbar =
-                                    s.scrollbar_active().then(|| s.thumb_rect()).flatten().map(
-                                        |thumb| (thumb, s.thumb_hover || s.thumb_drag.is_some()),
-                                    );
-                                // xterm's canvas sits on whole device pixels, so
-                                // every row and glyph does too.
-                                let scale = window.scale_factor();
-                                let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
-                                let origin = point(
-                                    snap(bounds.origin.x) + px(PAD_LEFT),
-                                    snap(bounds.origin.y) + px(PAD_TOP),
-                                );
-                                let (rows, cols) = screen.size();
-                                let selection_paint = s.selection_paint(&t, window);
-                                let painted: Vec<Vec<CellPaint>> = (0..rows)
-                                    .map(|r| {
-                                        (0..cols)
-                                            .filter_map(|c| {
-                                                CellPaint::of(
-                                                    &t,
-                                                    &grid,
-                                                    screen,
-                                                    r,
-                                                    c,
-                                                    s.selection
-                                                        .is_some_and(|selection| {
-                                                            selection.contains(screen, r, c)
-                                                        })
-                                                        .then_some(selection_paint),
-                                                    s.hover_link
-                                                        .as_ref()
-                                                        .is_some_and(|l| l.contains(r, c)),
-                                                )
-                                            })
-                                            .collect()
-                                    })
-                                    .collect();
-                                let (cursor_row, cursor_col) = screen.cursor_position();
-                                let blink_shown = s.cursor_shown();
-                                // xterm block cursor: the covered glyph is
-                                // redrawn in the background colour.
-                                let cursor = (s.cursor_initialized
-                                    && screen.scrollback() == 0
-                                    && !screen.hide_cursor())
-                                .then(|| {
-                                    CellPaint::of(
-                                        &t, &grid, screen, cursor_row, cursor_col, None, false,
-                                    )
-                                    .map(|cell| CellPaint {
-                                        fg: ground(&t),
-                                        bg: None,
-                                        underline: false,
-                                        ..cell
-                                    })
-                                });
-                                window.handle_input(
-                                    &focus,
-                                    ElementInputHandler::new(bounds, paint_entity.clone()),
-                                    cx,
-                                );
-                                for (r, cells) in painted.iter().enumerate() {
-                                    paint_cells(
-                                        window,
-                                        &grid,
-                                        origin + point(px(0.), px(r as f32 * grid.cell_h)),
-                                        cells,
-                                    );
+                canvas(
+                    move |bounds, window, cx| {
+                        let grid = Grid::measure(
+                            window,
+                            cx,
+                            entity.read(cx).skin.layout(Region::TerminalTheme),
+                        );
+                        entity.update(cx, |s, cx| {
+                            s.bounds = bounds;
+                            let (rows, cols) = fit(
+                                f32::from(bounds.size.width),
+                                f32::from(bounds.size.height),
+                                &grid,
+                            );
+                            s.grid = grid;
+                            if s.parser.screen().size() != (rows, cols) {
+                                s.activity.begin_presentation_refresh(Instant::now());
+                                s.selection = None;
+                                s.hover_link = None;
+                                s.parser.set_size(rows, cols);
+                                s.terminal.resize(rows, cols);
+                                if s.skin
+                                    .root(Region::Terminal)
+                                    .find(po_ui_templates::surface::Slot::Dimensions)
+                                    .is_some()
+                                {
+                                    cx.notify();
                                 }
-                                if let Some(cursor) = cursor {
-                                    let row =
-                                        origin + point(px(0.), px(cursor_row as f32 * grid.cell_h));
-                                    let block = Bounds::new(
-                                        row + point(px(cursor_col as f32 * grid.cell_w), px(0.)),
-                                        size(px(grid.cell_w), px(grid.cell_h)),
-                                    );
-                                    if !focus.is_focused(window) {
-                                        // `cursorInactiveStyle: outline`.
-                                        window.paint_quad(outline(
-                                            block,
-                                            t.terminal_cursor,
-                                            BorderStyle::Solid,
-                                        ));
-                                    } else if blink_shown {
-                                        window.paint_quad(fill(block, t.terminal_cursor));
-                                        if let Some(cell) = cursor {
-                                            paint_cells(window, &grid, row, &[cell]);
-                                        }
-                                    }
-                                }
-                                let (r, c) = (cursor_row, cursor_col);
-                                if !marked.is_empty() {
-                                    let text = marked.clone();
-                                    let line = window.text_system().shape_line(
-                                        text.into(),
-                                        px(grid.size),
-                                        &[TextRun {
-                                            len: marked.len(),
-                                            font: grid.font.clone(),
-                                            color: t.focus.into(),
-                                            background_color: Some(ground(&t).into()),
-                                            underline: None,
-                                            strikethrough: None,
-                                        }],
-                                        None,
-                                    );
-                                    let _ = line.paint(
-                                        origin
-                                            + point(
-                                                px(c as f32 * grid.cell_w),
-                                                px(r as f32 * grid.cell_h),
-                                            ),
-                                        px(grid.cell_h),
-                                        TextAlign::Left,
-                                        None,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                                if let Some(((top, length), hot)) = scrollbar {
-                                    window.paint_quad(
-                                        fill(
-                                            Bounds::new(
-                                                point(
-                                                    bounds.right() - px(THUMB_INSET + THUMB_WIDTH),
-                                                    px(top),
-                                                ),
-                                                size(px(THUMB_WIDTH), px(length)),
-                                            ),
-                                            if hot {
-                                                t.scrollbar_thumb_hover
-                                            } else {
-                                                t.scrollbar_thumb
-                                            },
+                            }
+                            #[cfg(feature = "dev-capture")]
+                            if let Some(output) = s.lab_output.take() {
+                                s.parser.process(output);
+                                s.history = history(&mut s.parser);
+                            }
+                        });
+                    },
+                    move |bounds, _, window, cx| {
+                        let s = paint_entity.read(cx);
+                        let focus = s.focus.clone();
+                        let screen = s.parser.screen();
+                        let marked = s.marked.clone();
+                        let grid = s.grid.clone();
+                        let scrollbar = s
+                            .scrollbar_active()
+                            .then(|| s.thumb_rect())
+                            .flatten()
+                            .map(|thumb| (thumb, s.thumb_hover || s.thumb_drag.is_some()));
+                        // xterm's canvas sits on whole device pixels, so
+                        // every row and glyph does too.
+                        let scale = window.scale_factor();
+                        let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
+                        let origin = point(
+                            snap(bounds.origin.x) + px(PAD_LEFT),
+                            snap(bounds.origin.y) + px(PAD_TOP),
+                        );
+                        let (rows, cols) = screen.size();
+                        let selection_paint = s.selection_paint(&t, window);
+                        let painted: Vec<Vec<CellPaint>> = (0..rows)
+                            .map(|r| {
+                                (0..cols)
+                                    .filter_map(|c| {
+                                        CellPaint::of(
+                                            &t,
+                                            &grid,
+                                            screen,
+                                            r,
+                                            c,
+                                            s.selection
+                                                .is_some_and(|selection| {
+                                                    selection.contains(screen, r, c)
+                                                })
+                                                .then_some(selection_paint),
+                                            s.hover_link.as_ref().is_some_and(|l| l.contains(r, c)),
                                         )
-                                        .corner_radii(px(THUMB_WIDTH / 2.)),
-                                    );
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        let (cursor_row, cursor_col) = screen.cursor_position();
+                        let blink_shown = s.cursor_shown();
+                        // xterm block cursor: the covered glyph is
+                        // redrawn in the background colour.
+                        let cursor = (s.cursor_initialized
+                            && screen.scrollback() == 0
+                            && !screen.hide_cursor())
+                        .then(|| {
+                            CellPaint::of(&t, &grid, screen, cursor_row, cursor_col, None, false)
+                                .map(|cell| CellPaint {
+                                    fg: ground(&t),
+                                    bg: None,
+                                    underline: false,
+                                    ..cell
+                                })
+                        });
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, paint_entity.clone()),
+                            cx,
+                        );
+                        for (r, cells) in painted.iter().enumerate() {
+                            paint_cells(
+                                window,
+                                &grid,
+                                origin + point(px(0.), px(r as f32 * grid.cell_h)),
+                                cells,
+                            );
+                        }
+                        if let Some(cursor) = cursor {
+                            let row = origin + point(px(0.), px(cursor_row as f32 * grid.cell_h));
+                            let block = Bounds::new(
+                                row + point(px(cursor_col as f32 * grid.cell_w), px(0.)),
+                                size(px(grid.cell_w), px(grid.cell_h)),
+                            );
+                            if !focus.is_focused(window) {
+                                // `cursorInactiveStyle: outline`.
+                                window.paint_quad(outline(
+                                    block,
+                                    t.terminal_cursor,
+                                    BorderStyle::Solid,
+                                ));
+                            } else if blink_shown {
+                                let mut rect = block;
+                                match shape {
+                                    CursorShape::Block => (),
+                                    CursorShape::Bar => rect.size.width = px(2.),
+                                    CursorShape::Underline => {
+                                        rect.origin.y += rect.size.height - px(2.);
+                                        rect.size.height = px(2.);
+                                    }
                                 }
-                            },
-                        )
-                        .size_full(),
-                    ),
-            )
+                                window.paint_quad(fill(rect, t.terminal_cursor));
+                                if shape == CursorShape::Block
+                                    && let Some(cell) = cursor
+                                {
+                                    paint_cells(window, &grid, row, &[cell]);
+                                }
+                            }
+                        }
+                        let (r, c) = (cursor_row, cursor_col);
+                        if !marked.is_empty() {
+                            let text = marked.clone();
+                            let line = window.text_system().shape_line(
+                                text.into(),
+                                px(grid.size),
+                                &[TextRun {
+                                    len: marked.len(),
+                                    font: grid.font.clone(),
+                                    color: t.focus.into(),
+                                    background_color: Some(ground(&t).into()),
+                                    underline: None,
+                                    strikethrough: None,
+                                }],
+                                None,
+                            );
+                            let _ = line.paint(
+                                origin
+                                    + point(px(c as f32 * grid.cell_w), px(r as f32 * grid.cell_h)),
+                                px(grid.cell_h),
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                        if let Some(((top, length), hot)) = scrollbar {
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(
+                                            bounds.right() - px(THUMB_INSET + THUMB_WIDTH),
+                                            px(top),
+                                        ),
+                                        size(px(THUMB_WIDTH), px(length)),
+                                    ),
+                                    if hot {
+                                        t.scrollbar_thumb_hover
+                                    } else {
+                                        t.scrollbar_thumb
+                                    },
+                                )
+                                .corner_radii(px(THUMB_WIDTH / 2.)),
+                            );
+                        }
+                    },
+                )
+                .size_full(),
+            );
+        self.render_terminal_page(frame, surface.into_any_element(), &t, cx)
             .when(self.startup.covered(), |d| {
                 d.child(
                     div()

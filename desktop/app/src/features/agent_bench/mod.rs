@@ -10,22 +10,26 @@ mod drag;
 mod header;
 mod header_layout;
 mod host;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 mod item;
 #[cfg(feature = "dev-capture")]
 mod lab;
 mod layout;
 mod menus;
 mod pane;
+mod pane_content;
 mod persistence;
 mod store;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
+mod template;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
 pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
-pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, AgentBenchItem};
+pub use item::{
+    AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
+};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
@@ -44,8 +48,8 @@ use drag::DropIntent;
 pub use drag::Edge;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
-use layout::{Layout, Node};
 pub use layout::{Axis, PaneTree};
+use layout::{Layout, Node};
 use persistence::StoredProject;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::mpsc};
 
@@ -173,6 +177,8 @@ pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome
 #[derive(Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
 pub enum AgentBenchEvent {
+    /// The specific, still-present local terminal requested a sibling.
+    NewTerminalBeside(Id),
     OpenModelConnections,
     /// A chat asked for the account (`onOpenAccount`).
     OpenAccount,
@@ -231,6 +237,9 @@ pub enum AgentBenchEvent {
 }
 impl EventEmitter<AgentBenchEvent> for AgentBench {}
 pub struct AgentBench {
+    skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+    skin_retry: bool,
+    pending_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     projects: HashMap<PathBuf, Project>,
     root: Option<PathBuf>,
     /// Window-level temporary tab bar mode (decoupled from left-sidebar
@@ -325,6 +334,9 @@ impl AgentBench {
                 .detach();
         });
         Self {
+            skin: crate::features::ui_templates::official(),
+            skin_retry: false,
+            pending_skin: None,
             wake,
             store_tx,
             store_rx,
@@ -370,16 +382,12 @@ impl AgentBench {
     pub fn is_global_tabs(&self) -> bool {
         self.global_tabs
     }
-    pub(super) fn is_showing_global(&self) -> bool {
+    pub(crate) fn is_showing_global(&self) -> bool {
         self.global_tabs && self.root.as_deref() == Some(std::path::Path::new(GLOBAL_TAB_STORE_KEY))
     }
     /// Sets (or clears, e.g. in File Mode) the window-top-bar chrome provider
     /// for Row-1 header integration on a headerless main canvas.
-    pub fn set_top_chrome(
-        &mut self,
-        provider: Option<TopChromeProvider>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_top_chrome(&mut self, provider: Option<TopChromeProvider>, cx: &mut Context<Self>) {
         self.top_chrome = provider;
         cx.notify();
     }
@@ -449,6 +457,7 @@ impl AgentBench {
     /// After every change: the saved state, then which items are shown.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.persist(cx);
+        self.apply_pending_skin(window, cx);
         self.sync_presentation(window, cx);
         let active_project = self.root().cloned();
         let roots = self.open_roots();
@@ -502,7 +511,26 @@ impl AgentBench {
                 updates.push((item.clone(), presented, command_target));
             }
         }
+        // Expose only aggregates from visible chats on the same card. No payloads or paths.
+        let mut counts = CardActivity::default();
+        if updates
+            .iter()
+            .any(|(item, shown, _)| *shown && item.kind() == ItemKind::Panel)
+        {
+            for (item, shown, _) in &updates {
+                if *shown && item.kind() == ItemKind::Chat {
+                    let snapshot = item.snapshot(cx);
+                    counts.observe(snapshot.running, snapshot.waiting);
+                }
+            }
+        }
         for (item, presented, command_target) in updates {
+            if presented && item.kind() == ItemKind::Panel {
+                item.set_card_activity(counts, cx);
+            }
+            if presented {
+                item.set_skin(self.active_skin(), cx);
+            }
             item.set_presentation(presented, command_target, window, cx);
         }
     }
@@ -519,5 +547,26 @@ impl AgentBench {
     }
     fn project_mut(&mut self) -> Option<&mut Project> {
         self.root.as_ref().and_then(|r| self.projects.get_mut(r))
+    }
+}
+
+impl AgentBench {
+    pub(crate) fn request_terminal_beside(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        if !self.is_showing_global() {
+            return;
+        }
+        let Some(project) = self.project() else {
+            return;
+        };
+        for group in project.layout.groups.values() {
+            let Some(tab) = group.active else { continue };
+            if let Some(Content::Item { item, .. }) = project.content.get(&tab)
+                && item.kind() == ItemKind::Terminal
+                && item.view().entity_id() == view
+            {
+                cx.emit(AgentBenchEvent::NewTerminalBeside(tab));
+                break;
+            }
+        }
     }
 }

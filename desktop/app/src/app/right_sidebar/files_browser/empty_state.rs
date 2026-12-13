@@ -149,26 +149,28 @@ impl FilesBrowser {
 
         // Read-only empty folder: quiet heading alone, no disabled buttons.
         if !can_create && !takes_files {
-            return div()
-                .id("ade-files-empty-readonly")
-                .debug_selector(|| "ade-files-empty-readonly".into())
-                .relative()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.))
-                .child(
-                    v_flex().w(px(LIST_WIDTH)).max_w_full().mt(px(-36.)).child(
-                        div()
-                            .px(px(metric::MENU_ITEM_PADDING_INLINE))
-                            .text_size(px(ty.control))
-                            .line_height(px(m.left.line_height))
-                            .text_color(t.subtle)
-                            .child(tr("ade.files.emptyFolder")),
-                    ),
-                )
-                .into_any_element();
+            return self.file_notice(
+                div()
+                    .id("ade-files-empty-readonly")
+                    .debug_selector(|| "ade-files-empty-readonly".into())
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(24.))
+                    .child(
+                        v_flex().w(px(LIST_WIDTH)).max_w_full().mt(px(-36.)).child(
+                            div()
+                                .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                                .text_size(px(ty.control))
+                                .line_height(px(m.left.line_height))
+                                .text_color(t.subtle)
+                                .child(tr("ade.files.emptyFolder")),
+                        ),
+                    )
+                    .into_any_element(),
+            );
         }
 
         let create_entries = if can_create {
@@ -340,7 +342,7 @@ impl FilesBrowser {
         div()
             .relative()
             .size_full()
-            .child(canvas)
+            .child(self.file_notice(canvas.into_any_element()))
             .child(self.explorer.read(cx).context_menu_host())
             .into_any_element()
     }

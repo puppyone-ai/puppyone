@@ -5,6 +5,7 @@
 use super::model::MachineDescriptor;
 use super::*;
 use crate::ui::motion::{Loop, LoopExt};
+use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 
 /// Width of the vertical computer rail strip in `ComputerRail` layout.
 pub(super) const RAIL_WIDTH: f32 = 48.;
@@ -412,7 +413,12 @@ impl AgentSidebar {
     /// once in the header below — a top-right status mark (the one rows use)
     /// when one of its cards is waiting, failed or running, and a matching
     /// quiet `+` tile at the end.
-    pub(super) fn render_computer_grid(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_computer_grid(
+        &self,
+        t: &Theme,
+        gap: Pixels,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let machines = &self.layout.rail_machines;
         let active_machine = self.effective_rail_machine(machines);
 
@@ -593,7 +599,7 @@ impl AgentSidebar {
                             .w_full()
                             .min_w_0()
                             .flex_wrap()
-                            .gap(px(4.))
+                            .gap(gap)
                             .children(tiles)
                             .children(add_tile),
                     ),
@@ -619,7 +625,7 @@ impl AgentSidebar {
     pub(super) fn render_rail_list_header(
         &self,
         t: &Theme,
-        show_search: bool,
+        header: &Header,
         cx: &Context<Self>,
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
@@ -627,11 +633,15 @@ impl AgentSidebar {
         let selected_machine = machines.iter().find(|d| d.machine == active_machine);
 
         let Some(m) = selected_machine else {
-            return div().h(px(32.)).flex_shrink_0().into_any_element();
+            return div()
+                .h(px(header.height_px as f32))
+                .flex_shrink_0()
+                .into_any_element();
         };
 
-        let header_group: SharedString = format!("agent-sidebar-rail-header-group-{}", m.key).into();
-        let search_btn = show_search.then(|| {
+        let header_group: SharedString =
+            format!("agent-sidebar-rail-header-group-{}", m.key).into();
+        let search_btn = || {
             div()
                 .flex_shrink_0()
                 .debug_selector(|| "agent-sidebar-rail-search-wrap".into())
@@ -645,7 +655,7 @@ impl AgentSidebar {
                     .no_tooltip()
                     .on_click(cx.listener(|s, _, window, cx| s.focus_search(window, cx))),
                 )
-        });
+        };
 
         let inspect_machine = m.machine.clone();
         let new_machine = m.machine.clone();
@@ -715,7 +725,18 @@ impl AgentSidebar {
                 .text_color(t.ink_tertiary())
                 .child(m.summary.count.to_string())
         });
-        let header_pl = if show_search {
+        // Each slot takes its existing bound element at most once. No event
+        // handler or machine id ever comes from the template.
+        let mut more = Some(more_btn.into_any_element());
+        let mut new_chat = Some(new_btn.into_any_element());
+        let mut button = |id: &HeaderButton| match id {
+            HeaderButton::More => more.take(),
+            HeaderButton::NewChat => new_chat.take(),
+            HeaderButton::Search => Some(search_btn().into_any_element()),
+        };
+        let after_title: Vec<_> = header.after_title.iter().filter_map(&mut button).collect();
+        let trailing: Vec<_> = header.trailing.iter().filter_map(&mut button).collect();
+        let header_pl = if self.layout.mode.rail {
             metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
         } else {
             metric::SIDEBAR_ROW_LEFT_GAP
@@ -730,7 +751,7 @@ impl AgentSidebar {
             .flex_shrink_0()
             .w_full()
             .min_w_0()
-            .h(px(32.))
+            .h(px(header.height_px as f32))
             .mt(px(4.))
             .mb(px(2.))
             .pl(px(header_pl))
@@ -766,15 +787,14 @@ impl AgentSidebar {
                             .child(m.display_name.clone()),
                     )
                     .children(count_el)
-                    .child(more_btn),
+                    .children(after_title),
             )
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(2.))
-                    .children(search_btn)
-                    .child(new_btn),
+                    .gap(px(header.trailing_gap_px as f32))
+                    .children(trailing),
             )
             .into_any_element()
     }

@@ -23,7 +23,8 @@ use crate::{
     features::{
         agent_bench::{CardDrag, Id, PaneDrag},
         cloud::{CatalogState, CloudCatalog},
-        settings::{LeftSidebarLayout, Page, PreferencesStore},
+        settings::{Page, PreferencesStore},
+        ui_templates::{self, TemplateStore},
     },
     localization::{Arg, t as tr, tf},
     theme::{self, Theme, metric},
@@ -57,6 +58,7 @@ mod list;
 mod model;
 mod motion;
 mod rail;
+mod renderer;
 mod strategies;
 
 /// Which computer resource surface to open when inspecting a computer from the left sidebar.
@@ -178,6 +180,9 @@ pub(super) struct AgentSidebar {
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
+    templates: Entity<TemplateStore>,
+    view: std::sync::Arc<ui_templates::SidebarView>,
+    card_skin: std::sync::Arc<ui_templates::Skin>,
     /// Cloud Project id currently opening in this window (if any).
     opening_cloud: Option<String>,
     /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
@@ -277,11 +282,17 @@ impl AgentSidebar {
             s.mark_dirty(cx);
         })
         .detach();
+        let templates = ui_templates::global(cx);
+        cx.observe(&templates, |s, _, cx| s.mark_dirty(cx)).detach();
+        let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let initial_machine = sessions.read(cx).active_machine();
         let sidebar = Self {
             sessions,
             catalog,
             preferences,
+            card_skin: ui_templates::official(),
+            templates,
+            view,
             opening_cloud: None,
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
@@ -311,14 +322,6 @@ impl AgentSidebar {
         sidebar
     }
 
-    pub(super) fn active_layout_mode(&self, cx: &App) -> LeftSidebarLayout {
-        self.preferences
-            .read(cx)
-            .state
-            .experimental
-            .left_sidebar_layout
-    }
-
     pub(super) fn hide_computer_logo(&self, cx: &App) -> bool {
         self.preferences
             .read(cx)
@@ -333,22 +336,6 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_section_preview_cap
-    }
-
-    pub(super) fn rail_two_line(&self, cx: &App) -> bool {
-        self.preferences
-            .read(cx)
-            .state
-            .experimental
-            .left_sidebar_rail_two_line
-    }
-
-    pub(super) fn grid_two_line(&self, cx: &App) -> bool {
-        self.preferences
-            .read(cx)
-            .state
-            .experimental
-            .left_sidebar_grid_two_line
     }
 
     pub(super) fn mark_dirty(&mut self, cx: &mut Context<Self>) {
@@ -777,6 +764,10 @@ impl AgentSidebar {
     // ------------------------------------------------------------ drawing
 
     pub(super) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
+        Self::styled_status_mark(mark, id, size, None)
+    }
+
+    fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
         let kind = match mark {
             Mark::Running => SidebarStatusKind::Running,
             Mark::Waiting => SidebarStatusKind::Waiting,
@@ -785,6 +776,7 @@ impl AgentSidebar {
         };
         SidebarStatusMark::new(kind, SharedString::from(format!("agent-sidebar-{id}")))
             .size(size)
+            .when_some(ink, |s, c| s.ink(c))
             .into_any_element()
     }
 
@@ -796,14 +788,12 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine = if matches!(
-            self.active_layout_mode(cx),
-            LeftSidebarLayout::ComputerRail | LeftSidebarLayout::ComputerGrid
-        ) {
-            self.effective_rail_machine(&self.layout.rail_machines)
-        } else {
-            self.sessions.read(cx).active_machine()
-        };
+        let machine =
+            if self.layout.mode.source == po_ui_templates::sidebar::Source::SelectedMachine {
+                self.effective_rail_machine(&self.layout.rail_machines)
+            } else {
+                self.sessions.read(cx).active_machine()
+            };
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
@@ -1597,6 +1587,36 @@ impl Render for AgentSidebar {
             self.drag.spring = None;
             self.spring_task = None;
         }
+        // Keep drop targets and drawn geometry on the same snapshot until drop.
+        if self.drag.active.is_none() && !cx.has_active_drag() {
+            let choice = &self
+                .preferences
+                .read(cx)
+                .state
+                .experimental
+                .workbench_template;
+            let skin = self.templates.read(cx).skin(choice.as_deref());
+            if !std::sync::Arc::ptr_eq(&self.card_skin, &skin) && self.renaming.is_none() {
+                self.layout_dirty |= self
+                    .card_skin
+                    .layout(po_ui_templates::surface::Region::ChatCard)
+                    != skin.layout(po_ui_templates::surface::Region::ChatCard);
+                self.card_skin = skin;
+            }
+            let next = self
+                .templates
+                .read(cx)
+                .resolve(&self.preferences.read(cx).state);
+            if !std::sync::Arc::ptr_eq(&self.view, &next) {
+                if let Some(old) = &self.view.artwork
+                    && !next.artwork.as_ref().is_some_and(|art| std::sync::Arc::ptr_eq(art, old))
+                {
+                    let _ = window.drop_image(old.image.clone());
+                }
+                self.view = next;
+                self.layout_dirty = true;
+            }
+        }
         self.ensure_layout(window, cx);
         let slide_targets = self.drag.compute_row_targets(&self.layout);
         if self.drag.slides.sync(&slide_targets, !cx.reduce_motion()) {
@@ -1621,10 +1641,8 @@ impl Render for AgentSidebar {
         })
         .size_full();
         let s = self.sessions.read(cx);
-        let account_footer = self.render_account_footer(&t, cx);
         let menu = self.render_menu(s, cx);
         let customize_sheet = self.render_customize_sheet(cx);
-        let mode = self.layout.mode;
         let scroll_frame = div()
             .id("agent-sidebar-scroll-frame")
             .debug_selector(|| "agent-sidebar-scroll-frame".into())
@@ -1652,52 +1670,18 @@ impl Render for AgentSidebar {
                 &self.list_state,
             ));
 
-        let body: AnyElement = match mode {
-            LeftSidebarLayout::ComputerRail => h_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(self.render_computer_rail(&t, cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.render_rail_list_header(&t, true, cx))
-                        .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
-                        .child(scroll_frame),
-                )
-                .into_any_element(),
-            LeftSidebarLayout::ComputerGrid => v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(self.render_computer_grid(&t, cx))
-                .child(self.render_rail_list_header(&t, false, cx))
-                .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
-                .child(scroll_frame)
-                .into_any_element(),
-            LeftSidebarLayout::Tree
-            | LeftSidebarLayout::MachineSections
-            | LeftSidebarLayout::TwoLine => v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(self.render_new_chat_row(&t, cx))
-                .when(self.search_open, |d| d.child(self.render_search(&t, cx)))
-                .child(scroll_frame)
-                .into_any_element(),
-        };
+        let mut list_slot = Some(scroll_frame.into_any_element());
+        let body = self.render_template_node(&self.view.layout, &mut list_slot, &t, cx);
 
         v_flex()
             .id("agent-sidebar")
             .debug_selector(|| "agent-sidebar".into())
             .relative()
             .size_full()
-            .bg(t.sidebar)
+            .bg(self.view.layout.paint.background.map(rgba).unwrap_or(t.sidebar))
             .text_color(t.sidebar_text)
-            .child(body)
-            .children(account_footer)
+            .children(self.render_wallpaper())
+            .children(body)
             .children(menu)
             .children(customize_sheet)
     }

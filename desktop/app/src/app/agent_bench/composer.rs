@@ -3,7 +3,7 @@
 use super::*;
 use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::session_menu::{
-    COMPOSER_ACTION, composer_frame, composer_prompt, composer_toolbar, marked_session_trigger,
+    COMPOSER_ACTION, composer_frame, composer_prompt, marked_session_trigger,
 };
 use crate::features::chat_session::{PrimaryActionState, composer_primary_button};
 use crate::localization::t as tr;
@@ -19,6 +19,7 @@ impl AgentBenchLauncher {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_hero_composer(
         &mut self,
+        skin: &crate::features::ui_templates::Skin,
         slot: LauncherSlot,
         group: Id,
         tab: Option<Id>,
@@ -72,6 +73,15 @@ impl AgentBenchLauncher {
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
                 .color(t.ink_secondary())
+                .when_some(
+                    skin.root(po_ui_templates::surface::Region::Composer)
+                        .find(po_ui_templates::surface::Slot::Attach),
+                    |button, node| {
+                        node.paint
+                            .apply(button, false)
+                            .when_some(node.paint.ink().map(rgba), |b, c| b.color(c))
+                    },
+                )
                 .disabled(!chats)
                 .on_click(cx.listener(move |s, _, w, cx| {
                     s.pick_external_files(slot, group, tab, w, cx);
@@ -144,32 +154,41 @@ impl AgentBenchLauncher {
             submitting: false,
             submittable: can_send,
         };
-        let send_button =
-            composer_primary_button(("launcher-send", key_id), "launcher-send", &send_state, &a)
-                .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
+        let send_button = composer_primary_button(
+            ("launcher-send", key_id),
+            "launcher-send",
+            &send_state,
+            &a,
+            skin,
+        )
+        .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
 
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
-        composer_frame(&a, focused)
+        let slots = crate::features::chat_session::ComposerSlots {
+            visual,
+            editor: composer_prompt(has_visual)
+                .debug_selector(|| "launcher-composer-input".into())
+                .child(input)
+                .into_any_element(),
+            leading: [attach, None, None],
+            picker: Some(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .child(agent_pill)
+                    .into_any_element(),
+            ),
+            primary: send_button.into_any_element(),
+        };
+        slots
+            .mount(composer_frame(&a, focused), skin)
             .drag_over::<ResourceDrag>(move |s, _, _, _| {
                 s.border_color(drop_border).bg(drop_surface)
             })
             .drag_over::<ExternalPaths>(move |s, _, _, _| {
                 s.border_color(drop_border).bg(drop_surface)
             })
-            .children(visual)
-            .child(
-                composer_prompt(has_visual)
-                    .debug_selector(|| "launcher-composer-input".into())
-                    .child(input),
-            )
-            .child(
-                composer_toolbar()
-                    .children(attach)
-                    .child(div().flex_1())
-                    .child(div().min_w_0().flex_shrink(1.).child(agent_pill))
-                    .child(send_button),
-            )
             .into_any_element()
     }
 }

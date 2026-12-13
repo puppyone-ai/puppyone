@@ -47,6 +47,17 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
 
 #[gpui::test]
 fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
+    check_remote_folder(cx, false);
+}
+
+#[gpui::test]
+fn afterglow_remote_tools_keep_capabilities_and_do_not_restart_the_terminal(
+    cx: &mut TestAppContext,
+) {
+    check_remote_folder(cx, true);
+}
+
+fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
@@ -124,6 +135,14 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
             [Tool::Terminal, Tool::Git]
         );
     });
+    if custom {
+        command(
+            &view,
+            cx,
+            Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+        );
+        use_afterglow(&view, cx, true);
+    }
     // Changes, from that computer's Git.
     view.update_in(cx, |s, w, cx| {
         s.sidebar
@@ -143,18 +162,37 @@ fn another_computers_folder_opens_here_and_runs_there(cx: &mut TestAppContext) {
             .update(cx, |sb, cx| sb.toggle_host_tool(Tool::Terminal, w, cx))
     });
     settle_cloud(&view, cx, "the terminal", &|s, cx| {
-        s.context.host_tools
+        s.context
+            .host_tools
             .read(cx)
             .session(Tool::Terminal)
             .is_some_and(|(_, running)| running)
     });
     let terminal = view.read_with(cx, |s, cx| {
-        s.context.host_tools
+        s.context
+            .host_tools
             .read(cx)
             .session(Tool::Terminal)
             .unwrap()
             .0
     });
+    if custom {
+        draw(cx);
+        assert!(cx.debug_bounds("host-tools").is_some());
+        view.read_with(cx, |s, cx| {
+            assert!(s.context.host_tools.read(cx).drawer_skin.is_some())
+        });
+        use_afterglow(&view, cx, false);
+        let original_id = terminal.entity_id();
+        view.read_with(cx, |s, cx| {
+            let tools = s.context.host_tools.read(cx);
+            assert!(tools.drawer_skin.is_none());
+            assert_eq!(
+                tools.session(Tool::Terminal).unwrap().0.entity_id(),
+                original_id
+            );
+        });
+    }
     let command_text = if crate::platform::os::Os::current() == crate::platform::os::Os::Windows {
         "set /a 40+2\r\n"
     } else {

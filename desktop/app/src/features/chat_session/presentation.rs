@@ -268,7 +268,10 @@ fn status_decides(
     view.steer_available = snapshot.capabilities.supports_steer;
 }
 
-pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElement> {
+pub(super) fn build_task_bar(
+    snapshot: &UnifiedSessionState,
+    skin: &crate::features::ui_templates::Skin,
+) -> Option<AnyElement> {
     if !snapshot.is_team_context() {
         return None;
     }
@@ -307,6 +310,7 @@ pub(super) fn build_task_bar(snapshot: &UnifiedSessionState) -> Option<AnyElemen
     });
     Some(
         TaskBar::new(status, visibility)
+            .column(skin.width(), skin.gutter())
             .owner(owner)
             .into_any_element(),
     )

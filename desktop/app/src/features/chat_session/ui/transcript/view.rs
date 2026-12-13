@@ -7,8 +7,6 @@
 //! `weak.update(cx, ...)` on `TranscriptView`, so `gpui-fast`'s list layer
 //! `record.dependencies` never records `TranscriptView` and stays on
 //! `Decision::Composite` + `Mode::Extend` across consecutive scroll frames.
-use crate::features::chat_session::domain::view_model::AgentChatViewModel;
-use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use super::super::theme::AgentTheme;
 use super::super::tool_group_presentation::AgentTranscriptRow;
 use super::jump_latest::JumpLatestOverlay;
@@ -17,6 +15,8 @@ use super::scroll_state::ScrollBridge;
 use super::transcript_rows::PendingTranscriptSubmission;
 use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::agent::contract::session_port::{AgentControllerState, AgentSubmissionStage};
+use crate::features::chat_session::domain::history_presentation::agent_history_notice;
+use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::rich_text::DocumentSelection;
 use gpui::{prelude::*, *};
@@ -25,15 +25,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// `--agent-content-max`, transcript padding and the outer gutter (`INSET`,
-/// the chat's [`super::super::CHAT_GUTTER`], which the composer's dock
-/// shares, + `CONTENT_INSET` puts every row's text & icons on one left line).
-/// Together `CONTENT_MAX + 2 * CONTENT_INSET` matches [`super::super::CHAT_COLUMN_MAX`].
+/// Shared message inset inside the template's column.
 pub(super) const CONTENT_INSET: f32 = 10.;
-pub(super) const CONTENT_MAX: f32 = super::super::CHAT_COLUMN_MAX - 2. * CONTENT_INSET;
 pub(super) const PAD_TOP: f32 = 24.;
 pub(super) const PAD_BOTTOM: f32 = 24.;
-pub(super) const INSET: f32 = super::super::CHAT_GUTTER;
 
 /// Binds an element click listener to `TranscriptView` without touching
 /// `Entity<TranscriptView>` during `list()` row rendering.
@@ -120,6 +115,7 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 /// Non-entity row-rendering model shared between `TranscriptView` and its
 /// `list()` item renderer via `Rc<RefCell<TranscriptModel>>`.
 pub(super) struct TranscriptModel {
+    pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub(super) input: TranscriptInput,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
@@ -154,8 +150,10 @@ pub(super) struct TranscriptModel {
     /// Per-part ink fade-in timeline keyed by unified root block path so new
     /// streaming phrases bloom softly (`0 -> 1` over 220ms) across block
     /// promotions without popping.
-    pub(super) reveal_states:
-        HashMap<String, crate::features::chat_session::domain::stream_presentation::MessageRevealState>,
+    pub(super) reveal_states: HashMap<
+        String,
+        crate::features::chat_session::domain::stream_presentation::MessageRevealState,
+    >,
     /// Monotonic reveal clock (ms) synced with wall-clock time in production
     /// and stepped deterministically during frame ticks.
     pub(super) reveal_clock_ms: u64,
@@ -297,6 +295,7 @@ impl TranscriptView {
                 // repaints the cached list directly without waking parent shell chrome.
                 let selection = DocumentSelection::new(cx.weak_entity(), focus, cx);
                 let model = Rc::new(RefCell::new(TranscriptModel {
+                    skin: crate::features::ui_templates::official(),
                     input: TranscriptInput::default(),
                     selection: selection.clone(),
                     scroll: scroll.clone(),
@@ -365,6 +364,35 @@ impl TranscriptView {
             #[cfg(test)]
             render_row_calls,
         }
+    }
+
+    pub(crate) fn set_skin(
+        &mut self,
+        skin: Arc<crate::features::ui_templates::Skin>,
+        cx: &mut Context<Self>,
+    ) {
+        use po_ui_templates::surface::Region::*;
+        let mut m = self.model.borrow_mut();
+        let remeasure = m.skin.width() != skin.width()
+            || m.skin.gutter() != skin.gutter()
+            || [UserMessage, AssistantMessage, Activity, Markdown]
+                .iter()
+                .any(|&r| m.skin.root(r) != skin.root(r));
+        let count = m.row_signatures.len();
+        let fade = !skin.has_background(Layout) && !skin.has_background(Workbench);
+        self.jump_latest.update(cx, |s, cx| {
+            s.fade = fade;
+            cx.notify();
+        });
+        m.skin = skin;
+        drop(m);
+        // Keep the list, scroll anchor, active selection and streaming buffers.
+        if remeasure && count > 0 {
+            self.selection.prepare_reflow();
+            self.list.remeasure_items(0..count);
+        }
+        self.notify_list(cx);
+        cx.notify();
     }
 
     /// Marks the cached `TranscriptListView` dirty so content mutations repaint it.
@@ -590,7 +618,13 @@ impl Render for TranscriptView {
             if let Some(notice) = m.render_history_notice(&m.input.projection, &a, &weak) {
                 // Native history can be partial or unverified even when no
                 // messages were returned. It must not depend on a first row.
-                region = region.child(div().w_full().px(px(INSET)).pt(px(PAD_TOP)).child(notice));
+                region = region.child(
+                    div()
+                        .w_full()
+                        .px(px(m.skin.gutter()))
+                        .pt(px(PAD_TOP))
+                        .child(notice),
+                );
             } else if m.input.startup_loading && !has_live_tail {
                 region = region.child(
                     div()

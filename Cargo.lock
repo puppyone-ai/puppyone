@@ -7155,6 +7155,7 @@ dependencies = [
  "po-provider-catalog",
  "po-providers",
  "po-ui",
+ "po-ui-templates",
  "po-workspace",
  "portable-pty",
  "pulldown-cmark",
@@ -7392,6 +7393,18 @@ dependencies = [
  "po-platform",
  "po-workspace",
  "qrcodegen",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "po-ui-templates"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "gpui-kit",
+ "image",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "official",
+  "target": "agent_sidebar",
+  "views": [
+    "computer_grid",
+    "computer_rail",
+    "machine_sections",
+    "tree",
+    "two_line"
+  ]
+}

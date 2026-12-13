@@ -50,6 +50,7 @@ pub fn composer_primary_button(
     selector: &'static str,
     state: &PrimaryActionState,
     a: &AgentTheme,
+    skin: &crate::features::ui_templates::Skin,
 ) -> gpui_kit::base::Button {
     let disabled = state.disabled();
     let busy = state.busy();
@@ -58,6 +59,12 @@ pub fn composer_primary_button(
     } else {
         (a.action_disabled_surface, a.action_disabled_text)
     };
+    use po_ui_templates::surface::{Region, Slot};
+    let style = skin.root(Region::Composer).find(Slot::Primary);
+    let glyph_color = style
+        .and_then(|n| n.paint.ink())
+        .map(rgba)
+        .unwrap_or(glyph_color);
     let glyph: AnyElement = if busy {
         Icon::new("loader-circle")
             .with_size(px(14.))
@@ -77,14 +84,34 @@ pub fn composer_primary_button(
             .into_any_element()
     };
 
+    let mut well = composer_action_well(surface);
+    let (mut width, mut height) = (COMPOSER_ACTION, COMPOSER_ACTION);
+    if let Some(node) = style {
+        width = node.paint.width_px().map(f32::from).unwrap_or(width);
+        height = node.paint.height_px().map(f32::from).unwrap_or(height);
+        well = node.paint.apply(well, false);
+        let bg = if busy {
+            node.states.busy
+        } else if disabled {
+            node.states.disabled
+        } else if state.running {
+            node.states.running
+        } else {
+            None
+        };
+        if let Some(bg) = bg.map(rgba) {
+            well = well.bg(bg);
+        }
+    }
     gpui_kit::base::Button::new(id)
         .debug_selector(move || selector.into())
         .accessibility_label(state.label.clone())
         .disabled(disabled)
         .flex_none()
-        .size(px(COMPOSER_ACTION))
+        .w(px(width))
+        .h(px(height))
         .opacity(if state.stopping { 0.52 } else { 1. })
-        .child(composer_action_well(surface).child(glyph))
+        .child(well.child(glyph))
         .when(!disabled, |b| {
             b.cursor(theme::clickable_cursor())
                 .hover(|s| s.opacity(0.86))
