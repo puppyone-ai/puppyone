@@ -5,7 +5,9 @@
 use super::super::activity::agent_activity_views::{
     ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view,
 };
-use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
+use super::super::activity::agent_tool_steps::{
+    AgentToolStepSegment, agent_tool_step_segments, agent_work_summary, folds_into_work_summary,
+};
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
 use super::super::markdown;
@@ -14,7 +16,7 @@ use super::super::elements::{
     GROUP_NEST_INDENT, OpenFile, STEP_OUTER_MARGIN, StepLine, TOOL_DETAIL_FONT_SIZE,
     TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
     context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
-    prose_branch, step_icon, step_line, subject_element,
+    prose_branch, step_icon, step_line, subject_element, work_summary_line,
 };
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
@@ -402,7 +404,10 @@ impl TranscriptModel {
     }
 
     /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
-    /// exploration steps or shell commands fold into one summary row.
+    /// exploration steps or shell commands fold into one summary row. Once
+    /// the whole run is settled and would draw two lines or more, it folds in
+    /// place into one sentence (`Ran 2 commands, edited 1 file ›`) that opens
+    /// onto those lines.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tool_group(
         &mut self,
@@ -420,10 +425,93 @@ impl TranscriptModel {
         {
             self.group_selected.remove(row_id);
         }
+        let segments = agent_tool_step_segments(parts);
         // The space under a group is its row's gap (`row_gap`), which knows
         // whether answer text follows it.
-        let mut group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN));
-        for segment in agent_tool_step_segments(parts) {
+        let group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN));
+        if !folds_into_work_summary(parts, &segments) {
+            return self
+                .render_tool_segments(group, segments, row_index, row_id, weak, window, cx)
+                .into_any_element();
+        }
+
+        let key = format!("{row_id}:work");
+        let disclosure_key = format!("tool-fold:{key}");
+        // A step picked inside the run (`group_selected`) opens it.
+        let open = self.open_folds.contains(&key) || self.group_selected.contains_key(row_id);
+        let disclosure = self.disclosures.frame(&disclosure_key, open);
+        let fold_height = self.disclosures.height_slot(&disclosure_key);
+        let (toggle, splice) = (key.clone(), row_id.to_string());
+        let line = work_summary_line(
+            format!("tool-work-{key}"),
+            agent_work_summary(parts),
+            disclosure,
+            &a,
+        )
+        .debug_selector({
+            let selector = format!("agent-work-fold:{row_id}");
+            move || selector
+        })
+        .on_click(on_transcript_click(weak, move |s, _, _, cx| {
+            s.toggle_tool_fold(&toggle, &splice, cx);
+        }));
+        // Folded, the run still shows the images its steps looked at; open,
+        // each step shows its own.
+        let viewed_strip = if open {
+            None
+        } else {
+            let weak_open = weak.clone();
+            let open_file: OpenFile = Rc::new(move |path, _, cx| {
+                let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
+            });
+            render_viewed_images_strip(
+                &key,
+                parts,
+                self.input.workspace_root.as_deref(),
+                self.input.media_source.as_ref(),
+                Some(open_file),
+                palette,
+                &a,
+                window,
+                cx,
+            )
+        };
+        let mut group = group.child(line).children(viewed_strip);
+        if disclosure.visible(open) {
+            let body = self.render_tool_segments(
+                v_flex().min_w_0().mt(px(2.)),
+                segments,
+                row_index,
+                row_id,
+                weak,
+                window,
+                cx,
+            );
+            group = group.child(disclosure_reveal(
+                body.into_any_element(),
+                disclosure,
+                fold_height,
+            ));
+        }
+        group.into_any_element()
+    }
+
+    /// A tool group's visible lines: each step, and each consecutive settled
+    /// run of exploration or commands folded into its own summary row.
+    #[allow(clippy::too_many_arguments)]
+    fn render_tool_segments(
+        &mut self,
+        mut group: Div,
+        segments: Vec<AgentToolStepSegment>,
+        row_index: usize,
+        row_id: &str,
+        weak: &WeakEntity<TranscriptView>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let palette = cx.palette();
+        let a = AgentTheme::new(&palette);
+        for segment in segments {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {
                     group =
@@ -468,24 +556,7 @@ impl TranscriptModel {
                         move || selector
                     })
                     .on_click(on_transcript_click(weak, move |s, _, _, cx| {
-                        {
-                            let mut m = s.model.borrow_mut();
-                            let now_open = if m.open_folds.remove(&toggle) {
-                                false
-                            } else {
-                                m.open_folds.insert(toggle.clone());
-                                true
-                            };
-                            let animate = !m.reduce_motion;
-                            m.disclosures.set_target(
-                                format!("tool-fold:{toggle}"),
-                                &splice,
-                                now_open,
-                                animate,
-                            );
-                        }
-                        s.splice_row(&splice, cx);
-                        cx.notify();
+                        s.toggle_tool_fold(&toggle, &splice, cx);
                     }));
                     let weak_fold_open = weak.clone();
                     let fold_open_file: OpenFile = Rc::new(move |path, _, cx| {
@@ -525,7 +596,27 @@ impl TranscriptModel {
                 }
             }
         }
-        group.into_any_element()
+        group
     }
 }
 
+impl TranscriptView {
+    /// Opens or closes a folded run of steps (`open_folds`) and re-measures
+    /// its row as it animates.
+    fn toggle_tool_fold(&mut self, key: &str, row_id: &str, cx: &mut Context<Self>) {
+        {
+            let mut m = self.model.borrow_mut();
+            let now_open = if m.open_folds.remove(key) {
+                false
+            } else {
+                m.open_folds.insert(key.to_owned());
+                true
+            };
+            let animate = !m.reduce_motion;
+            m.disclosures
+                .set_target(format!("tool-fold:{key}"), row_id, now_open, animate);
+        }
+        self.splice_row(row_id, cx);
+        cx.notify();
+    }
+}

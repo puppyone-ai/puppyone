@@ -11,9 +11,9 @@ use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 pub(super) const RAIL_WIDTH: f32 = 48.;
 const RAIL_TILE_SIZE: f32 = 32.;
 const RAIL_MARK_SIZE: f32 = 18.;
-/// Borderless icon-only square tile dimensions in `ComputerGrid` layout:
-/// `pl (14) + GRID_TILE_SIZE / 2 (16) = 30px`, aligning the first tile's center
-/// directly on the shared `x = 30px` sidebar icon axis (`6` tiles per row at 256px).
+/// Square tile dimensions in `ComputerGrid` layout when a skin's
+/// `computer_tile` names none: `pl (14) + GRID_TILE_SIZE / 2 (16) = 30px`
+/// puts the first tile's centre on the shared `x = 30px` sidebar icon axis.
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
 
@@ -126,33 +126,26 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.effective_rail_machine(machines);
 
+        let (_, mark_size) = self.tile_metrics(RAIL_TILE_SIZE, RAIL_MARK_SIZE);
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
                 let tip = format!("{} · {}", m.display_name, tr("ade.newMachine.creatingBadge"));
                 let selector = format!("agent-sidebar-rail-machine-{}", m.key);
                 let creating_sel = format!("agent-sidebar-rail-creating-{}", m.key);
                 let tile_group: SharedString = format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
-                let hover_bg = t.hover;
                 let mark = ComputerMark::from_identity(&m.identity)
-                    .size(RAIL_MARK_SIZE)
+                    .size(mark_size)
                     .still(true)
                     .into_any_element();
-                return div()
-                    .id(SharedString::from(format!(
-                        "agent-sidebar-rail-machine-{}",
-                        m.key
-                    )))
-                    .debug_selector(move || selector.clone())
+                return self
+                    .tile_frame(
+                        SharedString::from(format!("agent-sidebar-rail-machine-{}", m.key)),
+                        selector,
+                        RAIL_TILE_SIZE,
+                        false,
+                        t,
+                    )
                     .group(tile_group.clone())
-                    .relative()
-                    .size(px(RAIL_TILE_SIZE))
-                    .flex_shrink_0()
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(hover_bg))
                     .tooltip(tooltip(tip))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.menu = None;
@@ -184,7 +177,7 @@ impl AgentSidebar {
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
-                .size(RAIL_MARK_SIZE)
+                .size(mark_size)
                 .busy(is_working, format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
@@ -193,7 +186,7 @@ impl AgentSidebar {
                 Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
                 Machine::Local => MenuTarget::LocalMachine,
             };
-            Self::rail_tile(
+            self.rail_tile(
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 selected,
@@ -231,19 +224,14 @@ impl AgentSidebar {
         let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
             && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
         let add_tile = cloud_ready.then(|| {
-            let hover_bg = t.hover;
-            div()
-                .id("agent-sidebar-rail-add")
-                .debug_selector(|| "agent-sidebar-rail-add".into())
-                .size(px(RAIL_TILE_SIZE))
-                .flex_shrink_0()
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(hover_bg))
-                .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+            self.tile_frame(
+                "agent-sidebar-rail-add".into(),
+                "agent-sidebar-rail-add".into(),
+                RAIL_TILE_SIZE,
+                false,
+                t,
+            )
+            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.menu = None;
                     cx.emit(AgentSidebarEvent::NewCloudMachine);
@@ -295,8 +283,65 @@ impl AgentSidebar {
             .into_any_element()
     }
 
+    /// A computer tile's side and its mark's: the skin's `computer_tile`
+    /// template (the default skin's 40px card with a 22px mark), else the
+    /// layout's own sizes.
+    fn tile_metrics(&self, size: f32, mark: f32) -> (f32, f32) {
+        use po_ui_templates::surface::{Region, Slot};
+        let root = self.card_skin.root(Region::ComputerTile);
+        let icon = root.find(Slot::ComputerIcon);
+        (
+            root.paint.width_px().map_or(size, f32::from),
+            icon.and_then(|n| n.paint.width_px()).map_or(mark, f32::from),
+        )
+    }
+
+    /// A computer tile: the skin's `computer_tile` geometry (and colours, if
+    /// it names any). Natively a computer is selected and hovered the way a
+    /// conversation row below it is, with the sidebar's one row material, not
+    /// a deeper grey of its own.
+    fn tile_frame(
+        &self,
+        id: SharedString,
+        selector: String,
+        fallback: f32,
+        selected: bool,
+        t: &Theme,
+    ) -> Stateful<Div> {
+        use po_ui_templates::surface::Region;
+        let root = self.card_skin.root(Region::ComputerTile);
+        let rest = selected.then(|| {
+            root.states
+                .selected
+                .map(gpui::rgba)
+                .unwrap_or_else(|| theme::sidebar_nav_row_bg(true, false, t))
+        });
+        let hover = root
+            .states
+            .hover
+            .map(gpui::rgba)
+            .unwrap_or_else(|| theme::sidebar_nav_row_bg(selected, true, t));
+        let frame = div()
+            .id(id)
+            .debug_selector(move || selector.clone())
+            .relative()
+            .size(px(fallback))
+            .flex_shrink_0()
+            .rounded(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor());
+        root.paint
+            .apply(frame, false)
+            .when_some(rest, |d, bg| d.bg(bg))
+            .hover(move |s| s.bg(hover))
+    }
+
+    /// A computer's tile in the rail.
     #[allow(clippy::too_many_arguments)]
     fn rail_tile(
+        &self,
         id: impl Into<SharedString>,
         selector: impl Into<String>,
         selected: bool,
@@ -305,22 +350,8 @@ impl AgentSidebar {
         status: Option<AnyElement>,
         t: &Theme,
     ) -> Stateful<Div> {
-        let id = id.into();
-        let selector = selector.into();
-        let hover_bg = if selected { t.selected } else { t.hover };
-        let mut tile = div()
-            .id(id)
-            .debug_selector(move || selector.clone())
-            .relative()
-            .size(px(RAIL_TILE_SIZE))
-            .flex_shrink_0()
-            .rounded(px(7.))
-            .when(selected, |d| d.bg(t.selected))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(hover_bg))
+        let mut tile = self
+            .tile_frame(id.into(), selector.into(), RAIL_TILE_SIZE, selected, t)
             .tooltip(tooltip(tip))
             .child(content);
 
@@ -424,22 +455,18 @@ impl AgentSidebar {
 
         let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
             && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
+        let (tile_size, mark_size) = self.tile_metrics(GRID_TILE_SIZE, GRID_MARK_SIZE);
         let add_tile = cloud_ready.then(|| {
             let group: SharedString = "agent-sidebar-grid-add".into();
-            let hover_bg = t.hover;
-            div()
-                .id("agent-sidebar-grid-add")
-                .debug_selector(|| "agent-sidebar-grid-add".into())
-                .group(group.clone())
-                .size(px(GRID_TILE_SIZE))
-                .flex_shrink_0()
-                .rounded(px(8.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(hover_bg))
-                .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+            self.tile_frame(
+                "agent-sidebar-grid-add".into(),
+                "agent-sidebar-grid-add".into(),
+                GRID_TILE_SIZE,
+                false,
+                t,
+            )
+            .group(group.clone())
+            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.menu = None;
                     cx.emit(AgentSidebarEvent::NewCloudMachine);
@@ -461,27 +488,19 @@ impl AgentSidebar {
                 let creating_sel = format!("agent-sidebar-grid-creating-{}", m.key);
                 let tile_group: SharedString =
                     format!("agent-sidebar-grid-creating-tile-{}", m.key).into();
-                let hover_bg = t.hover;
                 let mark = ComputerMark::from_identity(&m.identity)
-                    .size(GRID_MARK_SIZE)
+                    .size(mark_size)
                     .still(true)
                     .into_any_element();
-                return div()
-                    .id(SharedString::from(format!(
-                        "agent-sidebar-grid-machine-{}",
-                        m.key
-                    )))
-                    .debug_selector(move || selector.clone())
+                return self
+                    .tile_frame(
+                        SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
+                        selector,
+                        GRID_TILE_SIZE,
+                        false,
+                        t,
+                    )
                     .group(tile_group.clone())
-                    .relative()
-                    .size(px(GRID_TILE_SIZE))
-                    .flex_shrink_0()
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(hover_bg))
                     .tooltip(tooltip(tip))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.menu = None;
@@ -516,10 +535,9 @@ impl AgentSidebar {
             let led = Self::tile_led(m).map(|led| {
                 Self::tile_led_disc(led, &format!("grid-{}", m.key), t, cx.reduce_motion())
             });
-            let hover_bg = if selected { t.selected } else { t.hover };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
-                .size(GRID_MARK_SIZE)
+                .size(mark_size)
                 .busy(is_working, format!("computer-busy-grid-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
@@ -530,24 +548,15 @@ impl AgentSidebar {
             };
             let tile_group: SharedString = format!("agent-sidebar-grid-tile-{}", m.key).into();
             let selector = format!("agent-sidebar-grid-machine-{}", m.key);
-            div()
-                .id(SharedString::from(format!(
-                    "agent-sidebar-grid-machine-{}",
-                    m.key
-                )))
-                .debug_selector(move || selector.clone())
-                .group(tile_group.clone())
-                .relative()
-                .size(px(GRID_TILE_SIZE))
-                .flex_shrink_0()
-                .rounded(px(8.))
-                .when(selected, |d| d.bg(t.selected))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(hover_bg))
-                .tooltip(tooltip(tip))
+            self.tile_frame(
+                SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
+                selector,
+                GRID_TILE_SIZE,
+                selected,
+                t,
+            )
+            .group(tile_group.clone())
+            .tooltip(tooltip(tip))
                 .on_click(cx.listener(move |s, _, window, cx| {
                     s.select_rail_machine(click_machine.clone(), window, cx);
                 }))
@@ -588,9 +597,14 @@ impl AgentSidebar {
                     .id("agent-sidebar-grid-scroll")
                     .w_full()
                     .min_w_0()
-                    .max_h(px(124.))
+                    .max_h(px(124f32.max(3. * tile_size + 2. * f32::from(gap) + 12.)))
                     .overflow_y_scroll()
-                    .pl(px(metric::SIDEBAR_ROW_LEFT_GAP + 2.))
+                    // The first tile's centre stays on the rows' icon axis.
+                    .pl(px((metric::SIDEBAR_ROW_LEFT_GAP
+                        + 2.
+                        + GRID_TILE_SIZE / 2.
+                        - tile_size / 2.)
+                        .max(4.)))
                     .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
                     .pt(px(4.))
                     .pb(px(8.))

@@ -191,6 +191,51 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .child(chevron_slot)
 }
 
+/// A settled run of steps folded in place between what the agent says: one
+/// quiet sentence (`Ran 2 commands, edited 1 file`) and a chevron, no icon,
+/// the text on the paragraph's left edge. The same height as a step line, so
+/// it keeps the work gap above and below.
+pub fn work_summary_line(
+    id: impl Into<SharedString>,
+    summary: String,
+    disclosure: DisclosureFrame,
+    a: &AgentTheme,
+) -> Stateful<Div> {
+    let a = *a;
+    let id: SharedString = id.into();
+    let group = SharedString::from(format!("{id}-group"));
+    let angle = disclosure.openness * std::f32::consts::FRAC_PI_2;
+    h_flex()
+        .id(id)
+        .group(group.clone())
+        .w_full()
+        .min_w_0()
+        .h(px(STEP_ROW_HEIGHT))
+        .px(px(ROW_PADDING))
+        .gap(px(4.))
+        .rounded(px(ROW_RADIUS))
+        .text_size(px(STEP_FONT_SIZE))
+        .line_height(px(STEP_LINE_HEIGHT))
+        .text_color(a.text_meta)
+        .cursor(theme::clickable_cursor())
+        .hover(move |s| s.bg(a.row_hover))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .group_hover(group.clone(), move |s| s.text_color(a.text_muted))
+                .child(summary),
+        )
+        .child(
+            Icon::new("chevron-right")
+                .with_size(px(STEP_ICON_SIZE - 1.))
+                .stroke(1.7)
+                .color(a.text_meta)
+                .group_hover_color(group, a.text_muted)
+                .when(angle > 0.001, |icon| icon.rotate(angle)),
+        )
+}
+
 /// `AgentToolStepPath` / `AgentToolStepCode` / `AgentToolStepText`.
 pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
     let line = || {

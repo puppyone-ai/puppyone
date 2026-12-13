@@ -314,7 +314,7 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         "official",
     )
     .unwrap();
-    assert_eq!(bundle.templates.len(), 28);
+    assert_eq!(bundle.templates.len(), 29);
     assert_eq!(bundle.sidebar.len(), 5);
     let mut invalid = serde_json::to_value(&bundle).unwrap();
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
@@ -360,6 +360,7 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     compare!("chat", activity, Activity);
     compare!("chat", markdown, Markdown);
     compare!("agent_sidebar/components", chat_card, ChatCard);
+    compare!("agent_sidebar/components", computer_tile, ComputerTile);
     {
         compare!("context_drawer/files", layout, Files);
         compare!("context_drawer/files", card, FileCard);
@@ -898,6 +899,67 @@ fn template_studio_examples_follow_the_export_mode() {
         let dark = crate::for_appearance(true, view).export(key).unwrap();
         assert_ne!(light.root.paint.background, dark.root.paint.background);
     }
+}
+
+/// A computer tile is a square card holding only its computer's mark: the
+/// status light, clicks and the selected tint stay with the host. It may
+/// name fixed card, hover and selected colours, and it fits the 48px rail.
+#[test]
+fn a_computer_tile_is_a_square_card_around_its_mark() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px, rgba};
+    let tile = || computer_tile().w(px(40.)).h(px(40.)).rounded(px(10.));
+    assert!(tile()
+        .child(computer_icon().w(px(22.)).h(px(22.)))
+        .export(Region::ComputerTile)
+        .is_ok());
+    assert!(
+        tile()
+            .bg(rgba(0x2d2b260a))
+            .hover_bg(rgba(0x2d2b2613))
+            .selected_bg(rgba(0x6d7d4d40))
+            .child(computer_icon())
+            .export(Region::ComputerTile)
+            .is_ok(),
+        "a skin may name the card's own colours"
+    );
+    assert!(
+        tile().export(Region::ComputerTile).is_err(),
+        "the mark is required"
+    );
+    assert!(
+        tile()
+            .child(computer_icon())
+            .child(status_led())
+            .export(Region::ComputerTile)
+            .is_err(),
+        "the status light is the host's"
+    );
+    assert!(
+        computer_tile()
+            .w(px(40.))
+            .h(px(32.))
+            .child(computer_icon())
+            .export(Region::ComputerTile)
+            .is_err(),
+        "a tile is square"
+    );
+    assert!(
+        computer_tile()
+            .w(px(48.))
+            .h(px(48.))
+            .child(computer_icon())
+            .export(Region::ComputerTile)
+            .is_err(),
+        "a tile fits the 48px rail"
+    );
+    assert!(
+        tile()
+            .child(computer_icon().w(px(40.)).h(px(40.)))
+            .export(Region::ComputerTile)
+            .is_err(),
+        "the mark stays inside its card"
+    );
 }
 
 #[test]

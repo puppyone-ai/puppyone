@@ -86,6 +86,7 @@ impl Region {
                 | Self::AssistantMessage
                 | Self::Activity
                 | Self::ChatCard
+                | Self::ComputerTile
                 | Self::Terminal
                 | Self::Drawer
                 | Self::Files
@@ -312,6 +313,9 @@ impl Layout {
                             AgentIcon, CardTitle, Subtitle, Timestamp, Running, Unread, More,
                         ])
             }
+            // A tile holds its computer's mark; the status light and every
+            // click stay with the host.
+            Region::ComputerTile => s == [ComputerIcon],
             Region::Terminal => {
                 has(TerminalGrid)
                     && only(&[
@@ -518,11 +522,25 @@ impl Node {
             || self.slot != Text && !self.value.is_empty()
             || root
                 && p.has_size()
-                && !matches!(r, Region::ChatCard | Region::FileCard | Region::FileTree)
+                && !matches!(
+                    r,
+                    Region::ChatCard | Region::FileCard | Region::FileTree | Region::ComputerTile
+                )
             || root
-                && p.width_px()
-                    .is_some_and(|w| r != Region::FileCard || w < 56)
+                && p.width_px().is_some_and(|w| match r {
+                    Region::FileCard => w < 56,
+                    Region::ComputerTile => !(28..=44).contains(&w),
+                    _ => true,
+                })
             || root && p.height_px().is_some_and(|h| h < 26)
+            // A computer tile is a square that fits the 48px rail and the grid.
+            || root
+                && r == Region::ComputerTile
+                && (p.width_px() != p.height_px() || p.height_px().is_some_and(|h| h > 44))
+            || r == Region::ComputerTile
+                && self.slot == ComputerIcon
+                && (p.width_px() != p.height_px()
+                    || p.width_px().is_some_and(|w| !(14..=32).contains(&w)))
             || root && r == Region::FileTree && p.height_px().is_some_and(|h| h > 80)
             || self.slot == TreeIndent && p.width_px().is_some_and(|w| !(4..=40).contains(&w))
             || surface && p.has_size()
