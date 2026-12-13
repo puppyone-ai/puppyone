@@ -2,11 +2,8 @@
 //! whether it needs the person to sign in. Kept on disk, so the first screen
 //! shows it at once without starting any Agent.
 //!
-//! Nothing here looks at an Agent by itself. A check runs only when the
-//! person asks for one — opening the session menu, choosing an Agent there,
-//! coming back from signing in — and never starts a sign-in. Until then the
-//! composer shows what the last check found, and an Agent that last needed a
-//! sign-in carries a "!".
+//! The first local launcher warms just its selected Agent. A menu opening
+//! joins that check. Neither operation signs the user in or opens a chat.
 use crate::agent::contract::dto::RuntimeInspection;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext, Context, Entity, Global};
@@ -61,6 +58,8 @@ pub(crate) struct ModelBook {
     path: Option<PathBuf>,
     entries: HashMap<String, Entry>,
     checking: HashSet<String>,
+    generation: u64,
+    startup_claimed: bool,
 }
 
 struct Shared(Entity<ModelBook>);
@@ -83,17 +82,24 @@ pub(crate) fn agent_model_book(cx: &mut App) -> Entity<ModelBook> {
 impl ModelBook {
     /// The book at `path` (unreadable or older files start empty).
     pub(crate) fn open(path: Option<PathBuf>) -> Self {
-        let entries = path
+        let mut entries = path
             .as_deref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok())
             .filter(|stored| stored.version == VERSION)
             .map(|stored| stored.agents)
             .unwrap_or_default();
+        // Earlier clients could persist the first provider under the name
+        // of a missing provider. Do not display those models even briefly.
+        entries.retain(|id, entry| {
+            entry.inspection.as_ref().is_none_or(|data| matches_runtime(data, id))
+        });
         Self {
             path,
             entries,
             checking: HashSet::new(),
+            generation: 0,
+            startup_claimed: false,
         }
     }
 
@@ -135,21 +141,43 @@ impl ModelBook {
         }
         match self.entries.get(runtime) {
             None => true,
-            Some(entry) => entry.access != Access::Ready || now - entry.checked_at >= FRESH_MS,
+            Some(entry) => entry.access != Access::Ready
+                || entry.checked_at <= 0
+                || !(0..FRESH_MS).contains(&now.saturating_sub(entry.checked_at)),
         }
+    }
+
+    /// Shared by all windows. A foreground check also covers startup.
+    pub(crate) fn claim_startup(&mut self, runtime: &str) -> bool {
+        if self.startup_claimed || self.needs_sign_in(runtime) || self.is_checking(runtime) {
+            return false;
+        }
+        self.startup_claimed = true;
+        true
     }
 
     /// Runs `call` for `runtime` unless one is already running, and records
     /// what it finds.
-    pub(crate) fn check(&mut self, runtime: String, call: Check, cx: &mut Context<Self>) {
+    pub(crate) fn check(&mut self, runtime: String, call: Check, background: bool, cx: &mut Context<Self>) {
         if !self.checking.insert(runtime.clone()) {
             return;
         }
+        self.startup_claimed = true;
+        let generation = self.generation;
         cx.notify();
         cx.spawn(async move |book, cx| {
             let result = call.await;
             let _ = book.update(cx, |book, cx| {
+                if book.generation != generation {
+                    return;
+                }
                 book.checking.remove(&runtime);
+                // A transport error during startup says nothing about the
+                // saved models or access. A signed-out response is authoritative.
+                if background && result.is_err() {
+                    cx.notify();
+                    return;
+                }
                 book.record(&runtime, result, cx);
             });
         })
@@ -170,9 +198,10 @@ impl ModelBook {
         // An answer about another Agent is no answer about this one: its
         // models never go under this Agent's name.
         let result = result.and_then(|inspection| {
-            match inspection.selected_runtime_id.as_deref() {
-                Some(answered) if answered != runtime => Err(String::new()),
-                _ => Ok(inspection),
+            if matches_runtime(&inspection, runtime) {
+                Ok(inspection)
+            } else {
+                Err(String::new())
             }
         });
         let entry = match result {
@@ -194,7 +223,10 @@ impl ModelBook {
     /// Something every Agent's models depend on changed (model connections,
     /// an explicit rescan): the next menu opening checks again.
     pub(crate) fn mark_stale(&mut self, cx: &mut Context<Self>) {
-        let mut changed = false;
+        // Invalidate in-flight answers as well as already persisted entries.
+        self.generation = self.generation.wrapping_add(1);
+        let mut changed = !self.checking.is_empty();
+        self.checking.clear();
         for entry in self.entries.values_mut() {
             if entry.checked_at != 0 {
                 entry.checked_at = 0;
@@ -219,6 +251,13 @@ impl ModelBook {
             let _ = write_replacing(path, &bytes);
         }
     }
+}
+
+fn matches_runtime(data: &RuntimeInspection, id: &str) -> bool {
+    data.selected_runtime_id.as_deref().is_none_or(|name| name == id)
+        && data.runtime.as_ref().is_none_or(|runtime| runtime.id == id)
+        && data.readiness.as_ref().and_then(|r| r.runtime_id.as_deref())
+            .is_none_or(|name| name == id)
 }
 
 /// Classifies the host's answer for one runtime. Only what the menu and the
@@ -369,6 +408,47 @@ mod component_tests {
     }
 
     #[gpui::test]
+    fn a_rescan_discards_an_inspection_already_in_flight(cx: &mut TestAppContext) {
+        let book = cx.new(|_| ModelBook::open(None));
+        let (send, receive) = tokio::sync::oneshot::channel::<RuntimeInspection>();
+        book.update(cx, |book, cx| {
+            book.check(
+                "cursor".into(),
+                Box::pin(async move { receive.await.map_err(|_| "dropped".to_string()) }),
+                false,
+                cx,
+            );
+            book.mark_stale(cx);
+            book.check("cursor".into(), Box::pin(async { Ok(ready_with("new")) }), false, cx);
+        });
+        cx.run_until_parked();
+        let _ = send.send(ready_with("old"));
+        cx.run_until_parked();
+        book.read_with(cx, |book, _| {
+            assert_eq!(book.models("cursor").unwrap().models[0].id, "new");
+            assert!(!book.is_checking("cursor"));
+        });
+    }
+
+    #[gpui::test]
+    fn startup_failure_keeps_saved_models_and_never_loops(cx: &mut TestAppContext) {
+        let book = cx.new(|_| ModelBook::open(None));
+        book.update(cx, |book, cx| {
+            book.record("cursor", Ok(ready_with("cached")), cx);
+            book.mark_stale(cx);
+            assert!(book.claim_startup("cursor"));
+            book.check("cursor".into(), Box::pin(async { Err("offline".into()) }), true, cx);
+            assert!(!book.wants_check("cursor", crate::clock::now_ms()));
+        });
+        cx.run_until_parked();
+        book.update(cx, |book, _| {
+            assert!(!book.claim_startup("codex"));
+            assert!(book.wants_check("cursor", crate::clock::now_ms()));
+            assert_eq!(book.models("cursor").unwrap().models[0].id, "cached");
+        });
+    }
+
+    #[gpui::test]
     fn one_check_runs_at_a_time_and_lands_in_the_book(cx: &mut TestAppContext) {
         let book = cx.new(|_| ModelBook::open(None));
         let (send, receive) = tokio::sync::oneshot::channel::<RuntimeInspection>();
@@ -376,6 +456,7 @@ mod component_tests {
             book.check(
                 "cursor".into(),
                 Box::pin(async move { receive.await.map_err(|_| "dropped".to_string()) }),
+                false,
                 cx,
             );
             assert!(book.is_checking("cursor"));
@@ -384,6 +465,7 @@ mod component_tests {
             book.check(
                 "cursor".into(),
                 Box::pin(async { panic!("a second check must not run") }),
+                false,
                 cx,
             );
         });
@@ -400,6 +482,22 @@ mod component_tests {
 mod integration_tests {
     use super::component_tests::ready_with;
     use super::*;
+
+    #[test]
+    fn cached_models_from_another_runtime_are_discarded_on_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let mut book = ModelBook::open(Some(path.clone()));
+        let mut wrong = ready_with("foreign");
+        wrong.selected_runtime_id = Some("codex".into());
+        book.entries.insert("cursor".into(), classify(wrong, None, crate::clock::now_ms()));
+        book.entries.insert("codex".into(), classify(ready_with("own"), None, 1));
+        book.save();
+        let loaded = ModelBook::open(Some(path));
+        assert!(loaded.models("cursor").is_none());
+        assert!(loaded.wants_check("cursor", crate::clock::now_ms()));
+        assert_eq!(loaded.models("codex").unwrap().models[0].id, "own");
+    }
 
     #[test]
     fn the_book_survives_a_restart_and_ignores_other_versions() {

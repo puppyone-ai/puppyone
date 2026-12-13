@@ -483,12 +483,43 @@ fn discovery_feedback_waits_names_a_refresh_and_never_takes_a_row_away(cx: &mut 
     assert!(scans.get() > 0, "Scan again asks for a new scan");
 }
 
-/// Showing the launcher reads no Agent: no model check and no prepared chat
-/// until the person asks. Opening the session menu checks the active Agent;
+#[gpui::test]
+fn startup_warms_only_the_selected_local_agent_once(cx: &mut TestAppContext) {
+    use crate::agent::contract::runtime::Runtime;
+    let (_workbench, launcher, cx) = compose(cx);
+    let root = tempfile::tempdir().unwrap();
+    let prefs = cx.update(|_, cx| {
+        cx.new(|_| {
+            let mut store = PreferencesStore::memory();
+            store.state.agent_routing = store.state.agent_routing.select_runtime(Some("codex"));
+            store
+        })
+    });
+    launcher.update(cx, |l, cx| {
+        l.discovery_override = true;
+        l.scanning = false;
+        l.installations = vec![Installation {
+            runtime: Runtime::from_static("codex"),
+            id: "codex",
+            label: "Codex".into(),
+            executable: PathBuf::from("/fixture/codex"),
+            chat: true,
+        }];
+        l.set_preference_store(prefs, cx);
+        assert!(l.model_checks.is_empty());
+        l.show_local(root.path().to_owned(), cx);
+        l.show_local(root.path().to_owned(), cx);
+    });
+    cx.run_until_parked();
+    launcher.read_with(cx, |l, _| assert_eq!(l.model_checks, ["codex"]));
+}
+
+/// Without a usable local folder there is no startup check or prepared chat.
+/// Opening the session menu checks the active Agent;
 /// one that needs a sign-in wears a "!" on the composer's trigger and on its
 /// mark in the rail, and its card offers the sign-in in place of models.
 #[gpui::test]
-fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
+fn invalid_roots_skip_prewarm_and_a_missing_sign_in_shows_a_mark(
     cx: &mut TestAppContext,
 ) {
     use crate::agent::contract::runtime::Runtime;
@@ -541,7 +572,7 @@ fn agents_are_checked_only_when_asked_and_a_missing_sign_in_shows_a_mark(
     draw(cx);
     draw(cx);
 
-    // Opening the app and showing the launcher ask no Agent anything.
+    // This folder does not exist, so no Agent is prewarmed.
     assert!(checks(cx).is_empty(), "showing the launcher checks no Agent");
     assert!(cx.debug_bounds("launcher-agent-picker-attention").is_none());
 
@@ -705,6 +736,12 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
     assert!(cx.debug_bounds("launcher-agent-claude").is_some());
     assert!(cx.debug_bounds("launcher-agent-github-copilot").is_some());
     assert!(cx.debug_bounds("cloud-computer-sign-in").is_some());
+    // The picker positions its action after measuring the menu.
+    cx.run_until_parked();
+    draw(cx);
+    let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
+    cx.simulate_mouse_move(sign_in, None, Modifiers::none());
+    draw(cx);
     let sign_in = cx.debug_bounds("launcher-setup-action").unwrap().center();
 
     // The card's one button opens the sign-in there and closes the menu.
@@ -1231,6 +1268,11 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
         });
         let activate: &'static str =
             Box::leak(format!("agent-setup-activate:{suggested}").into_boxed_str());
+        cx.run_until_parked();
+        draw(cx);
+        let open = cx.debug_bounds(activate).expect("setup offers an Agent");
+        cx.simulate_mouse_move(open.center(), None, Modifiers::none());
+        draw(cx);
         let open = cx.debug_bounds(activate).expect("setup offers an Agent");
         cx.simulate_click(open.center(), Modifiers::none());
         cx.update(|window, cx| {
@@ -1240,6 +1282,8 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
             cx.update(|window, cx| window.focused(cx).is_some()),
             "the dialog has the keyboard"
         );
+        cx.run_until_parked();
+        draw(cx);
         let cancel = cx.debug_bounds("activation-cancel").expect("the dialog");
         cx.simulate_click(cancel.center(), Modifiers::none());
         cx.run_until_parked();

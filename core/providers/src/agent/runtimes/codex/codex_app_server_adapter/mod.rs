@@ -242,6 +242,21 @@ impl Inner {
                 .as_str()
                 .filter(|t| !t.is_empty())
                 .map(str::to_string);
+            // A late notification may arrive after completion or on a reused
+            // server connection. Never attach its step to the current turn.
+            if event["payload"]["kind"] == "hook" {
+                let Some(id) = turn_id.as_ref() else { continue };
+                if self.thread_id.borrow().as_deref() != event["providerSessionId"].as_str()
+                    || self.terminal_turn_ids.borrow().contains(id)
+                    || match self.active_turn_id.borrow().as_ref() {
+                        Some(active) => active != id,
+                        // UserPromptSubmit can precede the turn/start receipt.
+                        None => self.pending_turn_start.borrow().is_none(),
+                    }
+                {
+                    continue;
+                }
+            }
             if let Some(turn_id) = turn_id.filter(|_| kind.starts_with("turn.")) {
                 let terminal = self.terminal_turn_ids.borrow().contains(&turn_id);
                 if kind == "turn.started" && !terminal {

@@ -23,6 +23,14 @@ pub struct LocalHostEndpoint {
     pub host_version: String,
 }
 
+impl LocalHostEndpoint {
+    /// For background discovery after HostLink connected. LocalSocketTransport
+    /// verifies this version on the worker when it opens the socket.
+    pub(crate) fn expected() -> Self {
+        Self { data_dir: crate::platform::data_dir(), host_version: app_version() }
+    }
+}
+
 /// Whether a running Host is the build this App ships (an App update
 /// replaces an older Host).
 pub fn same_build(host_version: &str, app_version: &str) -> bool {
