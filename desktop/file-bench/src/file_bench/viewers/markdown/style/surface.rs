@@ -28,18 +28,18 @@ pub struct SurfaceStyle {
 }
 
 impl SurfaceStyle {
-    pub fn resolve(t: &Tokens, size: f32) -> Self {
+    pub fn resolve(t: &Tokens, _size: f32) -> Self {
         Self {
-            background: t.color("--po-md-surface-background"),
-            text_width: t.len("--po-markdown-editor-text-width", size),
-            gutter: t.len("--po-markdown-editor-gutter-min", size),
+            background: t.md.surface_background,
+            text_width: t.text_width,
+            gutter: t.gutter_min,
             scrollbar_gutter: t.scrollbar_gutter,
-            selection: over(t.color("--po-md-selection-bg"), t.color("--po-canvas")),
+            selection: over(t.md.selection_bg, t.style.canvas),
             selection_inactive: over(
-                t.color("--po-md-selection-inactive-bg"),
-                t.color("--po-canvas"),
+                t.md.selection_inactive_bg,
+                t.style.canvas,
             ),
-            caret: t.color("--po-text"),
+            caret: t.style.text,
             language: None,
         }
     }

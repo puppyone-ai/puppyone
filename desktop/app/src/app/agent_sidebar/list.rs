@@ -2282,7 +2282,7 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(row.height))
-            .when(illustrated, |d| d.bg(self.paper(t)))
+            .when(self.framed_controls(), |d| d.bg(self.paper(t)))
             .when_some(row.machine_guide.as_ref(), |d, guide| {
                 d.child(Self::guide_segment(machine_guide_x, guide, t))
             })

@@ -1,7 +1,7 @@
 //! The Markdown presentation contract, one typed style per element type.
-//! Every value is a product token (`--po-md-*`, editor/tokens.rs) resolved
-//! for one appearance and text scale; lengths the product gives in `em` are
-//! resolved against the font size of the element that consumes them.
+//! Every value comes from the active theme's `markdown` section (po-theme)
+//! at one appearance and text scale; a length given in `em` is resolved
+//! against the font size of the element that consumes it.
 //!
 //! Core element styles live here (surface, body, heading, inline, quote,
 //! list, block chrome); each feature owns its own style next to its widget
@@ -65,9 +65,9 @@ impl MarkdownTheme {
             let tokens = Tokens::get(self.dark, self.scale);
             let background = over(paper, self.surface.background);
             self.surface.background = background;
-            self.surface.selection = over(tokens.color("--po-md-selection-bg"), background);
+            self.surface.selection = over(tokens.md.selection_bg, background);
             self.surface.selection_inactive =
-                over(tokens.color("--po-md-selection-inactive-bg"), background);
+                over(tokens.md.selection_inactive_bg, background);
         }
         if let Some(width) = style.width {
             self.surface.text_width = f32::from(width);
@@ -114,7 +114,7 @@ impl MarkdownTheme {
 
     pub fn resolve(dark: bool, scale: Scale) -> Self {
         let t = Tokens::get(dark, scale);
-        let size = t.len("--po-md-content-size", 16.);
+        let size = t.md.content_size.at(16.);
         Self {
             dark,
             scale,
@@ -195,14 +195,14 @@ mod unit_tests {
                     assert_eq!((h.gap_before, h.gap_after), (8., 2.));
                 }
                 assert_eq!(theme.inline.code_color, None, "currentColor must inherit");
-                let canvas = tokens.color("--po-canvas");
+                let canvas = tokens.style.canvas;
                 assert_eq!(
                     theme.surface.selection,
-                    over(tokens.color("--po-md-selection-bg"), canvas)
+                    over(tokens.md.selection_bg, canvas)
                 );
                 assert_eq!(
                     theme.surface.selection_inactive,
-                    over(tokens.color("--po-md-selection-inactive-bg"), canvas)
+                    over(tokens.md.selection_inactive_bg, canvas)
                 );
                 assert_eq!(theme.surface.selection.a, 1.);
                 assert_eq!(

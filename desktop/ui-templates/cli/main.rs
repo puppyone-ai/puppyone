@@ -82,6 +82,10 @@ fn render_bundle(
     use po_ui_templates::{bundle::Bundle, surface::Region};
     let mut bundle = Bundle {
         schema_version: 2,
+        theme: THEME
+            .map(po_ui_templates::theme::Snapshot::capture)
+            .transpose()
+            .map_err(|e| format!("theme.rs: {e}"))?,
         id: id.into(),
         ..Bundle::default()
     };
@@ -136,8 +140,16 @@ fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
         for_appearance,
     };
     let mut files = Assets::new();
-    let light = for_appearance(false, || render_bundle(id, &mut files))?;
-    let dark = for_appearance(true, || render_bundle(id, &mut files))?;
+    let mut light = for_appearance(false, || render_bundle(id, &mut files))?;
+    let mut dark = for_appearance(true, || render_bundle(id, &mut files))?;
+    // Official's starter is a no-op. Preserve byte-for-byte export parity.
+    if !light.templates.is_empty()
+        && light.theme == Some(Default::default())
+        && dark.theme == light.theme
+    {
+        light.theme = None;
+        dark.theme = None;
+    }
     let (layouts, panels) = (light.templates.len(), light.panels.len());
     let adaptive = light != dark || env::args_os().skip(2).any(|a| a == "--adaptive");
     let bytes = if adaptive {

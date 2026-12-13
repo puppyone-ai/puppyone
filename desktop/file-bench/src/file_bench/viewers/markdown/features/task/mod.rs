@@ -146,7 +146,7 @@ mod component_tests {
         let theme = MarkdownTheme::resolve(true, Scale::Medium);
         assert_eq!(
             theme.task.completed_decoration,
-            tokens.color("--po-md-task-completed-decoration-color")
+            tokens.md.task_completed_decoration_color
         );
         assert_ne!(
             theme.task.completed_color, theme.task.completed_decoration,

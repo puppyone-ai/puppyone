@@ -53,6 +53,10 @@ def _cleanup(out, junctions):
 
 def _link(view, logical, real):
     dst = view / logical
+    # copy2 follows an existing link. Never let a second crate overwrite
+    # the first crate's real source through the temporary view.
+    if os.path.lexists(dst):
+        raise ValueError(f"duplicate logical source {logical}: {_REAL.get(logical.as_posix())} and {real}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         dst.symlink_to(real)

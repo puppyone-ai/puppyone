@@ -54,6 +54,7 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
         palette,
         &mut out,
         (FontWeight::NORMAL, false, false, None),
+        crate::theme::sans(),
     );
     // Inline code is its own monospace run backed by a rounded inline pill.
     assert!(
@@ -158,6 +159,7 @@ fn gfm_blocks_parse_and_unsafe_content_stays_inert() {
                 palette,
                 &mut out,
                 (FontWeight::NORMAL, false, false, None),
+                crate::theme::sans(),
             );
             targets += out.links.len();
             images.extend(inlines.iter().filter_map(|i| match i {
@@ -279,7 +281,10 @@ fn an_answer_names_its_language_and_its_table_viewport_takes_the_keyboard(
 
     // Pure vertical wheel over a wide table must NOT drift it horizontally;
     // explicit horizontal swipe / Shift+Wheel must pan it cleanly.
-    let table_center = cx.debug_bounds("agent-markdown-table-scroll").unwrap().center();
+    let table_center = cx
+        .debug_bounds("agent-markdown-table-scroll")
+        .unwrap()
+        .center();
     cx.simulate_event(ScrollWheelEvent {
         position: table_center,
         delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
@@ -459,6 +464,7 @@ fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
         palette,
         &mut out,
         (FontWeight::NORMAL, false, false, None),
+        crate::theme::sans(),
     );
     assert_eq!(
         out.chips.len(),

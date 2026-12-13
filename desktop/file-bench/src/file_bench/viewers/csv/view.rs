@@ -1057,7 +1057,7 @@ impl CsvEditor {
     fn source_style(&self) -> TextStyle {
         let t = Tokens::csv(self.theme.dark, self.theme.scale);
         TextStyle {
-            size: t.len("--po-text-size-content", 16.),
+            size: t.text_size_content,
             weight: crate::file_bench::engines::view::style::READING_WEIGHT,
             italic: false,
             mono: false,

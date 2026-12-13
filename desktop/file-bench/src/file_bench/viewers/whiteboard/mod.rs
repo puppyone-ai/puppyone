@@ -542,14 +542,7 @@ impl WhiteboardView {
 }
 
 fn theme_css(dark: bool) -> String {
-    let tokens: String = crate::theme::pack_tokens(dark)
-        .iter()
-        .filter(|(name, value)| {
-            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && !value.contains(['<', '>', '{', '}', ';'])
-        })
-        .map(|(name, value)| format!("--po-{name}:{value};"))
-        .collect();
+    let tokens = crate::theme::webview_variables(dark);
     let scheme = if dark { "dark" } else { "light" };
     format!(":root:root:root{{{tokens}color-scheme:{scheme}}}")
 }

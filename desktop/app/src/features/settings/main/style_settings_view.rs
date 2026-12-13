@@ -23,7 +23,6 @@ use gpui_kit::{
     base::{h_flex, v_flex},
     component::Sizable as _,
 };
-use std::rc::Rc;
 
 const CARD: f32 = 148.;
 const PICTURE: f32 = 84.;
@@ -108,13 +107,8 @@ fn layout_picture(layout: LeftSidebarLayout, pack: &str, dark: bool, t: Theme) -
     let p = theme::pack_theme(pack, dark).with_agent_stage(true);
     let line = theme::alpha(p.muted, 0.32);
     let ink = theme::alpha(p.text, 0.55);
-    let bar = move |width: f32, color: Rgba| {
-        div()
-            .w(relative(width))
-            .h(px(3.))
-            .rounded_full()
-            .bg(color)
-    };
+    let bar =
+        move |width: f32, color: Rgba| div().w(relative(width)).h(px(3.)).rounded_full().bg(color);
     let row = move |width: f32| {
         h_flex()
             .w_full()
@@ -218,7 +212,8 @@ fn tinted_picture(paper: Rgba, height: f32, t: Theme) -> Div {
     let light = paper.r * 0.299 + paper.g * 0.587 + paper.b * 0.114 > 0.55;
     let text = theme::pack_theme(theme::DEFAULT_PACK, !light).text;
     let ink = move |a: f32| theme::alpha(text, a);
-    let bar = move |width: f32, a: f32| div().w(relative(width)).h(px(3.)).rounded_full().bg(ink(a));
+    let bar =
+        move |width: f32, a: f32| div().w(relative(width)).h(px(3.)).rounded_full().bg(ink(a));
     picture_frame(height, t).child(
         h_flex()
             .size_full()
@@ -374,7 +369,9 @@ impl SettingsWorkspaceSurface {
         let templates = ui_templates::global(cx);
         let styles = templates.read(cx).styles();
         let (selected, missing) = current(state, &styles);
-        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark), dark, cx);
+        // Official's colours are the chosen Sub Theme; a style may bring its own.
+        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
+        let worn = sub_theme_catalog::worn(state, dark, cx);
 
         let prefs = self.preferences.clone();
         let official = choice_card(
@@ -398,12 +395,17 @@ impl SettingsWorkspaceSurface {
         });
         let packages = styles.iter().map(|style| {
             let prefs = self.preferences.clone();
-            let picture = match (&style.picture, style.tint) {
-                (Some(image), _) => artwork(image.clone(), PICTURE, t),
-                (None, Some(tint)) => tinted_picture(tint, PICTURE, t),
-                (None, None) => view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t),
+            let colors = style.colors.then(|| sub_theme_catalog::style_id(&style.id));
+            let picture = match (&style.picture, &colors, style.tint) {
+                (Some(image), ..) => artwork(image.clone(), PICTURE, t),
+                (None, Some(colors), _) => {
+                    view_picture(WorkspaceView::Agent, colors, dark, PICTURE, t)
+                }
+                (None, None, Some(tint)) => tinted_picture(tint, PICTURE, t),
+                (None, None, None) => view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t),
             };
-            let tag = (!style.themed).then(|| tr("settings.appearance.style.sidebarOnly").into());
+            let tag = (!style.themed && !style.colors)
+                .then(|| tr("settings.appearance.style.sidebarOnly").into());
             let chosen = style.clone();
             choice_card(
                 format!("style-{}", style.id),
@@ -413,9 +415,7 @@ impl SettingsWorkspaceSurface {
                 picture,
                 t,
             )
-            .on_click(move |_, _, cx| {
-                prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx))
-            })
+            .on_click(move |_, _, cx| prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx)))
         });
 
         let grid = h_flex()
@@ -424,7 +424,7 @@ impl SettingsWorkspaceSurface {
             .w(px(COLUMN))
             .child(official)
             .children(packages)
-            .child(self.new_style(&templates, dark, t, cx));
+            .child(self.new_style(&templates, t));
 
         let variants = match &selected {
             None => Some(self.official_variants(state, &pack, dark, t, cx)),
@@ -432,7 +432,7 @@ impl SettingsWorkspaceSurface {
                 .iter()
                 .find(|s| &s.id == id)
                 .filter(|s| s.views.len() > 1)
-                .map(|s| self.package_sidebars(state, s, &pack, dark, t, cx)),
+                .map(|s| self.package_sidebars(state, s, &worn, dark, t, cx)),
         };
         let missing = missing.map(|id| {
             note(
@@ -464,13 +464,7 @@ impl SettingsWorkspaceSurface {
 
     /// The dashed "New style" card and its menu: start a template from a
     /// copy of Official, start a colour theme, or open either folder.
-    fn new_style(
-        &self,
-        templates: &Entity<ui_templates::TemplateStore>,
-        dark: bool,
-        t: Theme,
-        cx: &App,
-    ) -> PopoverMenu {
+    fn new_style(&self, templates: &Entity<ui_templates::TemplateStore>, t: Theme) -> PopoverMenu {
         let card = choice_card(
             "style-new",
             Caption::new(tr("settings.appearance.style.new")),
@@ -487,35 +481,23 @@ impl SettingsWorkspaceSurface {
         .border_dashed();
         let source = templates.clone();
         let folder = templates.clone();
-        let catalog = sub_theme_catalog::global(cx);
-        let prefs = self.preferences.clone();
-        let set_pack = Rc::new(move |id: String, cx: &mut App| {
-            prefs.update(cx, |p, cx| p.change(|p| p.sub_theme_ids.set(dark, id), cx))
-        });
+        let colours = templates.clone();
         PopoverMenu::new("style-new-menu")
             .anchor(Anchor::TopLeft)
             .offset(px(4.))
             .trigger(card)
             .menu(move |menu, _, _| {
-                let colours = catalog.clone();
-                let colours_folder = catalog;
                 menu.item(
-                    MenuItem::new(tr("settings.appearance.style.copyOfficial"))
+                    MenuItem::new(tr("settings.appearance.style.openSource"))
                         .icon("copy")
                         .selector("style-new-copy")
                         .on_click(move |_, cx| source.update(cx, |s, cx| s.open_source(cx))),
                 )
                 .item(
-                    MenuItem::new(tr("settings.appearance.style.newColors"))
+                    MenuItem::new(tr("settings.appearance.style.showTheme"))
                         .icon("plus")
                         .selector("style-new-colors")
-                        .on_click(move |_, cx| {
-                            let Some(catalog) = colours.clone() else {
-                                return;
-                            };
-                            let set_pack = set_pack.clone();
-                            catalog.update(cx, |c, cx| c.create(move |id, cx| set_pack(id, cx), cx))
-                        }),
+                        .on_click(move |_, cx| colours.update(cx, |s, cx| s.open_theme(cx))),
                 )
                 .separator()
                 .item(
@@ -523,16 +505,6 @@ impl SettingsWorkspaceSurface {
                         .product_icon(ProductIcon::Folder)
                         .selector("style-new-folder")
                         .on_click(move |_, cx| folder.update(cx, |s, cx| s.open_directory(cx))),
-                )
-                .item(
-                    MenuItem::new(tr("settings.appearance.style.colorsFolder"))
-                        .product_icon(ProductIcon::Folder)
-                        .selector("style-new-colors-folder")
-                        .on_click(move |_, cx| {
-                            if let Some(catalog) = colours_folder.clone() {
-                                catalog.update(cx, |c, cx| c.open_directory(cx))
-                            }
-                        }),
                 )
             })
     }
@@ -546,42 +518,32 @@ impl SettingsWorkspaceSurface {
         t: Theme,
         cx: &mut App,
     ) -> Div {
-        let catalog = sub_theme_catalog::global(cx);
         let requested = state.sub_theme_ids.get(dark).to_owned();
-        let (colours, known, diagnostics, error) = match &catalog {
-            Some(catalog) => {
-                let c = catalog.read(cx);
-                (
-                    c.selectable(dark),
-                    c.contains(&requested),
-                    c.diagnostics().to_vec(),
-                    c.error.clone(),
-                )
-            }
-            None => (
-                theme::pack_choices()
-                    .map(|(id, name)| (id.to_owned(), name.to_owned()))
-                    .collect(),
-                theme::pack_choices().any(|(id, _)| id == requested),
-                vec![],
-                None,
-            ),
-        };
+        let colours: Vec<_> = theme::pack_choices()
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .collect();
         let offered = colours.iter().any(|(id, _)| *id == requested);
-        let lit = if offered { requested.clone() } else { pack.to_owned() };
-        let missing = (!offered && !known).then(|| {
+        let lit = if offered {
+            requested.clone()
+        } else {
+            pack.to_owned()
+        };
+        let missing = (!offered).then(|| {
             tf(
                 "settings.appearance.themes.missing",
                 &[("id", requested.clone().into())],
             )
         });
-        let pills = h_flex().flex_wrap().gap(px(6.)).children(colours.into_iter().map(|(id, name)| {
-            let prefs = self.preferences.clone();
-            colour_pill(&id, name, id == lit, dark, t).on_click(move |_, _, cx| {
-                let id = id.clone();
-                prefs.update(cx, |p, cx| p.change(|p| p.sub_theme_ids.set(dark, id), cx))
-            })
-        }));
+        let pills = h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .children(colours.into_iter().map(|(id, name)| {
+                let prefs = self.preferences.clone();
+                colour_pill(&id, name, id == lit, dark, t).on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    prefs.update(cx, |p, cx| p.change(|p| p.sub_theme_ids.set(dark, id), cx))
+                })
+            }));
 
         let templates = ui_templates::global(cx);
         let layout = templates.read(cx).settings_layout(state);
@@ -646,40 +608,16 @@ impl SettingsWorkspaceSurface {
                             }),
                     )
             });
-        let diagnostics = (!diagnostics.is_empty()).then(|| {
-            v_flex()
-                .gap(px(4.))
-                .text_size(px(theme::ty().ui.hint))
-                .line_height(relative(1.45))
-                .text_color(t.muted)
-                .children(diagnostics.into_iter().map(|d| {
-                    div().child(
-                        gpui::StyledText::new(format!("{}: {}", d.source, d.message))
-                            .with_highlights([(
-                                0..d.source.len(),
-                                HighlightStyle {
-                                    font_weight: Some(FontWeight::BOLD),
-                                    ..Default::default()
-                                },
-                            )]),
-                    )
-                }))
-        });
-
         variants_panel(t)
-            .child(
-                variant_row(
-                    tr("settings.appearance.style.colors").into(),
-                    v_flex()
-                        .gap(px(6.))
-                        .child(pills)
-                        .children(missing.map(|m| note(m, t.danger)))
-                        .children(error.map(|e| note(e, t.danger)))
-                        .children(diagnostics)
-                        .children(font_override),
-                    t,
-                ),
-            )
+            .child(variant_row(
+                tr("settings.appearance.style.colors").into(),
+                v_flex()
+                    .gap(px(6.))
+                    .child(pills)
+                    .children(missing.map(|m| note(m, t.danger)))
+                    .children(font_override),
+                t,
+            ))
             .child(variant_row(
                 tr("settings.appearance.style.sidebar").into(),
                 sidebars,
@@ -723,7 +661,10 @@ impl SettingsWorkspaceSurface {
         });
         variants_panel(t).child(variant_row(
             tr("settings.appearance.style.sidebar").into(),
-            h_flex().flex_wrap().gap(px(6.)).children(cards.collect::<Vec<_>>()),
+            h_flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(cards.collect::<Vec<_>>()),
             t,
         ))
     }
@@ -751,6 +692,7 @@ mod unit_tests {
             id: id.into(),
             themed,
             views: views.iter().map(|v| v.to_string()).collect(),
+            colors: false,
             picture: None,
             tint: None,
         }
@@ -774,7 +716,10 @@ mod unit_tests {
         assert_eq!(current(&prefs, &styles), (None, None));
 
         wear(&mut prefs, &afterglow);
-        assert_eq!(prefs.experimental.workbench_template.as_deref(), Some("afterglow"));
+        assert_eq!(
+            prefs.experimental.workbench_template.as_deref(),
+            Some("afterglow")
+        );
         assert_eq!(
             prefs.experimental.left_sidebar_template,
             Some(("afterglow".into(), "radio".into()))

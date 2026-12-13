@@ -1,0 +1,13 @@
+[package]
+name = "po-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Themes: one token table, typed Rust overrides, resolution for every platform (no GPUI)"
+
+[lib]
+doctest = false
+
+[dependencies]
+serde = {version="1",features=["derive"]}

@@ -32,7 +32,7 @@ impl Surface<'_, '_, '_> {
         if let Some(color) = style_color(e, "color") {
             inherit.text.color = color;
         }
-        let block_gap = tokens.len("--po-md-block-gap", size);
+        let block_gap = tokens.md.block_gap.at(size);
         let mut d = div().flex().flex_col().w_full();
         if let Some(bg) = style_color(e, "background-color") {
             d = d.bg(bg);
@@ -93,7 +93,7 @@ impl Surface<'_, '_, '_> {
             }
             "table" => return self.table(e, &inherit, width, block_gap, depth),
             "hr" => {
-                let gap = tokens.len("--po-md-heading-gap-before", size);
+                let gap = tokens.md.heading_gap_before.at(size);
                 return div()
                     .w_full()
                     .h(px(1.))

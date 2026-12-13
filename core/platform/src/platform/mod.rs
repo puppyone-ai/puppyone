@@ -62,7 +62,8 @@ pub mod template_tools;
 pub mod templates;
 pub mod terminal;
 pub mod text_rendering;
-pub mod themes;
+/// Reserved by pre-native preferences. Never select this removed theme.
+pub const LEGACY_CUSTOM_THEME_ID:&str="local.puppyone.custom-css";
 pub mod ui_state_store;
 pub mod unsupported;
 pub mod updates;

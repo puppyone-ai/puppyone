@@ -597,7 +597,7 @@ impl DatabaseView {
     }
     fn render_toolbar(&self, objects: &[Object], cx: &mut Context<Self>) -> Div {
         let p = cx.palette();
-        let editor_bg = Tokens::get(self.dark, self.scale).color("--po-editor-bg");
+        let editor_bg = Tokens::get(self.dark, self.scale).style.surface_editor;
         let ty = theme::ty();
         let mut tabs = div()
             .id("database-objects")
@@ -789,7 +789,7 @@ impl DatabaseView {
     fn render_grid(&self, page: &Page, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.palette();
         let ty = theme::ty();
-        let editor_bg = Tokens::get(self.dark, self.scale).color("--po-editor-bg");
+        let editor_bg = Tokens::get(self.dark, self.scale).style.surface_editor;
         let border = theme::alpha(p.divider, 0.76);
         let header_bg = theme::mix(p.control, editor_bg, 0.22);
         let index_bg = theme::mix(p.control, editor_bg, 0.16);
@@ -1137,7 +1137,7 @@ impl Render for DatabaseView {
             self.failure = Some(Failure::Permission);
         }
         let p = cx.palette();
-        let editor_bg = Tokens::get(self.dark, self.scale).color("--po-editor-bg");
+        let editor_bg = Tokens::get(self.dark, self.scale).style.surface_editor;
         let root = div()
             .id("database-preview")
             .relative()

@@ -21,6 +21,8 @@ struct AppearanceInputs {
     pointer_cursors: bool,
     locale: String,
     workspace_view: WorkspaceView,
+    /// A worn style may bring its own colours.
+    style: (Option<String>, Option<String>),
 }
 impl AppearanceInputs {
     fn of(p: &Preferences) -> Self {
@@ -32,6 +34,13 @@ impl AppearanceInputs {
             pointer_cursors: p.pointer_cursors,
             locale: p.locale.clone(),
             workspace_view: p.workspace_view,
+            style: (
+                p.experimental.workbench_template.clone(),
+                p.experimental
+                    .left_sidebar_template
+                    .as_ref()
+                    .map(|(p, _)| p.clone()),
+            ),
         }
     }
 }
@@ -65,7 +74,9 @@ impl WindowPreferences {
         let p = self.store.read(cx).state.clone();
         // The built-in Agent offers PuppyOne compute only while Payments is on.
         crate::features::model_connections::set_payments(p.experimental.payments, cx);
-        crate::file_bench::viewers::markdown::set_block_drag_enabled(p.experimental.markdown_block_drag);
+        crate::file_bench::viewers::markdown::set_block_drag_enabled(
+            p.experimental.markdown_block_drag,
+        );
         let appearance = self.appearance.changed(AppearanceInputs::of(&p)).is_some();
         if appearance {
             self.apply(window, cx);
@@ -107,11 +118,7 @@ impl WindowPreferences {
                 _ => {}
             }
         }
-        let sub_theme = crate::features::sub_theme_catalog::effective(
-            p.sub_theme_ids.get(self.dark),
-            self.dark,
-            cx,
-        );
+        let sub_theme = crate::features::sub_theme_catalog::worn(&p, self.dark, cx);
         crate::ui::appearance::Appearance::new(self.dark, &sub_theme, scale, p.pointer_cursors)
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
@@ -122,11 +129,7 @@ impl WindowPreferences {
             crate::platform::environment::system_languages(),
         );
         crate::localization::set_current(code);
-        let theme_menu = crate::features::sub_theme_catalog::sync_menu(
-            p.sub_theme_ids.get(self.dark),
-            self.dark,
-            cx,
-        );
+        let theme_menu = crate::features::sub_theme_catalog::sync_menu(&p, self.dark, cx);
         if self.locale.set(code) | theme_menu {
             cx.set_menus(app_menus());
         }

@@ -31,12 +31,14 @@ pub(super) struct Flattened {
 }
 
 /// Flattens inlines into text, runs, link targets, and inline chip metadata.
+/// `body` is the reading typeface: the product sans, or a template's face.
 pub(super) fn flatten(
     inlines: &[Inline],
     preserve: bool,
     palette: Palette,
     out: &mut Flattened,
     style: (FontWeight, bool, bool, Option<SharedString>),
+    body: &str,
 ) {
     let (weight, italic, strike, link) = style.clone();
     // The message language's script faces (`lang`) behind the face.
@@ -143,7 +145,7 @@ pub(super) fn flatten(
                     } else {
                         text
                     };
-                push(out, &text, font(crate::theme::sans(), weight), color, None)
+                push(out, &text, font(body, weight), color, None)
             }
             // Inline code: upgrade unambiguous file path mentions into clickable
             // inline chips; render ordinary code identifiers as soft rounded pills.
@@ -157,7 +159,7 @@ pub(super) fn flatten(
                     // face on each side: a monospace face draws it a whole
                     // cell wide, which made `a` a pill four letters wide.
                     let start = out.text.len();
-                    let pad = font(crate::theme::sans(), FontWeight::NORMAL);
+                    let pad = font(body, FontWeight::NORMAL);
                     push(out, "\u{2009}", pad.clone(), color, None);
                     push(
                         out,
@@ -170,9 +172,7 @@ pub(super) fn flatten(
                     out.code_pills.push(start..out.text.len());
                 }
             }
-            Inline::Image { alt, .. } => {
-                push(out, alt, font(crate::theme::sans(), weight), color, None)
-            }
+            Inline::Image { alt, .. } => push(out, alt, font(body, weight), color, None),
             // `<sup>`: the footnote's number, raised.
             Inline::FootnoteRef(number) => {
                 let raised: String = number
@@ -182,28 +182,23 @@ pub(super) fn flatten(
                         None => c,
                     })
                     .collect();
-                push(
-                    out,
-                    &raised,
-                    font(crate::theme::sans(), weight),
-                    color,
-                    None,
-                )
+                push(out, &raised, font(body, weight), color, None)
             }
             Inline::SoftBreak => push(
                 out,
                 if preserve { "\n" } else { " " },
-                font(crate::theme::sans(), weight),
+                font(body, weight),
                 color,
                 None,
             ),
-            Inline::HardBreak => push(out, "\n", font(crate::theme::sans(), weight), color, None),
+            Inline::HardBreak => push(out, "\n", font(body, weight), color, None),
             Inline::Strong(children) => flatten(
                 children,
                 preserve,
                 palette,
                 out,
                 (FontWeight::SEMIBOLD, italic, strike, link.clone()),
+                body,
             ),
             Inline::Emphasis(children) => flatten(
                 children,
@@ -211,6 +206,7 @@ pub(super) fn flatten(
                 palette,
                 out,
                 (weight, true, strike, link.clone()),
+                body,
             ),
             Inline::Strike(children) => flatten(
                 children,
@@ -218,6 +214,7 @@ pub(super) fn flatten(
                 palette,
                 out,
                 (weight, italic, true, link.clone()),
+                body,
             ),
             Inline::Link(url, children) => {
                 if let Some(chip) = classify_link(url, &plain(children)) {
@@ -230,6 +227,7 @@ pub(super) fn flatten(
                         palette,
                         out,
                         (weight, italic, strike, link.clone()),
+                        body,
                     );
                 }
             }

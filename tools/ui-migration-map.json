@@ -95,25 +95,20 @@
         "src/features/themes/builtin/default-warm/theme.css"
       ],
       "targets": [
-        "assets/themes.json",
-        "assets/themes/builtin/default-neutral.css",
-        "src/platform/themes/palette.rs",
-        "src/theme.rs",
-        "tools/css-tokens.mjs",
-        "tools/import-themes.mjs",
-        "src/typography/mod.rs",
-        "src/features/desktop_agent/ui/transcript/transcript_rows.rs",
-        "assets/themes/builtin/default-github.css",
-        "assets/themes/builtin/default-graphite.css",
-        "assets/themes/builtin/default-newspaper.css",
-        "assets/themes/builtin/default-warm.css",
-        "src/platform/themes/document.rs"
+        "src/themes/builtin/neutral.rs",
+        "src/themes/registry.rs",
+        "src/themes/resolve.rs",
+        "src/themes/tokens.rs",
+        "src/themes/derive.rs",
+        "src/themes/export.rs",
+        "src/theme.rs"
       ],
       "evidence": [
         "test:semantic_tokens_follow_the_web_formulas",
-        "test:the_built_in_themes_project_exactly_as_the_importer_did"
+        "test:every_built_in_theme_gives_every_key_a_colour",
+        "test:the_web_fallback_is_neutral"
       ],
-      "remaining": "The five built-in packs and the tokens.css semantic layer are projected into Theme; installed Sub Themes from the Themes Folder project their Application target over the Neutral fallback the same way (see Installed Sub Themes). Forced-colours mode does not occur on macOS (Chromium only enters it under Windows high contrast). STANDARD_CONTROL_SIZE (the numeric mirror of --po-control-size for virtual layout) is theme::control() for controls and transcript_rows::STANDARD_CONTROL_SIZE for the Agent timeline's row geometry."
+      "remaining": "Five typed Rust palettes drive native UI and the one-way fallback for embedded web pages. Forced colours depend on operating system support."
     },
     {
       "name": "Installed Sub Themes",
@@ -124,28 +119,17 @@
       ],
       "targets": [
         "src/features/sub_theme_catalog.rs",
-        "src/platform/themes/mod.rs",
-        "src/platform/themes/service.rs",
-        "src/platform/themes/contract.rs",
-        "src/platform/themes/compiler.rs",
-        "src/platform/themes/css.rs",
-        "src/platform/themes/value.rs",
-        "src/platform/themes/palette.rs",
-        "src/app/command/mod.rs",
-        "assets/themes/README.md",
-        "assets/themes/markdown-contract.json",
-        "assets/themes/markdown-defaults.css",
-        "tools/import-theme-contract.mjs",
-        "tools/theme-oracle.mjs",
-        "fixtures/themes/oracle.json"
+        "src/features/ui_templates/load.rs",
+        "src/features/ui_templates/studio/workspace.rs",
+        "src/template_theme.rs",
+        "src/themes/author.rs"
       ],
       "evidence": [
-        "test:the_folder_lists_what_the_product_lists",
-        "test:new_themes_are_numbered_selectable_and_complete",
-        "test:installed_themes_resolve_per_mode_and_paint",
+        "test:invalid_package_theme_keeps_the_entire_previous_style",
+        "test:shipped_rust_presets_use_the_regular_loader_and_can_be_overridden",
         "test:the_theme_menu_lists_the_mode_and_checks_the_effective_theme"
       ],
-      "remaining": "The Themes Folder (<data dir>/themes, guide installed once), single-file, theme.css-directory and theme.json packages, every contract and compiler check (oracle: the product's theme service over fixtures/themes/folder, all accepted themes and diagnostics identical), the starter custom-theme, catalog refresh on start-up/window activation/after Add, per-mode selection with Neutral fallback, and the menu bar Theme menu are ported. The Application target paints the shell, and the Markdown and CSV targets (built-in themes included) reach the native Markdown and CSV views (MD-7: the product cascade with the viewer host rules of document-defaults.json; only tokens that differ from Neutral are evaluated natively, and lengths such as calc() keep the Neutral value). Typography sizes are shadowed by the user's text-size preset in the product too. @media/@supports rules are validated but not evaluated."
+      "remaining": "The author supplies theme.rs and GPUI Styled modules. The client accepts compiled data and images. Legacy theme folders are left intact and are no longer scanned."
     },
     {
       "name": "Typography scale and roles",
@@ -215,7 +199,7 @@
         "src/features/themes/builtin/windows-xp-luna-blue/theme.css"
       ],
       "targets": [],
-      "reason": "Out of scope for this round (PARITY_TODO.md §5): the native shell renders the default interface only and the Appearance page shows the interface-style row disabled. DesktopShellLocationBar (the address bar) appears only in the windows-xp composition (composition.locationBar workspace-path-v1). The Luna Blue Sub Theme (compatible-root-themes: windows-xp) belongs to the same interface; tools/import-themes.mjs skips packs not compatible with the default root theme, and assets/themes/builtin/windows-xp-luna-blue.css is not loaded by any Rust module."
+      "reason": "Out of scope for this round (PARITY_TODO.md §5): the native shell renders the default interface only and the Appearance page shows the interface-style row disabled. DesktopShellLocationBar (the address bar) appears only in the windows-xp composition (composition.locationBar workspace-path-v1). The Luna Blue Sub Theme (compatible-root-themes: windows-xp) belongs to the same interface; it was not carried over when themes moved to JSON."
     },
     {
       "name": "Localization runtime",
@@ -1523,16 +1507,17 @@
         "src/shared-ui/styles/shared-ui.css"
       ],
       "targets": [
-        "src/editor/tokens.rs",
-        "assets/editor",
-        "src/editor/markdown/style",
-        "src/editor/csv/theme.rs",
-        "src/editor/table/style.rs"
+        "src/file_bench/tokens.rs",
+        "src/themes/markdown.rs",
+        "src/themes/table.rs",
+        "src/file_bench/viewers/markdown/style",
+        "src/file_bench/viewers/csv/theme.rs",
+        "src/file_bench/engines/table/style.rs"
       ],
       "evidence": [
         "test:tokens_resolve_units_and_colours"
       ],
-      "remaining": "Token values are imported from the product CSS (tools/import-editor-theme.mjs → assets/editor); the rules are re-expressed per element in Rust styles. Floating notices and overflow dots have native consumers (see Floating notices and Shared buttons and overflow dots); the remaining shared-ui patterns have none yet."
+      "remaining": "Token values are the theme's markdown and table sections (po-theme); the rules are re-expressed per element in Rust styles. Floating notices and overflow dots have native consumers (see Floating notices and Shared buttons and overflow dots); the remaining shared-ui patterns have none yet."
     },
     {
       "name": "Cloud Homepage catalog and opening choices",

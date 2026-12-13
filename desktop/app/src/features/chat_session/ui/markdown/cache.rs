@@ -202,10 +202,17 @@ pub(super) fn cached_prepared_inline(
     preserve: bool,
     palette: Palette,
     weight: FontWeight,
+    face: &super::Face,
     ephemeral: bool,
 ) -> Arc<PreparedInline> {
+    let body = face
+        .family
+        .as_deref()
+        .unwrap_or_else(|| crate::theme::sans());
     let mut hasher = blake3::Hasher::new();
-    hasher.update(&[u8::from(preserve)]);
+    hasher.update(&[u8::from(preserve), u8::from(face.italic)]);
+    hasher.update(body.as_bytes());
+    hasher.update(&[0]);
     hasher.update(&weight.0.to_bits().to_le_bytes());
     hash_rgba(&mut hasher, palette.text);
     hash_rgba(&mut hasher, palette.strong);
@@ -231,7 +238,8 @@ pub(super) fn cached_prepared_inline(
         preserve,
         palette,
         &mut out,
-        (weight, false, false, None),
+        (weight, face.italic, false, None),
+        body,
     );
     let prepared = Arc::new(PreparedInline {
         text: SharedString::from(out.text),

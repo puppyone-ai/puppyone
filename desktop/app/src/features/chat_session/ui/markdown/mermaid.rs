@@ -20,8 +20,8 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
         success: t.success,
         warning: t.warning,
         danger: t.danger,
-        font_family: tokens.raw("--po-editor-content-font"),
-        font_size: tokens.len("--po-md-content-size", 15.),
+        font_family: &tokens.md.content_font,
+        font_size: tokens.md.content_size.at(15.),
     };
     let request = Request {
         kind: Kind::Mermaid {

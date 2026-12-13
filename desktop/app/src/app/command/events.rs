@@ -2642,8 +2642,6 @@ impl Shell {
             return;
         }
         cx.set_reduce_motion(crate::platform::accessibility::reduce_motion());
-        // The catalog refreshes whenever a window regains focus.
-        crate::features::sub_theme_catalog::refresh(cx);
         // `browser-window-focus`: bounded foreground activity.
         crate::features::telemetry::note_foreground(cx);
         // A returning window may probe the Cloud association once and refresh

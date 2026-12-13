@@ -21,15 +21,15 @@ pub struct TaskStyle {
 
 impl TaskStyle {
     pub fn resolve(t: &Tokens, _size: f32) -> Self {
-        let text = t.color("--po-text");
+        let text = t.style.text;
         Self {
-            completed_color: t.color("--po-md-task-completed-color"),
-            completed_decoration: t.color("--po-md-task-completed-decoration-color"),
+            completed_color: t.md.task_completed_color,
+            completed_decoration: t.md.task_completed_decoration_color,
             box_border: Rgba {
                 a: text.a * 0.72,
                 ..text
             },
-            checked: t.color("--po-accent"),
+            checked: t.style.accent,
             check: crate::theme::on_solid(),
             box_em: 1.05,
             hit: 24.,

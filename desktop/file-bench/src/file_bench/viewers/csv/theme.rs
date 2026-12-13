@@ -1,6 +1,5 @@
 //! The CSV viewer's presentation contract, typed (`csv-table-editor.css` and
-//! the shared `editable-table.css`, resolved by
-//! `tools/import-editor-theme.mjs --csv` into assets/editor/csv-theme.json).
+//! the shared `editable-table.css`), over the theme's `table` section.
 use crate::{
     file_bench::{
         engines::table::style::EditableTableStyle,
@@ -10,6 +9,9 @@ use crate::{
     typography::Scale,
 };
 use gpui::Rgba;
+
+/// `.csv-table-editor` content inset on every side (csv-table-editor.css).
+const CONTENT_INSET: f32 = 32.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CsvTheme {
@@ -40,58 +42,53 @@ pub struct CsvTheme {
 impl CsvTheme {
     pub fn resolve(dark: bool, scale: Scale) -> Self {
         let t = Tokens::csv(dark, scale);
-        let size = t.len("--po-editable-table-font-size", 16.);
-        let line_height = LineHeight::Factor(t.number("--po-editable-table-line-height"));
+        let size = t.editable.font_size.at(16.);
+        let line_height = LineHeight::Factor(t.editable.line_height);
         let body = TextStyle {
             size,
             weight: 400.,
             italic: false,
             mono: false,
-            color: t.color("--po-editable-table-body-color"),
+            color: t.editable.body_color,
             tabular: false,
             line_height,
             face: Default::default(),
         };
         // Sticky cells layer their tint over the editor background so content
         // scrolling beneath never shows through.
-        let editor = t.color("--po-editor-bg");
+        let editor = t.style.surface_editor;
         Self {
             dark,
             scale,
-            surface: t.color("--po-csv-surface-background"),
+            surface: t.table.surface_background,
             header: TextStyle {
-                weight: t.number("--po-editable-table-header-font-weight"),
-                color: t.color("--po-editable-table-header-color"),
+                weight: t.editable.header_font_weight,
+                color: t.editable.header_color,
                 ..body.clone()
             },
             // `.csv-table-editor__record-index` / `-label`: disabled text,
             // tabular numbers, the table size at `line-height: 1`.
             index: TextStyle {
-                color: t.color("--po-text-disabled"),
+                color: t.style.text_disabled,
                 tabular: true,
                 line_height: LineHeight::Factor(1.),
                 ..body.clone()
             },
             index_opacity: 0.78,
-            index_background: over(t.color("--csv-table-record-index-background"), editor),
-            index_width: t.len("--csv-table-record-index-width", size),
+            index_background: over(t.table.record_index_background, editor),
+            index_width: t.editable.row_min_height,
             header_background: over(
-                t.color("--po-editable-table-sticky-header-background"),
+                t.editable.sticky_header_background,
                 editor,
             ),
             table: EditableTableStyle::resolve(t, size),
-            inset: Edges::new(
-                t.len("--csv-table-content-block-start-inset", size),
-                t.len("--csv-table-content-inline-end-inset", size),
-                t.len("--csv-table-content-block-end-inset", size),
-                t.len("--csv-table-content-inline-start-inset", size),
-            ),
-            selection: t.color("--po-selection-background"),
-            selection_inactive: t.color("--po-selection-inactive-background"),
-            caret: t.color("--po-text"),
-            link: t.color("--po-csv-link-color"),
-            control: t.color("--po-control"),
-            text_muted: t.color("--po-text-muted"),
+            inset: Edges::new(CONTENT_INSET, CONTENT_INSET, CONTENT_INSET, CONTENT_INSET),
+            selection: t.table.selection_bg,
+            selection_inactive: t.table.selection_inactive_bg,
+            caret: t.style.text,
+            link: t.style.accent,
+            control: t.style.control,
+            text_muted: t.style.text_muted,
             body,
         }
     }

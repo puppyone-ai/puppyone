@@ -99,83 +99,17 @@ fn load_package(
         .map_err(|e| e.to_string())?
         .schema_version;
     if version == 2 || version == 3 {
-        let (light, dark) = if version == 3 {
-            let pair = Adaptive::parse(&data, id)?;
-            (pair.light, Some(pair.dark))
-        } else {
-            (Bundle::parse(&data, id)?, None)
-        };
-        let themed = !light.templates.is_empty();
-        let old = old.bundles.get(id);
-        let mut total = 0;
-        let mut assets = BTreeMap::new();
-        let mut resolve =
-            |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
-                let mut skin = super::Skin {
-                    layouts: super::official().layouts.clone(),
-                    panels: manifest.panels,
-                    ..Default::default()
-                };
-                skin.layouts.extend(manifest.templates);
-                for (area, digest) in manifest.images {
-                    let key = (area.clone(), digest.clone());
-                    if let Some(shared) = assets.get(&key) {
-                        skin.art.insert(area, Arc::clone(shared));
-                        continue;
-                    }
-                    let mut path = std::path::PathBuf::from(id);
-                    let mut folder = dir.try_clone().map_err(|e| e.to_string())?;
-                    for part in area.split('/') {
-                        path.push(part);
-                        revision.track(root, &path);
-                        folder = directory(&folder, part)?;
-                    }
-                    let name = if version == 3 {
-                        asset_name(&digest)?
-                    } else {
-                        package::WALLPAPER.to_string()
-                    };
-                    revision.track(root, path.join(&name));
-                    let bytes = read(&folder, &name, package::MAX_WALLPAPER_BYTES)?;
-                    total += bytes.len();
-                    if total > IMAGE_LIMIT {
-                        return Err("package artwork exceeds 2 MiB".into());
-                    }
-                    let asset = decode_art(
-                        bytes,
-                        previous.and_then(|s| s.art.get(&area)),
-                        Some(&digest),
-                    )?;
-                    assets.insert(key, asset.clone());
-                    skin.art.insert(area, asset);
-                }
-                let views = manifest
-                    .sidebar
-                    .into_iter()
-                    .map(|(name, spec)| {
-                        let artwork = skin
-                            .art
-                            .get("agent_sidebar")
-                            .filter(|_| spec.has_wallpaper())
-                            .cloned();
-                        (name, Arc::new(SidebarView { spec, artwork }))
-                    })
-                    .collect::<Views>();
-                Ok((views, Arc::new(skin)))
-            };
-        let (views, skin) = resolve(light, old.map(|b| &b.skin))?;
-        let dark = dark
-            .map(|b| resolve(b, old.and_then(|p| p.dark.as_ref().map(|(_, s)| s))))
-            .transpose()?;
-        return Ok((
-            views,
-            Some(super::skin::Installed {
-                manifest: blake3::hash(&data),
-                themed,
-                skin,
-                dark,
-            }),
-        ));
+        return load_bundle(id, &data, version, old, |area, name| {
+            let mut path = std::path::PathBuf::from(id);
+            let mut folder = dir.try_clone().map_err(|e| e.to_string())?;
+            for part in area.split('/') {
+                path.push(part);
+                revision.track(root, &path);
+                folder = directory(&folder, part)?;
+            }
+            revision.track(root, path.join(name));
+            read(&folder, name, package::MAX_WALLPAPER_BYTES)
+        });
     }
     let manifest = Manifest::parse(&data, id)?;
     revision.track(root, format!("{id}/agent_sidebar"));
@@ -248,4 +182,100 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
         }
     }
     Ok(catalog)
+}
+
+/// All packages, including the six shipped examples, use the same validation,
+/// image digest checks, size budgets and last-good snapshot.
+pub(super) fn load_bundle(
+    id: &str,
+    data: &[u8],
+    version: u8,
+    old: &Catalog,
+    mut asset: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
+) -> Result<(Views, Option<super::skin::Installed>), String> {
+    let (light, dark) = if version == 3 {
+        let pair = Adaptive::parse(data, id)?;
+        (pair.light, Some(pair.dark))
+    } else {
+        (Bundle::parse(data, id)?, None)
+    };
+    // A theme, its layouts and both sets of assets succeed or fail together.
+    let family = if let Some(theme) = &light.theme {
+        let night = dark
+            .as_ref()
+            .and_then(|b| b.theme.as_ref())
+            .unwrap_or(theme);
+        Some(po_theme::Family {
+            id: crate::features::sub_theme_catalog::style_id(id),
+            name: id.into(),
+            author: None,
+            themes: vec![theme.entry(false)?, night.entry(true)?],
+        })
+    } else {
+        None
+    };
+    let themed = family.is_some() || !light.templates.is_empty();
+    let old = old.bundles.get(id);
+    let mut total = 0;
+    let mut assets = BTreeMap::new();
+    let mut resolve =
+        |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
+            let mut skin = super::Skin {
+                layouts: super::official().layouts.clone(),
+                panels: manifest.panels,
+                ..Default::default()
+            };
+            skin.layouts.extend(manifest.templates);
+            for (area, digest) in manifest.images {
+                let key = (area.clone(), digest.clone());
+                if let Some(shared) = assets.get(&key) {
+                    skin.art.insert(area, Arc::clone(shared));
+                    continue;
+                }
+                let name = if version == 3 {
+                    asset_name(&digest)?
+                } else {
+                    package::WALLPAPER.to_string()
+                };
+                let bytes = asset(&area, &name)?;
+                total += bytes.len();
+                if total > IMAGE_LIMIT {
+                    return Err("package artwork exceeds 2 MiB".into());
+                }
+                let asset = decode_art(
+                    bytes,
+                    previous.and_then(|s| s.art.get(&area)),
+                    Some(&digest),
+                )?;
+                assets.insert(key, asset.clone());
+                skin.art.insert(area, asset);
+            }
+            let views = manifest
+                .sidebar
+                .into_iter()
+                .map(|(name, spec)| {
+                    let artwork = skin
+                        .art
+                        .get("agent_sidebar")
+                        .filter(|_| spec.has_wallpaper())
+                        .cloned();
+                    (name, Arc::new(SidebarView { spec, artwork }))
+                })
+                .collect::<Views>();
+            Ok((views, Arc::new(skin)))
+        };
+    let (views, skin) = resolve(light, old.map(|b| &b.skin))?;
+    let dark = dark
+        .map(|b| resolve(b, old.and_then(|p| p.dark.as_ref().map(|(_, s)| s))))
+        .transpose()?;
+    return Ok((
+        views,
+        Some(super::skin::Installed {
+            manifest: blake3::hash(data),
+            themed,
+            family,
+            skin,
+            dark,
+        }),
+    ));
 }

@@ -177,13 +177,15 @@ pub(crate) fn background(root: &Node, image: Option<&Arc<Artwork>>) -> Option<An
     )
 }
 /// An installed package as Settings › Appearance offers it: a whole look
-/// (`themed`), sidebar views, or both. Packages with only panels are not
-/// styles.
+/// (`themed`), sidebar views, or both, and maybe its own colours. Packages
+/// with only panels are not styles.
 #[derive(Clone)]
 pub struct Style {
     pub id: String,
     pub themed: bool,
     pub views: Vec<String>,
+    /// It carries its own colours (exported from `theme.rs`).
+    pub colors: bool,
     /// The package's first picture in the current appearance, for its card.
     pub picture: Option<Arc<gpui::RenderImage>>,
     /// Without a picture, its own page colour paints the card.
@@ -202,7 +204,9 @@ impl TemplateStore {
                 let bundle = self.catalog.bundles.get(id);
                 let themed = bundle.is_some_and(|b| b.themed);
                 let views = self.views(id);
-                let names: Vec<String> = views.map(|v| v.keys().cloned().collect()).unwrap_or_default();
+                let names: Vec<String> = views
+                    .map(|v| v.keys().cloned().collect())
+                    .unwrap_or_default();
                 if !themed && names.is_empty() {
                     return None;
                 }
@@ -236,6 +240,7 @@ impl TemplateStore {
                     id: id.clone(),
                     themed,
                     views: names,
+                    colors: bundle.is_some_and(|b| b.family.is_some()),
                     picture,
                     tint,
                 })
@@ -282,6 +287,7 @@ impl TemplateStore {
 #[derive(Clone, PartialEq)]
 pub(super) struct Installed {
     pub manifest: blake3::Hash,
+    pub family: Option<po_theme::Family>,
     pub themed: bool,
     pub skin: Arc<Skin>,
     pub dark: Option<(super::Views, Arc<Skin>)>,

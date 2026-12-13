@@ -304,6 +304,8 @@ impl Render for Lab {
                     .is_none_or(|case| shell.read(cx).lab_cloud_screen_ready(&case, cx)),
                 _ => true,
             };
+        // Wait for the first package scan, including its palettes.
+        let assets_ready = assets_ready && crate::features::ui_templates::settled(cx);
         if self.frames < 3 || !assets_ready {
             window.request_animation_frame();
         } else if !self.captured

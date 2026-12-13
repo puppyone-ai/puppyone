@@ -6,6 +6,8 @@ pub mod package;
 pub mod paint;
 pub mod sidebar;
 pub mod surface;
+pub mod template_theme;
+pub use template_theme as theme;
 
 #[cfg(test)]
 extern crate self as po_ui_templates;

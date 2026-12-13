@@ -248,9 +248,14 @@ fn scale_rgba_alpha(mut color: Rgba, alpha: f32) -> Rgba {
     color
 }
 
-fn text_style(size: f32, line_height: f32, color: Rgba) -> TextStyleRefinement {
+fn text_style(size: f32, line_height: f32, color: Rgba, face: &super::Face) -> TextStyleRefinement {
     TextStyleRefinement {
-        font_family: Some(crate::theme::sans().into()),
+        font_family: Some(
+            face.family
+                .clone()
+                .unwrap_or_else(|| crate::theme::sans().into()),
+        ),
+        font_style: face.italic.then_some(FontStyle::Italic),
         font_fallbacks: Some(crate::ui::fonts::fallbacks(
             crate::typography::fonts::Category::Sans,
         )),
@@ -292,6 +297,7 @@ pub(super) fn rich(
         preserve,
         palette,
         weight,
+        &cx.face,
         cx.streaming_ephemeral,
     );
     if prepared.text.is_empty() {
@@ -357,14 +363,16 @@ pub(super) fn rich(
             }
         })
         .collect();
+    let face_key = cx.face.family.as_deref().unwrap_or_default().to_owned()
+        + if cx.face.italic { "/i" } else { "" };
     let mut rich = RichText::with_shared_runs(
-        SharedString::from(format!("{}:{path}", cx.key)),
+        SharedString::from(format!("{}:{path}{face_key}", cx.key)),
         prepared.text.clone(),
         runs,
         prepared.fingerprint,
         TextStyleRefinement {
             text_align: cx.align,
-            ..text_style(size, line_height, a.text)
+            ..text_style(size, line_height, a.text, &cx.face)
         },
     )
     .cache_width(cx.width)
@@ -423,11 +431,22 @@ fn render_block(
     };
     let outer = cx.width;
     let ink = cx.ink_override;
+    let face = cx.face.clone();
     cx.width = (outer - f32::from(style.horizontal_inset())).max(1.);
     cx.ink_override = style.ink().map(gpui::rgba).or(ink);
+    if style.family().is_some() || style.italic() {
+        cx.face = super::Face {
+            family: style
+                .family()
+                .map(|f| SharedString::from(f.to_owned()))
+                .or(face.family.clone()),
+            italic: style.italic() || face.italic,
+        };
+    }
     let body = native_block(block, cx, path, is_trailing_root);
     cx.width = outer;
     cx.ink_override = ink;
+    cx.face = face;
     style
         .apply(div().w_full().min_w_0(), false)
         .child(body)

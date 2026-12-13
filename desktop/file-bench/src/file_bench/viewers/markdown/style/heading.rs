@@ -27,28 +27,42 @@ pub struct HeadingStyle {
 
 impl HeadingStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
+        let md = &t.md;
+        let sizes = [
+            md.h1_size, md.h2_size, md.h3_size, md.h4_size, md.h5_size, md.h6_size,
+        ];
+        let gaps = [
+            (md.h1_gap_before, md.h1_gap_after),
+            (md.h2_gap_before, md.h2_gap_after),
+            (md.h3_gap_before, md.h3_gap_after),
+            (md.h4_gap_before, md.h4_gap_after),
+            (md.h5_gap_before, md.h5_gap_after),
+            (md.h6_gap_before, md.h6_gap_after),
+        ];
+        let weights = [md.h1_weight, md.h2_weight, md.h3_weight];
         let level = |n: usize| {
-            let size = t.len(&format!("--po-md-h{n}-size"), size);
+            let size = sizes[n - 1].at(size);
+            let (before, after) = gaps[n - 1];
             HeadingLevel {
                 size,
                 weight: if n <= 3 {
-                    t.number(&format!("--po-md-h{n}-weight"))
+                    weights[n - 1]
                 } else {
-                    t.number("--po-md-heading-weight")
+                    t.md.heading_weight
                 },
-                gap_before: t.len(&format!("--po-md-h{n}-gap-before"), size),
-                gap_after: t.len(&format!("--po-md-h{n}-gap-after"), size),
+                gap_before: before.at(size),
+                gap_after: after.at(size),
                 color: if n == 6 {
-                    t.color("--po-md-h6-color")
+                    t.md.h6_color
                 } else {
-                    t.color("--po-md-heading-color")
+                    t.md.heading_color
                 },
             }
         };
         Self {
             levels: [level(1), level(2), level(3), level(4), level(5), level(6)],
-            line_height: t.number("--po-md-heading-line-height"),
-            border: t.color("--po-md-heading-border-color"),
+            line_height: t.md.heading_line_height,
+            border: t.md.heading_border_color,
         }
     }
 

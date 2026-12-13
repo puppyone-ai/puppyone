@@ -31,6 +31,17 @@ pub enum Rows {
     TwoLine,
 }
 
+/// How native controls meet a sidebar that has its own colour or picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Controls {
+    /// The host sets each control on a light panel so it reads over any art.
+    #[default]
+    Framed,
+    /// Controls sit straight on the sidebar's colour or picture.
+    Plain,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
@@ -219,6 +230,8 @@ pub struct View {
     pub rows: Rows,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_header: Option<Header>,
+    #[serde(default, skip_serializing_if = "crate::paint::is_default")]
+    pub controls: Controls,
 }
 
 impl View {

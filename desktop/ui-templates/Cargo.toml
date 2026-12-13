@@ -10,6 +10,7 @@ name = "puppyone-template"
 path = "cli/main.rs"
 
 [dependencies]
+po-theme = { path = "../../core/theme" }
 blake3 = "1.8"
 # Keep Styled and gpui_kit::base::StyledExt, without UI components and bundled assets.
 gpui-kit = { version = "=0.8.0", default-features = false }

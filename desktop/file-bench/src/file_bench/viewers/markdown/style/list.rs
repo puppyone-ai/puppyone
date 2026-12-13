@@ -27,25 +27,22 @@ pub struct ListStyle {
 
 impl ListStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
-        let len = |name: &str| t.len(name, size);
         Self {
-            color: t.color("--po-md-list-color"),
-            marker_color: t.color("--po-md-list-marker-color"),
-            marker_weight: t.number("--po-md-list-marker-weight"),
-            marker_tabular: t
-                .raw("--po-md-list-marker-numeric-variant")
-                .contains("tabular-nums"),
-            marker_width: len("--po-md-list-marker-width"),
-            marker_gap: len("--po-md-list-marker-gap"),
-            inset: len("--po-md-list-inset"),
-            indent_step: len("--po-md-list-indent-step"),
-            ordered_suffix_width: len("--po-md-ordered-marker-suffix-width"),
-            ordered_align: match t.raw("--po-md-ordered-marker-align") {
+            color: t.md.list_color,
+            marker_color: t.md.list_marker_color,
+            marker_weight: t.md.list_marker_weight,
+            marker_tabular: t.md.list_marker_numeric_variant.contains("tabular-nums"),
+            marker_width: t.md.list_marker_width.at(size),
+            marker_gap: t.md.list_marker_gap.at(size),
+            inset: t.md.list_inset.at(size),
+            indent_step: t.md.list_indent_step.at(size),
+            ordered_suffix_width: t.md.ordered_marker_suffix_width.at(size),
+            ordered_align: match t.md.ordered_marker_align.as_str() {
                 "start" | "flex-start" | "left" => Align::Start,
                 "center" => Align::Center,
                 _ => Align::End,
             },
-            item_gap: len("--po-md-list-item-gap"),
+            item_gap: t.md.list_item_gap.at(size),
         }
     }
 }

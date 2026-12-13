@@ -10,11 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const LIMIT: usize = 256 * 1024;
 pub const IMAGE_LIMIT: usize = 2 * crate::package::MAX_WALLPAPER_BYTES;
 
-#[derive(Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Bundle {
     pub schema_version: u8,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::theme::Snapshot>,
     #[serde(default)]
     pub templates: BTreeMap<Region, Layout>,
     #[serde(default)]
@@ -57,9 +59,15 @@ impl Bundle {
             || b.templates.contains_key(&Region::Panel)
             || b.panels.len() > MAX_VIEWS
             || b.sidebar.len() > MAX_VIEWS
-            || b.templates.is_empty() && b.panels.is_empty() && b.sidebar.is_empty()
+            || b.theme.is_none()
+                && b.templates.is_empty()
+                && b.panels.is_empty()
+                && b.sidebar.is_empty()
         {
             return Err("invalid bundle version, id, template or count".into());
+        }
+        if let Some(theme) = &b.theme {
+            theme.entry(false)?;
         }
         for (&region, layout) in &b.templates {
             layout.validate(region)?;
@@ -90,7 +98,7 @@ impl Bundle {
 /// Allow the two v2 payloads plus their envelope. Each mode retains v2 limits.
 pub const PAIR_LIMIT: usize = 2 * LIMIT + 1024;
 
-#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Adaptive {
     pub schema_version: u8,
@@ -114,7 +122,8 @@ impl Adaptive {
                 return Err("appearance payload exceeds 256 KiB".into());
             }
         }
-        if pair.light.templates.keys().ne(pair.dark.templates.keys())
+        if pair.light.theme.is_some() != pair.dark.theme.is_some()
+            || pair.light.templates.keys().ne(pair.dark.templates.keys())
             || pair.light.panels.keys().ne(pair.dark.panels.keys())
             || pair.light.sidebar.keys().ne(pair.dark.sidebar.keys())
         {

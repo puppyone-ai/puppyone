@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }
+po-theme = { path = "../../core/theme" }
 po-workspace = { path = "../../core/workspace" }
 po-ui = { path = "../ui" }
 async-channel = "2"

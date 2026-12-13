@@ -140,8 +140,7 @@ impl SettingsWorkspaceSurface {
     /// The workspace view, a picture choice like the colour modes under it.
     pub(super) fn workspace_view(&self, state: &Preferences, t: Theme, cx: &App) -> SettingRow {
         let dark = cx.is_dark();
-        let pack =
-            crate::features::sub_theme_catalog::effective(state.sub_theme_ids.get(dark), dark, cx);
+        let pack = crate::features::sub_theme_catalog::worn(state, dark, cx);
         let cards = VIEWS.into_iter().map(|(view, label, icon)| {
             let prefs = self.preferences.clone();
             // The view a new install opens on says so.

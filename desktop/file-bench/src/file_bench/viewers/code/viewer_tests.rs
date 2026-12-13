@@ -3,15 +3,15 @@ use super::{
     ViewerSurface,
 };
 use crate::file_bench::{
-    viewers::code::{extension::CodeExtension, highlight::SyntaxColors},
-    viewers::csv::CsvEditor,
-    registry::{self, EditorDocument, PaneSegmentId, SourceKind},
     engines::text::selection::Selection,
     engines::view::{
         decoration::{Block, packed},
         plugins::ConflictBannerPlugin,
         style::Paint,
     },
+    registry::{self, EditorDocument, PaneSegmentId, SourceKind},
+    viewers::code::{extension::CodeExtension, highlight::SyntaxColors},
+    viewers::csv::CsvEditor,
     viewers::markdown::open_markdown,
 };
 use gpui::{
@@ -621,9 +621,15 @@ fn markdown_source_highlighting_subtheme_tokens_and_indent_guides(cx: &mut TestA
     });
 
     // Install a custom Sub Theme overriding `--po-md-syntax-keyword` and verify runtime update!
-    let mut custom_doc = crate::platform::themes::document::Document::default();
-    custom_doc.markdown[1].push(("--po-md-syntax-keyword".into(), "#ff2288".into()));
-    crate::file_bench::tokens::set_installed(vec![("test.pink".into(), custom_doc)]);
+    let mut input = po_theme::Overrides::default();
+    input.markdown.syntax_keyword = Some(po_theme::Color::from_packed(0xff2288ff));
+    let pink = po_theme::Family {
+        id: "test.pink".into(),
+        name: "Pink".into(),
+        author: None,
+        themes: vec![input.into_entry(po_theme::Appearance::Dark, std::convert::identity)],
+    };
+    crate::theme::set_installed(vec![pink]);
     crate::theme::set_pack("test.pink");
     draw(cx);
     let overridden_kw = SyntaxColors::resolve(true, Scale::Medium).keyword;
@@ -638,7 +644,7 @@ fn markdown_source_highlighting_subtheme_tokens_and_indent_guides(cx: &mut TestA
         );
     });
     crate::theme::set_pack(crate::theme::DEFAULT_PACK);
-    crate::file_bench::tokens::set_installed(Vec::new());
+    crate::theme::set_installed(Vec::new());
 }
 
 /// CE-20 & CE-21: standalone file-window `40px` chrome inset keeps line 1 below
@@ -806,7 +812,9 @@ fn chromatic_editor_highlighting_covers_treesitter_escapes_and_rust_go_cpp_files
             let e = s + needle.len();
             assert!(
                 decos.marks.iter().any(|m| {
-                    m.range.start <= s && m.range.end >= e && m.style.color == Some(packed(expected))
+                    m.range.start <= s
+                        && m.range.end >= e
+                        && m.style.color == Some(packed(expected))
                 }),
                 "Rust token {needle:?} missing expected colour in CodeView: {:?}",
                 decos.marks
@@ -866,7 +874,9 @@ fn chromatic_editor_highlighting_covers_treesitter_escapes_and_rust_go_cpp_files
             let e = s + needle.len();
             assert!(
                 decos.marks.iter().any(|m| {
-                    m.range.start <= s && m.range.end >= e && m.style.color == Some(packed(expected))
+                    m.range.start <= s
+                        && m.range.end >= e
+                        && m.style.color == Some(packed(expected))
                 }),
                 "{name} token {needle:?} must highlight in CodeView: {:?}",
                 decos.marks

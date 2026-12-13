@@ -40,7 +40,7 @@ impl Workspace {
     fn sdk(&self) -> PathBuf {
         static KEY: std::sync::LazyLock<String> =
             std::sync::LazyLock::new(|| blake3::hash(KIT).to_hex()[..16].to_owned());
-        self.cache.join(format!("sdk-{}", *KEY))
+        self.cache.join(format!("sdk-v2-{}", *KEY))
     }
 
     /// Refresh only the versioned SDK cache. Never replace an author's edits
@@ -51,7 +51,11 @@ impl Workspace {
         if !sdk.exists() {
             let tmp = tempfile::tempdir_in(&self.cache).map_err(err)?;
             let decoder = flate2::read::GzDecoder::new(KIT);
-            tar::Archive::new(decoder).unpack(tmp.path()).map_err(err)?;
+            // Archives are reproducible (mtime zero). A shared Cargo target
+            // must see new sources as newer than the previous SDK's build.rs.
+            let mut archive = tar::Archive::new(decoder);
+            archive.set_preserve_mtime(false);
+            archive.unpack(tmp.path()).map_err(err)?;
             fs::rename(tmp.path(), &sdk)
                 .or_else(|e| if sdk.is_dir() { Ok(()) } else { Err(e) })
                 .map_err(err)?;
@@ -60,35 +64,36 @@ impl Workspace {
         let root = self.config.join("templates");
         regular_dir(&root)?;
         let examples = sdk.join("desktop/ui-templates/examples");
-        let reference = root.join("official");
-        regular_dir(&reference)?;
-        for area in AREAS {
-            let dir = examples.join("official").join(area);
-            if !dir.is_dir() {
-                continue;
-            }
-            let to = subdir(&reference, area)?;
-            for file in fs::read_dir(dir).map_err(err)? {
-                let file = file.map_err(err)?;
-                if file.file_type().map_err(err)?.is_file() {
-                    create_once(
-                        &to.join(file.file_name()),
-                        &fs::read(file.path()).map_err(err)?,
-                    )?;
-                }
+        let official = examples.join("official");
+        copy_sources(&official, &root.join("official"))?;
+        let presets = subdir(&root, "presets")?;
+        for entry in fs::read_dir(examples.join("presets")).map_err(err)? {
+            let entry = entry.map_err(err)?;
+            if entry.file_type().map_err(err)?.is_dir() {
+                copy_sources(&entry.path(), &presets.join(entry.file_name()))?;
             }
         }
         let source = self.source();
         if !source.exists() {
             let seed = tempfile::tempdir_in(&root).map_err(err)?;
-            let name = "context_drawer/files/layout.rs";
-            subdir(seed.path(), "context_drawer/files")?;
-            fs::copy(examples.join("ink").join(name), seed.path().join(name)).map_err(err)?;
+            copy_sources(&official, seed.path())?;
             fs::rename(seed.path(), &source).map_err(err)?;
         }
         regular_dir(&source)?;
         create_once(&source.join("AGENTS.md"), include_bytes!("author-guide.md"))?;
         Ok(source)
+    }
+
+    pub fn theme_source(&self) -> Result<PathBuf, String> {
+        let file = self.prepare()?.join("theme.rs");
+        let sample = self
+            .sdk()
+            .join("desktop/ui-templates/examples/official/theme.rs");
+        create_once(&file, &fs::read(sample).map_err(err)?)?;
+        if !file.symlink_metadata().map_err(err)?.is_file() {
+            return Err("Expected a local theme.rs".into());
+        }
+        Ok(file)
     }
 
     pub fn signature(&self) -> Result<blake3::Hash, String> {
@@ -98,6 +103,16 @@ impl Workspace {
         }
         let mut files = Vec::new();
         let mut total = 0;
+        let theme = source.join("theme.rs");
+        match theme.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.len() <= MAX_SOURCE => {
+                total = meta.len();
+                files.push(theme);
+            }
+            Ok(_) => return Err("Expected a regular local theme.rs up to 4 MiB".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
+        }
         for area in AREAS {
             let dir = source.join(area);
             if !dir.try_exists().map_err(err)? {
@@ -237,6 +252,33 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
+/// Copy only source files from the embedded kit. Never import code from
+/// another editable directory into the trusted, automatically built draft.
+fn copy_sources(from: &Path, to: &Path) -> Result<(), String> {
+    regular_dir(to)?;
+    let theme = from.join("theme.rs");
+    if theme.is_file() {
+        create_once(&to.join("theme.rs"), &fs::read(theme).map_err(err)?)?;
+    }
+    for area in AREAS {
+        let source = from.join(area);
+        if !source.is_dir() {
+            continue;
+        }
+        let dest = subdir(to, area)?;
+        for file in fs::read_dir(source).map_err(err)? {
+            let file = file.map_err(err)?;
+            if file.file_type().map_err(err)?.is_file() {
+                create_once(
+                    &dest.join(file.file_name()),
+                    &fs::read(file.path()).map_err(err)?,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if !path.symlink_metadata().map_err(err)?.is_file() {
         return Err("Expected a regular file".into());

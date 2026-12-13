@@ -208,3 +208,70 @@ fn template_studio_replaces_wallpaper_only_after_both_appearances_validate() {
     assert!(dest.join(&names[0]).exists());
     assert!(dest.join("notes.txt").exists());
 }
+
+#[test]
+fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    let file = src.join("theme.rs");
+    let sdk = fs::read_dir(&w.cache)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("desktop/ui-templates/build.rs").is_file())
+        .unwrap();
+    let built = fs::metadata(sdk.join("desktop/ui-templates/build.rs"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert!(built > std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400));
+    let first = w.signature().unwrap();
+    assert!(src.join("chat/layout.rs").is_file());
+    assert!(file.is_file());
+    let example = src.parent().unwrap().join("presets/paper/theme.rs");
+    let paper = fs::read(&example).unwrap();
+    fs::write(example, "// reference only").unwrap();
+    assert_eq!(first, w.signature().unwrap());
+    fs::write(&file, &paper).unwrap();
+    let edited = w.signature().unwrap();
+    assert_ne!(edited, first);
+    assert_eq!(w.theme_source().unwrap(), file);
+    assert_eq!(fs::read(&file).unwrap(), paper);
+    fs::remove_file(&file).unwrap();
+    w.prepare().unwrap();
+    assert!(!file.exists());
+    assert_ne!(w.signature().unwrap(), edited);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(src.join("AGENTS.md"), &file).unwrap();
+        assert!(w.signature().is_err());
+        assert!(w.theme_source().is_err());
+    }
+}
+
+#[test]
+fn invalid_package_theme_keeps_the_entire_previous_style() {
+    use po_ui_templates::theme::{Snapshot, rgb};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut pair = pack();
+    let palette = Snapshot::capture(|t| t.style.accent = Some(rgb(0xabc123))).unwrap();
+    pair.light.theme = Some(palette.clone());
+    pair.dark.theme = Some(palette);
+    stage(tmp.path(), &pair);
+    let old = scan(tmp.path(), &Catalog::default());
+    assert!(old.errors.is_empty());
+    let path = tmp.path().join(ID).join("manifest.json");
+    let mut bad = serde_json::to_value(pair).unwrap();
+    bad["dark"]["theme"]["style"]["unknown"] = serde_json::json!(1);
+    bad["light"]["templates"]["file_markdown"]["root"]["paint"]["background"] =
+        serde_json::json!(0x334455ff_u32);
+    fs::write(path, serde_json::to_vec(&bad).unwrap()).unwrap();
+    let next = scan(tmp.path(), &old);
+    assert!(
+        next.errors[ID].contains("unknown theme colour"),
+        "{:?}",
+        next.errors
+    );
+    assert!(next.bundles[ID] == old.bundles[ID]);
+}

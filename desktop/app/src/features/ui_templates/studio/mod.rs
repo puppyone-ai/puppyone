@@ -76,9 +76,19 @@ impl TemplateStore {
     }
 
     pub(crate) fn open_source(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_spawn(async {
-            let path = Workspace::current().prepare()?;
-            desktop::open_directory(&path).map_err(|e| e.to_string())
+        self.show_source(false, cx);
+    }
+    pub(crate) fn open_theme(&mut self, cx: &mut Context<Self>) {
+        self.show_source(true, cx);
+    }
+    fn show_source(&mut self, theme: bool, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move {
+            let workspace = Workspace::current();
+            if theme {
+                desktop::reveal(&workspace.theme_source()?).map_err(|e| e.to_string())
+            } else {
+                desktop::open_directory(&workspace.prepare()?).map_err(|e| e.to_string())
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

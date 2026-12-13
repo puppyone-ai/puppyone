@@ -15,7 +15,7 @@ pub struct RuleStyle {
 impl RuleStyle {
     pub fn resolve(t: &Tokens, _size: f32) -> Self {
         Self {
-            color: t.color("--po-md-rule-color"),
+            color: t.md.rule_color,
             height: 37.,
             thickness: 1.,
         }

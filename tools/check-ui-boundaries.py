@@ -384,22 +384,39 @@ for path in (root / 'src').rglob('*.rs'):
                   "SpaceKind"):
         if token in source:
             errors.append(f"{path.relative_to(root)}: names the retired {token} (v0.4.4)")
-# Style system: `theme.rs` is the only colour source (projected from the
-# product theme packs and tokens.css) and `editor/tokens.rs` the editor's
-# (it parses and composites the product's computed editor tokens);
-# `platform/themes` evaluates installed Sub Theme CSS for `theme.rs`;
-# everything else reads `Theme` or token fields. Test fixtures may spell out
-# the colours they assert.
+# Style system: `theme.rs` is the only colour source (the active theme as
+# po-theme resolved it) and `file_bench/tokens.rs` the document viewers';
+# Native colours and document defaults are defined by the Rust theme crate.
 colour_literal = re.compile(r"\b(?:rgb|rgba|hsla|hsl)\s*\(|\b(?:Rgba|Hsla)\s*\{\s*[rh]\s*:|\"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\"")
 colour_sources = {root / 'src/theme.rs', root / 'src/file_bench/tokens.rs'}
 for path in (root / 'src').rglob('*.rs'):
     if (path in colour_sources or root / 'src/platform/themes' in path.parents
+            or root / 'src/themes' in path.parents
             or path.name == 'tests.rs' or path.name.endswith('_tests.rs')
             or 'tests' in path.relative_to(root / 'src').parts):
         continue
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if colour_literal.search(line) and not line.lstrip().startswith('//'):
             errors.append(f'{path.relative_to(root)}:{number}: colour literal outside theme.rs')
+# Rust is the single authoring surface. JSON is only generated package data.
+for folder in ['assets/themes','core/theme/src/themes/builtin','desktop/ui-templates/examples']:
+    for path in sorted((real_root / folder).rglob('*')):
+        if path.is_file() and path.suffix in {'.css', '.json'}:
+            errors.append(f'{path.relative_to(real_root).as_posix()}: native style sources must use Rust')
+
+for path in sorted((real_root / 'desktop').rglob('*.rs')):
+    relative = path.relative_to(real_root)
+    if path.name == 'tests.rs' or path.name.endswith('_tests.rs') or 'tests' in relative.parts:
+        continue
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines, 1):
+        # An inline test module ends the file's own code.
+        if line.strip() == '#[cfg(test)]':
+            following = [l.strip() for l in lines[number:] if l.strip() and not l.strip().startswith('#[')]
+            if following and re.match(r'(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{', following[0]):
+                break
+        if '"--po-' in line and not line.lstrip().startswith('//'):
+            errors.append(f'{relative.as_posix()}:{number}: a "--po-*" name; read the typed theme field')
 # Frontend state hygiene guardrails (GPUI best practices):
 # 1. Pure visual hover must use GPUI `group` + `group_hover`, never entity `.on_hover()`.
 #    Non-visual `.on_hover()` (timers, keyboard/pointer index sync, physics tilt, drag leave,

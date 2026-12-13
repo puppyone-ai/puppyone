@@ -59,8 +59,17 @@ pub struct RenderActions {
     pub on_copy: Option<CopyFeedbackCallback>,
 }
 
+/// A template's typeface for reading text; `None` is the product sans.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Face {
+    pub family: Option<SharedString>,
+    pub italic: bool,
+}
+
 pub struct Context<'a> {
     pub(super) template: Option<&'a po_ui_templates::surface::Node>,
+    /// The typeface of the block being laid out (paragraphs and headings).
+    pub(super) face: Face,
     pub t: Theme,
     pub key: String,
     pub order: u64,
@@ -269,6 +278,7 @@ fn render_impl(
         width,
         align: None,
         ink_override: None,
+        face: Face::default(),
         workspace_root: actions.workspace_root,
         media_source: actions.media_source,
         on_open_file: actions.on_open_file,
