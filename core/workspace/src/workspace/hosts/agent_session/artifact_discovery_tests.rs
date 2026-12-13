@@ -132,3 +132,15 @@ fn a_file_written_while_the_pre_turn_walk_runs_is_still_the_turns() {
         .collect();
     assert_eq!(paths, vec!["demo.html"], "old.html predates the turn");
 }
+
+#[test]
+fn artifact_walk_requires_a_known_home_and_nonempty_workspace() {
+    let (_dir, home) = fake_home();
+    assert!(!scannable(Path::new(""), &home));
+    assert!(!scannable(&home, Path::new("")));
+    assert!(!scannable(Path::new("/"), Path::new("")));
+    assert!(!scannable(&home, &home.join("missing")));
+    let file = home.join("file");
+    fs::write(&file, "not a home directory").unwrap();
+    assert!(!scannable(&home, &file));
+}

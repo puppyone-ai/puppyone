@@ -2093,3 +2093,62 @@ fn tab_lease_prevents_same_runtime_tabs_from_hijacking_each_others_sessions() {
         harness.service.close_all().await.unwrap();
     });
 }
+
+/// A completion is authoritative even when the file server stops responding.
+/// The two walks (including duplicate start notifications) are best effort.
+#[cfg(feature = "test-support")]
+#[test]
+fn slow_artifact_discovery_cannot_hold_a_completed_turn_or_repeat_the_baseline() {
+    use po_workspace::workspace::hosts::agent_session::artifact_discovery::scan_observer;
+    use std::time::{Duration, Instant};
+    run(async {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().to_string_lossy().into_owned();
+        let harness = create_service_harness(HarnessOptions::default());
+        let (owner, _) = create_sender(91);
+        let created = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId":"codex"}), &workspace)
+            .await
+            .unwrap();
+        let id = created["session"]["id"].clone();
+        let walk = Duration::from_millis(600);
+        scan_observer::slow_down(temp.path(), walk);
+        harness
+            .service
+            .start_turn(
+                &owner,
+                &json!({
+                    "sessionId": id, "prompt":"Hello"
+                }),
+                Some(&workspace),
+            )
+            .await
+            .unwrap();
+        let adapter = harness.adapter(0);
+        adapter.emit(json!({
+            "type":"turn.started","providerSessionId":"thread-1","turnId":"turn-1",
+            "payload":{"status":"active"}
+        }));
+        let start = Instant::now();
+        adapter.emit(json!({
+            "type":"turn.completed","providerSessionId":"thread-1","turnId":"turn-1",
+            "payload":{"status":"completed"}
+        }));
+        let snapshot = harness
+            .service
+            .replay(
+                &owner,
+                &json!({"sessionId":id,"afterSequence":0}),
+                Some(&workspace),
+            )
+            .unwrap();
+        assert_eq!(snapshot["control"]["execution"]["status"], "ended");
+        assert!(
+            start.elapsed() < walk / 2,
+            "completion waited {:?}",
+            start.elapsed()
+        );
+        assert_eq!(scan_observer::walks(temp.path()), 2);
+    });
+}
