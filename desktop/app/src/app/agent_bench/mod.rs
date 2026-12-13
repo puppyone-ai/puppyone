@@ -1608,6 +1608,18 @@ impl AgentBenchLauncher {
             .is_none_or(|input| input.read(cx).current_text(cx).trim().is_empty())
     }
 
+    /// A just-seeded value can precede the editor's next change event.
+    pub(in crate::app) fn can_seed_prompt(&self, group: Id, tab: Id, cx: &App) -> bool {
+        self.is_untouched_blank_launcher(group, tab, cx)
+            && self
+                .pages
+                .get(&LauncherSlot::Tab(tab))
+                .and_then(|page| page.input.as_ref())
+                .is_none_or(|input| {
+                    input.read(cx).text().is_empty() && input.read(cx).current_text(cx).is_empty()
+                })
+    }
+
     /// Opens the cross-runtime chat history browser from Puppy Two's left sidebar.
     #[allow(dead_code)]
     pub(crate) fn open_history_from_sidebar(

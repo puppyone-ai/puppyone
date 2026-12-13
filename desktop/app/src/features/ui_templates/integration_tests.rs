@@ -454,8 +454,10 @@ fn nested_drawer_document_only_pack_leaves_chat_and_preview_controls_alone() {
 #[test]
 fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
     let shipped = presets::catalog().unwrap();
-    let mut store = TemplateStore::default();
-    presets::add_missing(&mut store.catalog, &shipped);
+    let store = TemplateStore {
+        catalog: shipped.clone(),
+        ..Default::default()
+    };
     assert_eq!(store.styles().len(), 11);
     assert_eq!(store.styles().iter().filter(|s| s.colors).count(), 11);
     for id in ["wall", "board", "receipt", "headline", "metro"] {
@@ -507,10 +509,18 @@ fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
     );
     assert!(shipped.bundles["paper"].skin.art.contains_key("chat"));
     assert!(shipped.packages.contains_key("soda"));
-    let mut user = Catalog::default();
-    user.bundles
-        .insert("soda".into(), shipped.bundles["studio"].clone());
-    presets::add_missing(&mut user, &shipped);
-    assert!(!user.packages.contains_key("soda"));
-    assert!(user.bundles["soda"] == shipped.bundles["studio"]);
+    // A pre-existing data-only install wins as a whole, including when
+    // its id also appears in the seed archive.
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("ui-templates/soda");
+    fs::create_dir_all(&data).unwrap();
+    let package = br#"{"schema_version":2,"id":"soda","templates":{"workbench":{"root":{"slot":"column","children":[{"slot":"pane_tree"}]}}}}"#;
+    fs::write(data.join("manifest.json"), package).unwrap();
+    distribution::install(root.path(), None).unwrap();
+    assert_eq!(fs::read(data.join("manifest.json")).unwrap(), package);
+    let catalog = scan(data.parent().unwrap(), &Catalog::default()).unwrap();
+    assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+    assert!(!catalog.packages.contains_key("soda"));
+    assert!(catalog.bundles["soda"].family.is_none());
+    assert!(!root.path().join("styles/soda").exists());
 }

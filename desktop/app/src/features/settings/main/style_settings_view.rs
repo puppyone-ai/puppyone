@@ -17,7 +17,7 @@ use crate::{
     localization::{t as tr, tf},
     theme::{self, Theme},
     ui::appearance::ActiveAppearance as _,
-    ui::components::{Icon, MenuItem, PopoverMenu, ProductIcon, SettingsSubsection},
+    ui::components::{Icon, SettingsSubsection},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -25,7 +25,7 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// Four responsive cards per row inside the full-width Style grid.
+/// Four recommended styles and two actions share a 3 × 2 grid.
 const CARD_GAP: f32 = 8.;
 const PICTURE: f32 = 90.;
 /// Sidebar cards for custom packages; Official's five sidebars fill a 5-col grid.
@@ -80,6 +80,7 @@ fn current(prefs: &Preferences, styles: &[Style]) -> (Option<String>, Option<Str
         .clone()
         .or_else(|| exp.left_sidebar_template.as_ref().map(|(p, _)| p.clone()));
     match wanted {
+        Some(id) if id == "default" || id == "official" => (None, None),
         Some(id) if styles.iter().any(|s| s.id == id) => (Some(id), None),
         Some(id) => (None, Some(id)),
         None => (None, None),
@@ -479,9 +480,7 @@ fn note(text: impl Into<SharedString>, color: Rgba) -> Div {
 }
 
 impl SettingsWorkspaceSurface {
-    /// Full-width Style section for ADE View: a compact header bar with
-    /// `Show all` and `+ New style`, one curated row of 4 preview cards
-    /// (expandable to all installed styles), and the selected style's variants.
+    /// Preview cards followed by the two actions, the selected source and its variants.
     pub(super) fn style_section(
         &self,
         state: &Preferences,
@@ -490,7 +489,11 @@ impl SettingsWorkspaceSurface {
     ) -> Div {
         let dark = cx.is_dark();
         let templates = ui_templates::global(cx);
-        let styles = templates.read(cx).styles();
+        let mut styles = templates.read(cx).styles();
+        let default = styles
+            .iter()
+            .position(|s| s.id == "default")
+            .map(|i| styles.remove(i));
         let (selected, missing) = current(state, &styles);
         // Official's colours are the chosen Sub Theme; a style may bring its own.
         let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
@@ -499,7 +502,11 @@ impl SettingsWorkspaceSurface {
         let total_styles = styles.len() + 1;
 
         let prefs = self.preferences.clone();
-        let official_picture = match ui_templates::official_preview(dark) {
+        let reset = templates.clone();
+        let official_picture = match default
+            .and_then(|s| s.preview)
+            .or_else(|| ui_templates::official_preview(dark))
+        {
             Some(image) => preview_picture(image, PICTURE, t),
             None => view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t),
         };
@@ -512,6 +519,7 @@ impl SettingsWorkspaceSurface {
             t,
         )
         .on_click(move |_, _, cx| {
+            reset.update(cx, |s, cx| s.select_author(None, cx));
             prefs.update(cx, |p, cx| {
                 p.change(
                     |p| {
@@ -540,6 +548,7 @@ impl SettingsWorkspaceSurface {
             let tag = (!style.themed && !style.colors)
                 .then(|| tr("settings.appearance.style.sidebarOnly").into());
             let chosen = style.clone();
+            let reset = templates.clone();
             choice_card(
                 format!("style-{}", style.id),
                 Caption::new(display_name(&style.id)).tag(tag),
@@ -548,7 +557,10 @@ impl SettingsWorkspaceSurface {
                 picture,
                 t,
             )
-            .on_click(move |_, _, cx| prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx)))
+            .on_click(move |_, _, cx| {
+                reset.update(cx, |s, cx| s.select_author(None, cx));
+                prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx))
+            })
         });
 
         let toggle_all = can_expand.then(|| {
@@ -567,56 +579,54 @@ impl SettingsWorkspaceSurface {
             } else {
                 "chevron-down"
             };
-            gpui_kit::base::Button::new("style-toggle-all")
-                .debug_selector(|| "style-toggle-all".into())
-                .accessibility_label(label.clone())
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(6.))
-                .cursor(theme::clickable_cursor())
-                .text_size(px(theme::ty().ui.meta))
-                .text_color(t.muted)
-                .hover(move |s| s.bg(t.hover).text_color(t.text))
-                .child(label)
-                .child(Icon::new(icon).with_size(px(12.)).color(t.subtle))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.styles_expanded = !s.styles_expanded;
-                    cx.notify();
-                }))
+            choice_card(
+                "style-toggle-all",
+                Caption::new(label),
+                false,
+                None,
+                picture_frame(PICTURE, t)
+                    .justify_center()
+                    .child(Icon::new(icon).with_size(px(23.)).color(t.subtle)),
+                t,
+            )
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.styles_expanded = !s.styles_expanded;
+                cx.notify();
+            }))
         });
 
-        let header = h_flex()
-            .w_full()
-            .min_h(px(26.))
-            .items_center()
-            .justify_between()
-            .gap(px(10.))
-            .child(
-                div()
-                    .text_size(px(theme::ty().ui.meta))
-                    .line_height(px(18.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.subtle)
-                    .child(tr("settings.appearance.style.title")),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .children(toggle_all)
-                    .child(self.new_style(&templates, t)),
-            );
+        let add = templates.clone();
+        let new_style = choice_card(
+            "style-new",
+            Caption::new(tr("settings.appearance.style.new")),
+            false,
+            None,
+            picture_frame(PICTURE, t)
+                .justify_center()
+                .child(Icon::new("plus").with_size(px(26.)).color(t.accent)),
+            t,
+        )
+        .on_click(cx.listener(move |surface, _, _, cx| {
+            surface.styles_expanded = false;
+            add.update(cx, |store, cx| store.new_style(cx));
+            cx.notify();
+        }));
 
+        let header = div()
+            .text_size(px(theme::ty().ui.meta))
+            .line_height(px(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.subtle)
+            .child(tr("settings.appearance.style.title"));
         let grid = div()
             .w_full()
             .grid()
-            .grid_cols(4)
+            .grid_cols(3)
             .gap(px(CARD_GAP))
             .child(official)
-            .children(packages);
+            .children(packages)
+            .children(toggle_all)
+            .child(new_style);
 
         let variants = match &selected {
             None => Some(self.official_variants(state, &pack, dark, t, cx)),
@@ -648,6 +658,7 @@ impl SettingsWorkspaceSurface {
             .child(grid)
             .children(missing)
             .children(problem)
+            .child(self.template_settings(cx))
             .children(variants)
     }
 
@@ -669,62 +680,6 @@ impl SettingsWorkspaceSurface {
                     .py(px(4.))
                     .child(self.colors_picker(state, &pack, dark, t)),
             )
-    }
-
-    /// Compact "+ New style" header button and its menu: start a template from
-    /// a copy of Official, open theme.rs, or open the exported styles folder.
-    fn new_style(&self, templates: &Entity<ui_templates::TemplateStore>, t: Theme) -> PopoverMenu {
-        let label: SharedString = tr("settings.appearance.style.new").into();
-        let trigger = gpui_kit::base::Button::new("style-new")
-            .debug_selector(|| "style-new".into())
-            .accessibility_label(label.clone())
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .h(px(26.))
-            .px(px(9.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(t.border_subtle)
-            .bg(theme::alpha(t.panel_raised, 0.72))
-            .cursor(theme::clickable_cursor())
-            .text_size(px(theme::ty().ui.meta))
-            .text_color(t.muted)
-            .hover(move |s| {
-                s.border_color(t.border)
-                    .bg(t.hover)
-                    .text_color(t.text)
-            })
-            .child(Icon::new("plus").with_size(px(12.)).color(t.subtle))
-            .child(label);
-        let source = templates.clone();
-        let folder = templates.clone();
-        let colours = templates.clone();
-        PopoverMenu::new("style-new-menu")
-            .anchor(Anchor::TopRight)
-            .offset(px(4.))
-            .trigger(trigger)
-            .menu(move |menu, _, _| {
-                menu.item(
-                    MenuItem::new(tr("settings.appearance.style.openSource"))
-                        .icon("copy")
-                        .selector("style-new-copy")
-                        .on_click(move |_, cx| source.update(cx, |s, cx| s.open_source(cx))),
-                )
-                .item(
-                    MenuItem::new(tr("settings.appearance.style.showTheme"))
-                        .icon("plus")
-                        .selector("style-new-colors")
-                        .on_click(move |_, cx| colours.update(cx, |s, cx| s.open_theme(cx))),
-                )
-                .separator()
-                .item(
-                    MenuItem::new(tr("settings.appearance.style.folder"))
-                        .product_icon(ProductIcon::Folder)
-                        .selector("style-new-folder")
-                        .on_click(move |_, cx| folder.update(cx, |s, cx| s.open_directory(cx))),
-                )
-            })
     }
 
     /// Official colour pills (shared between Official's variants in ADE and

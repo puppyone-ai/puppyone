@@ -72,8 +72,7 @@ impl SettingsWorkspaceSurface {
         let section = match state.workspace_view {
             WorkspaceView::Agent => section
                 .child(self.style_section(&state, t, cx))
-                .child(self.ade_sidebar(&state, cx))
-                .child(self.template_settings(cx)),
+                .child(self.ade_sidebar(&state, cx)),
             WorkspaceView::Files => section
                 .child(self.ide_colors(&state, t, cx))
                 .child(self.ide_window(&state, t)),

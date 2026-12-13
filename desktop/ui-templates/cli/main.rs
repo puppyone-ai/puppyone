@@ -117,17 +117,25 @@ fn render_bundle(
         } else {
             "wallpaper.light.jpg"
         });
-        let path = if variant.try_exists()? {
+        let is_portrait = area == po_ui_templates::bundle::PORTRAIT_AREA;
+        let path = if is_portrait {
+            Path::new(env!("SIDEBAR_AUTHOR_DIR"))
+                .join(bundle.portrait_path().ok_or("missing portrait path")?)
+        } else if variant.try_exists()? {
             variant
         } else {
             folder.join(package::WALLPAPER)
         };
         let meta = path.symlink_metadata()?;
-        if !meta.is_file() || meta.len() > package::MAX_WALLPAPER_BYTES as u64 {
-            return Err("expected a bounded regular JPEG".into());
+        if !meta.is_file() || meta.len() > po_ui_templates::bundle::asset_limit(area) as u64 {
+            return Err("expected a bounded regular image".into());
         }
         let bytes = fs::read(&path)?;
-        package::decode_wallpaper(&bytes)?;
+        if is_portrait {
+            package::decode_portrait(&bytes)?;
+        } else {
+            package::decode_wallpaper(&bytes)?;
+        }
         let digest = blake3::hash(&bytes).to_hex().to_string();
         bundle.images.insert(area.into(), digest.clone());
         files.entry((area, digest)).or_insert(bytes);
@@ -140,7 +148,7 @@ fn render_bundle(
 
 fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
     use po_ui_templates::{
-        bundle::{Adaptive, Bundle, asset_name},
+        bundle::{Adaptive, Bundle, image_name},
         for_appearance,
     };
     let mut files = Assets::new();
@@ -155,7 +163,9 @@ fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
         dark.theme = None;
     }
     let (layouts, panels) = (light.templates.len(), light.panels.len());
-    let adaptive = light != dark || env::args_os().skip(2).any(|a| a == "--adaptive");
+    let adaptive = light.portrait_path().is_some()
+        || light != dark
+        || env::args_os().skip(2).any(|a| a == "--adaptive");
     let bytes = if adaptive {
         let pair = Adaptive {
             schema_version: 3,
@@ -178,7 +188,7 @@ fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
         let parent = dir.join(area);
         fs::create_dir_all(&parent)?;
         let name = if adaptive {
-            asset_name(&digest)?
+            image_name(area, &digest)?
         } else {
             package::WALLPAPER.to_string()
         };

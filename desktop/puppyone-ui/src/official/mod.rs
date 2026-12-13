@@ -2,10 +2,10 @@
 mod dock;
 #[path = "chat/layout.rs"]
 mod layout;
-#[path = "main.rs"]
+#[path = "../../../../styles/default/main.rs"]
 mod root_view;
 mod theme;
-#[path = "chat/turn.rs"]
+#[path = "../../../../styles/default/chat/turn.rs"]
 mod turn_view;
 pub use dock::view as composer;
 pub use layout::view as chat;

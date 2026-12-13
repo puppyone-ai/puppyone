@@ -21,6 +21,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 #[derive(Clone)]
 pub enum SettingsEvent {
+    DesignStyle(PathBuf, String),
     Close,
     ModelConfigurationChanged,
     /// Remove the project from the open history (`onUnlinkWorkspace`).

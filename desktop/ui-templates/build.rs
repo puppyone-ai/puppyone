@@ -6,7 +6,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PUPPYONE_TEMPLATE_SOURCE");
     let dir = env::var_os("PUPPYONE_TEMPLATE_SOURCE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("examples/official/agent_sidebar"))
+        .unwrap_or_else(|| PathBuf::from("../../styles/default/agent_sidebar"))
         .canonicalize()
         .expect("author source directory");
     println!("cargo:rerun-if-changed={}", dir.display());
@@ -49,6 +49,10 @@ fn main() {
         for (i, path) in sources.iter().enumerate() {
             assert!(path.is_file() && !path.is_symlink());
             let id = path.file_stem().unwrap().to_str().unwrap();
+            // The portable registry owns the turn, also when exporting a static fallback.
+            if area == "chat" && id == "turn" {
+                continue;
+            }
             let module = format!("file_{area}_{i}").replace('/', "_");
             code.push_str(&format!("#[path={path:?}] mod {module};\n"));
             if area == "agent_sidebar" {

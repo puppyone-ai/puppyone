@@ -30,6 +30,23 @@ pub fn decode_wallpaper(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn decode_portrait(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    if bytes.len() > crate::bundle::IMAGE_LIMIT {
+        return Err("portrait exceeds 2 MiB".into());
+    }
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map(|img| img.into_rgba8())
+        .map_err(|e| e.to_string())
+}
+
 pub fn valid_id(id: &str) -> bool {
     (1..=48).contains(&id.len())
         && id.as_bytes()[0].is_ascii_lowercase()

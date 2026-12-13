@@ -165,11 +165,17 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         for id in ["theme-pack", "sidebar-template", "workbench-template"] {
             assert!(!has(id), "{id}");
         }
-        // Live preview stays; starting a template and the packages folder
-        // live in the New style menu.
-        assert!(has("template-studio-start"));
+        // Creating a style, opening the selected source, and preparing an
+        // unsent AI prompt are separate from the trusted preview action.
         for id in [
+            "template-studio-start",
             "template-studio-open",
+            "template-studio-ai",
+            "template-studio-copy",
+        ] {
+            assert!(has(id), "{id}");
+        }
+        for id in [
             "template-studio-packages",
             "template-studio-apply",
             "template-studio-stop",

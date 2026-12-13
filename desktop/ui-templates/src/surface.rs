@@ -110,6 +110,8 @@ pub enum Slot {
     Column,
     Row,
     Text,
+    Portrait,
+    Greeting,
     Wallpaper,
     Clock,
     RunningCount,
@@ -273,7 +275,8 @@ impl Slot {
         use Slot::*;
         matches!(
             self,
-            Text | Clock
+            Text | Greeting
+                | Clock
                 | RunningCount
                 | WaitingCount
                 | Identity
@@ -399,7 +402,14 @@ impl Layout {
             Region::Workbench => slots == [PaneTree],
             Region::Pane => slots == [PaneHeader, PaneContent],
             Region::PaneHeader => exact(&[SplitRight, SplitDown, Close]),
-            Region::Launcher => slots == [LauncherBody],
+            Region::Launcher => matches!(
+                leaves.as_slice(),
+                [LauncherBody]
+                    | [Text, LauncherBody]
+                    | [LauncherBody, Text]
+                    | [Greeting, LauncherBody]
+                    | [Portrait, Greeting, LauncherBody]
+            ),
             Region::Layout => {
                 [TaskBar, StatusRegion, Transcript, Dock]
                     .into_iter()
@@ -519,7 +529,27 @@ impl Node {
         if r.parts() {
             return self.validate_part(r, d, count, out);
         }
-        let label = matches!(self.slot, Text | Clock | RunningCount | WaitingCount);
+        if self.slot == Portrait {
+            let filename = self
+                .value
+                .strip_prefix("assets/images/")
+                .and_then(|v| v.strip_suffix(".png"));
+            if r != Region::Launcher || !filename.is_some_and(valid_id) {
+                return Err("portrait must be a local assets/images/<id>.png".into());
+            }
+        }
+        if self.slot == Greeting
+            && (r != Region::Launcher
+                || self.value.trim().is_empty()
+                || self.value.chars().count() > 96
+                || self.value.chars().any(char::is_control))
+        {
+            return Err("invalid launcher greeting".into());
+        }
+        let label = matches!(
+            self.slot,
+            Text | Greeting | Clock | RunningCount | WaitingCount
+        );
         let ink = self.slot.accepts_text(r);
         let bound = match r {
             Region::Panel => 7,
@@ -540,7 +570,7 @@ impl Node {
                         | Region::Launcher
                 ) || self.value.chars().count() > 96
                     || self.value.chars().any(char::is_control)))
-            || (self.slot != Text && !self.value.is_empty())
+            || (!matches!(self.slot, Text | Portrait | Greeting) && !self.value.is_empty())
             || (d > 0 && group && !panel)
             || (!group && (!self.children.is_empty() || self.gap != 0))
             || (self.slot == Details
@@ -581,7 +611,7 @@ impl Node {
                     && !matches!(self.slot, Row | CodeBlock | Table | EmptyState)
                     && self.paint != Paint::default()
                 || !root && !label && self.paint.has_size()
-                || r == Region::Launcher && out.len() > 2
+                || r == Region::Launcher && out.len() > 3
             {
                 return Err(format!("unsupported control style: {:?}", self.slot));
             }
@@ -640,6 +670,20 @@ pub fn text(value: impl Into<String>) -> Widget {
     Widget {
         value: value.into(),
         ..widget(Slot::Text)
+    }
+}
+/// A transparent, opt-in launcher image. The host owns the native input.
+pub fn portrait(path: impl Into<String>) -> Widget {
+    Widget {
+        value: path.into(),
+        ..widget(Slot::Portrait)
+    }
+}
+/// Replaces the system greeting. Pair with portrait() to add a speech tail.
+pub fn speech_bubble(value: impl Into<String>) -> Widget {
+    Widget {
+        value: value.into(),
+        ..widget(Slot::Greeting)
     }
 }
 pub fn wallpaper(file: &str) -> Widget {

@@ -28,9 +28,34 @@ pub struct Bundle {
     #[serde(default)]
     pub images: BTreeMap<String, String>,
 }
+pub const PORTRAIT_AREA: &str = "assets/images";
+pub fn asset_limit(area: &str) -> usize {
+    if area == PORTRAIT_AREA {
+        IMAGE_LIMIT
+    } else {
+        crate::package::MAX_WALLPAPER_BYTES
+    }
+}
+pub fn image_name(area: &str, digest: &str) -> Result<String, String> {
+    if area == PORTRAIT_AREA {
+        let hash = blake3::Hash::from_hex(digest).map_err(|_| "invalid image digest")?;
+        return Ok(format!("{}.png", hash.to_hex()));
+    }
+    asset_name(digest)
+}
 impl Bundle {
+    pub fn portrait_path(&self) -> Option<&str> {
+        self.templates
+            .get(&Region::Launcher)?
+            .root
+            .find(crate::surface::Slot::Portrait)
+            .map(|n| n.value.as_str())
+    }
     pub fn image_areas(&self) -> BTreeSet<&'static str> {
         let mut areas = BTreeSet::new();
+        if self.portrait_path().is_some() {
+            areas.insert(PORTRAIT_AREA);
+        }
         if self.sidebar.values().any(View::has_wallpaper) {
             areas.insert("agent_sidebar");
         }
