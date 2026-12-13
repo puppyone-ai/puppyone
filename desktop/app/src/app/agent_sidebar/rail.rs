@@ -16,8 +16,6 @@ const RAIL_MARK_SIZE: f32 = 18.;
 /// puts the first tile's centre on the shared `x = 30px` sidebar icon axis.
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
-/// Ring around a selected computer's card, in the computer's own colour.
-const TILE_RING: f32 = 1.5;
 
 /// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
 /// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
@@ -144,7 +142,7 @@ impl AgentSidebar {
                         SharedString::from(format!("agent-sidebar-rail-machine-{}", m.key)),
                         selector,
                         RAIL_TILE_SIZE,
-                        None,
+                        false,
                         t,
                     )
                     .group(tile_group.clone())
@@ -191,7 +189,7 @@ impl AgentSidebar {
             self.rail_tile(
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 format!("agent-sidebar-rail-machine-{}", m.key),
-                selected.then_some(m.identity.color),
+                selected,
                 tip,
                 mark,
                 led.map(|led| {
@@ -230,7 +228,7 @@ impl AgentSidebar {
                 "agent-sidebar-rail-add".into(),
                 "agent-sidebar-rail-add".into(),
                 RAIL_TILE_SIZE,
-                None,
+                false,
                 t,
             )
             .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
@@ -298,25 +296,31 @@ impl AgentSidebar {
         )
     }
 
-    /// A computer tile's card: the skin's `computer_tile` geometry and
-    /// colours over the native ones (a faint card, deeper on hover). Selected
-    /// (`livery` set), the card is tinted with that computer's own colour (or
-    /// the skin's selected colour) and ringed in it.
+    /// A computer tile: the skin's `computer_tile` geometry (and colours, if
+    /// it names any). Natively a computer is selected and hovered the way a
+    /// conversation row below it is, with the sidebar's one row material, not
+    /// a deeper grey of its own.
     fn tile_frame(
         &self,
         id: SharedString,
         selector: String,
         fallback: f32,
-        livery: Option<u32>,
+        selected: bool,
         t: &Theme,
     ) -> Stateful<Div> {
         use po_ui_templates::surface::Region;
         let root = self.card_skin.root(Region::ComputerTile);
+        let rest = selected.then(|| {
+            root.states
+                .selected
+                .map(gpui::rgba)
+                .unwrap_or_else(|| theme::sidebar_nav_row_bg(true, false, t))
+        });
         let hover = root
             .states
             .hover
             .map(gpui::rgba)
-            .unwrap_or_else(|| theme::computer_tile_hover(t));
+            .unwrap_or_else(|| theme::sidebar_nav_row_bg(selected, true, t));
         let frame = div()
             .id(id)
             .debug_selector(move || selector.clone())
@@ -327,35 +331,27 @@ impl AgentSidebar {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::computer_tile_card(t))
             .cursor(theme::clickable_cursor());
-        let frame = root.paint.apply(frame, false);
-        match livery {
-            Some(color) => {
-                let (tint, ring) = theme::computer_tile_selected(color, t);
-                frame
-                    .bg(root.states.selected.map(gpui::rgba).unwrap_or(tint))
-                    .border(px(TILE_RING))
-                    .border_color(ring)
-            }
-            None => frame.hover(move |s| s.bg(hover)),
-        }
+        root.paint
+            .apply(frame, false)
+            .when_some(rest, |d, bg| d.bg(bg))
+            .hover(move |s| s.bg(hover))
     }
 
-    /// A computer's tile in the rail; `livery` is its colour when selected.
+    /// A computer's tile in the rail.
     #[allow(clippy::too_many_arguments)]
     fn rail_tile(
         &self,
         id: impl Into<SharedString>,
         selector: impl Into<String>,
-        livery: Option<u32>,
+        selected: bool,
         tip: String,
         content: AnyElement,
         status: Option<AnyElement>,
         t: &Theme,
     ) -> Stateful<Div> {
         let mut tile = self
-            .tile_frame(id.into(), selector.into(), RAIL_TILE_SIZE, livery, t)
+            .tile_frame(id.into(), selector.into(), RAIL_TILE_SIZE, selected, t)
             .tooltip(tooltip(tip))
             .child(content);
 
@@ -466,7 +462,7 @@ impl AgentSidebar {
                 "agent-sidebar-grid-add".into(),
                 "agent-sidebar-grid-add".into(),
                 GRID_TILE_SIZE,
-                None,
+                false,
                 t,
             )
             .group(group.clone())
@@ -501,7 +497,7 @@ impl AgentSidebar {
                         SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                         selector,
                         GRID_TILE_SIZE,
-                        None,
+                        false,
                         t,
                     )
                     .group(tile_group.clone())
@@ -550,14 +546,16 @@ impl AgentSidebar {
                 Machine::Remote(did) => MenuTarget::RemoteMachine(did.clone()),
                 Machine::Local => MenuTarget::LocalMachine,
             };
+            let tile_group: SharedString = format!("agent-sidebar-grid-tile-{}", m.key).into();
             let selector = format!("agent-sidebar-grid-machine-{}", m.key);
             self.tile_frame(
                 SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                 selector,
                 GRID_TILE_SIZE,
-                selected.then_some(m.identity.color),
+                selected,
                 t,
             )
+            .group(tile_group.clone())
             .tooltip(tooltip(tip))
                 .on_click(cx.listener(move |s, _, window, cx| {
                     s.select_rail_machine(click_machine.clone(), window, cx);
@@ -569,7 +567,17 @@ impl AgentSidebar {
                         s.open_menu(menu_target.clone(), e.position, cx);
                     }),
                 )
-                .child(mark)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!selected, |d| {
+                            d.opacity(0.80)
+                                .group_hover(tile_group, |s| s.opacity(1.0))
+                        })
+                        .child(mark),
+                )
                 .when_some(led, |d, led| {
                     d.child(div().absolute().top(px(1.)).right(px(1.)).child(led))
                 })

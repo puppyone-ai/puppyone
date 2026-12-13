@@ -4959,7 +4959,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerRail single-computer view supports Two-line sub-option"
     );
 
-    // 5. Computer Grid (Scheme I): top 40×40 square computer cards, icon-only
+    // 5. Computer Grid (Scheme I): top transparent 32×32 square icon-only
     // computer grid (no "Computers" label), selected computer header
     // `This Mac <count> ⋮ ··· ✎` (no search icon, no separate New chat row),
     // and chats directly underneath aligned on the shared x=30 icon axis.
@@ -5003,11 +5003,10 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let grid_card_mark = cx
         .debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[3])))
         .expect("First chat row Provider logo renders directly under header");
-    // The default skin's `computer_tile`: each computer on a 40×40 card.
     assert!(
         (f32::from(grid_local.size.width) - f32::from(grid_local.size.height)).abs() <= 0.5
-            && (f32::from(grid_local.size.width) - 40.).abs() <= 0.5,
-        "ComputerGrid tile must be the default skin's 40×40 card: tile={grid_local:?}"
+            && (f32::from(grid_local.size.width) - 32.).abs() <= 0.5,
+        "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
     );
     assert!(
         (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
@@ -5387,7 +5386,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     draw(cx);
 
     // 1. Before `create_project` returns a project id, a creating placeholder
-    //    appears in ComputerGrid as a 40×40 square (never a stretched rectangle)
+    //    appears in ComputerGrid as a 32×32 square (never a stretched rectangle)
     //    with a corner spinner badge; clicking it immediately opens the live
     //    boot status dialog without entering the machine.
     view.update(cx, |s, cx| {
@@ -5415,9 +5414,9 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         .debug_bounds("agent-sidebar-grid-machine-__creating__")
         .expect("placeholder creating square renders in ComputerGrid");
     assert!(
-        (placeholder_tile.size.width - px(40.)).abs() < px(0.5)
-            && (placeholder_tile.size.height - px(40.)).abs() < px(0.5),
-        "ComputerGrid creating tile MUST stay the default skin's 40×40 square (never a rectangle): {placeholder_tile:?}"
+        (placeholder_tile.size.width - px(32.)).abs() < px(0.5)
+            && (placeholder_tile.size.height - px(32.)).abs() < px(0.5),
+        "ComputerGrid creating tile MUST stay a 32×32 square (never a rectangle): {placeholder_tile:?}"
     );
     cx.simulate_click(placeholder_tile.center(), Modifiers::none());
     cx.run_until_parked();
@@ -5449,7 +5448,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         assert_eq!(s.top_dialog(cx), None, "Keep working dismisses status popup");
     });
 
-    // 2. Once `create_project` binds to `project-a`, it stays a 40×40 square in
+    // 2. Once `create_project` binds to `project-a`, it stays a 32×32 square in
     //    Grid View and opens the live status dialog (without entering the machine)
     //    across Grid View, Default Tree, MachineSections, Rail View, and Place Menu.
     view.update(cx, |s, cx| {
@@ -5476,9 +5475,9 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         .debug_bounds("agent-sidebar-grid-machine-project-a")
         .expect("bound creating square in ComputerGrid");
     assert!(
-        (grid_creating_tile.size.width - px(40.)).abs() < px(0.5)
-            && (grid_creating_tile.size.height - px(40.)).abs() < px(0.5),
-        "bound ComputerGrid creating tile MUST stay the default skin's 40×40 square: {grid_creating_tile:?}"
+        (grid_creating_tile.size.width - px(32.)).abs() < px(0.5)
+            && (grid_creating_tile.size.height - px(32.)).abs() < px(0.5),
+        "bound ComputerGrid creating tile MUST stay a 32×32 square: {grid_creating_tile:?}"
     );
     cx.simulate_click(grid_creating_tile.center(), Modifiers::none());
     cx.run_until_parked();

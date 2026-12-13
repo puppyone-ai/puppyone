@@ -186,15 +186,15 @@
           {
             "slot": "computer_icon",
             "paint": {
-              "width": 22,
-              "height": 22
+              "width": 18,
+              "height": 18
             }
           }
         ],
         "paint": {
-          "width": 40,
-          "height": 40,
-          "radius": 10,
+          "width": 32,
+          "height": 32,
+          "radius": 8,
           "center": true,
           "justify_center": true
         }
