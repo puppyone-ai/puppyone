@@ -78,6 +78,15 @@ impl Paint {
             ..self.clone()
         }
     }
+    pub fn width_px(&self) -> Option<u8> {
+        self.width
+    }
+    pub fn height_px(&self) -> Option<u8> {
+        self.height
+    }
+    pub fn vertical_inset(&self) -> u16 {
+        u16::from(self.padding[0]) + u16::from(self.padding[2]) + 2 * u16::from(self.border)
+    }
     pub fn horizontal_inset(&self) -> u16 {
         u16::from(self.padding[1]) + u16::from(self.padding[3]) + 2 * u16::from(self.border)
     }
@@ -89,6 +98,9 @@ impl Paint {
     }
     pub fn frame_only(&self) -> bool {
         self.padding == [0; 4] && !self.has_size() && !self.has_alignment()
+    }
+    pub(crate) fn text_only(&self) -> bool {
+        self.frame_only() && self.radius == 0 && self.background.is_none() && self.stroke.is_none()
     }
     pub fn ink(&self) -> Option<u32> {
         self.color

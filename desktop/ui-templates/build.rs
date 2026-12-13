@@ -9,7 +9,15 @@ fn main() {
         .expect("author source directory");
     println!("cargo:rerun-if-changed={}", dir.display());
     println!("cargo:rustc-env=SIDEBAR_AUTHOR_DIR={}", dir.display());
-    let areas = ["agent_sidebar", "agent_bench", "chat", "panels"];
+    let areas = [
+        "agent_sidebar",
+        "agent_bench",
+        "chat",
+        "panels",
+        "terminal",
+        "context_drawer",
+        "agent_sidebar/components",
+    ];
     let multi = areas.iter().any(|area| dir.join(area).is_dir());
     let mut code = format!("const MULTI:bool={multi};\n");
     let (mut entries, mut surfaces) = (String::new(), String::new());
@@ -31,7 +39,7 @@ fn main() {
         for (i, path) in sources.iter().enumerate() {
             assert!(path.is_file() && !path.is_symlink());
             let id = path.file_stem().unwrap().to_str().unwrap();
-            let module = format!("file_{area}_{i}");
+            let module = format!("file_{area}_{i}").replace('/', "_");
             code.push_str(&format!("#[path={path:?}] mod {module};\n"));
             if area == "agent_sidebar" {
                 entries.push_str(&format!("({id:?},{module}::view),\n"))

@@ -314,7 +314,7 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         "official",
     )
     .unwrap();
-    assert_eq!(bundle.templates.len(), 10);
+    assert_eq!(bundle.templates.len(), 16);
     assert_eq!(bundle.sidebar.len(), 5);
     let mut invalid = serde_json::to_value(&bundle).unwrap();
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
@@ -359,4 +359,231 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     compare!("chat", assistant_message, AssistantMessage);
     compare!("chat", activity, Activity);
     compare!("chat", markdown, Markdown);
+    compare!("agent_sidebar/components", chat_card, ChatCard);
+    compare!("context_drawer", files, Files);
+    compare!("context_drawer", file_card, FileCard);
+    compare!("terminal", theme, TerminalTheme);
+    {
+        compare!("terminal", layout, Terminal);
+    }
+    {
+        compare!("context_drawer", layout, Drawer);
+    }
+}
+
+#[test]
+fn split_actions_accept_old_or_new_but_never_mount_twice() {
+    use crate::surface::*;
+    let form = |leading: Widget| {
+        composer()
+            .child(attachments())
+            .child(text_editor())
+            .child(leading)
+            .child(
+                stack()
+                    .flex_row()
+                    .child(spacer())
+                    .child(model_picker())
+                    .child(primary_action()),
+            )
+    };
+    let split = || {
+        stack()
+            .flex_row()
+            .child(sync_toggle())
+            .child(attach_button())
+            .child(visibility_toggle())
+    };
+    let current = form(split()).export(Region::Composer).unwrap();
+    let old = form(stack().flex_row().child(leading_actions()))
+        .export(Region::Composer)
+        .unwrap();
+    for layout in [current, old] {
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let decoded: Layout = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(layout, decoded);
+        decoded.validate(Region::Composer).unwrap();
+    }
+    assert!(
+        form(split().child(leading_actions()))
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(split().child(sync_toggle()))
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(split())
+            .child(text_editor())
+            .export(Region::Composer)
+            .is_err()
+    );
+    assert!(
+        form(stack().flex_row().child(attach_button()))
+            .export(Region::Composer)
+            .is_err()
+    );
+}
+
+#[test]
+fn component_data_rejects_invalid_placement_and_duplicate_native_targets() {
+    use crate::surface::*;
+    let bad = [
+        (Region::ChatCard, chat_card().child(chat_subtitle())),
+        (
+            Region::ChatCard,
+            chat_card().child(card_body()).child(chat_title()),
+        ),
+        (Region::Terminal, terminal_page().child(shell_icon())),
+        (
+            Region::Terminal,
+            terminal_page()
+                .child(terminal_grid())
+                .child(terminal_grid()),
+        ),
+        (
+            Region::Terminal,
+            terminal_page().child(terminal_grid().w(px(1.))),
+        ),
+        (
+            Region::TerminalTheme,
+            terminal_theme().terminal_font("bad\nfont"),
+        ),
+        (
+            Region::TerminalTheme,
+            terminal_theme().child(terminal_grid()),
+        ),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(active_surface())
+                .child(files_button()),
+        ),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(drawer_header())
+                .child(active_surface())
+                .child(more_button()),
+        ),
+        (
+            Region::Files,
+            files_page().child(file_viewport()).child(search_button()),
+        ),
+        (
+            Region::FileCard,
+            file_card().child(file_name()).child(search_button()),
+        ),
+        (
+            Region::UserMessage,
+            user_message()
+                .child(message_body())
+                .child(message_actions())
+                .child(copy_button()),
+        ),
+        (
+            Region::UserMessage,
+            user_message()
+                .child(message_body())
+                .child(copy_button())
+                .child(streaming_indicator()),
+        ),
+        (
+            Region::Activity,
+            activity().child(activity_body()).child(activity_title()),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(code_block().child(stack().flex_row().child(code_language()))),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(
+                code_block().child(
+                    stack()
+                        .flex_row()
+                        .child(copy_button())
+                        .child(new_terminal_button()),
+                ),
+            ),
+        ),
+    ];
+    for (region, tree) in bad {
+        assert!(tree.export(region).is_err(), "{region:?}")
+    }
+}
+
+#[test]
+fn malformed_region_invalidates_the_entire_serialized_package() {
+    use crate::bundle::Bundle;
+    use crate::surface::*;
+    let mut bundle = Bundle {
+        schema_version: 2,
+        id: "check".into(),
+        ..Default::default()
+    };
+    for (r, w) in [
+        (Region::Terminal, terminal_page().child(terminal_grid())),
+        (Region::ChatCard, chat_card().child(chat_title())),
+        (
+            Region::Files,
+            files_page().child(files_toolbar()).child(file_viewport()),
+        ),
+        (
+            Region::AssistantMessage,
+            assistant_message()
+                .child(message_body())
+                .child(copy_button()),
+        ),
+        (
+            Region::Markdown,
+            markdown().child(
+                code_block().child(
+                    stack()
+                        .flex_row()
+                        .child(code_language())
+                        .child(copy_button()),
+                ),
+            ),
+        ),
+    ] {
+        bundle.templates.insert(r, w.export(r).unwrap());
+    }
+    let bytes = serde_json::to_vec(&bundle).unwrap();
+    assert_eq!(Bundle::parse(&bytes, "check").unwrap(), bundle);
+    for r in bundle.templates.keys() {
+        let mut broken: Bundle = serde_json::from_slice(&bytes).unwrap();
+        let root = &mut broken.templates.get_mut(r).unwrap().root;
+        root.children.push(root.children[0].clone());
+        assert!(Bundle::parse(&serde_json::to_vec(&broken).unwrap(), "check").is_err());
+    }
+}
+
+#[test]
+fn one_transcript_can_share_a_row_with_tasks_while_the_dock_moves() {
+    use crate::surface::*;
+    let layout = || chat_page().child(dock()).child(status_region());
+    let row = || stack().flex_row().child(transcript_region().flex_1());
+    assert!(
+        layout()
+            .child(row().child(task_bar()))
+            .export(Region::Layout)
+            .is_ok()
+    );
+    assert!(
+        layout()
+            .child(task_bar())
+            .child(row().child(dock()))
+            .export(Region::Layout)
+            .is_err()
+    );
+    assert!(
+        layout()
+            .child(task_bar())
+            .child(row().child(transcript_region()))
+            .export(Region::Layout)
+            .is_err()
+    );
 }

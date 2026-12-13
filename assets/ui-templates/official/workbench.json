@@ -168,6 +168,67 @@
           }
         ]
       }
+    },
+    "chat_card": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "card_body"
+          }
+        ]
+      }
+    },
+    "terminal": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "terminal_grid"
+          }
+        ]
+      }
+    },
+    "terminal_theme": {
+      "root": {
+        "slot": "column"
+      }
+    },
+    "drawer": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "drawer_header"
+          },
+          {
+            "slot": "active_surface"
+          }
+        ]
+      }
+    },
+    "files": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "files_toolbar"
+          },
+          {
+            "slot": "file_viewport"
+          }
+        ]
+      }
+    },
+    "file_card": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "file_item_body"
+          }
+        ]
+      }
     }
   },
   "panels": {},
