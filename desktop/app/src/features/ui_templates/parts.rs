@@ -45,6 +45,7 @@ pub(crate) fn children(
 ) -> Vec<AnyElement> {
     fn mount(
         node: &Node,
+        parent: Slot,
         take: &mut impl FnMut(&Node) -> Option<AnyElement>,
     ) -> Option<AnyElement> {
         use Slot::*;
@@ -56,22 +57,26 @@ pub(crate) fn children(
                 let items: Vec<_> = node
                     .children
                     .iter()
-                    .filter_map(|n| mount(n, take))
+                    .filter_map(|n| mount(n, node.slot, take))
                     .collect();
                 if items.is_empty() {
                     return None;
                 }
-                let fills = [
-                    ActiveSurface,
-                    FileViewport,
-                    TerminalGrid,
-                    Transcript,
-                    CardTitle,
-                    FileName,
-                    ActivityTitle,
-                ]
-                .into_iter()
-                .any(|slot| node.find(slot).is_some());
+                // A long label can take spare width within a row. Its
+                // toolbar must not compete with a viewport for height.
+                let fills = node.contains_viewport()
+                    || node.find(Transcript).is_some()
+                    || parent == Row
+                        && [
+                            RecordTitle,
+                            UrlLabel,
+                            Breadcrumb,
+                            CardTitle,
+                            FileName,
+                            ActivityTitle,
+                        ]
+                        .into_iter()
+                        .any(|slot| node.find(slot).is_some());
                 Some(
                     group(node)
                         .when(fills, |d| d.flex_1())
@@ -84,7 +89,7 @@ pub(crate) fn children(
     }
     root.children
         .iter()
-        .filter_map(|n| mount(n, &mut take))
+        .filter_map(|n| mount(n, root.slot, &mut take))
         .collect()
 }
 
@@ -102,4 +107,32 @@ pub(crate) fn viewport(n: &Node, body: AnyElement) -> AnyElement {
         )
         .child(body)
         .into_any_element()
+}
+
+/// A slot consumes the existing element once. Optional capabilities leave no gap.
+pub(crate) fn controls(
+    root: &Node,
+    elements: impl IntoIterator<Item = (Slot, AnyElement)>,
+) -> Vec<AnyElement> {
+    let mut elements: Vec<_> = elements.into_iter().collect();
+    children(root, |n| {
+        let index = elements.iter().position(|(slot, _)| *slot == n.slot)?;
+        let (_, el) = elements.swap_remove(index);
+        Some(if n.slot.fills_page() {
+            viewport(n, el)
+        } else if matches!(
+            n.slot,
+            Slot::Breadcrumb | Slot::UrlLabel | Slot::RecordTitle | Slot::FileName
+        ) {
+            n.paint
+                .apply(
+                    div().flex().flex_1().min_w_0().items_center(),
+                    n.slot.ink_part(),
+                )
+                .child(el)
+                .into_any_element()
+        } else {
+            decorate(n, el)
+        })
+    })
 }

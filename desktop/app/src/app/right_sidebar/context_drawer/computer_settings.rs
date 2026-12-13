@@ -6,9 +6,7 @@ use crate::{
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{
-            Button, ButtonVariant, ComputerBanner, ComputerMark, Icon,
-        },
+        components::{Button, ButtonVariant, ComputerBanner, ComputerMark, Icon},
         livery::LiverySurface,
     },
     workspace::cloud::{livery::LiverySpec, sandbox::SandboxError},
@@ -36,7 +34,10 @@ impl ContextDrawer {
         let screen_plan_required = computer.hosted && screen.screen_plan_required();
         let can_install_screen = computer.hosted && screen.can_install_screen(cx);
         let installing_screen = computer.hosted && screen.is_installing_screen();
-        let install_error = computer.hosted.then(|| screen.last_install_error()).flatten();
+        let install_error = computer
+            .hosted
+            .then(|| screen.last_install_error())
+            .flatten();
         let screen_status = if screen.entry_available(cx) {
             if screen.state(cx) == ScreenState::Running {
                 tr("puppytwo.inspector.statusRunning")
@@ -96,7 +97,11 @@ impl ContextDrawer {
             .child(status_label.to_owned())
             .into_any_element();
 
-        let can_customize = self.sessions.as_ref().and_then(WeakEntity::upgrade).is_some();
+        let can_customize = self
+            .sessions
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some();
         let resolved_banner = computer
             .identity
             .resolved_banner(&computer.key, computer.hosted);
@@ -185,11 +190,9 @@ impl ContextDrawer {
             );
         }
 
+        use po_ui_templates::surface::{Region, Slot};
         let mut rows = v_flex()
             .w_full()
-            .px(px(8.))
-            .pt(px(8.))
-            .pb(px(16.))
             .child(kv_row(
                 0,
                 tr("puppytwo.inspector.fieldName"),
@@ -198,11 +201,7 @@ impl ContextDrawer {
                     .child(computer.label.clone())
                     .into_any_element(),
             ))
-            .child(kv_row(
-                1,
-                tr("puppytwo.inspector.fieldStatus"),
-                status_val,
-            ))
+            .child(kv_row(1, tr("puppytwo.inspector.fieldStatus"), status_val))
             .child(kv_row(
                 2,
                 tr("puppytwo.inspector.fieldWorkspace"),
@@ -213,32 +212,31 @@ impl ContextDrawer {
             ));
         let mut next_idx = 3;
         if computer.hosted {
-            let screen_val = if screen_plan_required
-                || install_error == Some(SandboxError::PlanRequired)
-            {
-                Button::new("inspector-upgrade-screen-inline")
-                    .variant(ButtonVariant::Outline)
-                    .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(ContextDrawerEvent::OpenPlanSettings);
-                    }))
-                    .into_any_element()
-            } else if can_install_screen {
-                Button::new("inspector-activate-screen-inline")
-                    .variant(ButtonVariant::Outline)
-                    .disabled(installing_screen)
-                    .label(tr(if installing_screen {
-                        "puppytwo.inspector.activatingScreen"
-                    } else {
-                        "puppytwo.inspector.activateScreen"
-                    }))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(ContextDrawerEvent::ActivateScreen);
-                    }))
-                    .into_any_element()
-            } else {
-                div().truncate().child(screen_status).into_any_element()
-            };
+            let screen_val =
+                if screen_plan_required || install_error == Some(SandboxError::PlanRequired) {
+                    Button::new("inspector-upgrade-screen-inline")
+                        .variant(ButtonVariant::Outline)
+                        .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::OpenPlanSettings);
+                        }))
+                        .into_any_element()
+                } else if can_install_screen {
+                    Button::new("inspector-activate-screen-inline")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(installing_screen)
+                        .label(tr(if installing_screen {
+                            "puppytwo.inspector.activatingScreen"
+                        } else {
+                            "puppytwo.inspector.activateScreen"
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::ActivateScreen);
+                        }))
+                        .into_any_element()
+                } else {
+                    div().truncate().child(screen_status).into_any_element()
+                };
             rows = rows.child(kv_row(
                 next_idx,
                 tr("puppytwo.inspector.screen"),
@@ -276,10 +274,15 @@ impl ContextDrawer {
                 );
             }
         }
-        rows = rows.child(kv_row(
-            next_idx,
-            tr("puppytwo.inspector.fieldFilesView"),
-            files_view_control.into_any_element(),
+        let mut sections = vec![(Slot::ComputerDetails, rows.into_any_element())];
+        sections.push((
+            Slot::FilePreferences,
+            kv_row(
+                next_idx,
+                tr("puppytwo.inspector.fieldFilesView"),
+                files_view_control.into_any_element(),
+            )
+            .into_any_element(),
         ));
         next_idx += 1;
 
@@ -317,7 +320,8 @@ impl ContextDrawer {
                     .into_any_element(),
             };
             let hover_bg = t.hover;
-            rows = rows.child(
+            sections.push((
+                Slot::AppearanceSettings,
                 h_flex()
                     .id("inspector-settings-appearance")
                     .debug_selector(|| "inspector-settings-appearance".into())
@@ -366,11 +370,13 @@ impl ContextDrawer {
                                     .stroke(1.7)
                                     .color(t.muted),
                             ),
-                    ),
-            );
+                    )
+                    .into_any_element(),
+            ));
         }
 
-        rows = rows.child(
+        sections.push((
+            Slot::ComputerActions,
             h_flex()
                 .w_full()
                 .pt(px(16.))
@@ -378,14 +384,16 @@ impl ContextDrawer {
                 .gap(px(8.))
                 .flex_wrap()
                 .children(cloud_action)
-                .child(project_action),
-        );
+                .child(project_action)
+                .into_any_element(),
+        ));
 
         if computer.hosted && computer.can_delete {
             let delete_id = computer.key.clone();
             let delete_name = computer.label.clone();
             let danger_hover = theme::alpha(t.danger, if t.dark { 0.14 } else { 0.08 });
-            rows = rows.child(
+            sections.push((
+                Slot::DeleteComputer,
                 div()
                     .w_full()
                     .mt(px(16.))
@@ -421,18 +429,41 @@ impl ContextDrawer {
                                     .color(t.danger),
                             )
                             .child(tr("puppytwo.computer.delete")),
-                    ),
-            );
+                    )
+                    .into_any_element(),
+            ));
         }
 
+        let skin = self.files_browser.read(cx).skin.clone();
+        let content = if let Some(root) = skin.custom(Region::ComputerSettings) {
+            crate::features::ui_templates::group(root)
+                .w_full()
+                .flex_none()
+                .children(crate::features::ui_templates::controls(root, sections))
+        } else {
+            v_flex()
+                .w_full()
+                .px(px(8.))
+                .pt(px(8.))
+                .pb(px(16.))
+                .children(sections.into_iter().map(|(_, el)| el))
+        };
         div()
-            .id("inspector-computer-settings")
-            .debug_selector(|| "inspector-computer-settings".into())
             .size_full()
-            .overflow_y_scroll()
-            .bg(t.canvas)
-            .child(rows)
+            .relative()
+            .when(!skin.has_background(Region::ComputerSettings), |d| {
+                d.bg(t.canvas)
+            })
+            .children(skin.background(Region::ComputerSettings))
+            .child(
+                div()
+                    .id("inspector-computer-settings")
+                    .debug_selector(|| "inspector-computer-settings".into())
+                    .relative()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
             .into_any_element()
     }
-
 }

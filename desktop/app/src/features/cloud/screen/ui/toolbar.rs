@@ -26,7 +26,68 @@ use gpui_kit::{
 };
 use std::time::Instant;
 
+/// Reuse one set of callbacks, enabled states and menu entities in both layouts.
+struct Controls {
+    control_btn: AnyElement,
+    screenshot_btn: AnyElement,
+    expand_btn: AnyElement,
+    display_menu: AnyElement,
+    status_led: AnyElement,
+    power_btn: AnyElement,
+    divider_color: Rgba,
+    can_display_menu: bool,
+}
 impl CloudScreen {
+    pub(in crate::features::cloud::screen) fn drawer_page(
+        &self,
+        entity: &Entity<Self>,
+        stage: AnyElement,
+        cx: &App,
+    ) -> AnyElement {
+        use po_ui_templates::surface::{Region, Slot};
+        let Some(skin) = self
+            .drawer_skin
+            .as_ref()
+            .filter(|s| s.custom(Region::Screen).is_some())
+        else {
+            return stage;
+        };
+        let controls = self.controls(entity, Instant::now(), cx);
+        let reconnect = entity.clone();
+        let retry = IconButton::new(
+            "cloud-screen-retry-button",
+            Icon::new("refresh-cw").with_size(px(13.)),
+        )
+        .debug_selector(|| "cloud-screen-retry-button".into())
+        .small()
+        .disabled(!controls.can_display_menu)
+        .label(tr("cloud.sandbox.screen.reconnect"))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            reconnect.update(cx, |s, cx| s.retry(cx));
+        });
+        let status = div()
+            .truncate()
+            .child(self.status_line(cx))
+            .into_any_element();
+        skin.page(
+            Region::Screen,
+            [
+                (Slot::ScreenViewport, stage),
+                (Slot::ConnectionStatus, status),
+                (Slot::ControlButton, controls.control_btn),
+                (Slot::Screenshot, controls.screenshot_btn),
+                (Slot::ScreenExpand, controls.expand_btn),
+                (Slot::DisplayOptions, controls.display_menu),
+                (Slot::StatusLed, controls.status_led),
+                (Slot::PowerButton, controls.power_btn),
+                (Slot::Reconnect, retry.into_any_element()),
+            ],
+        )
+        .debug_selector(|| "drawer-screen-page".into())
+        .into_any_element()
+    }
+
     /// Tactile desktop-monitor control strip sitting below the pure-black bezel:
     /// - Left (high-frequency): Take/Release control + Screenshot
     /// - Right (low-frequency + hardware): `⋯` display menu (resolution & reconnect)
@@ -43,6 +104,63 @@ impl CloudScreen {
         now: Instant,
         cx: &App,
     ) -> AnyElement {
+        let Controls {
+            control_btn,
+            screenshot_btn,
+            expand_btn,
+            display_menu,
+            status_led,
+            power_btn,
+            divider_color,
+            ..
+        } = self.controls(entity, now, cx);
+        let in_modal = self.expanded;
+        h_flex()
+            .id("cloud-screen-toolbar")
+            .debug_selector(|| "cloud-screen-toolbar".into())
+            .absolute()
+            .left(px(bezel.x - clip.x))
+            .top(px(
+                (bezel.bottom() - clip.y) + if in_modal { 10. } else { 8. }
+            ))
+            .w(px(bezel.w))
+            .h(px(if in_modal { 34. } else { 28. }))
+            .px(px(STAGE_BEZEL))
+            .opacity(opacity)
+            .when(in_modal, |d| {
+                d.rounded(px(8.))
+                    .bg(theme::alpha(rgb(0x141518), 0.92))
+                    .border_1()
+                    .border_color(theme::alpha(rgb(0xffffff), 0.10))
+            })
+            .items_center()
+            .justify_between()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(control_btn)
+                    .child(screenshot_btn),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(expand_btn)
+                    .child(display_menu)
+                    .child(div().w(px(1.)).h(px(12.)).mx(px(2.)).bg(divider_color))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(status_led)
+                            .child(power_btn),
+                    ),
+            )
+            .into_any_element()
+    }
+    fn controls(&self, entity: &Entity<Self>, now: Instant, cx: &App) -> Controls {
         let t = cx.palette();
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
@@ -228,7 +346,11 @@ impl CloudScreen {
         )
         .debug_selector(|| "cloud-screen-more-trigger".into())
         .small()
-        .color(if can_display_menu { muted_ink } else { subtle_ink })
+        .color(if can_display_menu {
+            muted_ink
+        } else {
+            subtle_ink
+        })
         .disabled(!can_display_menu)
         .label(tr("cloud.sandbox.screen.displayOptions"))
         .no_tooltip();
@@ -387,7 +509,11 @@ impl CloudScreen {
                 theme::alpha(rgb(0xffffff), 0.08),
                 theme::alpha(rgb(0xffffff), 0.16),
                 theme::alpha(rgb(0xffffff), 0.16),
-                if power_disabled { subtle_ink } else { muted_ink },
+                if power_disabled {
+                    subtle_ink
+                } else {
+                    muted_ink
+                },
             )
         } else {
             (
@@ -421,47 +547,15 @@ impl CloudScreen {
             .tooltip(tooltip(power_tip))
             .child(glyph::power_glyph(12.5, power_fg));
 
-        h_flex()
-            .id("cloud-screen-toolbar")
-            .debug_selector(|| "cloud-screen-toolbar".into())
-            .absolute()
-            .left(px(bezel.x - clip.x))
-            .top(px((bezel.bottom() - clip.y) + if in_modal { 10. } else { 8. }))
-            .w(px(bezel.w))
-            .h(px(if in_modal { 34. } else { 28. }))
-            .px(px(STAGE_BEZEL))
-            .opacity(opacity)
-            .when(in_modal, |d| {
-                d.rounded(px(8.))
-                    .bg(theme::alpha(rgb(0x141518), 0.92))
-                    .border_1()
-                    .border_color(theme::alpha(rgb(0xffffff), 0.10))
-            })
-            .items_center()
-            .justify_between()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(control_btn)
-                    .child(screenshot_btn),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(expand_btn)
-                    .child(display_menu)
-                    .child(div().w(px(1.)).h(px(12.)).mx(px(2.)).bg(divider_color))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(status_led)
-                            .child(power_btn),
-                    ),
-            )
-            .into_any_element()
+        Controls {
+            control_btn,
+            screenshot_btn: screenshot_btn.into_any_element(),
+            expand_btn: expand_btn.into_any_element(),
+            display_menu,
+            status_led: status_led.into_any_element(),
+            power_btn: power_btn.into_any_element(),
+            divider_color,
+            can_display_menu,
+        }
     }
 }

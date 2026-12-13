@@ -208,6 +208,7 @@ pub enum CloudHistoryEvent {
 }
 
 pub struct CloudHistory {
+    pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     scope: Option<Scope>,
     /// The Project and Web origin for "View code changes".
     link: Option<(String, String)>,
@@ -311,6 +312,7 @@ impl CloudHistory {
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.on_release(|s: &mut Self, cx| s.release(cx)).detach();
         Self {
+            drawer_skin: None,
             scope: None,
             link: None,
             request: 0,
@@ -1174,33 +1176,55 @@ impl CloudHistory {
             .text_color(if selected { t.text } else { t.muted })
             .child(lane_cell(&row, width, height, background, t.canvas, index))
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .overflow_hidden()
-                            .when(current, |d| {
-                                d.child(
-                                    Self::badge("HEAD".into(), None, t)
-                                        .debug_selector(|| "cloud-history-ref:HEAD".into()),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(20.))
-                                    .truncate()
-                                    .text_size(px(m.left.content))
-                                    .child(message.clone()),
+                if let Some(skin) = self
+                    .drawer_skin
+                    .as_ref()
+                    .filter(|s| s.custom(po_ui_templates::surface::Region::Record).is_some())
+                {
+                    let badges = h_flex()
+                        .gap(px(4.))
+                        .when(current, |d| {
+                            d.child(
+                                Self::badge("HEAD".into(), None, t)
+                                    .debug_selector(|| "cloud-history-ref:HEAD".into()),
                             )
-                            .children(labels),
+                        })
+                        .children(labels);
+                    skin.record(
+                        message.clone(),
+                        Some(badges.into_any_element()),
+                        Some(trailing),
                     )
-                    .child(trailing),
+                } else {
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .overflow_hidden()
+                                .when(current, |d| {
+                                    d.child(
+                                        Self::badge("HEAD".into(), None, t)
+                                            .debug_selector(|| "cloud-history-ref:HEAD".into()),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(20.))
+                                        .truncate()
+                                        .text_size(px(m.left.content))
+                                        .child(message.clone()),
+                                )
+                                .children(labels),
+                        )
+                        .child(trailing)
+                        .into_any_element()
+                },
             );
         let item = if row.commit {
             let id = row.id.clone();
@@ -1434,6 +1458,31 @@ impl Render for CloudHistory {
                         .on_click(cx.listener(|s, _, _, cx| s.load_more(cx))),
                 )
         });
+        use po_ui_templates::surface::{Region, Slot};
+        if let Some(skin) = &self.drawer_skin
+            && skin.custom(Region::History).is_some()
+        {
+            let mut elements = vec![
+                (Slot::HistoryToolbar, header.into_any_element()),
+                (
+                    Slot::HistoryViewport,
+                    v_flex()
+                        .size_full()
+                        .min_h_0()
+                        .child(content)
+                        .into_any_element(),
+                ),
+            ];
+            if let Some(footer) = footer {
+                elements.push((Slot::HistoryFooter, footer.into_any_element()));
+            }
+            return skin
+                .page(Region::History, elements)
+                .id("cloud-history")
+                .track_focus(&self.focus)
+                .text_color(t.text)
+                .debug_selector(|| "drawer-history-page".into());
+        }
         v_flex()
             .id("cloud-history")
             .track_focus(&self.focus)
@@ -1722,6 +1771,17 @@ mod component_tests {
     /// its detail.
     #[gpui::test]
     fn the_page_draws_as_a_lane_graph_with_buttons_for_commits_only(cx: &mut gpui::TestAppContext) {
+        check_graph(cx, false);
+    }
+
+    #[gpui::test]
+    fn afterglow_cloud_records_preserve_lane_markers_and_commit_identity(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        check_graph(cx, true);
+    }
+
+    fn check_graph(cx: &mut gpui::TestAppContext, custom: bool) {
         use gpui_kit::test::TestQueryExt as _;
         cx.executor().allow_parking();
         crate::localization::set_current("en");
@@ -1761,6 +1821,15 @@ mod component_tests {
             view.read_with(cx, |h, _| !h.loading && !h.graph.is_empty())
         });
         draw(vcx);
+        if custom {
+            view.update(vcx, |h, cx| {
+                h.drawer_skin = Some(crate::features::ui_templates::afterglow_skin());
+                cx.notify();
+            });
+            draw(vcx);
+            assert!(vcx.debug_bounds("drawer-history-page").is_some());
+            assert!(vcx.debug_bounds("drawer-history-record").is_some());
+        }
         let rows = view.read_with(vcx, |h, _| h.graph.clone());
         assert_eq!(rows.len(), 3, "two commits and the tag outside the page");
         for (index, row) in rows.iter().enumerate() {

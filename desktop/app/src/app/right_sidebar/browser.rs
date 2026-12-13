@@ -26,6 +26,7 @@ pub(super) enum BrowserPaneEvent {
 
 /// Live web preview pane hosted inside ADE View's Right Sidebar.
 pub(super) struct BrowserPane {
+    pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     url: Option<String>,
     frame: Entity<WebFrame>,
 }
@@ -36,7 +37,11 @@ impl BrowserPane {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let dark = cx.palette().dark;
         let frame = cx.new(|_| WebFrame::new(None, dark));
-        Self { url: None, frame }
+        Self {
+            url: None,
+            frame,
+            skin: crate::features::ui_templates::official(),
+        }
     }
 
     /// Loads `url` (`http://` or `https://`) in the embedded WebView.
@@ -116,20 +121,11 @@ impl Render for BrowserPane {
                 .child(Icon::new(icon).with_size(px(14.)).stroke(1.8))
         };
 
-        let toolbar = h_flex()
-            .id("context-browser-bar")
-            .debug_selector(|| "context-browser-bar".into())
-            .w_full()
-            .h(px(40.))
-            .flex_shrink_0()
-            .px(px(8.))
-            .gap(px(6.))
-            .items_center()
-            .bg(t.canvas)
-            .border_b_1()
-            .border_color(t.divider)
-            .child(
-                h_flex()
+        use po_ui_templates::surface::{Region, Slot};
+        let buttons = [
+            (
+                Slot::Back,
+                (h_flex()
                     .id("context-browser-back")
                     .debug_selector(|| "context-browser-back".into())
                     .flex_shrink_0()
@@ -149,10 +145,12 @@ impl Render for BrowserPane {
                             .line_height(px(theme::ty().right.caption_line_height))
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr("puppytwo.inspector.files")),
-                    ),
-            )
-            .child(
-                h_flex()
+                    ))
+                .into_any_element(),
+            ),
+            (
+                Slot::UrlLabel,
+                (h_flex()
                     .id("context-browser-url")
                     .debug_selector(|| "context-browser-url".into())
                     .flex_1()
@@ -179,17 +177,21 @@ impl Render for BrowserPane {
                             .line_height(px(theme::ty().left.line_height))
                             .text_color(t.muted)
                             .child(display),
-                    ),
-            )
-            .child(
-                icon_btn("context-browser-reload", "refresh-cw", None).on_click(cx.listener(
+                    ))
+                .into_any_element(),
+            ),
+            (
+                Slot::Reload,
+                (icon_btn("context-browser-reload", "refresh-cw", None).on_click(cx.listener(
                     |s, _, _, cx| {
                         s.frame.update(cx, |frame, _| frame.reload());
                     },
-                )),
-            )
-            .child(
-                icon_btn(
+                )))
+                .into_any_element(),
+            ),
+            (
+                Slot::OpenExternal,
+                (icon_btn(
                     "context-browser-open-external",
                     "external-link",
                     Some(tr("native.web.openInBrowser").into()),
@@ -198,8 +200,35 @@ impl Render for BrowserPane {
                     if !external_url.is_empty() {
                         cx.open_url(&external_url);
                     }
-                }),
-            );
+                }))
+                .into_any_element(),
+            ),
+        ];
+        if self.skin.custom(Region::Browser).is_some() {
+            return self
+                .skin
+                .page(
+                    Region::Browser,
+                    buttons
+                        .into_iter()
+                        .chain([(Slot::BrowserViewport, self.frame.clone().into_any_element())]),
+                )
+                .id("context-browser-pane")
+                .debug_selector(|| "context-browser-pane".into());
+        }
+        let toolbar = h_flex()
+            .id("context-browser-bar")
+            .debug_selector(|| "context-browser-bar".into())
+            .w_full()
+            .h(px(40.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .gap(px(6.))
+            .items_center()
+            .bg(t.canvas)
+            .border_b_1()
+            .border_color(t.divider)
+            .children(buttons.into_iter().map(|(_, e)| e));
 
         v_flex()
             .id("context-browser-pane")

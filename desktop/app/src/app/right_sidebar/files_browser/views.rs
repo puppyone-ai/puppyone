@@ -47,17 +47,22 @@ use std::{path::PathBuf, time::Instant};
 const LIST_ROW_HEIGHT: f32 = 30.;
 
 impl FilesBrowser {
+    fn entry_selected(&self, path: &std::path::Path, cx: &App) -> bool {
+        let tree = self.session.read(cx).tree();
+        tree.selected == path || tree.selection.contains(path)
+    }
     /// Only the visible record is rendered. The surrounding hit target keeps
     /// the original path, drag payload, native menu and open operation.
     fn file_card(
         &self,
         name: &str,
-        folder: bool,
-        empty: bool,
+        kind: (bool, bool),
+        selected: bool,
         info: &str,
         theme: &str,
         pose: Option<TilePose>,
     ) -> Option<AnyElement> {
+        let (folder, empty) = kind;
         let root = self.skin.root(Region::FileCard);
         if root.find(Slot::FileItemBody).is_some() {
             return None;
@@ -89,6 +94,13 @@ impl FilesBrowser {
         });
         Some(
             parts::group(root)
+                .when_some(root.states.hover.map(gpui::rgba), |d, c| {
+                    d.hover(move |s| s.bg(c))
+                })
+                .when_some(
+                    root.states.selected.filter(|_| selected).map(gpui::rgba),
+                    |d, c| d.bg(c),
+                )
                 .w_full()
                 .overflow_hidden()
                 .children(children)
@@ -706,8 +718,8 @@ impl FilesBrowser {
                         };
                         let custom = s.file_card(
                             &entry.name,
-                            entry.folder,
-                            entry.folder_empty,
+                            (entry.folder, entry.folder_empty),
+                            s.entry_selected(&entry.path, cx),
                             &entry.size_text,
                             &icon_theme,
                             Some(pose),
@@ -911,8 +923,8 @@ impl FilesBrowser {
                     let context_path = path.clone();
                     let custom = s.file_card(
                         &name,
-                        folder,
-                        folder_empty,
+                        (folder, folder_empty),
+                        s.entry_selected(&path, cx),
                         &([date_text.clone(), size_text.clone()]
                             .into_iter()
                             .filter(|s| !s.is_empty())
@@ -1100,8 +1112,8 @@ impl FilesBrowser {
                     let context_path = path.clone();
                     let custom = s.file_card(
                         &name,
-                        folder,
-                        folder_empty,
+                        (folder, folder_empty),
+                        s.entry_selected(&path, cx),
                         &(location.clone()),
                         &icon_theme,
                         None,
@@ -1218,6 +1230,14 @@ impl FilesBrowser {
             .into_any_element()
     }
 
+    pub(super) fn file_notice(&self, body: AnyElement) -> AnyElement {
+        if self.skin.custom(Region::FileState).is_none() {
+            return body;
+        }
+        self.skin
+            .page(Region::FileState, [(Slot::NoticeBody, body)])
+            .into_any_element()
+    }
     /// Centered loading mark shown at frame 0 while cold-switching to a
     /// different Machine whose file tree is not cached yet.
     pub(super) fn render_switching_skeleton(
@@ -1231,75 +1251,32 @@ impl FilesBrowser {
             &[("machine", Arg::from(machine_label.as_str()))],
         );
 
-        div()
-            .id("ade-files-switching")
-            .debug_selector(|| "ade-files-switching".into())
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                LoadingMark::new("ade-files-switching-loading")
-                    .area()
-                    .size(LoaderSize::Md)
-                    .tone(Tone::Neutral)
-                    .label(status),
-            )
-            .into_any_element()
+        self.file_notice(
+            div()
+                .id("ade-files-switching")
+                .debug_selector(|| "ade-files-switching".into())
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    LoadingMark::new("ade-files-switching-loading")
+                        .area()
+                        .size(LoaderSize::Md)
+                        .tone(Tone::Neutral)
+                        .label(status),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_switching_error(&self, err: String, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty();
-        v_flex()
-            .id("ade-files-switching-error")
-            .debug_selector(|| "ade-files-switching-error".into())
-            .size_full()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .gap(px(8.))
-            .child(
-                div()
-                    .max_w(px(280.))
-                    .text_center()
-                    .text_size(px(ty.right.meta))
-                    .line_height(px(ty.right.meta_line_height))
-                    .text_color(t.danger)
-                    .child(err),
-            )
-            .into_any_element()
-    }
-
-    /// Quiet loading / empty / error body when a folder is reading or has no items.
-    pub(super) fn render_state_body(
-        &self,
-        loading: bool,
-        error: Option<String>,
-        filtered: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = cx.palette();
-        let ty = theme::ty();
-        if loading {
-            return v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
-                .child(
-                    div()
-                        .text_size(px(ty.left.meta))
-                        .line_height(px(ty.right.caption_line_height))
-                        .text_color(t.muted)
-                        .child(tr("ade.files.loading")),
-                )
-                .into_any_element();
-        }
-        if let Some(err) = error {
-            let retry_path = self.nav.current.clone();
-            return v_flex()
+        self.file_notice(
+            v_flex()
+                .id("ade-files-switching-error")
+                .debug_selector(|| "ade-files-switching-error".into())
                 .size_full()
                 .items_center()
                 .justify_center()
@@ -1314,40 +1291,101 @@ impl FilesBrowser {
                         .text_color(t.danger)
                         .child(err),
                 )
-                .child(
-                    div()
-                        .id("ade-files-retry")
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .bg(t.hover)
-                        .text_size(px(ty.right.caption))
-                        .line_height(px(ty.right.caption_line_height))
-                        .text_color(t.text)
-                        .cursor(theme::clickable_cursor())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.retry_current_folder(&retry_path, cx);
-                        }))
-                        .child(tr("common.action.retry")),
-                )
+                .into_any_element(),
+        )
+    }
+
+    /// Quiet loading / empty / error body when a folder is reading or has no items.
+    pub(super) fn render_state_body(
+        &self,
+        loading: bool,
+        error: Option<String>,
+        filtered: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = cx.palette();
+        let ty = theme::ty();
+        if loading {
+            return self.file_notice(
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
+                    .child(
+                        div()
+                            .text_size(px(ty.left.meta))
+                            .line_height(px(ty.right.caption_line_height))
+                            .text_color(t.muted)
+                            .child(tr("ade.files.loading")),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if let Some(err) = error {
+            let retry_path = self.nav.current.clone();
+            let retry = div()
+                .id("ade-files-retry")
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .bg(t.hover)
+                .text_size(px(ty.right.caption))
+                .line_height(px(ty.right.caption_line_height))
+                .text_color(t.text)
+                .cursor(theme::clickable_cursor())
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.retry_current_folder(&retry_path, cx);
+                }))
+                .child(tr("common.action.retry"))
+                .debug_selector(|| "ade-files-retry".into())
+                .into_any_element();
+            let detail = div()
+                .max_w(px(280.))
+                .text_center()
+                .text_size(px(ty.right.meta))
+                .line_height(px(ty.right.meta_line_height))
+                .text_color(t.danger)
+                .child(err)
+                .into_any_element();
+            if self.skin.custom(Region::FileState).is_some() {
+                return self
+                    .skin
+                    .page(
+                        Region::FileState,
+                        [(Slot::NoticeBody, detail), (Slot::NoticeAction, retry)],
+                    )
+                    .into_any_element();
+            }
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .gap(px(8.))
+                .child(detail)
+                .child(retry)
                 .into_any_element();
         }
         if !filtered {
             return self.render_empty_state(self.nav.current.clone(), cx);
         }
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .child(
-                div()
-                    .text_size(px(ty.right.meta))
-                    .line_height(px(ty.right.meta_line_height))
-                    .text_color(t.subtle)
-                    .child(tr("ade.files.noMatches")),
-            )
-            .into_any_element()
+        self.file_notice(
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .child(
+                    div()
+                        .text_size(px(ty.right.meta))
+                        .line_height(px(ty.right.meta_line_height))
+                        .text_color(t.subtle)
+                        .child(tr("ade.files.noMatches")),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -1449,8 +1487,8 @@ impl UniformListDecoration for ExitingTilesDecoration {
             let pose = s.tile_motions.pose(&entry.path, self.now);
             let custom = s.file_card(
                 &entry.name,
-                entry.folder,
-                entry.folder_empty,
+                (entry.folder, entry.folder_empty),
+                s.entry_selected(&entry.path, cx),
                 &entry.size_text,
                 &icon_theme,
                 Some(pose),

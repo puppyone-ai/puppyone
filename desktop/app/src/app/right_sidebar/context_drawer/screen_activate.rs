@@ -56,52 +56,47 @@ impl ContextDrawer {
             )
         };
 
-        let mut view = v_flex()
-            .id("inspector-screen-activate")
-            .debug_selector(|| "inspector-screen-activate".into())
-            .size_full()
-            .bg(t.canvas)
+        use po_ui_templates::surface::{Region, Slot};
+        let skin = self.files_browser.read(cx).skin.clone();
+        let custom = skin.custom(Region::ScreenActivation);
+        let icon = div()
+            .size(px(48.))
+            .rounded(px(12.))
+            .bg(badge_bg)
+            .border_1()
+            .border_color(t.divider)
+            .flex()
             .items_center()
             .justify_center()
-            .p(px(28.))
-            .gap(px(12.))
             .child(
-                div()
-                    .size(px(48.))
-                    .rounded(px(12.))
-                    .bg(badge_bg)
-                    .border_1()
-                    .border_color(t.divider)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new("monitor")
-                            .with_size(px(22.))
-                            .stroke(1.5)
-                            .color(t.muted),
-                    ),
+                Icon::new("monitor")
+                    .with_size(px(22.))
+                    .stroke(1.5)
+                    .color(t.muted),
             )
-            .child(
-                div()
-                    .max_w(px(280.))
-                    .text_center()
-                    .text_size(px(ty.right.content))
-                    .line_height(px(ty.right.control_line_height))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .max_w(px(300.))
-                    .text_center()
-                    .text_size(px(ty.right.meta))
-                    .line_height(px(ty.right.meta_line_height))
-                    .text_color(t.muted)
-                    .child(detail),
-            );
-
+            .into_any_element();
+        let heading = div()
+            .max_w(px(280.))
+            .text_center()
+            .text_size(px(ty.right.content))
+            .line_height(px(ty.right.control_line_height))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.text)
+            .child(title)
+            .into_any_element();
+        let body = div()
+            .max_w(px(300.))
+            .text_center()
+            .text_size(px(ty.right.meta))
+            .line_height(px(ty.right.meta_line_height))
+            .text_color(t.muted)
+            .child(detail)
+            .into_any_element();
+        let mut items = vec![
+            (Slot::NoticeIcon, icon),
+            (Slot::NoticeTitle, heading),
+            (Slot::NoticeDetail, body),
+        ];
         if has_target {
             let cta = if needs_plan && !activating {
                 Button::new("inspector-upgrade-screen")
@@ -128,7 +123,10 @@ impl ContextDrawer {
                     }))
                     .into_any_element()
             };
-            view = view.child(div().pt(px(4.)).child(cta));
+            items.push((
+                Slot::NoticeAction,
+                div().pt(px(4.)).child(cta).into_any_element(),
+            ));
         }
 
         if let Some(err) = install_error
@@ -140,7 +138,8 @@ impl ContextDrawer {
                 SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                 SandboxError::Failed => tr("cloud.settings.computer.failed"),
             };
-            view = view.child(
+            items.push((
+                Slot::NoticeError,
                 div()
                     .id("inspector-screen-install-error")
                     .debug_selector(|| "inspector-screen-install-error".into())
@@ -150,10 +149,25 @@ impl ContextDrawer {
                     .text_size(px(ty.right.caption))
                     .line_height(px(ty.right.caption_line_height))
                     .text_color(t.danger)
-                    .child(err_msg),
-            );
+                    .child(err_msg)
+                    .into_any_element(),
+            ));
         }
 
-        view.into_any_element()
+        let view = if custom.is_some() {
+            skin.page(Region::ScreenActivation, items)
+        } else {
+            v_flex()
+                .size_full()
+                .bg(t.canvas)
+                .items_center()
+                .justify_center()
+                .p(px(28.))
+                .gap(px(12.))
+                .children(items.into_iter().map(|(_, e)| e))
+        };
+        view.id("inspector-screen-activate")
+            .debug_selector(|| "inspector-screen-activate".into())
+            .into_any_element()
     }
 }

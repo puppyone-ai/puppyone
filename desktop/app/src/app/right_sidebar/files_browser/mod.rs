@@ -592,7 +592,11 @@ impl Render for FilesBrowser {
                     s.close_search(window, cx);
                 }
             }));
+        let frame = frame
+            .relative()
+            .children(self.skin.page_background(Region::Files));
         root.paint
+            .without_background()
             .apply(frame, false)
             .children(self.render_page(view_mode, root_name, body, cx))
             .into_any_element()

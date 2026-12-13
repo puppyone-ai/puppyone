@@ -13,14 +13,19 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::{base::{h_flex, v_flex}, component::Sizable as _};
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::Sizable as _,
+};
 use std::path::PathBuf;
 
 impl ContextDrawer {
     /// Unified Row 2 nav bar (`h(38.)`, `<` `>` + `›` breadcrumb path) matching
     /// `FilesBrowser::render_toolbar` pixel-for-pixel so opening an MD, image, or
     /// any file never morphs the header path format into a separate back bar.
-    pub(super) fn render_preview_path(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_preview(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        use crate::documents::SaveStatus;
+        use po_ui_templates::surface::{Region, Slot};
         let t = cx.palette();
         let ty = theme::ty();
         let hover_bg = if t.agent_stage {
@@ -223,7 +228,48 @@ impl ContextDrawer {
             trail = trail.child(seg.child(label));
         }
 
-        h_flex()
+        let skin = self.files_browser.read(cx).skin.clone();
+        let editor = self.context.editor.clone().into_any_element();
+        if skin.custom(Region::Preview).is_some() {
+            let mut items = vec![
+                (Slot::Back, back_btn.into_any_element()),
+                (Slot::Forward, fwd_btn.into_any_element()),
+                (Slot::Breadcrumb, trail.into_any_element()),
+                (
+                    Slot::FileName,
+                    div()
+                        .truncate()
+                        .child(
+                            relative
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                        .into_any_element(),
+                ),
+                (Slot::EditorViewport, editor),
+            ];
+            let docs = self.context.docs.read(cx);
+            if docs.loading_active_pane().is_none()
+                && let Some(f) = docs.slot(docs.active_slot())
+            {
+                let key = match f.save_status() {
+                    SaveStatus::Clean => None,
+                    SaveStatus::Saving => Some("editor.save.saving"),
+                    SaveStatus::Saved => Some("editor.save.saved"),
+                    SaveStatus::Failed => Some("editor.save.failed"),
+                };
+                if let Some(key) = key {
+                    items.push((Slot::SaveStatus, div().child(tr(key)).into_any_element()));
+                }
+            }
+            return skin
+                .page(Region::Preview, items)
+                .debug_selector(|| "context-preview-bar".into())
+                .into_any_element();
+        }
+        let bar = h_flex()
             .id("context-preview-bar")
             .debug_selector(|| "context-preview-bar".into())
             .w_full()
@@ -235,14 +281,19 @@ impl ContextDrawer {
             .bg(t.canvas)
             .child(back_btn)
             .child(fwd_btn)
-            .child(trail)
+            .child(trail);
+        v_flex()
+            .size_full()
+            .bg(t.canvas)
+            .child(bar)
+            .child(div().relative().flex_1().min_h_0().w_full().child(editor))
             .into_any_element()
     }
 
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty();
-        v_flex()
+        let placeholder = v_flex()
             .id("inspector-empty-preview")
             .debug_selector(|| "inspector-empty-preview".into())
             .size_full()
@@ -273,6 +324,23 @@ impl ContextDrawer {
                     .label(tr("puppytwo.inspector.browseFiles"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles))),
             )
-            .into_any_element()
+            .into_any_element();
+        let skin = self.files_browser.read(cx).skin.clone();
+        if skin
+            .custom(po_ui_templates::surface::Region::Preview)
+            .is_none()
+        {
+            return placeholder;
+        }
+        use po_ui_templates::surface::{Region, Slot};
+        let back = Button::new("context-preview-back")
+            .label(tr("puppytwo.inspector.files"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)))
+            .into_any_element();
+        skin.page(
+            Region::Preview,
+            [(Slot::Back, back), (Slot::EditorViewport, placeholder)],
+        )
+        .into_any_element()
     }
 }

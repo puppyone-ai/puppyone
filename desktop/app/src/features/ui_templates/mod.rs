@@ -15,7 +15,7 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, studio_skin};
 mod load;
 mod parts;
-pub(crate) use parts::{children, decorate, group, label, viewport};
+pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
 pub(crate) use skin::{Skin, background, official};
 mod watch;

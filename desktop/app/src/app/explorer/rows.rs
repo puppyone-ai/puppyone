@@ -85,6 +85,17 @@ impl Explorer {
         .detach();
         cx.notify();
     }
+    pub(super) fn tree_stride(&self) -> f32 {
+        self.drawer_skin
+            .as_ref()
+            .and_then(|skin| {
+                skin.root(po_ui_templates::surface::Region::FileTree)
+                    .paint
+                    .height_px()
+            })
+            .map_or_else(theme::sidebar_stride, |h| f32::from(h) + 2.)
+    }
+
     /// One stride of the virtual list: a row inside its 1px block margins
     /// (`uniform_list` measures items without their margins), offset or
     /// clipped while the disclosure motion runs. `ghosts`: this slot also
@@ -95,7 +106,7 @@ impl Explorer {
         ghosts: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let stride = theme::sidebar_stride();
+        let stride = self.tree_stride();
         let item = self.session.read(cx).tree().rows.get(index).cloned();
         let (row, frame) = match item {
             Some(item) => (self.tree_row(index, item, cx), self.motion.row(index)),
@@ -127,7 +138,7 @@ impl Explorer {
     /// Rows that just went away, in their old slots from `anchor` to the end
     /// of the viewport, each clipped to its remaining share (inert).
     fn ghost_rows(&self, anchor: usize, cx: &App) -> Vec<AnyElement> {
-        let stride = theme::sidebar_stride();
+        let stride = self.tree_stride();
         let slots = (self.host.frame.h / stride).ceil() as usize + 2;
         self.motion
             .ghosts(anchor.saturating_sub(1)..anchor + slots)
@@ -168,6 +179,85 @@ impl Explorer {
             .dimmed(cut)
             .indent((item.depth as f32 * metric::TREE_INDENT).min((width - 64.).max(0.)));
         let show_file_icons = self.preferences.read(cx).state.show_file_icons;
+        if let Some(root) = self
+            .drawer_skin
+            .as_ref()
+            .and_then(|skin| skin.custom(po_ui_templates::surface::Region::FileTree))
+        {
+            use crate::features::ui_templates as parts;
+            use po_ui_templates::surface::Slot;
+            let elements = parts::children(root, |n| {
+                Some(match n.slot {
+                    Slot::TreeIndent => {
+                        let indent = n
+                            .paint
+                            .width_px()
+                            .map(f32::from)
+                            .unwrap_or(metric::TREE_INDENT);
+                        div()
+                            .w(px((item.depth as f32 * indent).min((width - 64.).max(0.))))
+                            .flex_none()
+                            .into_any_element()
+                    }
+                    Slot::Expand if item.folder => {
+                        let open = turn.unwrap_or(if item.expanded { 1. } else { 0. });
+                        parts::decorate(
+                            n,
+                            Icon::product(crate::ui::components::ProductIcon::Disclosure)
+                                .rotate(open * std::f32::consts::FRAC_PI_2)
+                                .xsmall()
+                                .into_any_element(),
+                        )
+                    }
+                    Slot::FileIcon if show_file_icons => {
+                        let icon = if item.folder {
+                            FileIcon::folder(icon_theme.clone())
+                        } else {
+                            FileIcon::file(item.name.clone(), icon_theme.clone())
+                        };
+                        parts::decorate(
+                            n,
+                            div()
+                                .debug_selector(|| {
+                                    format!("tree-row-glyph:{}", item.path.display())
+                                })
+                                .child(icon)
+                                .into_any_element(),
+                        )
+                    }
+                    Slot::FileName => div()
+                        .flex_1()
+                        .min_w_0()
+                        .debug_selector(|| format!("tree-row-name:{}", item.path.display()))
+                        .child(parts::label(n, item.display.clone()))
+                        .into_any_element(),
+                    Slot::FileInfo => parts::label(n, item.extension.clone()?),
+                    _ => return None,
+                })
+            });
+            let tree = &self.session.read(cx).tree();
+            let selected = !self.host.screen_active
+                && (tree.selected == item.path || tree.selection.contains(&item.path));
+            let mut styled = root.paint.apply(row.indent(0.), false);
+            if let Some(color) = root.states.selected.filter(|_| selected).map(gpui::rgba) {
+                styled = styled.bg(color);
+            }
+            if let Some(color) = root.states.hover.map(gpui::rgba) {
+                styled = styled.hover_tint(color);
+            }
+            return styled.child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .flex_1()
+                    .items_center()
+                    .overflow_hidden()
+                    .when(root.slot == Slot::Column, |d| d.flex_col())
+                    .gap(px(root.gap as f32))
+                    .when(cut, |d| d.opacity(0.48))
+                    .children(elements),
+            );
+        }
         // `TreeDisclosureMarker` (12px, opacity .82), turning with the
         // disclosure for folders (arrow replaces folder glyph in Tree view),
         // or the file glyph for files.

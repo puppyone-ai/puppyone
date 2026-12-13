@@ -91,10 +91,17 @@ pub fn aspect(frame: Option<(u32, u32)>) -> f32 {
 /// `STAGE_BEZEL` on top/left/right/bottom so the sidebar-to-screen padding itself
 /// forms the flush Mac-style black bezel, leaving room below for the toolbar.
 pub fn on_stage(stage: Rect, aspect: f32) -> Rect {
+    fit_stage(stage, aspect, STAGE_BOTTOM_RESERVE)
+}
+
+fn fit_stage(stage: Rect, aspect: f32, reserve: f32) -> Rect {
     let side = STAGE_BEZEL;
     let top = STAGE_BEZEL;
-    let bottom = STAGE_BOTTOM_RESERVE + STAGE_BEZEL;
-    let (room_w, room_h) = ((stage.w - 2. * side).max(1.), (stage.h - top - bottom).max(1.));
+    let bottom = reserve + STAGE_BEZEL;
+    let (room_w, room_h) = (
+        (stage.w - 2. * side).max(1.),
+        (stage.h - top - bottom).max(1.),
+    );
     let (w, h) = if room_h / room_w > aspect {
         (room_w, room_w * aspect)
     } else {
@@ -114,7 +121,10 @@ pub fn on_stage_modal(window: Rect, aspect: f32) -> Rect {
     let side = MODAL_PAD_X + STAGE_BEZEL;
     let top = MODAL_PAD_TOP + STAGE_BEZEL;
     let bottom = MODAL_PAD_BOTTOM + STAGE_BEZEL;
-    let (room_w, room_h) = ((window.w - 2. * side).max(1.), (window.h - top - bottom).max(1.));
+    let (room_w, room_h) = (
+        (window.w - 2. * side).max(1.),
+        (window.h - top - bottom).max(1.),
+    );
     let (w, h) = if room_h / room_w > aspect {
         (room_w, room_w * aspect)
     } else {
@@ -154,6 +164,16 @@ impl Pose {
     /// desktop at `aspect`.
     pub fn at(place: Place, stage: Rect, aspect: f32) -> Self {
         Self::at_rect(place, on_stage(stage, aspect))
+    }
+
+    /// Templated controls have already consumed their own layout space.
+    pub fn in_drawer(stage: Rect, aspect: f32, separate_controls: bool) -> Self {
+        if !separate_controls {
+            return Self::at(Place::Stage, stage, aspect);
+        }
+        let mut display = fit_stage(stage, aspect, 0.);
+        display.y = (stage.y + (stage.h - display.h) / 2.).round();
+        Self::at_rect(Place::Stage, display)
     }
 
     pub fn at_modal(place: Place, window: Rect, aspect: f32) -> Self {
@@ -374,8 +394,14 @@ mod unit_tests {
             assert_eq!(bezel.y, stage.y);
             assert_eq!(bezel.w, stage.w);
             assert!(screen.x >= stage.x + STAGE_BEZEL - 0.5, "{screen:?}");
-            assert!((screen.y - (stage.y + STAGE_BEZEL)).abs() <= 0.5, "{screen:?}");
-            assert!(screen.right() <= stage.right() - STAGE_BEZEL + 0.5, "{screen:?}");
+            assert!(
+                (screen.y - (stage.y + STAGE_BEZEL)).abs() <= 0.5,
+                "{screen:?}"
+            );
+            assert!(
+                screen.right() <= stage.right() - STAGE_BEZEL + 0.5,
+                "{screen:?}"
+            );
             assert!(
                 bezel.bottom() <= stage.bottom() - STAGE_BOTTOM_RESERVE + 0.5,
                 "{bezel:?}"

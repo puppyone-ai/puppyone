@@ -40,6 +40,80 @@ impl Skin {
     pub fn root(&self, r: Region) -> &Node {
         &self.layout(r).root
     }
+
+    /// More specialized native layouts can opt into their existing grouped view.
+    pub fn custom(&self, region: Region) -> Option<&Node> {
+        let root = self.root(region);
+        root.find(Slot::NativeBody).is_none().then_some(root)
+    }
+    pub fn page(
+        &self,
+        region: Region,
+        elements: impl IntoIterator<Item = (Slot, AnyElement)>,
+    ) -> Div {
+        let root = self.root(region);
+        let frame = div()
+            .relative()
+            .flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .when(root.slot == Slot::Column, |d| d.flex_col())
+            .gap(px(root.gap as f32));
+        root.paint
+            .without_background()
+            .apply(frame, false)
+            .children(self.page_background(region))
+            .children(super::controls(root, elements))
+    }
+
+    /// Page colors also tint their wallpaper. Keep the original drawer's
+    /// solid base color behind its image for existing workbench themes.
+    pub fn page_background(&self, region: Region) -> Option<AnyElement> {
+        let background = self.background(region)?;
+        let node = self.root(region);
+        if let Some(tint) = node.paint.background.map(gpui::rgba)
+            && node.find(Slot::Wallpaper).is_some()
+        {
+            return Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(background)
+                    .child(div().absolute().inset_0().bg(tint))
+                    .into_any_element(),
+            );
+        }
+        Some(background)
+    }
+
+    /// The enclosing virtual list keeps its own hit target and line metrics.
+    pub fn record(
+        &self,
+        title: String,
+        meta: Option<AnyElement>,
+        status: Option<AnyElement>,
+    ) -> AnyElement {
+        let root = self.root(Region::Record);
+        let mut elements = vec![(
+            Slot::RecordTitle,
+            div().min_w_0().truncate().child(title).into_any_element(),
+        )];
+        if let Some(meta) = meta {
+            elements.push((Slot::RecordMeta, meta));
+        }
+        if let Some(status) = status {
+            elements.push((Slot::RecordStatus, status));
+        }
+        super::group(root)
+            .flex_1()
+            .overflow_hidden()
+            .debug_selector(|| "drawer-history-record".into())
+            .children(super::controls(root, elements))
+            .into_any_element()
+    }
+
     pub fn width(&self) -> f32 {
         self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
     }

@@ -88,6 +88,7 @@ impl ScreenLayout {
 }
 
 pub struct CloudScreen {
+    pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
     target: Option<SandboxTarget>,
@@ -181,6 +182,7 @@ impl CloudScreen {
             .detach();
 
         Self {
+            drawer_skin: None,
             preferences,
             focus,
             target: None,
@@ -810,13 +812,40 @@ impl CloudScreen {
         }
     }
 
+    fn render_in_drawer(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
+        if !self.shown || stage.w <= 2. * motion::STAGE_BEZEL || stage.h <= 2. * motion::STAGE_BEZEL
+        {
+            return None;
+        }
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        let split = self
+            .drawer_skin
+            .as_ref()?
+            .custom(po_ui_templates::surface::Region::Screen)
+            .is_some();
+        let pose = Pose::in_drawer(stage, aspect, split);
+        let layout = ScreenLayout {
+            stage,
+            shown: Some(Shown {
+                pose,
+                place: Place::Stage,
+                moving: false,
+                crosses: false,
+            }),
+            effects_active: false,
+        };
+        self.render_live(entity, &layout, cx)
+    }
+
     /// Where the screen is this frame over the main area at `stage`.
     /// Samples the motion, so the window calls it once per frame.
     pub fn layout(&self, stage: Rect, animate: bool, cx: &App) -> ScreenLayout {
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
         let now = Instant::now();
         let ready = self.surface_ready(cx);
-        let shown = if ready {
+        // A templated viewport is measured and painted in the same GPUI
+        // frame as its siblings. Only the lightbox remains a window overlay.
+        let shown = if ready && (self.drawer_skin.is_none() || self.expanded) {
             let place = if self.shown {
                 Place::Stage
             } else {
@@ -940,6 +969,10 @@ impl CloudScreen {
         if let Some(rect) = self.live_display_rect.get() {
             return Some(rect);
         }
+        if self.drawer_skin.is_some() && !self.expanded {
+            // No painted picture yet. Never map input to the previous layout.
+            return None;
+        }
         let stage = self.viewport_bounds?;
         let stage = Rect::new(
             f32::from(stage.origin.x),
@@ -956,7 +989,7 @@ impl CloudScreen {
     }
 
     /// The desktop pixel under `position`; none in the margin around it.
-    pub(super) fn pointer_at(&self, position: Point<Pixels>) -> Option<(u16, u16)> {
+    pub(crate) fn pointer_at(&self, position: Point<Pixels>) -> Option<(u16, u16)> {
         let screen = self.screen_bounds()?;
         let (x, y) = (f32::from(position.x), f32::from(position.y));
         if x < screen.x || y < screen.y || x >= screen.right() || y >= screen.bottom() {
@@ -1167,18 +1200,10 @@ impl Render for CloudScreen {
                     return self.render_notice(t, tr("cloud.sandbox.screen.preview-note"), None);
                 }
                 ScreenAvailability::PlanRequired => {
-                    return self.render_notice(
-                        t,
-                        tr("cloud.settings.computer.planRequired"),
-                        None,
-                    );
+                    return self.render_notice(t, tr("cloud.settings.computer.planRequired"), None);
                 }
                 ScreenAvailability::Install { pending: true } => {
-                    return self.render_notice(
-                        t,
-                        tr("cloud.sandbox.screen.install-pending"),
-                        None,
-                    );
+                    return self.render_notice(t, tr("cloud.sandbox.screen.install-pending"), None);
                 }
                 ScreenAvailability::Install { pending: false } => {
                     let btn = self.notice_button(
@@ -1212,14 +1237,18 @@ impl Render for CloudScreen {
         }
 
         let entity = cx.entity();
-        div()
+        if self.expanded && self.drawer_skin.is_some() {
+            // The modal owns focus and the only live toolbar while enlarged.
+            return div().size_full().into_any_element();
+        }
+        let input = div()
             .id("cloud-screen-stage")
             .debug_selector(|| "cloud-screen-stage".into())
             .track_focus(&self.focus)
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(t.canvas)
+            .when(self.drawer_skin.is_none(), |d| d.bg(t.canvas))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
@@ -1230,7 +1259,27 @@ impl Render for CloudScreen {
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
-            .on_modifiers_changed(cx.listener(Self::on_modifiers))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers));
+        if self.drawer_skin.is_some() {
+            let view = entity.clone();
+            let picture =
+                crate::ui::layout::with_bounds("screen-stage-measure", move |bounds, _, cx| {
+                    let screen = view.read(cx);
+                    screen.live_display_rect.set(None);
+                    let stage = Rect::new(
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                    );
+                    screen
+                        .render_in_drawer(&view, stage, cx)
+                        .unwrap_or_else(|| div().into_any_element())
+                })
+                .size_full();
+            return self.drawer_page(&entity, input.child(picture).into_any_element(), cx);
+        }
+        input
             .child(
                 canvas(
                     move |bounds, _, cx| {
