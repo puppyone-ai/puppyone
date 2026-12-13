@@ -16,6 +16,7 @@ mod lab;
 mod layout;
 mod menus;
 mod pane;
+mod pane_content;
 mod persistence;
 mod store;
 #[cfg(test)]
