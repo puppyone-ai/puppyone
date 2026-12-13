@@ -581,3 +581,87 @@ fn empty_markdown_shows_upright_placeholder_and_hides_on_input_ime_and_read_only
 
 #[path = "viewer_companion_tests.rs"]
 mod companion;
+
+#[gpui::test]
+fn reading_style_reflows_the_same_markdown_without_touching_edits_or_preedit(
+    cx: &mut TestAppContext,
+) {
+    use crate::file_bench::engines::view::decoration::Block;
+    let (host, cx) = dialect_surface(cx, None, "note.md");
+    let editor = host.read_with(cx, |h, _| {
+        h.surface.as_test_probe().unwrap().editor_view().unwrap()
+    });
+    let sample = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| {
+            let lines = e.decorations();
+            let Block::Line { style, .. } = &lines.blocks[0] else {
+                panic!("expected a paragraph")
+            };
+            (
+                e.surface().background,
+                style.text.size,
+                style.text.line_height_px(),
+                style.text.color,
+            )
+        })
+    };
+    let initial = sample(cx);
+    let insets = editor.read_with(cx, |e, _| e.surface().content);
+    // Native layout reserves a scrollbar on both sides of the reading rail.
+    let scrollbar = insets.left - insets.top;
+    let paper = rgb(0x1c1134);
+    let text = rgb(0xffd7ac);
+    let style = registry::ReadingStyle {
+        paper: Some(paper),
+        width: Some(521),
+        gutter: Some(28),
+        text: Some(text),
+        size: Some(19),
+        line_height: Some(31),
+        ..Default::default()
+    };
+    editor.update_in(cx, |view, w, cx| view.focus(w, cx));
+    cx.simulate_input("音轨 ");
+    draw(cx);
+    let state = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| (e.state().revision, e.state().selection))
+    };
+    let original = state(cx);
+    host.update_in(cx, |h, _, cx| h.surface.set_reading_style(style, cx));
+    draw(cx);
+    assert_eq!(state(cx), original);
+    assert_eq!(sample(cx), (paper, 19., 31., text));
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.surface().max_text_width, Some(521.));
+        assert_eq!(e.surface().content.top, 28.);
+        assert_eq!(e.surface().content.left, 28. + scrollbar);
+        assert_eq!(e.surface().content.right, 28. + scrollbar);
+    });
+    host.update_in(cx, |h, w, cx| h.surface.command(HostCommand::Source, w, cx));
+    draw(cx);
+    assert_eq!(sample(cx).0, initial.0);
+    editor.read_with(cx, |e, _| {
+        assert_ne!(e.surface().max_text_width, Some(521.));
+        assert_eq!(e.surface().content, insets);
+    });
+    host.update_in(cx, |h, w, cx| h.surface.command(HostCommand::Source, w, cx));
+    draw(cx);
+    assert_eq!(sample(cx), (paper, 19., 31., text));
+    host.update_in(cx, |h, w, cx| h.surface.undo(false, w, cx));
+    draw(cx);
+    host.read_with(cx, |h, cx| {
+        assert_eq!(h.surface.text(cx).as_deref(), Some(DIALECT_TEXT))
+    });
+    editor.update_in(cx, |view, w, cx| {
+        view.focus(w, cx);
+        view.replace_and_mark_text_in_range(None, "pinyin", None, w, cx);
+    });
+    let composing = state(cx);
+    host.update_in(cx, |h, _, cx| {
+        h.surface.set_reading_style(Default::default(), cx)
+    });
+    draw(cx);
+    assert_eq!(state(cx), composing);
+    host.read_with(cx, |h, cx| assert!(h.surface.composing(cx)));
+    assert_eq!(sample(cx), initial);
+}

@@ -56,6 +56,7 @@ use std::{
 
 pub struct MarkdownExtension {
     theme: MarkdownTheme,
+    pub(super) reading_style: crate::file_bench::registry::ReadingStyle,
     scale: Scale,
     /// Live preview (`false`: source mode).
     pub live: bool,
@@ -80,6 +81,7 @@ impl MarkdownExtension {
         sessions::install(&mut preview.features);
         Self {
             theme: MarkdownTheme::resolve(dark, scale),
+            reading_style: Default::default(),
             scale,
             live: true,
             live_flag: Rc::new(Cell::new(true)),
@@ -120,6 +122,8 @@ impl MarkdownExtension {
     fn pipeline_input(&self) -> PipelineInput<'_> {
         PipelineInput {
             theme: &self.theme,
+            reading_style: self.reading_style,
+            dialect: self.dialect,
             scale: self.scale,
             theme_key: self.theme_key,
             live: self.live,
@@ -244,6 +248,7 @@ impl EditorExtension for MarkdownExtension {
         read_only: bool,
     ) -> bool {
         let mut changed = false;
+        let mut restyled = false;
         if self.read_only != read_only {
             self.read_only = read_only;
             changed = true;
@@ -262,6 +267,13 @@ impl EditorExtension for MarkdownExtension {
                 && self.set_appearance(app.dark, app.scale)
             {
                 changed = true;
+            }
+            if let Some(style) = eff.downcast_ref::<crate::file_bench::registry::ReadingStyle>()
+                && self.reading_style != *style
+            {
+                self.reading_style = *style;
+                self.cache.borrow_mut().invalidate_presentation();
+                restyled = true;
             }
             if let Some(lp) = eff.downcast_ref::<SetLivePreview>()
                 && self.live != lp.0
@@ -282,15 +294,13 @@ impl EditorExtension for MarkdownExtension {
                 let after = references_fingerprint(&state.doc, &syntax, &plans, refs.0.as_ref());
                 self.references = refs.0.clone();
                 if before != after {
-                    let next_epoch = self.cache.borrow().config_epoch.wrapping_add(1);
-                    self.cache.borrow_mut().config_epoch = next_epoch;
+                    self.cache.borrow_mut().invalidate_presentation();
                     changed = true;
                 }
             }
             if let Some(assets) = eff.downcast_ref::<SetAssets>() {
                 self.assets = assets.0.clone();
-                let next_epoch = self.cache.borrow().config_epoch.wrapping_add(1);
-                self.cache.borrow_mut().config_epoch = next_epoch;
+                self.cache.borrow_mut().invalidate_presentation();
                 changed = true;
             }
         }
@@ -304,7 +314,7 @@ impl EditorExtension for MarkdownExtension {
             self.preview
                 .selection_changed(state, &syntax, true, false, self.read_only);
         }
-        changed
+        changed || restyled
     }
 
     fn filter_transaction(&self, tr: &mut Transaction, state: &EditorState, read_only: bool) {
@@ -342,20 +352,7 @@ impl EditorExtension for MarkdownExtension {
     }
 
     fn document_decoration_key(&self) -> u64 {
-        let cache = self.cache.borrow();
-        let mut h = DefaultHasher::new();
-        (
-            &self.preview.features,
-            self.live,
-            self.dialect,
-            self.scale as u8,
-            crate::file_bench::tokens::theme_key(),
-            crate::localization::current().code,
-            cache.config_epoch,
-            cache.pending_async.is_some(),
-        )
-            .hash(&mut h);
-        h.finish()
+        self.cache.borrow().document_key(&self.pipeline_input())
     }
 
     fn reveal_decoration_key(&self) -> u64 {
