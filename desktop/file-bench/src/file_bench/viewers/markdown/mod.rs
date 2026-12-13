@@ -45,6 +45,9 @@ pub use self::{
         },
     },
     extension::MarkdownExtension,
+    features::math::{
+        model::source_diagnostic as math_source_diagnostic, tex::convert as math_text,
+    },
     viewer::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID, open_markdown},
 };
 

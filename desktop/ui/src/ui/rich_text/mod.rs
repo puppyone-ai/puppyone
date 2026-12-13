@@ -10,6 +10,7 @@ mod boundary;
 mod element;
 mod geometry;
 mod host;
+mod objects;
 mod selection;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -20,6 +21,7 @@ pub use element::{
     RichTextRequestState, reset_text_layout_cache_stats, text_layout_cache_stats,
 };
 pub use host::DocumentSelectionHost;
+pub use objects::InlineReplacement;
 pub use selection::DocumentSelection;
 
 /// Leading padding of an inline reference chip: a thin space where the line

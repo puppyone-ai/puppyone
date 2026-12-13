@@ -172,7 +172,7 @@ fn flatten_inlines(inlines: &[Inline]) -> Vec<MdSpanInfo> {
 fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanInfo>) {
     for inline in inlines {
         match inline {
-            Inline::Text(text) => {
+            Inline::Text(text) | Inline::Math { raw: text, .. } => {
                 if !text.is_empty() {
                     out.push(MdSpanInfo {
                         text: text.clone(),

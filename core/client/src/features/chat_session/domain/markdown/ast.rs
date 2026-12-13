@@ -4,6 +4,11 @@
 pub enum Inline {
     Text(String),
     Code(String),
+    /// Keep the delimiters for selection, plain-text clients and errors.
+    Math {
+        raw: String,
+        display: bool,
+    },
     Strong(Vec<Inline>),
     Emphasis(Vec<Inline>),
     Strike(Vec<Inline>),
@@ -65,12 +70,27 @@ pub struct Item {
     pub blocks: Vec<Block>,
 }
 
+/// Strip only a matched delimiter pair. A `math` fence already contains
+/// bare TeX; its selected text should not acquire invented dollar signs.
+pub fn math_body(raw: &str, display: bool) -> &str {
+    let pairs = if display {
+        [("$$", "$$"), (r"\[", r"\]")]
+    } else {
+        [("$", "$"), (r"\(", r"\)")]
+    };
+    pairs
+        .into_iter()
+        .find_map(|(left, right)| raw.strip_prefix(left)?.strip_suffix(right))
+        .unwrap_or(raw)
+}
+
 /// Single-line plain text of an inline sequence (soft/hard breaks become spaces).
 pub fn plain(inlines: &[Inline]) -> String {
     inlines
         .iter()
         .map(|i| match i {
             Inline::Text(t) | Inline::Code(t) | Inline::FootnoteRef(t) => t.clone(),
+            Inline::Math { raw, .. } => raw.clone(),
             Inline::Image { alt, .. } => alt.clone(),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strike(c) | Inline::Link(_, c) => {
                 plain(c)
@@ -163,6 +183,7 @@ fn plain_preserve(inlines: &[Inline]) -> String {
         .iter()
         .map(|i| match i {
             Inline::Text(t) | Inline::Code(t) | Inline::FootnoteRef(t) => t.clone(),
+            Inline::Math { raw, .. } => raw.clone(),
             Inline::Image { alt, .. } => alt.clone(),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strike(c) | Inline::Link(_, c) => {
                 plain_preserve(c)

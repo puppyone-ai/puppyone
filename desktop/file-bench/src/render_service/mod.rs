@@ -568,7 +568,64 @@ fn page() -> String {
         .into()
 }
 
+// The cache is thread-local, but native views must die with their window,
+// before the main thread tears down the AppKit WebHost registries.
+struct HostLifetime;
+impl gpui::Global for HostLifetime {}
+
+fn observe_windows(cx: &mut App) {
+    if cx.has_global::<HostLifetime>() {
+        return;
+    }
+    cx.set_global(HostLifetime);
+    cx.on_window_closed(|cx, id| {
+        let removed = SERVICE.with_borrow_mut(|s| {
+            let host = s.hosts.remove(&id)?;
+            s.cooldowns.retain(|(window, _), _| *window != id);
+            for job in host.jobs.busy.iter().chain(&host.jobs.queue) {
+                if !s.has_in_flight(job.key)
+                    && matches!(
+                        s.cache.get(&job.key).map(|c| &c.state),
+                        Some(State::Pending)
+                    )
+                {
+                    s.cache.remove(&job.key);
+                }
+            }
+            Some(host)
+        });
+        if let Some(host) = removed {
+            let interrupted = host.jobs.busy.is_some() || !host.jobs.queue.is_empty();
+            drop(host);
+            if interrupted {
+                // A second window may have shared an in-flight drawing.
+                cx.refresh_windows();
+            }
+        }
+    })
+    .detach();
+    cx.on_app_quit(|_| {
+        drop(SERVICE.take());
+        std::future::ready(())
+    })
+    .detach();
+}
+
+#[cfg(feature = "dev-capture")]
+pub fn drawings_pending(window: &Window) -> bool {
+    SERVICE.with_borrow(|s| {
+        s.hosts
+            .get(&window.window_handle().window_id())
+            .is_some_and(|host| host.jobs.busy.is_some() || !host.jobs.queue.is_empty())
+    })
+}
+
 fn open_host(window: &mut Window, cx: &mut App) -> bool {
+    // Headless GPUI has no native parent for a WebView. Don't allocate one
+    // (or touch the platform UI thread) just to discover that during attach.
+    if raw_window_handle::HasWindowHandle::window_handle(window).is_err() {
+        return false;
+    }
     let (tx, rx) = async_channel::unbounded::<String>();
     let content = Content {
         root: None,
@@ -586,10 +643,9 @@ fn open_host(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     let window_id = window.window_handle().window_id();
-    let live: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
+    observe_windows(cx);
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        s.hosts.retain(|id, _| live.contains(id));
         s.hosts.insert(
             window_id,
             Host {
@@ -740,6 +796,15 @@ fn answered(window_id: WindowId, reply: Reply, cx: &mut App) {
             })
             .await;
         cx.update(|cx| {
+            // A window can close or time out during the native snapshot.
+            if !SERVICE.with_borrow(|s| {
+                s.hosts
+                    .get(&window_id)
+                    .and_then(|h| h.jobs.busy.as_ref())
+                    .is_some_and(|job| job.id == reply.id)
+            }) {
+                return;
+            }
             let state = match decoded {
                 Some(image) => {
                     let size = image.size(0);
@@ -783,8 +848,8 @@ pub(crate) fn payload_for_tests(request: &Request) -> String {
     payload(1, request)
 }
 
-#[cfg(test)]
-pub(crate) fn seed_ready_for_tests(request: &Request, rendered: Rendered) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed_ready_for_tests(request: &Request, rendered: Rendered) {
     let k = key(request);
     let size = rendered.image.size(0);
     let bytes = (size.width.0.max(1) as usize) * (size.height.0.max(1) as usize) * 4;
