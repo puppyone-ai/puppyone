@@ -660,6 +660,26 @@ fn check_tool_disclosures(cx: &mut TestAppContext, afterglow: bool) {
         .collect();
     assert_eq!(ids.len(), 2, "two steps");
     let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    // Settled, the two steps fold in place into one sentence that opens onto
+    // them.
+    let row = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        m.rows
+            .iter()
+            .find(|r| r.tool_group)
+            .map(|r| r.row.id.clone())
+            .expect("a tool group")
+    });
+    let work = cx
+        .debug_bounds(leak(format!("agent-work-fold:{row}")))
+        .expect("one sentence for the settled run");
+    assert!(
+        cx.debug_bounds(leak(format!("agent-step:{}", ids[0])))
+            .is_none(),
+        "folded, the steps are not drawn"
+    );
+    cx.simulate_click(work.center(), Modifiers::none());
+    draw(cx);
     let open = |cx: &mut VisualTestContext, id: &str| {
         let line = cx.debug_bounds(leak(format!("agent-step:{id}"))).unwrap();
         cx.simulate_click(line.center(), Modifiers::none());
@@ -1775,6 +1795,7 @@ fn work_inside_a_reply_sits_in_even_space_and_only_the_answer_has_a_footer(
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
     cx.update(|window, cx| {
         window.resize(size(px(900.), px(800.)));
         window.bounds_changed(cx);
@@ -1846,18 +1867,47 @@ fn work_inside_a_reply_sits_in_even_space_and_only_the_answer_has_a_footer(
         "the answer that ends the reply keeps its footer"
     );
 
+    // Settled, the two steps fold in place into one sentence.
+    let row = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        m.rows
+            .iter()
+            .find(|r| r.tool_group)
+            .map(|r| r.row.id.clone())
+            .expect("a tool group")
+    });
+    assert!(
+        cx.debug_bounds(leak(format!("agent-step:{first_step}")))
+            .is_none(),
+        "folded, the steps are not drawn"
+    );
     let before_body = bounds(cx, format!("agent-assistant-body:{before}"));
     let after_body = bounds(cx, format!("agent-assistant-body:{after}"));
-    let first = bounds(cx, format!("agent-step:{first_step}"));
-    let last = bounds(cx, format!("agent-step:{last_step}"));
-    let above = f32::from(first.top() - before_body.bottom());
-    let below = f32::from(after_body.top() - last.bottom());
+    let work = bounds(cx, format!("agent-work-fold:{row}"));
+    let above = f32::from(work.top() - before_body.bottom());
+    let below = f32::from(after_body.top() - work.bottom());
     assert!(
         (above - below).abs() < 0.5,
-        "the steps sit in the same space above ({above}) as below ({below})"
+        "the folded work sits in the same space above ({above}) as below ({below})"
     );
     assert!(
         (5.5..=6.5).contains(&above),
-        "text and steps keep the work gap, not a hidden footer's height: {above}"
+        "text and work keep the work gap, not a hidden footer's height: {above}"
+    );
+
+    // Opened, it shows each step, and the answer keeps the same gap.
+    cx.simulate_click(work.center(), Modifiers::none());
+    draw(cx);
+    let first = bounds(cx, format!("agent-step:{first_step}"));
+    let last = bounds(cx, format!("agent-step:{last_step}"));
+    let after_body = bounds(cx, format!("agent-assistant-body:{after}"));
+    assert!(
+        first.top() > work.top(),
+        "the steps open under the sentence"
+    );
+    let below_open = f32::from(after_body.top() - last.bottom());
+    assert!(
+        (below_open - below).abs() < 0.5,
+        "opened, the steps keep the work gap below ({below_open} vs {below})"
     );
 }

@@ -211,8 +211,17 @@ fn command_segment_label(segment: &str) -> Option<String> {
     // For piped commands (`a | b`), label by the primary leading command.
     let head_pipe = segment.split('|').next().unwrap_or(segment);
     let mut tokens = head_pipe.split_whitespace().peekable();
+    let mut wrapped = false;
     while let Some(tok) = tokens.peek() {
         if *tok == "command" || *tok == "env" || *tok == "sudo" || is_env_assignment(tok) {
+            wrapped |= !is_env_assignment(tok);
+            let wrapper = tokens.next().unwrap_or_default();
+            // `command -v x` looks `x` up rather than running it.
+            if wrapper == "command" && matches!(tokens.peek(), Some(&"-v" | &"-V")) {
+                return Some("command -v".to_owned());
+            }
+        } else if wrapped && tok.starts_with('-') {
+            // A wrapper's own options (`env -i`, `sudo -E`) name no program.
             tokens.next();
         } else {
             break;

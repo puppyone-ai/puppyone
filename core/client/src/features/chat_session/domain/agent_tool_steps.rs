@@ -4,7 +4,7 @@ use super::folding_policy::{FoldBucket, FoldingPolicy, StepGroupKind};
 use crate::agent::contract::activity_semantics::is_tool_activity;
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::{
-    agent_activity_tool_id, path_for_activity,
+    agent_activity_tool_id, file_changes_for_activity, path_for_activity,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -205,4 +205,115 @@ fn exploration_counts(parts: &[Arc<Part>]) -> (usize, usize, usize) {
         file_paths.len() + unnamed_files,
         searches,
     )
+}
+
+/// Whether a run of steps can fold in place into one [`agent_work_summary`]
+/// line: it is settled (nothing still running) and would otherwise draw as
+/// two lines or more. One line already says it all, and running work stays
+/// in sight.
+pub fn folds_into_work_summary(parts: &[Arc<Part>], segments: &[AgentToolStepSegment]) -> bool {
+    segments.len() >= 2 && !parts.iter().any(|part| is_active_tool_status(&part.status))
+}
+
+/// One sentence for a settled run of steps folded in place between what the
+/// agent says: `Ran 2 commands, edited 1 file`. Each kind of work is one
+/// clause, in the order it first happened.
+pub fn agent_work_summary(parts: &[Arc<Part>]) -> String {
+    use crate::localization::{Arg, format_number, t, tf};
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Clause {
+        Explore,
+        Command,
+        Edit,
+        Fetch,
+        Other,
+    }
+    let mut order: Vec<Clause> = Vec::new();
+    let mut explored: Vec<Arc<Part>> = Vec::new();
+    let mut commands = 0usize;
+    let mut edited = HashSet::new();
+    let mut unnamed_edits = 0usize;
+    let mut fetches = 0usize;
+    let mut other = 0usize;
+    for part in parts {
+        if !is_tool_activity(&**part) {
+            continue;
+        }
+        let clause = match agent_tool_step_kind(part) {
+            AgentToolStepKind::Command => {
+                commands += 1;
+                Clause::Command
+            }
+            AgentToolStepKind::Edit | AgentToolStepKind::Write => {
+                let changes = file_changes_for_activity(&**part);
+                if !changes.is_empty() {
+                    edited.extend(changes.into_iter().map(|change| change.path));
+                } else {
+                    let path = path_for_activity(&**part);
+                    if path.is_empty() {
+                        unnamed_edits += 1;
+                    } else {
+                        edited.insert(path);
+                    }
+                }
+                Clause::Edit
+            }
+            AgentToolStepKind::List | AgentToolStepKind::Read | AgentToolStepKind::Search => {
+                explored.push(part.clone());
+                Clause::Explore
+            }
+            AgentToolStepKind::Fetch => {
+                fetches += 1;
+                Clause::Fetch
+            }
+            AgentToolStepKind::Generic => {
+                other += 1;
+                Clause::Other
+            }
+        };
+        if !order.contains(&clause) {
+            order.push(clause);
+        }
+    }
+    let counted = |key: &str, count: usize| {
+        tf(
+            key,
+            &[
+                ("count", Arg::Number(count as i64)),
+                ("value", Arg::Text(format_number(count as i64))),
+            ],
+        )
+    };
+    let clauses: Vec<String> = order
+        .into_iter()
+        .map(|clause| match clause {
+            Clause::Command => counted("agent.toolStep.summary.ran", commands),
+            Clause::Edit => counted(
+                "agent.toolStep.summary.edited",
+                edited.len() + unnamed_edits,
+            ),
+            Clause::Explore => {
+                let (folders, files, searches) = exploration_counts(&explored);
+                let (_, items) = StepGroupKind::Explored {
+                    folders,
+                    files,
+                    searches,
+                }
+                .title_and_summary();
+                tf(
+                    "agent.toolStep.summary.explored",
+                    &[("items", Arg::Text(items))],
+                )
+            }
+            Clause::Fetch => counted("agent.toolStep.summary.fetched", fetches),
+            Clause::Other => counted("agent.toolStep.summary.other", other),
+        })
+        .collect();
+    let sentence = clauses.join(t("agent.toolStep.summary.sep"));
+    let mut chars = sentence.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => sentence,
+    }
 }

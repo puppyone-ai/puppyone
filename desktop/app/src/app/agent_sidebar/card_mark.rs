@@ -1,10 +1,10 @@
-//! Leading 16×16 mark for left-sidebar cards (`ade-card-marks/v1.html`):
-//! - Single-session cards always draw the Agent glyph at 16px in its brand
-//!   colours.
+//! Leading 16×16 mark for left-sidebar cards (`ade-card-marks/v1.html`), in
+//! one quiet ink so the list reads as names, not as a column of brand
+//! colours (which Agent it is still shows in the mark's shape):
+//! - Single-session cards draw the Agent's one-colour glyph.
 //! - Multi-session cards follow the experimental `LeftSidebarCardMark` flag:
 //!   - Scheme D (`Minimap`, default): a `16×13` framed split minimap whose
-//!     cells mirror the card's live `Arrangement` tree tinted by each Agent's
-//!     brand tone.
+//!     cells mirror the card's live `Arrangement` tree.
 //!   - Scheme A (`Badge`): active session's 15px Agent mark nudged to
 //!     `(-1, -1)` with an `11×9` miniature split badge (1.5px row-bg cutout
 //!     halo) tucked in the bottom-right corner and the focused pane highlighted.
@@ -14,7 +14,7 @@ use crate::{
     features::{agent_bench::Axis, settings::LeftSidebarCardMark},
     theme::{self, Theme},
     ui::{
-        agent_brand_mark::{LauncherIdentity, tile_glyph_at},
+        agent_brand_mark::{LauncherIdentity, monochrome_mark},
         components::Icon,
     },
 };
@@ -70,7 +70,7 @@ pub(super) fn render_card_mark(
             render_badge_mark(s, card, &layout, front.map(|c| c.id.as_str()), selected, row_group, ghost, t, cx)
         }
         LeftSidebarCardMark::Minimap => {
-            render_minimap_mark(s, card, &layout, ghost, t, cx)
+            render_minimap_mark(card, &layout, ghost, t)
         }
     }
 }
@@ -95,8 +95,8 @@ fn render_badge_mark(
         .and_then(|c| s.icon_key(c, cx));
     let rest_bg = theme::sidebar_nav_row_bg(selected, false, t);
     let hover_bg = theme::sidebar_nav_row_bg(selected, true, t);
-    let active_tile = theme::alpha(t.text, 0.85);
-    let idle_tile = theme::alpha(t.muted, 0.50);
+    let active_tile = t.ink_secondary();
+    let idle_tile = t.ink_faint();
     let badge_selector = format!("agent-sidebar-card-mark-badge-{}", card.id);
 
     let grid = render_split_tree(layout, BADGE_GAP, true, &|session_id| {
@@ -152,24 +152,12 @@ fn render_badge_mark(
         .into_any_element()
 }
 
-/// Scheme D (`ade-card-marks/v1.html`): framed 16×13 miniature split map where
-/// each pane cell wears its Agent's brand tone.
-fn render_minimap_mark(
-    s: &Sessions,
-    card: &Card,
-    layout: &Arrangement,
-    ghost: bool,
-    t: &Theme,
-    cx: &App,
-) -> AnyElement {
+/// Scheme D (`ade-card-marks/v1.html`): framed 16×13 miniature split map, its
+/// pane cells in the faint ink inside a frame in the glyphs' ink.
+fn render_minimap_mark(card: &Card, layout: &Arrangement, ghost: bool, t: &Theme) -> AnyElement {
     let map_selector = format!("agent-sidebar-card-mark-minimap-{}", card.id);
     let grid = render_split_tree(layout, MINIMAP_GAP, true, &|session_id| {
-        let key = card
-            .sessions
-            .iter()
-            .find(|c| c.id == session_id)
-            .and_then(|c| s.icon_key(c, cx));
-        let fill = theme::sidebar_card_minimap_fill(key.as_deref(), t);
+        let fill = t.ink_faint();
         let cell_selector = format!("agent-sidebar-card-mark-minimap-pane-{session_id}");
         div()
             .rounded(px(1.2))
@@ -193,7 +181,7 @@ fn render_minimap_mark(
                 .h(px(MINIMAP_H))
                 .rounded(px(3.))
                 .border_1()
-                .border_color(t.ink_secondary())
+                .border_color(t.ink_tertiary())
                 .p(px(MINIMAP_PAD))
                 .when(!ghost, |d| {
                     d.debug_selector(move || map_selector.clone())
@@ -251,22 +239,24 @@ pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div
     row_glyph(key, size, t)
 }
 
-/// A row's Agent glyph at `size` in its brand colours, without a tile, so
-/// every provider is recognised at a glance.
+/// A row's Agent glyph at `size`, without a tile: the Agent's one-colour mark
+/// in the tertiary ink, a quiet step below the title beside it.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
-    let glyph = match key {
-        // A one-colour glyph takes the row title's ink, so mark and title
-        // read as one name.
-        Some(key) => tile_glyph_at(
-            LauncherIdentity::brand(key),
-            size,
-            t.dark,
-            t.ink_secondary(),
-        ),
+    let ink = t.ink_tertiary();
+    let stroke = if size < 12. { 2. } else { 1.6 };
+    let glyph = match key.map(LauncherIdentity::brand) {
+        Some(LauncherIdentity::Brand(mark)) => {
+            monochrome_mark(mark, t.dark, size, ink, t.sidebar).into_any_element()
+        }
+        Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
+            .with_size(px(size))
+            .stroke(stroke)
+            .color(ink)
+            .into_any_element(),
         None => Icon::new("message-square")
             .with_size(px(size))
-            .stroke(1.7)
-            .color(t.ink_secondary())
+            .stroke(stroke)
+            .color(ink)
             .into_any_element(),
     };
     div()

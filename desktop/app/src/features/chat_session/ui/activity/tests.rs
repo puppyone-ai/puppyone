@@ -1111,3 +1111,120 @@ fn turn_artifact_strip_renders_workspace_html_and_inline_html_cards_and_opens_on
     );
     assert!(materialized.is_file());
 }
+
+/// A settled run of steps folds in place into one sentence, each kind of
+/// work one clause in the order it first happened; running work and a run
+/// that already draws as one line stay as they are.
+#[test]
+fn a_settled_run_of_steps_reads_as_one_sentence() {
+    use super::agent_tool_steps::{
+        agent_tool_step_segments, agent_work_summary, folds_into_work_summary,
+    };
+    use std::sync::Arc;
+    let run: Vec<Arc<Part>> = [
+        tool_part(
+            "tool:cat",
+            "turn:work",
+            "command",
+            1,
+            "bash",
+            "cat ~/Desktop/fibonacci.py",
+            "",
+        ),
+        tool_part("tool:edit", "turn:work", "tool", 2, "edit", "steps.py", ""),
+        tool_part(
+            "tool:run",
+            "turn:work",
+            "command",
+            3,
+            "bash",
+            "python3 steps.py",
+            "1",
+        ),
+    ]
+    .into_iter()
+    .map(|p| Arc::new(part(p)))
+    .collect();
+    let segments = agent_tool_step_segments(&run);
+    assert!(folds_into_work_summary(&run, &segments));
+    crate::localization::set_current("en");
+    assert_eq!(agent_work_summary(&run), "Ran 2 commands, edited 1 file");
+    crate::localization::set_current("zh-Hans");
+    assert_eq!(agent_work_summary(&run), "运行了 2 条命令，编辑了 1 个文件");
+    crate::localization::set_current("en");
+
+    let explored: Vec<Arc<Part>> = [
+        tool_part("tool:a", "turn:work", "tool", 1, "read", "src/a.ts", "a"),
+        tool_part("tool:b", "turn:work", "tool", 2, "read", "src/b.ts", "b"),
+        tool_part(
+            "tool:g",
+            "turn:work",
+            "tool",
+            3,
+            "grep",
+            "src",
+            "src/a.ts:1:x",
+        ),
+        tool_part(
+            "tool:t",
+            "turn:work",
+            "command",
+            4,
+            "bash",
+            "npm test",
+            "ok",
+        ),
+    ]
+    .into_iter()
+    .map(|p| Arc::new(part(p)))
+    .collect();
+    assert_eq!(
+        agent_work_summary(&explored),
+        "Explored 2 files, 1 search, ran 1 command"
+    );
+
+    let mut running = (*run[2]).clone();
+    running.status = "running".into();
+    let live = vec![run[0].clone(), run[1].clone(), Arc::new(running)];
+    assert!(
+        !folds_into_work_summary(&live, &agent_tool_step_segments(&live)),
+        "running work stays in sight"
+    );
+    let one = &run[..1];
+    assert!(
+        !folds_into_work_summary(one, &agent_tool_step_segments(one)),
+        "a single line is already its own summary"
+    );
+}
+
+/// `command -v x` looks a program up: its step reads `command -v`, not the
+/// option `-v` as if it were the program.
+#[test]
+fn a_command_lookup_is_named_for_what_it_does() {
+    let step = shell(tool_part(
+        "tool:look",
+        "turn:look",
+        "command",
+        1,
+        "bash",
+        "cat ~/Desktop/fibonacci.py; ls -ld ~/Desktop/fibonacci_steps.py; command -v python3",
+        "",
+    ));
+    assert_eq!(
+        step.subject,
+        Some(StepSubject::Text("cat, ls, command -v".into()))
+    );
+    let wrapped = shell(tool_part(
+        "tool:env",
+        "turn:look",
+        "command",
+        2,
+        "bash",
+        "cd /repo && env -i HOME=/tmp npm test && sudo -E make install",
+        "",
+    ));
+    assert_eq!(
+        wrapped.subject,
+        Some(StepSubject::Text("npm test, make".into()))
+    );
+}
