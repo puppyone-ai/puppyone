@@ -1,5 +1,6 @@
 //! A process-wide catalog of immutable sidebar, workbench and panel templates.
 use super::settings::{LeftSidebarLayout, Preferences};
+use crate::ui::appearance::ActiveAppearance as _;
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use po_ui_templates::sidebar::View;
 use std::{
@@ -18,6 +19,8 @@ mod parts;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
 pub(crate) use skin::{Skin, background, official};
+mod studio;
+pub(crate) use studio::Status as AuthorStatus;
 mod watch;
 
 /// The image and its layout travel in the same snapshot, also during drag.
@@ -94,6 +97,8 @@ struct Catalog {
 #[derive(Default)]
 pub struct TemplateStore {
     catalog: Catalog,
+    dark: bool,
+    studio: studio::Studio,
     error: Option<String>,
     _monitor: Option<gpui::Task<()>>,
 }
@@ -114,7 +119,10 @@ pub fn global(cx: &mut App) -> Entity<TemplateStore> {
     if let Some(handle) = cx.try_global::<Handle>() {
         return handle.0.clone();
     }
-    let store = cx.new(|_| TemplateStore::default());
+    let store = cx.new(|cx| TemplateStore {
+        dark: cx.is_dark(),
+        ..Default::default()
+    });
     cx.set_global(Handle(store.clone()));
     if !cfg!(test) {
         store.update(cx, |store, cx| store.watch_directory(directory(), cx));
@@ -122,20 +130,43 @@ pub fn global(cx: &mut App) -> Entity<TemplateStore> {
     store
 }
 
+/// Follow the already resolved native appearance, including system changes.
+pub(crate) fn sync_appearance(cx: &mut App) {
+    let Some(handle) = cx.try_global::<Handle>() else {
+        return;
+    };
+    let store = handle.0.clone();
+    let dark = cx.is_dark();
+    if store.read(cx).dark != dark {
+        store.update(cx, |store, cx| {
+            store.dark = dark;
+            cx.notify();
+        });
+    }
+}
+
 fn directory() -> PathBuf {
     crate::platform::paths::config_dir().join("ui-templates")
 }
 
 impl TemplateStore {
+    fn views(&self, id: &str) -> Option<&Views> {
+        if self.dark
+            && let Some((views, _)) = self.catalog.bundles.get(id).and_then(|b| b.dark.as_ref())
+        {
+            return Some(views);
+        }
+        self.catalog.packages.get(id)
+    }
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
+        if self.studio.previewing()
+            && let Some((_, view)) = self.draft_sidebar(prefs)
+        {
+            return view.clone();
+        }
         let exp = &prefs.experimental;
         let official = if let Some((package, id)) = &exp.left_sidebar_template {
-            if let Some(view) = self
-                .catalog
-                .packages
-                .get(package)
-                .and_then(|views| views.get(id))
-            {
+            if let Some(view) = self.views(package).and_then(|views| views.get(id)) {
                 return view.clone();
             }
             id.as_str()

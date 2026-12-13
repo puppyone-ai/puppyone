@@ -113,6 +113,14 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         // `SubThemeSettingsSection`: one row, the variant select before the
         // Themes Folder and New Theme actions.
         assert!(has("theme-pack"));
+        for id in [
+            "template-studio-open",
+            "template-studio-packages",
+            "template-studio-start",
+        ] {
+            assert!(has(id), "{id}");
+        }
+        assert!(!has("template-studio-apply") && !has("template-studio-stop"));
         for (id, label) in [
             (
                 "theme-pack-folder-open",
@@ -208,5 +216,75 @@ fn appearance_preferences_apply_to_the_open_window(cx: &mut TestAppContext) {
                 pointer
             );
         });
+    }
+}
+
+#[gpui::test]
+fn template_studio_switches_existing_views_when_the_window_appearance_changes(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::{settings::ThemeMode, ui_templates};
+    use po_ui_templates::{
+        bundle::{Adaptive, Bundle},
+        surface::{Region, markdown, paragraph},
+    };
+    let (view, cx) = setup(cx);
+    let root = tempfile::tempdir().unwrap();
+    isolate_preferences(&view, cx, root.path());
+    let source = root.path().join("ui-templates/ink");
+    std::fs::create_dir_all(&source).unwrap();
+    let snapshot = |paper| {
+        let mut b = Bundle {
+            schema_version: 2,
+            id: "ink".into(),
+            ..Default::default()
+        };
+        let mut md = markdown()
+            .child(paragraph())
+            .export(Region::FileMarkdown)
+            .unwrap();
+        md.root.paint.background = Some(paper);
+        b.templates.insert(Region::FileMarkdown, md);
+        b
+    };
+    let pair = Adaptive {
+        schema_version: 3,
+        id: "ink".into(),
+        light: snapshot(0xfffbf4ff),
+        dark: snapshot(0x141027ff),
+    };
+    std::fs::write(
+        source.join("manifest.json"),
+        serde_json::to_vec(&pair).unwrap(),
+    )
+    .unwrap();
+    let templates = cx.update(|_, cx| {
+        ui_templates::install_for_test(cx, source.parent().unwrap());
+        ui_templates::global(cx)
+    });
+    let prefs = view.read_with(cx, |s, _| s.prefs.store.clone());
+    for (mode, expected) in [
+        (ThemeMode::Light, 0xfffbf4ff),
+        (ThemeMode::Dark, 0x141027ff),
+        (ThemeMode::Light, 0xfffbf4ff),
+    ] {
+        prefs.update(cx, |s, cx| {
+            s.change(
+                |p| {
+                    p.theme_mode = mode;
+                    p.experimental.workbench_template = Some("ink".into());
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let paper = templates.read_with(cx, |t, _| {
+            t.skin(Some("ink"))
+                .root(Region::FileMarkdown)
+                .paint
+                .background
+        });
+        assert_eq!(paper, Some(expected));
     }
 }

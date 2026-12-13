@@ -1,0 +1,210 @@
+use super::*;
+use crate::features::ui_templates::{Catalog, builtin, load, watch};
+use po_ui_templates::{
+    bundle::{Adaptive, Bundle},
+    surface::*,
+};
+use std::{fs, path::Path};
+
+fn folder(path: &Path) -> Workspace {
+    Workspace {
+        config: path.join("config space"),
+        cache: path.join("cache"),
+    }
+}
+fn pack() -> Adaptive {
+    let mut light = Bundle {
+        schema_version: 2,
+        id: ID.into(),
+        ..Default::default()
+    };
+    light.templates.insert(
+        Region::FileMarkdown,
+        markdown()
+            .child(paragraph())
+            .export(Region::FileMarkdown)
+            .unwrap(),
+    );
+    light.panels.insert(
+        "clock".into(),
+        panel().child(local_time()).export(Region::Panel).unwrap(),
+    );
+    let view = builtin("computer_grid").unwrap().spec.clone();
+    light.sidebar.insert("computer_grid".into(), view);
+    let mut dark = Bundle::parse(&serde_json::to_vec(&light).unwrap(), ID).unwrap();
+    dark.templates
+        .get_mut(&Region::FileMarkdown)
+        .unwrap()
+        .root
+        .paint
+        .background = Some(0x141027ff);
+    dark.panels.get_mut("clock").unwrap().root.paint.background = Some(0x171921ff);
+    dark.sidebar
+        .get_mut("computer_grid")
+        .unwrap()
+        .machine_header
+        .as_mut()
+        .unwrap()
+        .height_px = 38;
+    Adaptive {
+        schema_version: 3,
+        id: ID.into(),
+        light,
+        dark,
+    }
+}
+fn stage(path: &Path, pair: &Adaptive) {
+    let dir = path.join(ID);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("manifest.json"), serde_json::to_vec(pair).unwrap()).unwrap();
+}
+fn scan(path: &Path, old: &Catalog) -> Catalog {
+    load::scan(
+        &load::root_dir(path).unwrap(),
+        old,
+        &mut watch::Revision::default(),
+    )
+    .unwrap()
+}
+#[test]
+fn template_studio_workspace_keeps_user_sources_and_tracks_only_author_inputs() {
+    let root = tempfile::tempdir().unwrap();
+    let w = folder(root.path());
+    let src = w.prepare().unwrap();
+    assert!(src.join("AGENTS.md").exists());
+    assert!(
+        src.parent()
+            .unwrap()
+            .join("official/chat/markdown.rs")
+            .is_file()
+    );
+    let file = src.join("context_drawer/files/layout.rs");
+    let first = w.signature().unwrap();
+    fs::write(src.join("notes.txt"), "ignore").unwrap();
+    assert_eq!(w.signature().unwrap(), first);
+    fs::write(&file, "// keep my edits").unwrap();
+    assert_ne!(w.signature().unwrap(), first);
+    w.prepare().unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "// keep my edits");
+    fs::remove_file(&file).unwrap();
+    w.prepare().unwrap();
+    assert!(!file.exists());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(src.join("notes.txt"), &file).unwrap();
+        assert!(w.signature().is_err());
+    }
+    assert!(!w.output().exists());
+}
+#[test]
+fn template_studio_publication_validates_both_modes_and_never_runs_installed_source() {
+    let root = tempfile::tempdir().unwrap();
+    let w = folder(root.path());
+    let staging = root.path().join("output");
+    let mut pair = pack();
+    stage(&staging, &pair);
+    let cancel = AtomicBool::new(false);
+    w.publish(&staging, &cancel).unwrap();
+    let file = w.output().join("manifest.json");
+    let good = fs::read(&file).unwrap();
+    assert!(!w.source().exists());
+    fs::write(w.output().join("extra.rs"), "not valid Rust").unwrap();
+    let mut store = TemplateStore {
+        catalog: scan(w.output().parent().unwrap(), &Catalog::default()),
+        ..Default::default()
+    };
+    assert!(store.catalog.errors.is_empty());
+    assert_eq!(store.workbenches(), [ID]);
+    assert_eq!(store.choices().len(), 1);
+    let original = store.skin(Some(ID));
+    assert!(original.reading_style().paper.is_none());
+    let light = store.panel(ID, "clock").unwrap();
+    store.dark = true;
+    assert!(store.skin(Some(ID)).reading_style().paper.is_some());
+    assert_ne!(light.panels, store.panel(ID, "clock").unwrap().panels);
+    let mut prefs = Preferences::default();
+    prefs.experimental.left_sidebar_template = Some((ID.into(), "computer_grid".into()));
+    assert_eq!(
+        store
+            .resolve(&prefs)
+            .machine_header
+            .as_ref()
+            .unwrap()
+            .height_px,
+        38
+    );
+    store.studio.preview = true;
+    assert!(store.skin(None).reading_style().paper.is_some());
+    store.studio = Studio::default();
+    assert!(store.skin(None).reading_style().paper.is_none());
+    assert!(store.studio.session.is_none());
+    cancel.store(true, Ordering::Release);
+    assert!(w.publish(&staging, &cancel).is_err());
+    cancel.store(false, Ordering::Release);
+    pair.dark.templates.clear();
+    stage(&staging, &pair);
+    assert!(w.publish(&staging, &cancel).is_err());
+    assert_eq!(fs::read(&file).unwrap(), good);
+    fs::write(&file, serde_json::to_vec(&pair).unwrap()).unwrap();
+    store.catalog = scan(w.output().parent().unwrap(), &store.catalog);
+    assert!(store.catalog.errors.contains_key(ID));
+    store.dark = false;
+    assert!(Arc::ptr_eq(&store.skin(Some(ID)), &original));
+}
+#[test]
+fn template_studio_never_overwrites_a_foreign_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let w = folder(root.path());
+    let staging = root.path().join("out");
+    stage(&staging, &pack());
+    fs::create_dir_all(w.output()).unwrap();
+    let file = w.output().join("manifest.json");
+    fs::write(&file, "foreign").unwrap();
+    assert!(w.publish(&staging, &AtomicBool::new(false)).is_err());
+    assert_eq!(fs::read_to_string(file).unwrap(), "foreign");
+}
+
+#[test]
+fn template_studio_replaces_wallpaper_only_after_both_appearances_validate() {
+    use crate::features::ui_templates::afterglow_skin;
+    use po_ui_templates::bundle::asset_name;
+    let root = tempfile::tempdir().unwrap();
+    let w = folder(root.path());
+    let stage_root = root.path().join("stage");
+    let mut pair = pack();
+    let area = "context_drawer/files";
+    let dir = stage_root.join(ID).join(area);
+    fs::create_dir_all(&dir).unwrap();
+    let light = include_bytes!(
+        "../../../../../ui-templates/examples/afterglow/context_drawer/files/wallpaper.jpg"
+    );
+    let dark =
+        include_bytes!("../../../../../ui-templates/examples/afterglow/terminal/wallpaper.jpg");
+    let layout = afterglow_skin().layout(Region::Files).clone();
+    let mut names = Vec::new();
+    for (variant, data) in [(&mut pair.light, &light[..]), (&mut pair.dark, &dark[..])] {
+        let digest = blake3::hash(data).to_hex().to_string();
+        let file = asset_name(&digest).unwrap();
+        fs::write(dir.join(&file), data).unwrap();
+        names.push(file);
+        variant.images.insert(area.into(), digest);
+        variant.templates.insert(Region::Files, layout.clone());
+    }
+    let cancel = AtomicBool::new(false);
+    stage(&stage_root, &pair);
+    w.publish(&stage_root, &cancel).unwrap();
+    let dest = w.output().join(area);
+    assert_eq!(fs::read(dest.join(&names[0])).unwrap(), &light[..]);
+    assert_eq!(fs::read(dest.join(&names[1])).unwrap(), &dark[..]);
+    let old = fs::read(w.output().join("manifest.json")).unwrap();
+    fs::write(dir.join(&names[1]), b"corrupt dark image").unwrap();
+    assert!(w.publish(&stage_root, &cancel).is_err());
+    assert_eq!(fs::read(w.output().join("manifest.json")).unwrap(), old);
+    fs::write(dest.join("notes.txt"), "keep").unwrap();
+    pair.dark.images = pair.light.images.clone();
+    stage(&stage_root, &pair);
+    w.publish(&stage_root, &cancel).unwrap();
+    assert!(!dest.join(&names[1]).exists());
+    assert!(dest.join(&names[0]).exists());
+    assert!(dest.join("notes.txt").exists());
+}

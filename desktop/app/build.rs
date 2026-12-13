@@ -1,4 +1,8 @@
+#[path = "build/template_kit.rs"]
+mod template_kit;
+
 fn main() {
+    template_kit::pack().expect("package template author SDK");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PUPPYONE_RELEASE_CHANNEL");
 

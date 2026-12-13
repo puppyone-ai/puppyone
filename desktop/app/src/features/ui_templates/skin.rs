@@ -186,10 +186,14 @@ impl TemplateStore {
             .collect()
     }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
-        choice
-            .and_then(|id| self.catalog.bundles.get(id))
+        self.studio
+            .previewing()
+            .then(|| self.catalog.bundles.get(super::studio::ID))
+            .flatten()
             .filter(|b| b.themed)
-            .map(|b| b.skin.clone())
+            .or_else(|| choice.and_then(|id| self.catalog.bundles.get(id)))
+            .filter(|b| b.themed)
+            .map(|b| b.appearance(self.dark).clone())
             .unwrap_or_else(official)
     }
     pub fn panels(&self) -> Vec<(String, String)> {
@@ -200,12 +204,23 @@ impl TemplateStore {
             .collect()
     }
     pub fn panel(&self, package: &str, id: &str) -> Option<Arc<Skin>> {
-        let b = &self.catalog.bundles.get(package)?.skin;
+        let b = self.catalog.bundles.get(package)?.appearance(self.dark);
         b.panels.contains_key(id).then(|| b.clone())
     }
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct Installed {
+    pub manifest: blake3::Hash,
     pub themed: bool,
     pub skin: Arc<Skin>,
+    pub dark: Option<(super::Views, Arc<Skin>)>,
+}
+impl Installed {
+    fn appearance(&self, dark: bool) -> &Arc<Skin> {
+        if dark && let Some((_, skin)) = &self.dark {
+            skin
+        } else {
+            &self.skin
+        }
+    }
 }
