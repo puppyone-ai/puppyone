@@ -201,6 +201,24 @@ impl SessionFrameDispatcher {
             });
     }
 
+    /// Whether the session behind `subscription_id` can take a turn as it
+    /// is: it is attached here and its Agent process is running. A
+    /// conversation opened from its records to be read has no process yet,
+    /// and one whose process quit while idle has none any more; both need
+    /// resuming first, or the engine refuses the turn.
+    pub(super) fn can_take_turns(&self, subscription_id: &str) -> bool {
+        self.subscriptions
+            .lock()
+            .unwrap()
+            .get(subscription_id)
+            .is_some_and(|state| state.control.connection.status != "exited")
+    }
+
+    /// Drops a subscription whose session was resumed as a new instance.
+    pub(super) fn forget_subscription(&self, subscription_id: &str) {
+        self.subscriptions.lock().unwrap().remove(subscription_id);
+    }
+
     /// A rejected submission has no remaining native work to observe.
     pub fn clear_run(&self, subscription_id: &str, run_id: &str) {
         if let Some(state) = self.subscriptions.lock().unwrap().get_mut(subscription_id) {

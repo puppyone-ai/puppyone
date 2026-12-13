@@ -1024,8 +1024,29 @@ impl AgentHostRuntimeDriver {
         ctx: &HostExecutionContext,
     ) -> Result<BoundSession, SessionPortError> {
         let key = (folder_id.to_owned(), host_session_id.to_owned());
-        if let Some(existing) = self.sessions.lock().unwrap().get(&key).cloned() {
-            return Ok(existing);
+        let existing = self.sessions.lock().unwrap().get(&key).cloned();
+        if let Some(existing) = existing {
+            if self.dispatcher.can_take_turns(&existing.subscription_id) {
+                return Ok(existing);
+            }
+            // Attached but without its Agent process: it was opened from its
+            // records to be read, or its process quit while idle. Resume it
+            // (the engine starts the CLI again on the same native thread) and
+            // attach to the new instance. If that fails, say so: starting a
+            // new conversation instead would lose this one's context.
+            let resumed = self.request(AgentRequest::ResumeSession(ResumeSession {
+                root_path: root_str.to_owned(),
+                session_id: Some(existing.agent_session_id.clone()),
+                ..ResumeSession::default()
+            }))?;
+            let AgentResponse::Snapshot(resumed) = resumed else {
+                return Err(SessionPortError::unavailable(
+                    "This conversation could not be continued on this computer.",
+                ));
+            };
+            self.dispatcher
+                .forget_subscription(&existing.subscription_id);
+            return self.bind_snapshot(folder_id, host_session_id, root_str, resumed);
         }
         // If `host_session_id` names an existing live or historical session on
         // this machine, attach directly to it instead of spawning a duplicate.

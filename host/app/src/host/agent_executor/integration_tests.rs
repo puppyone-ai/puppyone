@@ -1589,6 +1589,72 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     assert_eq!(copies, vec![db_path]);
 }
 
+/// The app opens a conversation after this computer's Host restarted, which
+/// reads it from the records without starting its CLI, then sends a
+/// follow-up. The follow-up resumes the conversation and continues it,
+/// instead of reaching a session with no Agent process and failing at once.
+#[test]
+fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
+    use crate::agent::contract::session_port::{DurableRun, apply_run_event};
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let root = crate::platform::paths::canonical_user_path(&project).unwrap();
+    let db_path = temp.path().join("host-data/chats.sqlite");
+    use po_client::features::session_ports::RemoteAgentSessionPort;
+    let send = |port: &RemoteAgentSessionPort, id: &str, session: Option<String>| -> DurableRun {
+        let mut run = port
+            .submit(SubmitTurn {
+                request_id: id.into(),
+                session_id: session,
+                provider_id: Some("codex".into()),
+                parts: vec![InputPart::Text {
+                    text: format!("Turn {id}"),
+                }],
+                ..SubmitTurn::default()
+            })
+            .expect("the turn is accepted");
+        while !run.state.is_terminal() {
+            for event in port.poll_events(&run.id, run.sequence).expect("events") {
+                apply_run_event(&mut run, &event);
+            }
+        }
+        run
+    };
+    let open_port = |host: &AgentHostHandle| {
+        let executor = build_local_host_agent_executor_with_models(host.clone(), None);
+        let hosts = Hosts::new(fake_with_agent_executor(root.clone(), executor));
+        runtime()
+            .block_on(hosts.agent_session(FOLDER))
+            .map(RemoteAgentSessionPort::new)
+            .expect("Channel 1 port")
+    };
+
+    // Before the restart: one finished turn, recorded.
+    let host = start_recording_host(db_path.clone(), false);
+    let first = send(&open_port(&host), "req-before-restart", None);
+    assert_eq!(first.state, DurableRunState::Succeeded, "{first:?}");
+    let session_id = first.session_id.clone();
+    runtime().block_on(host.shutdown());
+
+    // After it: the app reads the conversation, then follows up in it.
+    let host = start_recording_host(db_path, false);
+    let port = open_port(&host);
+    let read = port.get_runs(&session_id).expect("the conversation reads");
+    assert_eq!(read.len(), 1, "{read:?}");
+    let follow_up = send(&port, "req-after-restart", Some(session_id.clone()));
+    assert_eq!(
+        (follow_up.state, follow_up.error_code.clone()),
+        (DurableRunState::Succeeded, None),
+        "the follow-up runs"
+    );
+    assert_eq!(follow_up.session_id, session_id, "in the same conversation");
+    assert_eq!(follow_up.assistant_text, "Answer to Turn req-after-restart");
+    let runs = port.get_runs(&session_id).expect("read again");
+    assert_eq!(runs.len(), 2, "both turns: {runs:?}");
+    runtime().block_on(host.shutdown());
+}
+
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {

@@ -562,7 +562,6 @@ impl Harness {
 /// finishes, or (`endless`) runs until interrupted.
 fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
     let answering = Rc::downgrade(adapter);
-    let turns = Rc::new(Cell::new(0u32));
     let running = Rc::new(RefCell::new(None::<String>));
     let emit = adapter.emitter();
     let (start_emit, start_running) = (emit.clone(), running.clone());
@@ -572,8 +571,13 @@ fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
             if let (Some(hook), Some(adapter)) = (&on_turn, answering.upgrade()) {
                 hook(&adapter);
             }
-            turns.set(turns.get() + 1);
-            let turn = format!("turn-{}", turns.get());
+            // Like a real Agent's, a turn id is never used twice, not even
+            // by the Agent a restarted Host resumes the conversation with.
+            static TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let turn = format!(
+                "turn-{}",
+                TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+            );
             let prompt = request["prompt"].as_str().unwrap_or_default().to_owned();
             let native = |kind: &str, payload: Value| {
                 json!({ "type": kind, "providerSessionId": "thread-1", "turnId": turn, "payload": payload })
