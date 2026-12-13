@@ -3,7 +3,9 @@ use po_ui_templates::surface::*;
 
 pub fn view() -> Widget {
     file_card()
-        .w(px(110.))
+        .hover_bg(rgba(0x4b377edd))
+        .selected_bg(rgba(0x64418fda))
+        .w(px(100.))
         .h(px(70.))
         .flex_col()
         .gap(px(1.))

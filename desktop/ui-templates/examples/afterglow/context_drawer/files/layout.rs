@@ -3,6 +3,7 @@ use po_ui_templates::surface::*;
 
 pub fn view() -> Widget {
     files_page()
+        .child(wallpaper("wallpaper.jpg").size_full())
         .bg(rgba(0x090824b0))
         .gap_1()
         .child(
