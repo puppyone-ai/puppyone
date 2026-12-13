@@ -649,6 +649,32 @@ platform_self_test = subprocess.run(
 )
 if platform_self_test.returncode:
     errors.append(platform_self_test.stdout.rstrip())
+
+# ADE View quiet inks. Text and icons at rest take the ink ladder
+# (`Theme::ink_secondary / ink_tertiary / ink_faint`, `AgentTheme::text_meta /
+# text_faint`). A private `alpha(t.subtle, 0.8)` or `mix(subtle, canvas, 0.7)`
+# puts another grey a hair away from a real one, which reads as dirt. The
+# theme files that define the ladder are exempt.
+quiet_ink_mix = re.compile(r"\b(?:alpha|mix)\(\s*[\w.()]*\b(?:subtle|text_subtle)\b\s*,")
+ade_ink_roots = [
+    root / "src/features/chat_session",
+    root / "src/app/agent_sidebar",
+    root / "src/app/agent_bench",
+    root / "src/features/agent_bench",
+    root / "src/ui/components/sidebar.rs",
+]
+ade_ink_exempt = {root / "src/features/chat_session/ui/theme.rs"}
+for ade_root in ade_ink_roots:
+    paths = [ade_root] if ade_root.suffix == ".rs" else sorted(ade_root.rglob("*.rs"))
+    for path in paths:
+        if path in ade_ink_exempt or "tests" in path.parts or path.name.endswith("tests.rs"):
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if quiet_ink_mix.search(line):
+                errors.append(
+                    f"{path.relative_to(root)}:{number}: private quiet grey; use the ink ladder (Theme::ink_*)"
+                )
+
 # Violations recorded in tools/ui-boundary-baseline.json (per file and rule,
 # with a count) pass; anything new, or more of the same in a file, fails.
 # Shrink it as code is fixed: `python3 tools/check-ui-boundaries.py --update-baseline`.

@@ -252,7 +252,7 @@ impl AgentSidebar {
                     Icon::new("plus")
                         .with_size(px(15.))
                         .stroke(1.8)
-                        .color(t.subtle),
+                        .color(t.ink_tertiary()),
                 )
         });
 
@@ -448,7 +448,7 @@ impl AgentSidebar {
                     Icon::new("plus")
                         .with_size(px(15.))
                         .stroke(1.8)
-                        .color(t.subtle)
+                        .color(t.ink_tertiary())
                         .group_hover_color(group, t.text),
                 )
         });
@@ -644,14 +644,13 @@ impl AgentSidebar {
         let search_btn = || {
             div()
                 .flex_shrink_0()
-                .opacity(0.55)
-                .group_hover(header_group.clone(), |s| s.opacity(1.0))
                 .debug_selector(|| "agent-sidebar-rail-search-wrap".into())
                 .child(
                     RowActionButton::new(
                         "agent-sidebar-rail-search",
                         Icon::new("search").small().stroke(1.8),
                     )
+                    .quiet()
                     .label(tr("puppytwo.sidebar.search"))
                     .no_tooltip()
                     .on_click(cx.listener(|s, _, window, cx| s.focus_search(window, cx))),
@@ -664,7 +663,7 @@ impl AgentSidebar {
             Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
             _ => MenuTarget::LocalMachine,
         };
-        let name_color = theme::sidebar_machine_name_soft(m.identity.color, t.dark);
+        let name_color = t.ink_secondary();
         let new_shortcut =
             crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
         let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
@@ -702,14 +701,13 @@ impl AgentSidebar {
         let more_sel = format!("agent-sidebar-rail-more-wrap-{}", m.key);
         let more_btn = div()
             .flex_shrink_0()
-            .opacity(0.55)
-            .group_hover(header_group.clone(), |s| s.opacity(1.0))
             .debug_selector(move || more_sel.clone())
             .child(
                 RowActionButton::more(SharedString::from(format!(
                     "agent-sidebar-rail-more-{}",
                     m.key
                 )))
+                .quiet()
                 .label(tr("puppytwo.sidebar.more"))
                 .no_tooltip()
                 .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
@@ -724,7 +722,7 @@ impl AgentSidebar {
                 .flex_shrink_0()
                 .ml(px(4.))
                 .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
-                .text_color(t.subtle)
+                .text_color(t.ink_tertiary())
                 .child(m.summary.count.to_string())
         });
         // Each slot takes its existing bound element at most once. No event

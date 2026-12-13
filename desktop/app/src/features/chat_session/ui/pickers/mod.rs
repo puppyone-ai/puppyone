@@ -132,7 +132,7 @@ impl SessionPickers {
             .max_w(px(width))
             .overflow_hidden()
             .rounded(px(6.))
-            .text_color(a.text_subtle)
+            .text_color(a.text_muted)
             .when(disabled, |d| d.opacity(0.45))
             .when(!disabled, |d| {
                 d.cursor(theme::clickable_cursor())
@@ -166,7 +166,7 @@ impl SessionPickers {
                 Icon::new("chevron-down")
                     .with_size(px(10.5))
                     .stroke(2.)
-                    .color(theme::alpha(a.text_subtle, 0.8)),
+                    .color(a.text_meta),
             );
         let mut root = div().relative().flex_shrink(1.).min_w_0().child(trigger);
         if open {

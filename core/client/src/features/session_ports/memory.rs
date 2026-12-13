@@ -79,9 +79,15 @@ impl MemoryRunSink {
     /// any waiting `poll_events` call. Returns `false` if already terminal.
     pub fn emit(&self, kind: RunEventKind) -> bool {
         match kind {
-            RunEventKind::Terminal { run } => return self.finish(run.state, run.error_code),
-            RunEventKind::StateChanged { state, error_code } if state.is_terminal() => {
-                return self.finish(state, error_code);
+            RunEventKind::Terminal { run } => {
+                return self.finish_with_reason(run.state, run.error_code, run.error_message);
+            }
+            RunEventKind::StateChanged {
+                state,
+                error_code,
+                error_message,
+            } if state.is_terminal() => {
+                return self.finish_with_reason(state, error_code, error_message);
             }
             RunEventKind::Reset { .. } => return false,
             _ => {}
@@ -112,10 +118,17 @@ impl MemoryRunSink {
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_artifact(&mut run.artifacts, artifact.clone());
                 }
-                RunEventKind::StateChanged { state, error_code } => {
+                RunEventKind::StateChanged {
+                    state,
+                    error_code,
+                    error_message,
+                } => {
                     run.state = *state;
                     if error_code.is_some() {
                         run.error_code = error_code.clone();
+                    }
+                    if error_message.is_some() {
+                        run.error_message = error_message.clone();
                     }
                 }
                 RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
@@ -131,8 +144,22 @@ impl MemoryRunSink {
 
     /// Marks the local run terminal, appends a `Terminal` event, and wakes waiters.
     pub fn finish(&self, state: DurableRunState, error_code: Option<String>) -> bool {
+        self.finish_with_reason(state, error_code, None)
+    }
+
+    /// [`finish`](Self::finish) with why the run failed, in words.
+    pub fn finish_with_reason(
+        &self,
+        state: DurableRunState,
+        error_code: Option<String>,
+        error_message: Option<String>,
+    ) -> bool {
         if !state.is_terminal() {
-            return self.emit(RunEventKind::StateChanged { state, error_code });
+            return self.emit(RunEventKind::StateChanged {
+                state,
+                error_code,
+                error_message,
+            });
         }
         let finished = {
             let mut store = self.store.lock().unwrap();
@@ -145,6 +172,9 @@ impl MemoryRunSink {
             run.state = state;
             if error_code.is_some() {
                 run.error_code = error_code;
+            }
+            if error_message.is_some() {
+                run.error_message = error_message;
             }
             let mut snapshot = run.clone();
             snapshot.sequence += 1;
@@ -162,9 +192,14 @@ impl MemoryRunSink {
         finished
     }
 
-    /// Marks the local run `Failed` with the structured error code and wakes waiters.
+    /// Marks the run `Failed` with the error's code and its words, and wakes
+    /// waiters.
     pub fn fail(&self, err: SessionPortError) -> bool {
-        self.finish(DurableRunState::Failed, Some(format!("{:?}", err.code)))
+        self.finish_with_reason(
+            DurableRunState::Failed,
+            Some(format!("{:?}", err.code)),
+            Some(err.message).filter(|m| !m.trim().is_empty()),
+        )
     }
 
     /// Returns `true` once the run has reached a terminal state.

@@ -25,9 +25,13 @@ pub struct AgentTheme {
     pub dark: bool,
     pub canvas: Rgba,
     pub text: Rgba,
-    /// `--agent-text-muted` (`--desktop-sidebar-text-color`).
+    /// `--agent-text-muted` (`--desktop-sidebar-text-color`): the secondary
+    /// ink of names and controls ([`Theme::ink_secondary`]).
     pub text_muted: Rgba,
     pub text_subtle: Rgba,
+    /// Quiet facts at rest: timestamps, captions, labels, chevrons
+    /// ([`Theme::ink_tertiary`]).
+    pub text_meta: Rgba,
     /// `--agent-border` (`--po-border-strong`).
     pub border: Rgba,
     /// `--agent-border-subtle` (`--po-divider`).
@@ -42,8 +46,10 @@ pub struct AgentTheme {
     pub row_hover: Rgba,
     pub tool_action: Rgba,
     pub tool_active: Rgba,
-    /// One step line: the quiet glyph and the readable object.
-    pub tool_glyph: Rgba,
+    /// One resting step line (glyph, verb, subject, folder context, facts,
+    /// chevron) shares this single quiet tone so the row never mixes grays.
+    pub tool_step: Rgba,
+    /// Readable object text inside expanded tool detail surfaces.
     pub tool_subject: Rgba,
     /// Borderless quiet detail surface & inline step status tones.
     pub tool_card_surface: Rgba,
@@ -77,7 +83,7 @@ impl AgentTheme {
     pub fn new(t: &Theme) -> Self {
         let canvas = t.agent();
         let text = t.text;
-        let text_muted = t.sidebar_text;
+        let text_muted = t.ink_secondary();
         let border_subtle = t.divider;
         let control_surface = mix(t.header, t.panel_raised, 0.82);
         let ade_composer_edge = alpha(text, if t.dark { 0.26 } else { 0.42 });
@@ -87,6 +93,7 @@ impl AgentTheme {
             text,
             text_muted,
             text_subtle: t.subtle,
+            text_meta: t.ink_tertiary(),
             border: t.border_strong,
             border_subtle,
             control_surface,
@@ -104,9 +111,9 @@ impl AgentTheme {
             } else {
                 t.border_strong
             },
-            // Clearly softer than secondary controls (`This Mac`, model picker)
-            // so empty prompt placeholders recede calmly without losing legibility.
-            composer_placeholder: mix(t.subtle, canvas, 0.76),
+            // The faint ink ([`Theme::ink_faint`]): clearly softer than the
+            // controls around it, so an empty prompt recedes calmly.
+            composer_placeholder: t.ink_faint(),
             // Distinct neutral pill for the person's own sent messages so
             // self-authored turns stand out immediately from assistant prose
             // and quieter code/tool blocks across light and dark themes.
@@ -114,17 +121,18 @@ impl AgentTheme {
             inline_code_surface: Self::chat_tint(t, canvas, text),
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
-            // uniform muted gray icon, calm verb, quieter muted subject, and
-            // contained mini-terminal cards for expanded commands.
+            // one uniform quiet gray across icon, verb, subject, and context
+            // on resting step lines, and contained mini-terminal cards for
+            // expanded commands.
             tool_action: mix(text_muted, t.subtle, 0.22),
             tool_active: mix(text, text_muted, 0.65),
-            tool_glyph: mix(text_muted, t.subtle, 0.58),
+            tool_step: t.ink_tertiary(),
             tool_subject: mix(text_muted, t.subtle, 0.58),
             tool_card_surface: Self::chat_tint(t, canvas, text),
             tool_ok: mix(t.success, text, 0.78),
             tool_bad: mix(t.danger, text, 0.78),
             code_surface: Self::chat_tint(t, canvas, text),
-            empty_brand: mix(t.subtle, canvas, 0.64),
+            empty_brand: t.ink_tertiary(),
             diff_added_text: mix(t.success, text, 0.74),
             diff_removed_text: mix(t.danger, text, 0.72),
             // Asks & approvals: the one cleanly framed surface in a conversation,
@@ -139,7 +147,7 @@ impl AgentTheme {
             primary_hover: mix(text, canvas, 0.88),
             loader: t.muted,
             launcher_placeholder_surface: alpha(control_surface, 0.64),
-            launcher_placeholder_text: alpha(t.subtle, 0.82),
+            launcher_placeholder_text: t.ink_faint(),
             launcher_focus_border: mix(t.focus_ring, border_subtle, 0.58),
             timeline: TurnTimelinePalette {
                 surface: Self::chat_tint(t, canvas, text),
@@ -251,6 +259,33 @@ mod unit_tests {
         }
     }
 
+    /// The chat's quiet inks are the ladder's: names and controls take the
+    /// secondary ink, step lines and other quiet facts the tertiary one,
+    /// placeholders the faint one, never a private grey near them.
+    #[test]
+    fn chat_inks_are_the_quiet_ink_ladder() {
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                for agent_stage in [false, true] {
+                    let t = pack_theme(pack, dark).with_agent_stage(agent_stage);
+                    let a = AgentTheme::new(&t);
+                    let case = format!("{pack}, dark={dark}, agent_stage={agent_stage}");
+                    assert_eq!(a.text_muted, t.ink_secondary(), "{case}");
+                    assert_eq!(a.text_meta, t.ink_tertiary(), "{case}");
+                    assert_eq!(a.tool_step, a.text_meta, "{case}");
+                    assert_eq!(a.composer_placeholder, t.ink_faint(), "{case}");
+                    assert_eq!(a.launcher_placeholder_text, t.ink_faint(), "{case}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn user_message_surface_stands_clearly_apart_from_canvas_and_code_blocks() {
         let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
@@ -322,7 +357,11 @@ mod unit_tests {
 
     #[test]
     fn composer_placeholder_recedes_clearly_below_muted_controls() {
-        let lum = |c: gpui::Rgba| (c.r + c.g + c.b) / 3.;
+        // Inks may be translucent: judge them as laid over the composer.
+        let lum = |c: gpui::Rgba, ground: gpui::Rgba| {
+            let over = |x: f32, y: f32| x * c.a + y * (1. - c.a);
+            (over(c.r, ground.r) + over(c.g, ground.g) + over(c.b, ground.b)) / 3.
+        };
         for pack in [
             "default.neutral",
             "default.warm",
@@ -333,10 +372,11 @@ mod unit_tests {
             for dark in [false, true] {
                 let t = pack_theme(pack, dark).with_agent_stage(true);
                 let a = AgentTheme::new(&t);
-                let canvas_lum = lum(a.composer_surface);
-                let muted_dist = (lum(a.text_muted) - canvas_lum).abs();
-                let subtle_dist = (lum(a.text_subtle) - canvas_lum).abs();
-                let placeholder_dist = (lum(a.composer_placeholder) - canvas_lum).abs();
+                let ground = a.composer_surface;
+                let canvas_lum = lum(ground, ground);
+                let muted_dist = (lum(a.text_muted, ground) - canvas_lum).abs();
+                let subtle_dist = (lum(a.text_subtle, ground) - canvas_lum).abs();
+                let placeholder_dist = (lum(a.composer_placeholder, ground) - canvas_lum).abs();
                 assert!(
                     placeholder_dist < subtle_dist && placeholder_dist < muted_dist * 0.65,
                     "placeholder must sit noticeably quieter than muted controls ({pack}, dark={dark}): placeholder={placeholder_dist:.4}, subtle={subtle_dist:.4}, muted={muted_dist:.4}"

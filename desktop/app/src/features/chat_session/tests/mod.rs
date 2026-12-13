@@ -926,3 +926,55 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     vcx2.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx2.debug_bounds("hosted-readonly-dock").is_none());
 }
+
+/// A turn that fails shows its card with the reason the machine gave, the
+/// code behind the diagnostics toggle.
+#[gpui::test]
+fn a_failed_turn_shows_why_in_the_chat(cx: &mut TestAppContext) {
+    struct Refusing;
+    impl MemoryBackend for Refusing {
+        fn execute_turn(&self, _: MemoryTurnPayload) -> Result<String, SessionPortError> {
+            Err(SessionPortError::unavailable(
+                "Codex is disconnected. Refresh to resume the saved session.",
+            ))
+        }
+        fn stop_run(&self, _: &str) -> Result<(), SessionPortError> {
+            Ok(())
+        }
+    }
+    crate::localization::set_current("en");
+    let caps = MachineCapabilities {
+        machine_kind: MachineKind::Local,
+        ..MachineCapabilities::default()
+    };
+    let port: Arc<dyn AgentSessionPort> =
+        Arc::new(MemorySessionPort::new(caps, Arc::new(Refusing)));
+    let (wake, rx) = Wake::channel();
+    let ctrl = UnifiedSessionController::new(port, None, Some("user-me".into()), wake);
+    let (conv, vcx) = cx.add_window_view(|window, cx| {
+        UnifiedChatConversation::new(ctrl.clone(), rx, None, window, cx)
+    });
+    conv.update_in(vcx, |v, window, cx| {
+        v.controller().set_draft("继续做".into());
+        v.submit(window, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ctrl.snapshot().exceptional_state.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+    let shown = ctrl.snapshot();
+    assert_eq!(shown.exceptional_state.as_deref(), Some("failed"));
+    assert_eq!(shown.exceptional_code.as_deref(), Some("Unavailable"));
+    assert_eq!(
+        shown.exceptional_message.as_deref(),
+        Some("Codex is disconnected. Refresh to resume the saved session.")
+    );
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        vcx.debug_bounds("turn-failure-diagnostics").is_some(),
+        "the failure card is on screen"
+    );
+}

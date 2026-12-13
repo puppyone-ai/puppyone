@@ -11,6 +11,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::chat_session::{
     AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness,
+    present_turn_ending,
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::ui::appearance::ActiveAppearance;
@@ -209,12 +210,7 @@ impl UnifiedChatConversation {
 
         // The last turn ended in a state the person should know about.
         if let Some(exceptional) = snapshot.exceptional_state.as_deref() {
-            let mut card =
-                StatusCard::new(t(&format!("cloud.agent.{exceptional}"))).tone(StatusTone::Neutral);
-            if let Some(code) = snapshot.exceptional_code.as_deref() {
-                card = card.description(format!("{}: {code}", t("agent.header.diagnostics")));
-            }
-            items.push(card.into_any_element());
+            items.push(self.exceptional_card(exceptional, snapshot, cx));
         }
 
         // The display fell behind, or a stop is not confirmed yet.
@@ -301,6 +297,33 @@ impl UnifiedChatConversation {
         }
 
         items
+    }
+
+    /// The card for a last turn that ended `exceptional`
+    /// ([`present_turn_ending`]).
+    fn exceptional_card(
+        &self,
+        exceptional: &str,
+        snapshot: &crate::features::chat_session::UnifiedSessionState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let words = present_turn_ending(
+            exceptional,
+            snapshot.exceptional_message.as_deref(),
+            snapshot.exceptional_code.as_deref(),
+        );
+        let mut card = StatusCard::new(words.heading).tone(StatusTone::Neutral);
+        if let Some(description) = words.description {
+            card = card.description(description);
+        }
+        if !words.diagnostics.is_empty() {
+            card = card.diagnostics(Some(self.diagnostics_block(
+                "turn-failure-diagnostics",
+                words.diagnostics,
+                cx,
+            )));
+        }
+        card.into_any_element()
     }
 
     /// The expandable diagnostics under a status card.

@@ -61,6 +61,22 @@ pub fn text_offset_before(
     (before.iter().sum::<usize>() + gaps) as u64
 }
 
+/// Why a turn of the turns `in_turn` accepts failed, in the Agent's own
+/// words: the last error it reported there (an [`Activity`] of kind
+/// `error`, labelled with the Agent's sentence).
+pub fn turn_failure_reason(
+    projection: &AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+) -> Option<String> {
+    projection
+        .activities
+        .iter()
+        .filter(|a| a.kind == "error" && in_turn(a.turn_id.as_deref()))
+        .max_by_key(|a| a.sequence)
+        .map(|a| a.label.trim().to_owned())
+        .filter(|label| !label.is_empty())
+}
+
 /// Output of observing one incremental [`AgentProjection`] frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IncrementalStep {
@@ -68,6 +84,9 @@ pub struct IncrementalStep {
     pub events: Vec<RunEventKind>,
     /// Set once the target turn reaches a terminal state (`Succeeded`, `Stopped`, `Failed`).
     pub terminal: Option<DurableRunState>,
+    /// Why the turn failed, when it did and the Agent said why
+    /// ([`turn_failure_reason`]).
+    pub terminal_reason: Option<String>,
     /// True when the turn is currently paused waiting on a user approval decision.
     pub waiting_approval: bool,
     /// True when the turn is currently paused waiting on a user question answer.
@@ -296,6 +315,7 @@ impl IncrementalRunProjector {
                 step.events.push(RunEventKind::StateChanged {
                     state: DurableRunState::WaitingApproval,
                     error_code: None,
+                    error_message: None,
                 });
             }
             return step;
@@ -308,6 +328,7 @@ impl IncrementalRunProjector {
                 step.events.push(RunEventKind::StateChanged {
                     state: DurableRunState::Running,
                     error_code: None,
+                    error_message: None,
                 });
             }
             return step;
@@ -325,6 +346,7 @@ impl IncrementalRunProjector {
                 step.events.push(RunEventKind::StateChanged {
                     state: DurableRunState::Running,
                     error_code: None,
+                    error_message: None,
                 });
             }
             return step;
@@ -362,6 +384,9 @@ impl IncrementalRunProjector {
         if let Some(state) = final_state {
             self.last_state = state;
             step.terminal = Some(state);
+            if state == DurableRunState::Failed {
+                step.terminal_reason = turn_failure_reason(projection, &matches_turn);
+            }
         }
         step
     }

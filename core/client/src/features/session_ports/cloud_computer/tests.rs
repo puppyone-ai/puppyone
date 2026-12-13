@@ -1001,3 +1001,59 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     assert_eq!(denied.code, SessionPortErrorCode::PermissionDenied);
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "403 must not fall back to waking");
 }
+
+/// A cloud computer's recorded turn that failed keeps why, in the words its
+/// events carry: the end's own words, else the last error the Agent
+/// reported in it. A turn that recovered from an error and ended well
+/// keeps none.
+#[test]
+fn a_cloud_computers_failed_turn_keeps_its_reason() {
+    use crate::workspace::cloud::agent_compute_api::{
+        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+    };
+    let event = |sequence: u64, kind: &str, turn: &str, payload: Value| HostChatEventRecord {
+        sequence,
+        kind: kind.into(),
+        turn_id: Some(turn.into()),
+        envelope: json!({ "type": kind, "turnId": turn, "payload": payload }),
+        ..HostChatEventRecord::default()
+    };
+    let page = HostChatEventsPage {
+        session: HostChatSessionRecord {
+            id: "s".into(),
+            provider_id: "codex".into(),
+            ..HostChatSessionRecord::default()
+        },
+        events: vec![
+            event(1, "turn.started", "t-1", json!({ "prompt": "one" })),
+            event(2, "provider.error", "t-1", json!({ "message": "Rate limit reached." })),
+            event(3, "turn.failed", "t-1", json!({ "status": "failed" })),
+            event(4, "turn.started", "t-2", json!({ "prompt": "two" })),
+            event(
+                5,
+                "turn.failed",
+                "t-2",
+                json!({ "status": "failed", "error": { "message": "The model is unavailable." } }),
+            ),
+            event(6, "turn.started", "t-3", json!({ "prompt": "three" })),
+            event(7, "provider.error", "t-3", json!({ "message": "Reconnecting…" })),
+            event(8, "turn.completed", "t-3", json!({ "status": "completed" })),
+        ],
+        last_sequence: 8,
+    };
+    let mut fold = history::CloudHistoryFold::default();
+    fold.apply_page(&page);
+    let reasons: Vec<(DurableRunState, Option<String>)> = fold
+        .runs()
+        .into_iter()
+        .map(|run| (run.state, run.error_message))
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            (DurableRunState::Failed, Some("Rate limit reached.".into())),
+            (DurableRunState::Failed, Some("The model is unavailable.".into())),
+            (DurableRunState::Succeeded, None),
+        ]
+    );
+}

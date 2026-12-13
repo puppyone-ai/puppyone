@@ -64,7 +64,8 @@ impl TranscriptView {
         let mut next: Vec<(String, blake3::Hash)> = m
             .rows
             .iter()
-            .map(|row| (row.row.id.clone(), m.row_signature(row)))
+            .enumerate()
+            .map(|(index, row)| (row.row.id.clone(), m.row_signature(index, row)))
             .collect();
         if tail.connection.is_some() || tail.working.is_some() {
             let mut hasher = blake3::Hasher::new();
@@ -215,7 +216,7 @@ impl TranscriptView {
         let mut m = self.model.borrow_mut();
         if let Some(index) = m.rows.iter().position(|r| r.row.id == row_id) {
             self.list.remeasure_items(index..index + 1);
-            let signature = m.row_signature(&m.rows[index]);
+            let signature = m.row_signature(index, &m.rows[index]);
             if let Some(entry) = m.row_signatures.get_mut(index) {
                 entry.1 = signature;
             }
@@ -226,10 +227,14 @@ impl TranscriptView {
 }
 
 impl TranscriptModel {
-    pub(super) fn row_signature(&self, row: &AgentTranscriptRow) -> blake3::Hash {
+    pub(super) fn row_signature(&self, index: usize, row: &AgentTranscriptRow) -> blake3::Hash {
         let mut hasher = blake3::Hasher::new();
         hasher.update(row.row.id.as_bytes());
         hasher.update(row.row.kind.as_bytes());
+        // A row's height also depends on its neighbours: the gap under it and,
+        // for answer text, whether the reply carries on (no footer then).
+        hasher.update(&self.row_gap(index).to_le_bytes());
+        hasher.update(&[u8::from(self.reply_continues_after(index))]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());
             if let Some(part) = self.parts.get(id) {

@@ -164,3 +164,49 @@ fn runtime_lists_keep_the_registry_and_drop_uninstalled_or_hidden_agents() {
         ["Codex", "OpenCode"]
     );
 }
+
+#[test]
+fn a_failed_turn_gives_its_reason_on_any_computer() {
+    use super::error_presentation::{TurnEndingPresentation, present_turn_ending};
+    crate::localization::set_current("en");
+    let failed = present_turn_ending(
+        "failed",
+        Some("Codex is disconnected."),
+        Some("Unavailable"),
+    );
+    assert_eq!(
+        failed,
+        TurnEndingPresentation {
+            heading: "This reply couldn't finish.".into(),
+            description: Some("Codex is disconnected.".into()),
+            diagnostics: vec!["Diagnostics: Unavailable".into()],
+        }
+    );
+    assert_eq!(
+        failed.line(),
+        "This reply couldn't finish. Codex is disconnected."
+    );
+    let silent = present_turn_ending("failed", Some("  "), None);
+    assert_eq!(silent.description.as_deref(), Some("No reason was given."));
+    assert!(silent.diagnostics.is_empty());
+    let unconfirmed = present_turn_ending("outcome_unknown", None, Some("outcome_unknown"));
+    assert!(
+        unconfirmed
+            .heading
+            .starts_with("The result needs confirmation")
+    );
+    assert_eq!(
+        unconfirmed.description.as_deref(),
+        Some("Diagnostics: outcome_unknown")
+    );
+    crate::localization::set_current("zh-Hans");
+    let zh = present_turn_ending("failed", Some("Codex 已断开。"), Some("Unavailable"));
+    assert_eq!(zh.line(), "这次回复没能完成。Codex 已断开。");
+    assert_eq!(
+        present_turn_ending("failed", None, None)
+            .description
+            .as_deref(),
+        Some("没有给出原因。")
+    );
+    crate::localization::set_current("en");
+}

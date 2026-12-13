@@ -1762,3 +1762,102 @@ fn afterglow_copy_targets_code_and_original_message_separately(cx: &mut TestAppC
         Some(raw)
     );
 }
+
+/// A reply that speaks, works, then answers: the text said before the work
+/// is one part of the reply and carries no Copy / time footer, only the
+/// answer that ends the reply does, and the steps sit in the same space
+/// above as below them.
+#[gpui::test]
+fn work_inside_a_reply_sits_in_even_space_and_only_the_answer_has_a_footer(
+    cx: &mut TestAppContext,
+) {
+    use po_agent::agent::domain::agent_session_actor::EventInput;
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    cx.update(|window, cx| {
+        window.resize(size(px(900.), px(800.)));
+        window.bounds_changed(cx);
+    });
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "t", "payload": {"prompt": "Teach me the loop"}}),
+        json!({"type": "assistant.completed", "turnId": "t", "itemId": "a-before",
+            "payload": {"text": "Let me save a teaching copy on the Desktop."}}),
+        json!({"type": "tool.completed", "turnId": "t", "itemId": "tool-ls",
+            "payload": {"kind": "command", "label": "ls", "detail": {"command": "ls"}, "output": "steps.py"}}),
+        json!({"type": "tool.completed", "turnId": "t", "itemId": "tool-edit",
+            "payload": {"kind": "file-change", "tool": "edit",
+                "changes": [{"path": "steps.py", "additions": 1, "deletions": 0, "diff": "@@ -0,0 +1,1 @@\n+print(1)"}]}}),
+        json!({"type": "assistant.completed", "turnId": "t", "itemId": "a-after",
+            "payload": {"text": "Done. Run it with python3 steps.py."}}),
+        json!({"type": "turn.completed", "turnId": "t", "payload": {"durationMs": 2000}}),
+    ] {
+        actor
+            .append_event(EventInput {
+                session_id: "s".into(),
+                runtime_id: "codex".into(),
+                provider_session_id: Some("native".into()),
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    let (before, after, first_step, last_step) = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        let by_text = |needle: &str| {
+            m.parts
+                .values()
+                .find(|p| p.kind == "assistant" && p.text.contains(needle))
+                .unwrap_or_else(|| panic!("assistant part {needle}"))
+                .id
+                .clone()
+        };
+        let mut steps: Vec<_> = m
+            .parts
+            .values()
+            .filter(|p| matches!(p.kind.as_str(), "command" | "file-change"))
+            .collect();
+        steps.sort_by_key(|p| p.sequence);
+        assert_eq!(steps.len(), 2, "two steps between the texts");
+        (
+            by_text("teaching copy"),
+            by_text("Run it"),
+            steps[0].id.clone(),
+            steps[1].id.clone(),
+        )
+    });
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+        cx.debug_bounds(Box::leak(selector.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    assert!(
+        cx.debug_bounds(leak(format!("agent-assistant-footer:{before}")))
+            .is_none(),
+        "text said before the work reserves no footer"
+    );
+    assert!(
+        cx.debug_bounds(leak(format!("agent-assistant-footer:{after}")))
+            .is_some(),
+        "the answer that ends the reply keeps its footer"
+    );
+
+    let before_body = bounds(cx, format!("agent-assistant-body:{before}"));
+    let after_body = bounds(cx, format!("agent-assistant-body:{after}"));
+    let first = bounds(cx, format!("agent-step:{first_step}"));
+    let last = bounds(cx, format!("agent-step:{last_step}"));
+    let above = f32::from(first.top() - before_body.bottom());
+    let below = f32::from(after_body.top() - last.bottom());
+    assert!(
+        (above - below).abs() < 0.5,
+        "the steps sit in the same space above ({above}) as below ({below})"
+    );
+    assert!(
+        (5.5..=6.5).contains(&above),
+        "text and steps keep the work gap, not a hidden footer's height: {above}"
+    );
+}

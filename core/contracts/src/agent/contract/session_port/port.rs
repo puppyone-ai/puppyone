@@ -51,6 +51,8 @@ pub struct SessionStatus {
     pub diagnostic: Option<SessionDiagnostic>,
     pub exceptional_state: Option<String>,
     pub exceptional_code: Option<String>,
+    /// Why the last run ended that way, in words ([`DurableRun::error_message`]).
+    pub exceptional_message: Option<String>,
     pub controls: Vec<SessionControlSpec>,
     pub commands: Vec<SlashCommandSpec>,
     pub waiting_approval: bool,
@@ -224,9 +226,14 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_artifact(&mut run.artifacts, artifact.clone());
                 }
-                RunEventKind::StateChanged { state, error_code } => {
+                RunEventKind::StateChanged {
+                    state,
+                    error_code,
+                    error_message,
+                } => {
                     run.state = *state;
                     run.error_code = error_code.clone();
+                    run.error_message = error_message.clone();
                 }
                 RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
             }

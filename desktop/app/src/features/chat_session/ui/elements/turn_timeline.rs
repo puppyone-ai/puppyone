@@ -69,7 +69,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         Icon::new("loader-circle")
             .with_size(px(12.))
             .stroke(1.9)
-            .color(a.text_subtle)
+            .color(a.text_meta)
             .spinning(SharedString::from(format!("turn-live-spin:{row_id}")))
             .into_any_element()
     });
@@ -91,7 +91,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
             Icon::new("chevron-right")
                 .with_size(px(TOOL_ICON))
                 .stroke(1.7)
-                .color(a.text_subtle)
+                .color(a.text_meta)
                 .when(chevron_angle > 0.001, |icon| icon.rotate(chevron_angle)),
         );
 
@@ -109,7 +109,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .rounded(px(ROW_RADIUS))
         .text_size(px(theme::ty().right.code))
         .line_height(px(18.))
-        .text_color(a.text_subtle)
+        .text_color(a.text_meta)
         .cursor(theme::navigation_cursor())
         .hover(move |s| s.bg(hover_bg).text_color(text_hover))
         .on_click(move |_, window, cx| on_toggle(window, cx))

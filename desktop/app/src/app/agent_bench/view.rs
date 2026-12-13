@@ -145,7 +145,7 @@ impl AgentBenchLauncher {
             .rounded(px(7.))
             .text_size(px(12.))
             .line_height(px(16.))
-            .text_color(t.subtle)
+            .text_color(t.ink_tertiary())
             .disabled(disabled)
             .when(disabled, |b| b.opacity(0.45))
             .when(!disabled, |b| {
@@ -156,7 +156,7 @@ impl AgentBenchLauncher {
                 Icon::new(icon)
                     .with_size(px(13.))
                     .stroke(1.75)
-                    .color(theme::alpha(t.subtle, 0.85)),
+                    .color(t.ink_tertiary()),
             )
             .child(label)
     }
@@ -213,7 +213,7 @@ impl AgentBenchLauncher {
                     .cursor(theme::navigation_cursor())
                     .hover(move |s| s.bg(t.hover).text_color(row_hover_ink))
                     .children(mark.map(|runtime| {
-                        monochrome_mark(runtime, t.dark, 13., a.text_subtle, t.canvas)
+                        monochrome_mark(runtime, t.dark, 13., a.text_meta, t.canvas)
                     }))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .when(!updated.is_empty(), |r| {
@@ -221,7 +221,7 @@ impl AgentBenchLauncher {
                             div()
                                 .flex_shrink_0()
                                 .text_size(px(11.))
-                                .text_color(theme::alpha(a.text_subtle, 0.78))
+                                .text_color(a.text_meta)
                                 .child(updated),
                         )
                     })
@@ -258,14 +258,14 @@ impl AgentBenchLauncher {
                         .child(
                             div()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::alpha(a.text_subtle, 0.88))
+                                .text_color(a.text_meta)
                                 .child(tr("native.launcher.recent")),
                         )
                         .child(
                             div()
                                 .id(("launcher-recent-all", key_id))
                                 .debug_selector(|| "launcher-history".into())
-                                .text_color(a.text_subtle)
+                                .text_color(a.text_meta)
                                 .cursor(theme::clickable_cursor())
                                 .hover(move |s| s.text_color(a.text_muted))
                                 .on_click(
@@ -348,7 +348,7 @@ impl AgentBenchLauncher {
                     Icon::new("refresh-cw")
                         .with_size(px(12.5))
                         .stroke(1.75)
-                        .color(theme::alpha(t.subtle, 0.82)),
+                        .color(t.ink_tertiary()),
                 )
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });

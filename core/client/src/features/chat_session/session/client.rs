@@ -144,6 +144,7 @@ fn merge(
     merged.diagnostic = status.diagnostic;
     merged.exceptional_state = status.exceptional_state;
     merged.exceptional_code = status.exceptional_code;
+    merged.exceptional_message = status.exceptional_message;
     merged.controls = status.controls;
     merged.commands = status.commands;
     merged.is_waiting_approval = status.waiting_approval || !display.approvals.is_empty();

@@ -42,7 +42,7 @@ impl ComposerView {
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
-                .color(cx.palette().muted)
+                .color(cx.palette().ink_secondary())
                 .when_some(
                     self.skin
                         .root(po_ui_templates::surface::Region::Composer)

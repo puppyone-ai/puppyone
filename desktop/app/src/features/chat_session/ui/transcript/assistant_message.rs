@@ -13,6 +13,9 @@ use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use std::rc::Rc;
 
+/// Top padding of an answer's row.
+pub(super) const ANSWER_TOP: f32 = 2.;
+
 impl TranscriptModel {
     /// `AgentMessagePart` for the Agent: the answer stays in one unified
     /// Markdown flow during streaming and after completion so paragraph
@@ -91,18 +94,23 @@ impl TranscriptModel {
         };
         let hover_group = SharedString::from(format!("agent-assistant-msg-group:{id}"));
         let timestamp_ms = self.message_timestamp_ms(part, true);
-        let footer = self.render_message_footer(
-            &id,
-            row_id,
-            &part.text,
-            timestamp_ms,
-            false,
-            streaming,
-            hover_group.clone(),
-            &a,
-            palette,
-            weak,
-        );
+        // Only the text that ends the reply is a message with Copy and time;
+        // text the agent says before it carries on working is one part of
+        // that reply and reserves no footer.
+        let footer = (!self.reply_continues_after(row_index)).then(|| {
+            self.render_message_footer(
+                &id,
+                row_id,
+                &part.text,
+                timestamp_ms,
+                false,
+                streaming,
+                hover_group.clone(),
+                &a,
+                palette,
+                weak,
+            )
+        });
         let reveal_now_ms = self.sample_reveal_clock_ms(0);
         let selection = self.selection.clone();
         let reduce_motion = self.reduce_motion;
@@ -139,8 +147,16 @@ impl TranscriptModel {
         let body = div()
             .relative()
             .w_full()
-            .pt(px(2.))
-            .child(div().px(px(CONTENT_INSET)).children(markdown_body))
+            .pt(px(ANSWER_TOP))
+            .child(
+                div()
+                    .debug_selector({
+                        let selector = format!("agent-assistant-body:{id}");
+                        move || selector
+                    })
+                    .px(px(CONTENT_INSET))
+                    .children(markdown_body),
+            )
             .children(terminal.map(|(state, label)| {
                 let selector = format!("agent-reply-state:{label}");
                 div()
@@ -227,7 +243,7 @@ impl TranscriptModel {
             Region::AssistantMessage,
             hover_group,
             body,
-            footer,
+            footer.unwrap_or_default(),
             identity,
             streaming,
         )

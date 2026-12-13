@@ -966,7 +966,7 @@ impl AgentSidebar {
                         Icon::new("chevrons-up-down")
                             .with_size(px(13.))
                             .stroke(1.7)
-                            .color(t.subtle),
+                            .color(t.ink_tertiary()),
                     );
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;

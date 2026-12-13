@@ -323,6 +323,7 @@ fn streamed_events() -> Vec<RunEvent> {
             RunEventKind::StateChanged {
                 state: DurableRunState::Running,
                 error_code: None,
+                error_message: None,
             },
         ),
         event(
@@ -372,6 +373,7 @@ fn streamed_events() -> Vec<RunEvent> {
             RunEventKind::StateChanged {
                 state: DurableRunState::Succeeded,
                 error_code: None,
+                error_message: None,
             },
         ),
     ]
@@ -697,6 +699,7 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
                     RunEventKind::StateChanged {
                         state: DurableRunState::Failed,
                         error_code: Some("provider_error".into()),
+                        error_message: None,
                     },
                 )],
             }),

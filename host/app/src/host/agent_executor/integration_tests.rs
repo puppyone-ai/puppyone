@@ -1589,6 +1589,148 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     assert_eq!(copies, vec![db_path]);
 }
 
+/// A project folder and a records file for a Host that restarts.
+fn restartable_host_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let root = crate::platform::paths::canonical_user_path(&project).unwrap();
+    let db_path = temp.path().join("host-data/chats.sqlite");
+    (temp, root, db_path)
+}
+
+/// This computer's own Channel 1 port onto `host`, as the app opens it.
+fn local_port(
+    host: &AgentHostHandle,
+    root: &Path,
+) -> po_client::features::session_ports::RemoteAgentSessionPort {
+    let executor = build_local_host_agent_executor_with_models(host.clone(), None);
+    let hosts = Hosts::new(fake_with_agent_executor(root.to_path_buf(), executor));
+    runtime()
+        .block_on(hosts.agent_session(FOLDER))
+        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .expect("Channel 1 port")
+}
+
+/// Sends `text` to Codex in `session` (a new one when `None`) and follows
+/// the run until it ends.
+fn send_turn(
+    port: &po_client::features::session_ports::RemoteAgentSessionPort,
+    id: &str,
+    session: Option<String>,
+    text: &str,
+) -> crate::agent::contract::session_port::DurableRun {
+    use crate::agent::contract::session_port::apply_run_event;
+    let mut run = port
+        .submit(SubmitTurn {
+            request_id: id.into(),
+            session_id: session,
+            provider_id: Some("codex".into()),
+            parts: vec![InputPart::Text { text: text.into() }],
+            ..SubmitTurn::default()
+        })
+        .expect("the turn is accepted");
+    while !run.state.is_terminal() {
+        for event in port.poll_events(&run.id, run.sequence).expect("events") {
+            apply_run_event(&mut run, &event);
+        }
+    }
+    run
+}
+
+/// The app opens a conversation after this computer's Host restarted, which
+/// reads it from the records without starting its CLI, then sends a
+/// follow-up. The follow-up resumes the conversation and continues it,
+/// instead of reaching a session with no Agent process and failing at once.
+#[test]
+fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+
+    // Before the restart: one finished turn, recorded.
+    let host = start_recording_host(db_path.clone(), false);
+    let first = send_turn(&local_port(&host, &root), "req-1", None, "Turn one");
+    assert_eq!(first.state, DurableRunState::Succeeded, "{first:?}");
+    let session_id = first.session_id.clone();
+    runtime().block_on(host.shutdown());
+
+    // After it: the app reads the conversation, then follows up in it.
+    let host = start_recording_host(db_path, false);
+    let port = local_port(&host, &root);
+    let read = port.get_runs(&session_id).expect("the conversation reads");
+    assert_eq!(read.len(), 1, "{read:?}");
+    let follow_up = send_turn(&port, "req-2", Some(session_id.clone()), "Turn two");
+    assert_eq!(
+        (follow_up.state, follow_up.error_code.clone()),
+        (DurableRunState::Succeeded, None),
+        "the follow-up runs"
+    );
+    assert_eq!(follow_up.session_id, session_id, "in the same conversation");
+    assert_eq!(follow_up.assistant_text, "Answer to Turn two");
+    let runs = port.get_runs(&session_id).expect("read again");
+    assert_eq!(runs.len(), 2, "both turns: {runs:?}");
+    runtime().block_on(host.shutdown());
+}
+
+/// A follow-up that cannot reach the Agent says why: the conversation
+/// could not be resumed, in the engine's words, not only `Unavailable`.
+#[test]
+fn a_follow_up_that_cannot_reach_its_agent_says_why() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+    let host = start_recording_host(db_path.clone(), false);
+    let first = send_turn(&local_port(&host, &root), "req-1", None, "Turn one");
+    runtime().block_on(host.shutdown());
+
+    // The restarted Host's CLI can no longer resume anything.
+    let host = start_recording_host(db_path, true);
+    let port = local_port(&host, &root);
+    port.get_runs(&first.session_id).expect("the conversation reads");
+    let follow_up = send_turn(&port, "req-2", Some(first.session_id.clone()), "Turn two");
+    assert_eq!(follow_up.state, DurableRunState::Failed);
+    assert_eq!(follow_up.error_code.as_deref(), Some("Unavailable"));
+    assert_eq!(
+        follow_up.error_message.as_deref(),
+        Some("The native conversation is gone."),
+        "the engine's own words"
+    );
+    runtime().block_on(host.shutdown());
+}
+
+/// A turn the Agent cannot finish says why: the run carries the Agent's
+/// own words, this computer's log keeps them, and the conversation read
+/// back after a restart still has them.
+#[test]
+fn a_turn_the_agent_cannot_finish_says_why_live_in_the_log_and_after_a_restart() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+    let why = "You've hit your usage limit. Try again at 6:00 PM.";
+    let host = start_recording_host(db_path.clone(), false);
+    let failed = send_turn(
+        &local_port(&host, &root),
+        "req-1",
+        None,
+        &format!("Please fail with: {why}"),
+    );
+    assert_eq!(failed.state, DurableRunState::Failed, "{failed:?}");
+    assert_eq!(failed.error_message.as_deref(), Some(why), "live");
+    let logged = crate::platform::diagnostics::recorded("[host] run failed");
+    assert!(
+        logged
+            .iter()
+            .any(|line| line["fields"]["run"] == failed.id.as_str()
+                && line["fields"]["reason"] == why),
+        "in the log: {logged:?}"
+    );
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path, false);
+    let runs = local_port(&host, &root)
+        .get_runs(&failed.session_id)
+        .expect("the conversation reads");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].state, DurableRunState::Failed);
+    assert_eq!(runs[0].error_message.as_deref(), Some(why), "after a restart");
+    runtime().block_on(host.shutdown());
+}
+
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {

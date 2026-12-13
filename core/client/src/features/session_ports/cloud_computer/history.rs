@@ -205,6 +205,24 @@ fn extract_payload(envelope: &Map<String, Value>) -> &Map<String, Value> {
     envelope
 }
 
+/// Why something failed, in the words an event carries.
+fn failure_words(payload: &serde_json::Map<String, Value>) -> Option<String> {
+    let nested = payload
+        .get("error")
+        .and_then(Value::as_object)
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str);
+    first_non_empty(&[
+        payload.get("errorMessage").and_then(Value::as_str),
+        payload.get("error_message").and_then(Value::as_str),
+        payload.get("message").and_then(Value::as_str),
+        payload.get("error").and_then(Value::as_str),
+        nested,
+    ])
+    .map(|words| words.trim().to_owned())
+    .filter(|words| !words.is_empty())
+}
+
 fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
     candidates
         .iter()
@@ -353,6 +371,18 @@ fn apply_event_to_turn(
                 payload.get("code").and_then(Value::as_str),
             ]) {
                 builder.run.error_code = Some(code.to_owned());
+            }
+            if builder.run.state != DurableRunState::Failed {
+                builder.run.error_message = None;
+            } else if let Some(reason) = failure_words(payload) {
+                builder.run.error_message = Some(reason);
+            }
+        }
+        // What the Agent said went wrong; a failed end without words of its
+        // own keeps these.
+        "provider.error" => {
+            if let Some(reason) = failure_words(payload) {
+                builder.run.error_message = Some(reason);
             }
         }
         _ if kind.starts_with("tool.")

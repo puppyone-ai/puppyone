@@ -104,7 +104,7 @@ pub fn detail_copy_button(
             Icon::new("copy")
                 .with_size(px(13.))
                 .stroke(1.65)
-                .color(a.text_subtle)
+                .color(a.text_meta)
                 .group_hover_color(group, a.text_muted)
         })
 }

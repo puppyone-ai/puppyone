@@ -182,27 +182,6 @@ pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
 pub fn sidebar_machine_ink(dark: bool) -> Rgba {
     rgb(sidebar_machine_mark(dark))
 }
-/// A computer's name in the ADE sidebar, in the computer's own colour (the
-/// one its mark wears): as is on light grounds, lifted toward white on dark
-/// ones so it still reads as text.
-pub fn sidebar_machine_name(color: u32, dark: bool) -> Rgba {
-    if dark {
-        tint(rgb(color), 0.62)
-    } else {
-        rgb(color)
-    }
-}
-/// Softer computer name ink for refined experimental sidebar layouts
-/// (`ComputerGrid`, `MachineSections`, `TwoLine`, `ComputerRail`): lifts the
-/// computer's signature hue further toward white in dark mode (`42%` colour /
-/// `58%` white) so headings stay calm and legible without shouting.
-pub fn sidebar_machine_name_soft(color: u32, dark: bool) -> Rgba {
-    if dark {
-        tint(rgb(color), 0.42)
-    } else {
-        rgb(color)
-    }
-}
 /// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
 pub const fn sidebar_machine_mark(dark: bool) -> u32 {
     if dark { 0x9D9890 } else { 0x857F76 }
@@ -1624,6 +1603,27 @@ impl Theme {
             self.sidebar
         }
     }
+
+    // The quiet ink ladder. Text and icons at rest take one of four inks,
+    // spaced far enough apart that two of them never read as "almost the
+    // same grey": `text` (the words themselves), then these three. Mixing a
+    // private `alpha(subtle, 0.8)` instead puts a fifth grey a hair away
+    // from one of them, which reads as dirt.
+
+    /// Names and controls: conversation titles, a computer's name, the
+    /// model picker, composer actions.
+    pub fn ink_secondary(&self) -> Rgba {
+        self.sidebar_text
+    }
+    /// Quiet facts beside the content: step lines, counts, timestamps,
+    /// captions, pane actions, the account row.
+    pub fn ink_tertiary(&self) -> Rgba {
+        alpha(self.subtle, 0.78)
+    }
+    /// What is barely there: placeholders, inactive actions, separators.
+    pub fn ink_faint(&self) -> Rgba {
+        alpha(self.subtle, 0.45)
+    }
 }
 
 /// `app-shell/layout/desktopPaneLayout.ts` pane contract.
@@ -1665,6 +1665,66 @@ pub mod pane {
 mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
+
+    /// CIELAB lightness of `c` laid over `ground`.
+    fn lightness_over(c: Rgba, ground: Rgba) -> f32 {
+        let a = c.a;
+        let channel = |x: f32, y: f32| {
+            let v = x * a + y * (1. - a);
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let y = 0.2126 * channel(c.r, ground.r)
+            + 0.7152 * channel(c.g, ground.g)
+            + 0.0722 * channel(c.b, ground.b);
+        if y > 0.008856 {
+            116. * y.cbrt() - 16.
+        } else {
+            903.3 * y
+        }
+    }
+
+    /// Text, then the secondary, tertiary and faint inks step steadily away
+    /// from it toward the ground, never two within a hair of each other (at
+    /// least 10 L*; the greys this ladder replaced sat 1-3 L* apart), in
+    /// every theme, light and dark, on the canvas and on the sidebar.
+    #[test]
+    fn the_quiet_inks_are_four_clearly_separate_steps() {
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                let t = pack_theme(pack, dark).with_agent_stage(true);
+                for ground in [t.canvas, t.sidebar] {
+                    let ladder = [
+                        lightness_over(t.text, ground),
+                        lightness_over(t.ink_secondary(), ground),
+                        lightness_over(t.ink_tertiary(), ground),
+                        lightness_over(t.ink_faint(), ground),
+                        lightness_over(ground, ground),
+                    ];
+                    for step in ladder.windows(2) {
+                        let gap = if dark {
+                            step[0] - step[1]
+                        } else {
+                            step[1] - step[0]
+                        };
+                        assert!(
+                            gap >= 10.,
+                            "{pack} dark={dark}: inks {ladder:?} step by only {gap:.1} L*"
+                        );
+                    }
+                }
+            }
+        }
+    }
     /// OKLCH lands where CSS puts it, and each Space's tint keeps one hue:
     /// a light, clearly coloured canvas that differs between Spaces.
     #[test]

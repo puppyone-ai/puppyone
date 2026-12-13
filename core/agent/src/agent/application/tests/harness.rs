@@ -559,10 +559,10 @@ impl Harness {
 }
 
 /// [`HarnessOptions::answer_turns`]: each turn answers its prompt and
-/// finishes, or (`endless`) runs until interrupted.
+/// finishes, (`endless`) runs until interrupted, or (`fail with: <why>`)
+/// fails, saying why.
 fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
     let answering = Rc::downgrade(adapter);
-    let turns = Rc::new(Cell::new(0u32));
     let running = Rc::new(RefCell::new(None::<String>));
     let emit = adapter.emitter();
     let (start_emit, start_running) = (emit.clone(), running.clone());
@@ -572,8 +572,13 @@ fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
             if let (Some(hook), Some(adapter)) = (&on_turn, answering.upgrade()) {
                 hook(&adapter);
             }
-            turns.set(turns.get() + 1);
-            let turn = format!("turn-{}", turns.get());
+            // Like a real Agent's, a turn id is never used twice, not even
+            // by the Agent a restarted Host resumes the conversation with.
+            static TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let turn = format!(
+                "turn-{}",
+                TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+            );
             let prompt = request["prompt"].as_str().unwrap_or_default().to_owned();
             let native = |kind: &str, payload: Value| {
                 json!({ "type": kind, "providerSessionId": "thread-1", "turnId": turn, "payload": payload })
@@ -581,6 +586,12 @@ fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
             start_emit(native("turn.started", json!({ "status": "running" })));
             if prompt.contains("endless") {
                 *start_running.borrow_mut() = Some(turn.clone());
+            } else if let Some((_, why)) = prompt.split_once("fail with: ") {
+                // Like a real Agent: the reason, then the end.
+                let why = why.trim();
+                let reason = json!({ "message": why, "recoverable": true });
+                start_emit(native("provider.error", reason));
+                start_emit(native("turn.failed", json!({ "status": "failed", "message": why })));
             } else {
                 let mut answer = native("assistant.completed", json!({ "text": format!("Answer to {prompt}") }));
                 answer["itemId"] = json!(format!("{turn}-answer"));

@@ -172,7 +172,7 @@ fn trigger_button(
 ) -> (gpui_kit::base::Button, Rgba) {
     let t = cx.palette();
     let m = theme::ty();
-    let ink = if open { t.text } else { t.muted };
+    let ink = if open { t.text } else { t.ink_secondary() };
     let button = gpui_kit::base::Button::new(id)
         .debug_selector(move || selector.to_string())
         .accessibility_label(accessibility_label)
@@ -257,7 +257,11 @@ pub fn marked_session_trigger(
             b.child(
                 div()
                     .flex_shrink_0()
-                    .text_color(if open { t.muted } else { t.subtle })
+                    .text_color(if open {
+                        t.ink_secondary()
+                    } else {
+                        t.ink_tertiary()
+                    })
                     .child(effort),
             )
         })

@@ -17,6 +17,8 @@ use std::{
 };
 
 const TEXT_LAYOUT_CACHE_CAP: usize = 1024;
+/// Height of an inline chip or code pill, in ems of the text around it.
+const PILL_HEIGHT_EM: f32 = 1.32;
 
 struct TextLayoutCache {
     tick: u64,
@@ -549,7 +551,13 @@ impl Element for RichText {
         };
 
         let line = layout.line_height();
-        let inset_y = px(1.5).min(line * 0.12);
+        // Chips and code pills hug the glyphs (~1.3em tall), centred on the
+        // line, so a pill never fills the line box and crowds the lines
+        // above and below it.
+        let font_size = window.with_text_style(Some(self.style.clone()), |window| {
+            window.text_style().font_size.to_pixels(window.rem_size())
+        });
+        let inset_y = ((line - font_size * PILL_HEIGHT_EM) / 2.).max(px(1.5));
         let mut chip_pills = Vec::with_capacity(self.chips.len());
         for chip in &mut self.chips {
             let rects: Vec<Bounds<Pixels>> = span_fragments(&self.text, &layout, chip.range.clone())

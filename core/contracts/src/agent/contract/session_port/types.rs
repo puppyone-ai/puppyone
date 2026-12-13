@@ -468,6 +468,11 @@ pub struct DurableRun {
     pub assistant_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// Why the run failed, in words a person can read: the Agent's own
+    /// sentence, or the Host's when the turn never reached the Agent.
+    /// `error_code` is only the category. Older machines omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -532,6 +537,9 @@ pub enum RunEventKind {
         state: DurableRunState,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error_code: Option<String>,
+        /// [`DurableRun::error_message`] of a run that failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_message: Option<String>,
     },
     /// Authoritative full snapshot replacing client state when a cursor fell behind.
     Reset {

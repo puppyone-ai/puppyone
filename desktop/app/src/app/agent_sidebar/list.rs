@@ -21,7 +21,7 @@ impl AgentSidebar {
             input.appearance = false;
             input.submit_on_enter = true;
             input.prompt_text = Some((theme::ty().left.meta, theme::ty().left.line_height));
-            input.placeholder_color = Some(|t| t.subtle);
+            input.placeholder_color = Some(|t| t.ink_faint());
             input
         });
         cx.subscribe_in(&input, window, |s, _, event, window, cx| match event {
@@ -166,7 +166,7 @@ impl AgentSidebar {
                         div()
                             .flex_shrink_0()
                             .text_size(px(theme::ty().left.meta))
-                            .text_color(t.subtle)
+                            .text_color(t.ink_tertiary())
                             .invisible()
                             .group_hover(group, |s| s.visible())
                             .child(shortcut),
@@ -196,7 +196,7 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .bg(theme::alpha(t.hover, 0.7))
             .text_size(px(theme::ty().left.meta))
-            .text_color(t.subtle)
+            .text_color(t.ink_tertiary())
             .cursor(CursorStyle::IBeam)
             .on_click(cx.listener(|s, _, window, cx| s.focus_search(window, cx)))
             .on_action(cx.listener(|s, _: &Escape, window, cx| s.clear_search(window, cx)))
@@ -204,7 +204,7 @@ impl AgentSidebar {
                 Icon::new("search")
                     .with_size(px(HEADING_GLYPH - 1.))
                     .stroke(1.8)
-                    .color(t.subtle),
+                    .color(t.ink_tertiary()),
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()))
             .when(empty, |d| d.child(div().flex_shrink_0().child(shortcut)))
@@ -237,10 +237,10 @@ impl AgentSidebar {
     /// heading for every active status inside it (`ade-sidebar-status/v1.1.html`).
     fn folded_status_marks(sum: Summary, key: &str, t: &Theme) -> Vec<AnyElement> {
         let entries = [
-            (Mark::Running, "running", sum.running, t.subtle),
+            (Mark::Running, "running", sum.running, t.ink_tertiary()),
             (Mark::Waiting, "waiting", sum.waiting, t.accent),
             (Mark::Failed, "failed", sum.failed, t.danger),
-            (Mark::Unread, "unread", sum.unread, t.subtle),
+            (Mark::Unread, "unread", sum.unread, t.ink_tertiary()),
         ];
         entries
             .into_iter()
@@ -277,7 +277,7 @@ impl AgentSidebar {
                 .flex_shrink_0()
                 .text_size(px(theme::ty().left.meta))
                 .font_weight(FontWeight::NORMAL)
-                .text_color(t.subtle)
+                .text_color(t.ink_tertiary())
                 .child(count.to_string())
                 .into_any_element()
         })
@@ -407,7 +407,7 @@ impl AgentSidebar {
                             .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                             .small()
                             .stroke(1.8)
-                            .color(t.subtle)
+                            .color(t.ink_tertiary())
                             .group_hover_color(group.clone(), t.muted),
                     )
             });
@@ -620,7 +620,7 @@ impl AgentSidebar {
                         .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                         .with_size(px(11.))
                         .stroke(2.)
-                        .color(t.subtle),
+                        .color(t.ink_tertiary()),
                 )
         });
         let has_actions = !ghost && !actions.is_empty();
@@ -659,7 +659,7 @@ impl AgentSidebar {
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
-            .text_color(t.subtle);
+            .text_color(t.ink_tertiary());
         if !ghost {
             row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
@@ -786,7 +786,7 @@ impl AgentSidebar {
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
-            .text_color(theme::alpha(t.subtle, 0.8))
+            .text_color(t.ink_tertiary())
             .child(tr("puppytwo.sidebar.dropHere"))
             .into_any_element()
     }
@@ -814,7 +814,7 @@ impl AgentSidebar {
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
-            .text_color(theme::alpha(t.subtle, 0.78))
+            .text_color(t.ink_tertiary())
             .child(tr("puppytwo.sidebar.empty"))
             .into_any_element()
     }
@@ -1022,7 +1022,11 @@ impl AgentSidebar {
                     } else {
                         theme::alpha(t.muted, 0.12)
                     })
-                    .text_color(if active_filter { t.accent } else { t.subtle })
+                    .text_color(if active_filter {
+                        t.accent
+                    } else {
+                        t.ink_tertiary()
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|s, _, _, cx| {
                         cx.stop_propagation();
@@ -1066,7 +1070,7 @@ impl AgentSidebar {
             key,
             Some(mark),
             display_name,
-            theme::sidebar_machine_name(identity.color, t.dark),
+            t.ink_secondary(),
             count,
             Some((is_folded, frame)),
             on_toggle,
@@ -1203,7 +1207,7 @@ impl AgentSidebar {
             &key,
             Some(mark),
             display_name,
-            theme::sidebar_machine_name(identity.color, t.dark),
+            t.ink_secondary(),
             count,
             Some((is_folded, frame)),
             on_toggle,
@@ -1341,7 +1345,7 @@ impl AgentSidebar {
                         div()
                             .text_size(px(theme::ty().left.meta))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(t.subtle)
+                            .text_color(t.ink_tertiary())
                             .child(badge),
                     ),
             )
@@ -1386,7 +1390,7 @@ impl AgentSidebar {
                 Icon::new("bell-off")
                     .with_size(px(12.))
                     .stroke(1.7)
-                    .color(t.subtle)
+                    .color(t.ink_tertiary())
                     .into_any_element(),
             );
         }
@@ -1395,7 +1399,7 @@ impl AgentSidebar {
                 div()
                     .flex_shrink_0()
                     .text_size(px(theme::ty().left.meta))
-                    .text_color(t.subtle)
+                    .text_color(t.ink_tertiary())
                     .child(tr("hosts.catalog.offline"))
                     .into_any_element(),
             );
@@ -1435,9 +1439,9 @@ impl AgentSidebar {
             Some(mark),
             display_name,
             if online {
-                theme::sidebar_machine_name(identity.color, t.dark)
+                t.ink_secondary()
             } else {
-                t.subtle
+                t.ink_tertiary()
             },
             count,
             Some((is_folded, frame)),
@@ -1700,7 +1704,7 @@ impl AgentSidebar {
             &key,
             mark,
             display_name,
-            theme::sidebar_machine_name_soft(identity.color, t.dark),
+            t.ink_secondary(),
             count,
             Some((is_folded, frame)),
             on_toggle,
@@ -1772,7 +1776,7 @@ impl AgentSidebar {
             Icon::new("chevron-up")
                 .small()
                 .stroke(1.8)
-                .color(t.subtle)
+                .color(t.ink_tertiary())
                 .group_hover_color(group.clone(), t.text)
                 .into_any_element()
         } else {
@@ -1781,7 +1785,7 @@ impl AgentSidebar {
                 div()
                     .size(px(3.5))
                     .rounded_full()
-                    .bg(t.subtle)
+                    .bg(t.ink_tertiary())
                     .group_hover(group, |s| s.bg(t.text))
             };
             h_flex()
@@ -2394,7 +2398,7 @@ impl AgentSidebar {
                 let cloud_mark = Icon::product(ProductIcon::Cloud)
                     .with_size(px(HEADING_GLYPH))
                     .stroke(1.7)
-                    .color(t.subtle)
+                    .color(t.ink_tertiary())
                     .into_any_element();
                 let heading = if *failed {
                     Self::machine_heading(
@@ -2617,7 +2621,7 @@ impl AgentSidebar {
                         .flex()
                         .items_center()
                         .text_size(px(theme::ty().left.meta))
-                        .text_color(t.subtle)
+                        .text_color(t.ink_tertiary())
                         .child(tr("puppytwo.sidebar.noMatches")),
                 )
                 .into_any_element(),

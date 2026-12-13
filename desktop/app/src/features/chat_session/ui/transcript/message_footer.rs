@@ -202,7 +202,7 @@ impl TranscriptModel {
                 .flex_none()
                 .text_size(px(m.left.meta))
                 .line_height(px(16.))
-                .text_color(a.text_subtle);
+                .text_color(a.text_meta);
             time.when_some(layout.find(Slot::Timestamp), |d, n| n.paint.apply(d, true))
                 .child(label)
                 .into_any_element()
@@ -229,7 +229,7 @@ impl TranscriptModel {
                         copy_node
                             .and_then(|n| n.paint.ink())
                             .map(rgba)
-                            .unwrap_or(a.text_subtle),
+                            .unwrap_or(a.text_meta),
                     )
                     .group_hover_color(btn_group.clone(), a.text_muted)
             };

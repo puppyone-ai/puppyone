@@ -1134,7 +1134,8 @@ fn a_late_confirmation_clears_transient_delivery_errors() {
             seq: 1,
             kind: RunEventKind::StateChanged {
                 state: DurableRunState::Running,
-                error_code: None
+                error_code: None,
+                error_message: None,
             },
         }
     ));
@@ -1474,4 +1475,121 @@ fn a_step_position_past_the_text_so_far_stands_at_its_end() {
             "run-1:assistant@3",
         ]
     );
+}
+
+/// A one-turn display whose turn `t-1` ended `status`, with `activities`.
+fn turn_that_ended(
+    status: &str,
+    activities: Vec<serde_json::Value>,
+) -> crate::agent::contract::dto::AgentProjection {
+    use crate::agent::contract::display_types::AgentDisplay;
+    use crate::agent::contract::dto::AgentProjection;
+    let display = AgentDisplay::from_value(&json!({
+        "schemaVersion": 1, "sessionState": "active", "lastSequence": 5,
+        "history": { "coverage": "complete", "reason": null },
+        "displayWindow": { "truncated": false }, "missingRanges": [],
+        "messages": [], "activities": activities, "approvals": [], "questions": [],
+        "turns": [{
+            "id": "t-1", "status": status, "startedAtSequence": 1,
+            "completedAtSequence": 5, "partIds": [],
+        }],
+        "parts": [], "rows": [], "connectionStatus": null, "runningTurnId": null,
+        "terminalState": status, "usage": null,
+        "presentation": {
+            "phase": "ready", "terminalState": status,
+            "pendingPrompt": null, "submitting": false, "stopping": false,
+        }
+    }))
+    .unwrap();
+    AgentProjection::project(&display, None).unwrap()
+}
+
+/// What the engine shows for something an Agent reported in turn `turn`.
+fn reported(kind: &str, turn: &str, label: &str, sequence: i64) -> serde_json::Value {
+    json!({
+        "id": format!("{kind}-{sequence}"), "turnId": turn, "itemId": null, "kind": kind,
+        "label": label, "status": if kind == "error" { "failed" } else { "warning" },
+        "detail": {}, "output": "", "sequence": sequence, "updatedSequence": sequence,
+    })
+}
+
+/// A turn that fails ends with the Agent's own words for why: the last
+/// error it reported in that turn, not a warning and not another turn's.
+#[test]
+fn a_failed_turn_ends_with_the_agents_own_words() {
+    let failed = turn_that_ended(
+        "failed",
+        vec![
+            reported("error", "t-0", "An older turn's error.", 1),
+            reported("error", "t-1", "Reconnecting…", 2),
+            reported("error", "t-1", "You've hit your usage limit.", 3),
+            reported("warning", "t-1", "Falling back to a smaller model.", 4),
+        ],
+    );
+    let step = IncrementalRunProjector::new(Some("t-1".into())).observe(&failed);
+    assert_eq!(step.terminal, Some(DurableRunState::Failed));
+    assert_eq!(
+        step.terminal_reason.as_deref(),
+        Some("You've hit your usage limit.")
+    );
+
+    let silent = turn_that_ended("failed", vec![reported("error", "t-1", "  ", 3)]);
+    let step = IncrementalRunProjector::new(Some("t-1".into())).observe(&silent);
+    assert_eq!(step.terminal, Some(DurableRunState::Failed));
+    assert_eq!(step.terminal_reason, None, "no words, no reason");
+
+    let recovered = turn_that_ended("completed", vec![reported("error", "t-1", "Retrying.", 3)]);
+    let step = IncrementalRunProjector::new(Some("t-1".into())).observe(&recovered);
+    assert_eq!(step.terminal, Some(DurableRunState::Succeeded));
+    assert_eq!(step.terminal_reason, None, "a turn that ended well has none");
+}
+
+/// The reason a run failed travels with it to the session's status, which
+/// the chat shows; a later run that ends well clears it.
+#[test]
+fn a_failed_runs_words_reach_the_chat_and_leave_with_the_next_good_run() {
+    let mut run = DurableRun {
+        id: "r".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Running,
+        ..Default::default()
+    };
+    assert!(apply_run_event(
+        &mut run,
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 1,
+            kind: RunEventKind::StateChanged {
+                state: DurableRunState::Failed,
+                error_code: Some("Unavailable".into()),
+                error_message: Some("Codex is disconnected.".into()),
+            },
+        }
+    ));
+    assert_eq!(run.error_message.as_deref(), Some("Codex is disconnected."));
+    let wire = serde_json::to_value(&run).unwrap();
+    assert_eq!(wire["errorMessage"], "Codex is disconnected.");
+    let quiet = serde_json::to_value(DurableRun::default()).unwrap();
+    assert!(quiet.get("errorMessage").is_none(), "older peers see no new field");
+
+    let sessions = RunSessions::new(None);
+    sessions.track(&run);
+    let status = sessions.status(Some("s"));
+    assert_eq!(status.exceptional_state.as_deref(), Some("failed"));
+    assert_eq!(status.exceptional_code.as_deref(), Some("Unavailable"));
+    assert_eq!(
+        status.exceptional_message.as_deref(),
+        Some("Codex is disconnected.")
+    );
+
+    sessions.track(&DurableRun {
+        id: "r2".into(),
+        session_id: "s".into(),
+        state: DurableRunState::Succeeded,
+        sequence: 2,
+        ..Default::default()
+    });
+    let status = sessions.status(Some("s"));
+    assert_eq!(status.exceptional_state, None);
+    assert_eq!(status.exceptional_message, None);
 }

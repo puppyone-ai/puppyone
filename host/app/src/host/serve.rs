@@ -62,6 +62,9 @@ pub fn run(config: &HostConfig) -> i32 {
 /// `puppyone-host` binary and the desktop's `--puppyone-host` branch run
 /// this; tests run [`run`], which leaves their process's signals alone.
 pub fn run_process(config: &HostConfig) -> i32 {
+    // Its log goes with the rest of its state, so a Host started with its
+    // own `--data-dir` (a cloud computer) is diagnosed from that folder.
+    crate::platform::diagnostics::keep_logs_in(config.data_dir.join("logs"));
     serve(config, Seams::default(), true)
 }
 
