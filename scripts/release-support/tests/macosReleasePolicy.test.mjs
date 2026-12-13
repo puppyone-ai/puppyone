@@ -237,6 +237,28 @@ describe("cross-platform stable release workflow", () => {
       "macOS and Windows Stable builders must consume the same build timestamp",
     );
   });
+
+  it("requires an explicit acknowledgement gate before shipping unsigned Windows builds", () => {
+    const workflow = readFileSync(
+      new URL("../../../.github/workflows/desktop-stable-release.yml", import.meta.url),
+      "utf8",
+    );
+    expect(inspectStableReleaseWorkflow(
+      workflow.replace("confirm_unsigned_windows_no_auto_update:", "removed_input:"),
+    )).toContain(
+      "Stable must require an explicit acknowledgement input when shipping unsigned Windows builds",
+    );
+    expect(inspectStableReleaseWorkflow(
+      workflow.replace("tools/release/windows_signing_policy.py", "true"),
+    )).toContain(
+      "Stable must enforce the unsigned Windows signing policy via the canonical checker",
+    );
+    expect(inspectStableReleaseWorkflow(
+      workflow.replace('default: ""', "default: UNSIGNED-NO-AUTO-UPDATE"),
+    )).toContain(
+      "Stable must never pre-confirm the unsigned Windows no-auto-update acknowledgement",
+    );
+  });
 });
 
 describe("atomic Stable Release Set publisher", () => {

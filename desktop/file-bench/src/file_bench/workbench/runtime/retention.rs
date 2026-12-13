@@ -266,6 +266,7 @@ impl Runtime {
             };
             self.serial += 1;
             let mut files = Documents::in_workspace_with_journal(ws, self.draft_journal.clone());
+            files.set_clock(self.clock.clone());
             files.task_scope = self.scratch.task_scope.clone();
             files.file_window = self.file_window;
             files.inherit_document_models(entry.models);

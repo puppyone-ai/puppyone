@@ -14,6 +14,7 @@ import identity
 import packaged
 import sign
 import targets
+import windows_signing_policy
 from targets import linux as linux_target
 from targets import windows as windows_target
 
@@ -675,6 +676,334 @@ class BuildInfoTest(unittest.TestCase):
         identity.check_release_tag(release, 'v1.4.0-internal.42')
         with self.assertRaisesRegex(ValueError, 'must exactly match'):
             identity.check_release_tag(release, 'v1.4.0-internal.41')
+
+
+class WindowsSigningPolicyTest(unittest.TestCase):
+    """5.2: Unsigned Windows Stable releases disable auto-update, so the release
+    workflow must warn in the run summary and stop unless explicitly confirmed."""
+
+    def test_unsigned_without_confirmation_stops_and_explains_auto_update_impact(self):
+        for bad_confirmation in ('', '   ', 'true', 'yes', 'unsigned-no-auto-update', 'UNSIGNED'):
+            decision = windows_signing_policy.evaluate('unsigned', bad_confirmation)
+            self.assertFalse(decision['allowed'], msg=bad_confirmation)
+            self.assertFalse(decision['confirmed'], msg=bad_confirmation)
+            self.assertIn(windows_signing_policy.UNSIGNED_WARNING_ZH, decision['summary'])
+            self.assertIn(windows_signing_policy.UNSIGNED_WARNING_EN, decision['summary'])
+            self.assertIn('PUPPYONE_WIN_EXPECTED_PUBLISHERS', decision['summary'])
+            self.assertIn('BLOCKED', decision['summary'])
+            self.assertIsNotNone(decision['error'])
+            self.assertIn(windows_signing_policy.REQUIRED_UNSIGNED_CONFIRMATION, decision['error'])
+
+    def test_unsigned_with_exact_confirmation_proceeds_and_writes_summary_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / 'summary.md'
+            exit_code = windows_signing_policy.main([
+                '--signing-mode', 'unsigned',
+                '--confirm-unsigned', windows_signing_policy.REQUIRED_UNSIGNED_CONFIRMATION,
+                '--summary-file', str(summary_path),
+            ])
+            self.assertEqual(exit_code, 0)
+            summary = summary_path.read_text(encoding='utf-8')
+            self.assertIn(windows_signing_policy.UNSIGNED_WARNING_ZH, summary)
+            self.assertIn(windows_signing_policy.UNSIGNED_WARNING_EN, summary)
+            self.assertIn('Confirmed', summary)
+
+    def test_cli_exits_nonzero_and_writes_summary_when_unsigned_is_unconfirmed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / 'summary.md'
+            exit_code = windows_signing_policy.main([
+                '--signing-mode', 'unsigned',
+                '--confirm-unsigned', '',
+                '--summary-file', str(summary_path),
+            ])
+            self.assertEqual(exit_code, 1)
+            summary = summary_path.read_text(encoding='utf-8')
+            self.assertIn(windows_signing_policy.UNSIGNED_WARNING_ZH, summary)
+            self.assertIn('BLOCKED', summary)
+
+    def test_authenticode_proceeds_without_unsigned_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / 'summary.md'
+            exit_code = windows_signing_policy.main([
+                '--signing-mode', 'authenticode',
+                '--confirm-unsigned', '',
+                '--summary-file', str(summary_path),
+            ])
+            self.assertEqual(exit_code, 0)
+            summary = summary_path.read_text(encoding='utf-8')
+            self.assertIn('authenticode', summary)
+            self.assertNotIn('BLOCKED', summary)
+
+    def test_invalid_signing_mode_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported windows_signing mode'):
+            windows_signing_policy.evaluate('adhoc', '')
+        self.assertEqual(
+            windows_signing_policy.main(['--signing-mode', 'adhoc', '--confirm-unsigned', '']),
+            2,
+        )
+
+    def test_stable_release_workflow_enforces_unsigned_confirmation_gate(self):
+        workflow_path = bundle.ROOT / '.github/workflows/desktop-stable-release.yml'
+        workflow = workflow_path.read_text(encoding='utf-8')
+        self.assertEqual(windows_signing_policy.inspect_stable_release_workflow(workflow), [])
+
+        # Removing the confirmation input fails the contract check.
+        without_input = workflow.replace('confirm_unsigned_windows_no_auto_update:', 'removed_input:')
+        self.assertTrue(windows_signing_policy.inspect_stable_release_workflow(without_input))
+
+        # Pre-filling the confirmation default fails the contract check.
+        prefilled = workflow.replace(
+            'default: ""',
+            f'default: {windows_signing_policy.REQUIRED_UNSIGNED_CONFIRMATION}',
+            1,
+        )
+        self.assertTrue(windows_signing_policy.inspect_stable_release_workflow(prefilled))
+
+        # Removing the resolve-stage policy gate fails the contract check.
+        without_gate = workflow.replace('tools/release/windows_signing_policy.py', 'echo skipped')
+        self.assertTrue(windows_signing_policy.inspect_stable_release_workflow(without_gate))
+
+
+class WindowsElectronUpgradeTest(unittest.TestCase):
+    """5.1: Pure contract checks and LevelDB/userData fixtures for
+    `tools/release/verify-electron-to-rust-windows.py`."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            'verify_electron_to_rust_windows',
+            bundle.ROOT / 'tools/release/verify-electron-to-rust-windows.py',
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def test_untrusted_installer_digest_verification_rejects_tampering(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / 'setup.exe'
+            payload = b'MZ-sample-electron-installer'
+            sample.write_bytes(payload)
+            sha256 = hashlib.sha256(payload).hexdigest()
+            sha512 = base64.b64encode(hashlib.sha512(payload).digest()).decode('ascii')
+
+            verified = self.mod.verify_untrusted_file(
+                sample,
+                expected_size=len(payload),
+                expected_sha256=sha256,
+                expected_sha512_b64=sha512,
+            )
+            self.assertEqual(verified['size'], len(payload))
+
+            with self.assertRaisesRegex(ValueError, 'size mismatch'):
+                self.mod.verify_untrusted_file(
+                    sample,
+                    expected_size=len(payload) + 1,
+                    expected_sha256=sha256,
+                    expected_sha512_b64=sha512,
+                )
+            with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
+                self.mod.verify_untrusted_file(
+                    sample,
+                    expected_size=len(payload),
+                    expected_sha256='0' * 64,
+                    expected_sha512_b64=sha512,
+                )
+            with self.assertRaisesRegex(ValueError, 'SHA-512 mismatch'):
+                self.mod.verify_untrusted_file(
+                    sample,
+                    expected_size=len(payload),
+                    expected_sha256=sha256,
+                    expected_sha512_b64='AAAA',
+                )
+
+    def test_leftover_detector_catches_every_legacy_electron_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install_dir = Path(tmp) / 'PuppyOne'
+            (install_dir / 'resources').mkdir(parents=True)
+            for rel in self.mod.RUST_REQUIRED_RELATIVE_FILES:
+                p = install_dir / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b'rust')
+            self.assertEqual(self.mod.find_electron_leftovers(install_dir), [])
+            self.assertEqual(
+                self.mod.verify_install_location(
+                    r'C:\Users\u\AppData\Local\Programs\puppyone',
+                    r'C:\Users\u\AppData\Local\Programs\PuppyOne\\',
+                    install_dir,
+                ),
+                [],
+            )
+
+            # Injecting legacy Electron leftovers must be reported.
+            (install_dir / 'PuppyOne.exe').write_bytes(b'MZ-electron')
+            (install_dir / 'resources/app.asar').write_bytes(b'asar')
+            (install_dir / 'Uninstall PuppyOne.exe').write_bytes(b'MZ-uninst')
+            (install_dir / 'locales').mkdir()
+            leftovers = self.mod.find_electron_leftovers(install_dir)
+            self.assertEqual(
+                leftovers,
+                ['PuppyOne.exe', 'Uninstall PuppyOne.exe', 'locales', 'resources/app.asar'],
+            )
+
+            # Different install directory must be reported.
+            loc_errors = self.mod.verify_install_location(
+                r'C:\Users\u\AppData\Local\Programs\PuppyOne',
+                r'C:\Custom\PuppyOne',
+                install_dir,
+            )
+            self.assertTrue(any('Install location changed' in e for e in loc_errors))
+
+    def test_shortcut_and_registry_validators_reject_stale_electron_entries(self):
+        install_dir = r'C:\Users\u\AppData\Local\Programs\PuppyOne'
+        rust_exe = rf'{install_dir}\puppy-one-rust.exe'
+        electron_exe = rf'{install_dir}\PuppyOne.exe'
+
+        clean_sm = [{'path': r'...\Programs\PuppyOne\PuppyOne.lnk', 'target': rust_exe}]
+        clean_desk = [{'path': r'...\Desktop\PuppyOne.lnk', 'target': rust_exe}]
+        self.assertEqual(self.mod.verify_shortcuts(clean_sm, clean_desk, rust_exe), [])
+
+        stale_sm = clean_sm + [{'path': r'...\Programs\PuppyOne.lnk', 'target': electron_exe}]
+        sm_errors = self.mod.verify_shortcuts(stale_sm, clean_desk, rust_exe)
+        self.assertTrue(any('PuppyOne.exe' in e for e in sm_errors))
+
+        clean_uninstall = [{
+            'subkey': 'ai.puppyone.desktop',
+            'DisplayName': 'PuppyOne',
+            'DisplayVersion': '0.6.0',
+            'InstallLocation': install_dir,
+            'UninstallString': rf'"{install_dir}\Uninstall.exe"',
+        }]
+        clean_url = rf'"{rust_exe}" "%1"'
+        self.assertEqual(
+            self.mod.verify_registry_entries(
+                clean_uninstall,
+                clean_url,
+                [],
+                expected_version='0.6.0',
+                expected_install_dir=install_dir,
+                expected_exe=rust_exe,
+            ),
+            [],
+        )
+
+        # Duplicate Electron GUID uninstall entry must fail.
+        dup_uninstall = clean_uninstall + [{
+            'subkey': 'c0b7a4a4-1111-5222-8333-444455556666',
+            'DisplayName': 'PuppyOne 0.5.1',
+            'DisplayVersion': '0.5.1',
+            'InstallLocation': install_dir,
+            'UninstallString': rf'"{install_dir}\Uninstall PuppyOne.exe" /currentuser',
+        }]
+        reg_errors = self.mod.verify_registry_entries(
+            dup_uninstall,
+            rf'"{electron_exe}" "%1"',
+            [{'progid': 'ai.puppyone.desktop.file', 'command': rf'"{electron_exe}" "%1"'}],
+            expected_version='0.6.0',
+            expected_install_dir=install_dir,
+            expected_exe=rust_exe,
+        )
+        self.assertTrue(any('Expected exactly 1 PuppyOne Uninstall' in e for e in reg_errors))
+        self.assertTrue(any('puppyone:// URL command' in e for e in reg_errors))
+        self.assertTrue(any('Stale legacy Electron OpenWith' in e for e in reg_errors))
+
+    def test_seeded_electron_user_data_detects_modifications_and_deletions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            electron_dir = root / 'appdata' / 'puppyone'
+            seeded = self.mod.seed_electron_user_data(electron_dir, root / 'projects')
+            self.assertEqual(
+                self.mod.verify_electron_user_data_untouched(electron_dir, seeded['hashes']),
+                [],
+            )
+            self.assertTrue((electron_dir / 'desktop-cloud-session.json').is_file())
+            self.assertTrue((electron_dir / 'Local Storage' / 'leveldb' / '000003.log').is_file())
+
+            (electron_dir / 'desktop-locale-preference.json').write_text('{}', encoding='utf-8')
+            (electron_dir / 'desktop-cloud-session.json').unlink()
+            errors = self.mod.verify_electron_user_data_untouched(electron_dir, seeded['hashes'])
+            self.assertTrue(any('modified' in e for e in errors))
+            self.assertTrue(any('removed' in e for e in errors))
+
+    def test_workflows_wire_windows_electron_upgrade_verification(self):
+        xplat = (bundle.ROOT / '.github/workflows/rust-cross-platform.yml').read_text(encoding='utf-8')
+        self.assertIn('tools/release/verify-electron-to-rust-windows.py', xplat)
+        stable = (bundle.ROOT / '.github/workflows/desktop-stable-release.yml').read_text(encoding='utf-8')
+        self.assertIn('tools/release/verify-electron-to-rust-windows.py', stable)
+
+
+class MacosRustUpgradeTest(unittest.TestCase):
+    """5.3: Pure verification helpers and workflow wiring for
+    `tools/release/verify-macos-rust-upgrade.py`."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            'verify_macos_rust_upgrade',
+            bundle.ROOT / 'tools/release/verify-macos-rust-upgrade.py',
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.mod = mod
+
+    def test_baseline_archive_verification_rejects_size_or_digest_mismatch(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / 'puppyone-0.5.1-arm64.zip'
+            payload = b'PK\x03\x04-sample-macos-zip'
+            sample.write_bytes(payload)
+            sha256 = hashlib.sha256(payload).hexdigest()
+            sha512 = base64.b64encode(hashlib.sha512(payload).digest()).decode('ascii')
+
+            verified = self.mod.verify_untrusted_archive(
+                sample,
+                expected_size=len(payload),
+                expected_sha256=sha256,
+                expected_sha512_b64=sha512,
+            )
+            self.assertEqual(verified['sha256'], sha256)
+
+            with self.assertRaisesRegex(ValueError, 'size mismatch'):
+                self.mod.verify_untrusted_archive(
+                    sample,
+                    expected_size=len(payload) + 1,
+                    expected_sha256=sha256,
+                    expected_sha512_b64=sha512,
+                )
+            with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
+                self.mod.verify_untrusted_archive(
+                    sample,
+                    expected_size=len(payload),
+                    expected_sha256='f' * 64,
+                    expected_sha512_b64=sha512,
+                )
+            with self.assertRaisesRegex(ValueError, 'SHA-512 mismatch'):
+                self.mod.verify_untrusted_archive(
+                    sample,
+                    expected_size=len(payload),
+                    expected_sha256=sha256,
+                    expected_sha512_b64='BBBB',
+                )
+
+    def test_seeded_051_user_data_detects_missing_or_altered_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'user-data'
+            seeded = self.mod.seed_051_user_data(data_dir, root / 'project-051')
+            self.assertEqual(
+                self.mod.verify_user_data_preserved(data_dir, seeded['hashes']),
+                [],
+            )
+            (data_dir / 'preferences.json').write_text('{}', encoding='utf-8')
+            (data_dir / 'desktop-update-preferences.json').unlink()
+            errors = self.mod.verify_user_data_preserved(data_dir, seeded['hashes'])
+            self.assertTrue(any('altered' in e for e in errors))
+            self.assertTrue(any('missing' in e for e in errors))
+
+    def test_rust_tests_workflow_runs_macos_051_upgrade_on_full_builds(self):
+        rust_tests = (bundle.ROOT / '.github/workflows/rust-tests.yml').read_text(encoding='utf-8')
+        self.assertIn('tools/release/verify-macos-rust-upgrade.py', rust_tests)
+        self.assertIn('if: ${{ inputs.full }}', rust_tests)
 
 
 if __name__ == '__main__':

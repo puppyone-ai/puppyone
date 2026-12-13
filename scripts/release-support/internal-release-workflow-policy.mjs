@@ -110,6 +110,9 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["Exact installed and approved Internal candidate tag", "the promotion input must describe installed-candidate approval"],
     ["windows_signing:", "Stable publication must declare its Windows signing policy explicitly"],
     ["default: unsigned", "Stable must default to the currently supported unsigned Windows policy"],
+    ["confirm_unsigned_windows_no_auto_update:", "Stable must require an explicit acknowledgement input when shipping unsigned Windows builds"],
+    ["Enforce Windows unsigned auto-update acknowledgement", "Stable must enforce the unsigned Windows auto-update acknowledgement before building"],
+    ["tools/release/windows_signing_policy.py", "Stable must enforce the unsigned Windows signing policy via the canonical checker"],
     ["resolve:", "Stable must resolve one shared cross-platform release identity"],
     ["Resolve one cross-platform build timestamp", "Stable targets must share one canonical build timestamp"],
     ["build-macos:", "Stable must build macOS in its own native job"],
@@ -156,6 +159,7 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["uses: ./.github/workflows/desktop-release-publish.yml", "Stable must not use the single-target publisher"],
     ["npm run prepare:windows:release", "Stable Windows builds must use the Rust GPUI packager instead of legacy Electron"],
     ["npm run package:windows:", "Stable Windows builds must use the Rust GPUI packager instead of legacy Electron"],
+    ["default: UNSIGNED-NO-AUTO-UPDATE", "Stable must never pre-confirm the unsigned Windows no-auto-update acknowledgement"],
   ]);
   requireOccurrences(
     workflowSource,

@@ -1,0 +1,287 @@
+name: Desktop live staging E2E
+
+# Nightly and manual live E2E verification against staging (qubits) and real
+# external Agent runtimes. Never runs on pull requests so staging credentials
+# and provider API keys stay isolated inside the `staging-live-tests` GitHub
+# environment.
+#
+# Required secrets in the `staging-live-tests` environment (configure in GitHub):
+#   Cloud & Host live tests (po-workspace):
+#     - STAGING_ACCOUNT_EMAIL
+#     - STAGING_ACCOUNT_PASSWORD
+#     - STAGING_SUPABASE_URL
+#     - STAGING_SUPABASE_ANON_KEY
+#   Agent runtime live tests (po-providers):
+#     - ANTHROPIC_API_KEY   (Claude Code CLI handshake / optional live turn)
+#     - OPENAI_API_KEY      (Codex CLI discovery / app-server / optional live turn)
+#
+# Optional repository/environment variables (`vars.*`):
+#   - STAGING_API_URL             (default: https://qubits-api.puppyone.ai/api/v1)
+#   - STAGING_WEB_URL             (default: https://qubits-try.puppyone.ai)
+#   - PUPPYONE_LIVE_CLAUDE_MODEL  (optional cheap model override for live turns)
+#   - PUPPYONE_LIVE_CODEX_MODEL   (optional cheap model override for live turns)
+#   - CLOUD_SCREEN_DOCKER_CONTAINER / CLOUD_SCREEN_ICE_JSON (for self-hosted macOS Docker WebRTC E2E)
+
+on:
+  schedule:
+    # Nightly at 20:00 UTC (04:00 Asia/Shanghai)
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Which live suite to run
+        type: choice
+        default: all
+        options:
+          - all
+          - cloud
+          - agents
+          - screen
+      include_space_flows:
+        description: Also run space creation/billing/deletion acceptance (~70-80 min due to 1h project quiescence)
+        type: boolean
+        default: false
+      enable_live_inference:
+        description: Also run small real inference turns (PUPPYONE_LIVE_INFERENCE=1) for Claude & Codex
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-live-staging
+  cancel-in-progress: false
+
+jobs:
+  cloud-staging:
+    name: Cloud & Host live staging (macOS)
+    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'cloud' }}
+    runs-on: macos-15
+    environment: staging-live-tests
+    timeout-minutes: ${{ inputs.include_space_flows && 120 || 60 }}
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify staging credentials are configured
+        env:
+          HAS_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL != '' }}
+          HAS_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD != '' }}
+          HAS_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL != '' }}
+          HAS_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY != '' }}
+        run: |
+          missing=()
+          [ "$HAS_EMAIL" = "true" ] || missing+=(STAGING_ACCOUNT_EMAIL)
+          [ "$HAS_PASSWORD" = "true" ] || missing+=(STAGING_ACCOUNT_PASSWORD)
+          [ "$HAS_SUPABASE_URL" = "true" ] || missing+=(STAGING_SUPABASE_URL)
+          [ "$HAS_SUPABASE_ANON_KEY" = "true" ] || missing+=(STAGING_SUPABASE_ANON_KEY)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub environment secrets in 'staging-live-tests': ${missing[*]}"
+            exit 1
+          fi
+      - name: Cache Cargo registry and workspace target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-arm64-live-staging-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            macos-arm64-live-staging-v1-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-live-staging-v1-
+      - name: Install reviewed Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+      - name: Materialize isolated staging credential files
+        env:
+          STAGING_ACCOUNT_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+          STAGING_ACCOUNT_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD }}
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          account_path = tmp / 'staging-account.json'
+          supabase_path = tmp / 'staging-supabase.json'
+          account_path.write_text(json.dumps({
+              'email': os.environ['STAGING_ACCOUNT_EMAIL'],
+              'password': os.environ['STAGING_ACCOUNT_PASSWORD'],
+          }))
+          supabase_path.write_text(json.dumps({
+              'SUPABASE_URL': os.environ['STAGING_SUPABASE_URL'],
+              'SUPABASE_ANON_KEY': os.environ['STAGING_SUPABASE_ANON_KEY'],
+          }))
+          account_path.chmod(0o600)
+          supabase_path.chmod(0o600)
+          PY
+          {
+            echo "ACCEPT_ACCOUNT_FILE=$RUNNER_TEMP/staging-account.json"
+            echo "ACCEPT_SUPABASE_FILE=$RUNNER_TEMP/staging-supabase.json"
+            echo "ACCEPT_API=${{ vars.STAGING_API_URL || 'https://qubits-api.puppyone.ai/api/v1' }}"
+            echo "ACCEPT_WEB=${{ vars.STAGING_WEB_URL || 'https://qubits-try.puppyone.ai' }}"
+            echo "PUPPYONE_STAGING_API_URL=${{ vars.STAGING_API_URL || 'https://qubits-api.puppyone.ai/api/v1' }}"
+            echo "PUPPYONE_STAGING_WEB_URL=${{ vars.STAGING_WEB_URL || 'https://qubits-try.puppyone.ai' }}"
+          } >> "$GITHUB_ENV"
+      - name: Run Cloud main flow live E2E (login -> project -> cloud computer -> file -> delete)
+        env:
+          PUPPYONE_STAGING_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+          PUPPYONE_STAGING_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD }}
+          PUPPYONE_STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          PUPPYONE_STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          cargo test --locked --offline -p po-workspace --features live-tests -- \
+            cloud::e2e_live_tests::cloud_main_flow_login_create_open_write_read_delete \
+            --exact --nocapture
+      - name: Run existing Cloud & dual-computer Host live acceptance tests
+        run: |
+          python3 -B tools/verify-cloud-acceptance.py --only project --only computers
+      - name: Run Cloud space lifecycle live acceptance (optional)
+        if: ${{ inputs.include_space_flows }}
+        run: |
+          python3 -B tools/verify-cloud-acceptance.py --only space
+      - name: Remove temporary credential files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/staging-account.json" "$RUNNER_TEMP/staging-supabase.json"
+      - name: Retain Cloud live acceptance logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-live-cloud-staging
+          path: artifacts/cloud-acceptance/
+          retention-days: 14
+
+  agent-runtimes:
+    name: Agent runtimes live (Claude & Codex)
+    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'agents' }}
+    runs-on: macos-15
+    environment: staging-live-tests
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+      - name: Check configured Agent runtime credentials
+        id: creds
+        env:
+          HAS_ANTHROPIC: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OPENAI: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          echo "claude=$HAS_ANTHROPIC" >> "$GITHUB_OUTPUT"
+          echo "codex=$HAS_OPENAI" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_ANTHROPIC" != "true" ] && [ "$HAS_OPENAI" != "true" ]; then
+            echo "::error::Neither ANTHROPIC_API_KEY nor OPENAI_API_KEY is configured in environment 'staging-live-tests'."
+            exit 1
+          fi
+      - name: Cache Cargo registry and workspace target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-arm64-live-agents-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            macos-arm64-live-agents-v1-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-live-agents-v1-
+      - name: Install reviewed Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+      - name: Install Claude Code CLI
+        if: steps.creds.outputs.claude == 'true'
+        run: npm install --global @anthropic-ai/claude-code
+      - name: Install Codex CLI
+        if: steps.creds.outputs.codex == 'true'
+        run: npm install --global @openai/codex
+      - name: Run Claude Code live handshake tests
+        if: steps.creds.outputs.claude == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PUPPYONE_LIVE_CLAUDE_MODEL: ${{ vars.PUPPYONE_LIVE_CLAUDE_MODEL }}
+        run: |
+          cargo test --locked --offline -p po-providers --features live-tests -- \
+            agent::runtimes::claude::claude_agent_sdk::tests::e2e_live_tests::claude_agent_sdk_live_initialization_handshake \
+            --exact --nocapture
+          if [ "${{ inputs.enable_live_inference }}" = "true" ]; then
+            python3 -B tools/verify-agent-runtimes.py --live --only handshake-claude --only claude
+          else
+            python3 -B tools/verify-agent-runtimes.py --only handshake-claude
+          fi
+      - name: Run Codex live discovery & handshake tests
+        if: steps.creds.outputs.codex == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PUPPYONE_LIVE_CODEX_MODEL: ${{ vars.PUPPYONE_LIVE_CODEX_MODEL }}
+        run: |
+          cargo test --locked --offline -p po-providers --features live-tests -- \
+            agent::runtimes::codex::tests::e2e_live_tests::live_codex_discovery_reads_the_login_shell \
+            --exact --nocapture
+          cargo test --locked --offline -p po-providers --features live-tests -- \
+            agent::runtimes::codex::tests::e2e_live_tests::live_codex_app_server_inspection \
+            --exact --nocapture
+          if [ "${{ inputs.enable_live_inference }}" = "true" ]; then
+            python3 -B tools/verify-agent-runtimes.py --live --only handshake-codex --only codex
+          else
+            python3 -B tools/verify-agent-runtimes.py --only handshake-codex
+          fi
+      - name: Retain Agent runtime live logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-live-agent-runtimes
+          path: artifacts/agent-runtime-verification/
+          retention-days: 14
+
+  cloud-screen-webrtc:
+    name: Cloud screen WebRTC live check (macOS)
+    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'screen' }}
+    runs-on: macos-15
+    environment: staging-live-tests
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Cargo registry and workspace target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-arm64-live-screen-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            macos-arm64-live-screen-v1-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-live-screen-v1-
+      - name: Install reviewed Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+      - name: Verify live WebRTC transport test compiles (macOS VideoToolbox)
+        run: |
+          cargo test --locked --offline -p po-app --features live-tests --bin puppy-one-rust --no-run
+      - name: Run local Docker WebRTC E2E when container is provisioned
+        if: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER != '' }}
+        env:
+          PUPPYONE_E2E_DOCKER_CONTAINER: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER }}
+          PUPPYONE_E2E_ICE_JSON: ${{ vars.CLOUD_SCREEN_ICE_JSON || '[]' }}
+        run: |
+          cargo test --locked --offline -p po-app --features live-tests --bin puppy-one-rust -- \
+            features::cloud::screen::transport::e2e_live_tests::webrtc_e2e_against_local_docker \
+            --exact --nocapture

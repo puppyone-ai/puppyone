@@ -12,6 +12,8 @@ pub use http::connect_test_exec_websocket;
 pub use http::get_json;
 pub use model::{Entry, Environment, Error, Snapshot, Status};
 pub use service::{Broker, BrowserEvent};
+#[cfg(feature = "test-support")]
+pub mod e2e_harness;
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
 mod fixtures;
 #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]

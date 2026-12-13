@@ -114,3 +114,132 @@ impl CredentialStore for AppStore {
 pub(crate) fn install_store(store: Arc<dyn SecureStore>) {
     credentials::install(Arc::new(AppStore(store)));
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use crate::Change;
+    use po_client::features::session_ports::cloud_computer::Pace;
+    use po_workspace::cloud::auth::{account_fixture, sign_in_fixture};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    struct FakeSecureStore {
+        entries: Mutex<HashMap<String, Vec<u8>>>,
+        reject_writes: bool,
+    }
+
+    impl FakeSecureStore {
+        fn new(reject_writes: bool) -> Arc<Self> {
+            Arc::new(Self {
+                entries: Mutex::new(HashMap::new()),
+                reject_writes,
+            })
+        }
+    }
+
+    impl SecureStore for FakeSecureStore {
+        fn get(&self, key: String) -> Option<Vec<u8>> {
+            self.entries.lock().unwrap().get(&key).cloned()
+        }
+        fn set(&self, key: String, value: Vec<u8>) -> bool {
+            if self.reject_writes {
+                return false;
+            }
+            self.entries.lock().unwrap().insert(key, value);
+            true
+        }
+        fn delete(&self, key: String) -> bool {
+            self.entries.lock().unwrap().remove(&key).is_some()
+        }
+    }
+
+    struct NoopEvents;
+    impl crate::MobileEvents for NoopEvents {
+        fn changed(&self, _change: Change) {}
+    }
+
+    fn shared_with(broker: Arc<po_workspace::cloud::auth::Broker>) -> Shared {
+        Shared {
+            broker,
+            events: Arc::new(NoopEvents),
+            places: Mutex::new(crate::places::State::default()),
+            files: Mutex::default(),
+            agents: crate::agents::AgentsCore::new(Pace::FAST),
+        }
+    }
+
+    fn wait_for(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while !pred() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[test]
+    fn app_store_namespaces_keys_and_handles_write_refusal() {
+        let backing = FakeSecureStore::new(false);
+        let store = AppStore(backing.clone());
+        assert_eq!(store.availability(), Availability::Available);
+        assert_eq!(store.get(Namespace::CloudSignIn, "acct-1").unwrap(), None);
+
+        store.set(Namespace::CloudSignIn, "acct-1", b"secret-bytes").unwrap();
+        let expected_key = format!("{}/acct-1", Namespace::CloudSignIn.service_name());
+        assert_eq!(
+            backing.entries.lock().unwrap().get(&expected_key).map(Vec::as_slice),
+            Some(b"secret-bytes".as_slice())
+        );
+        assert_eq!(
+            store.get(Namespace::CloudSignIn, "acct-1").unwrap(),
+            Some(b"secret-bytes".to_vec())
+        );
+
+        store.delete(Namespace::CloudSignIn, "acct-1").unwrap();
+        assert_eq!(store.get(Namespace::CloudSignIn, "acct-1").unwrap(), None);
+
+        let refusing = AppStore(FakeSecureStore::new(true));
+        let err = refusing.set(Namespace::CloudSignIn, "acct-1", b"x").unwrap_err();
+        assert!(matches!(err, credentials::Error::Backend(_)));
+    }
+
+    #[test]
+    fn view_maps_signed_out_signing_in_error_and_signed_in_states() {
+        let (broker, _browser, control) = sign_in_fixture();
+        let shared = shared_with(broker.clone());
+        let initial = view(&shared);
+        assert_eq!(initial.state, AccountState::SignedOut);
+        assert_eq!(initial.email, None);
+        assert_eq!(initial.error, None);
+
+        broker.sign_in();
+        assert!(
+            wait_for(Duration::from_secs(5), || view(&shared).state == AccountState::SigningIn),
+            "expected SigningIn, got {:?}",
+            view(&shared)
+        );
+
+        control.fail(auth::Error::Unavailable);
+        assert!(
+            wait_for(Duration::from_secs(5), || {
+                let info = view(&shared);
+                info.state == AccountState::SignedOut && info.error.is_some()
+            }),
+            "expected SignedOut with error, got {:?}",
+            view(&shared)
+        );
+
+        control.complete("alice");
+        let signed = view(&shared);
+        assert_eq!(signed.state, AccountState::SignedIn);
+        assert!(signed.email.as_deref().is_some_and(|e| e.contains("alice")));
+
+        let (signed_broker, _browser2) = account_fixture();
+        let signed_shared = shared_with(signed_broker);
+        assert_eq!(view(&signed_shared).state, AccountState::SignedIn);
+    }
+}

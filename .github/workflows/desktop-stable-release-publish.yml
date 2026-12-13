@@ -417,6 +417,35 @@ jobs:
             "${MACOS_BUNDLE_DIRECTORY}" true \
             "${WINDOWS_BUNDLE_DIRECTORY}" false
 
+      - name: Attach Cloud API usage manifest to GitHub Release draft
+        env:
+          EXISTING_DRAFT: ${{ steps.github_state.outputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset_name="desktop-${RELEASE_VERSION}-cloud-api-usage.json"
+          manifest_file="${RUNNER_TEMP}/${asset_name}"
+          python3 -B tools/check-cloud-api-contract.py \
+            --generate \
+            --release-metadata \
+            --version "${RELEASE_VERSION}" \
+            --commit "${RELEASE_COMMIT}" \
+            --output "${manifest_file}"
+          response="${RUNNER_TEMP}/github-release-before-upload.json"
+          present="$(node -e 'const p=require("node:path"); const r=require(p.resolve(process.argv[1])); process.stdout.write(String((r.assets||[]).some(a=>a.name===process.argv[2])))' "${response}" "${asset_name}")"
+          if [ "${present}" = "true" ]; then
+            exit 0
+          fi
+          if [ "${EXISTING_DRAFT}" != "true" ]; then
+            echo "Public GitHub Release is missing required API usage manifest ${asset_name}; refusing mutation." >&2
+            exit 1
+          fi
+          gh release upload "${RELEASE_TAG}" "${manifest_file}"
+
       - name: Verify both target asset sets before publication
         env:
           EXPECT_DRAFT: ${{ steps.github_state.outputs.draft }}
