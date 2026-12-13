@@ -158,6 +158,20 @@ impl UnifiedChatItem {
 }
 
 impl AgentBenchItem for UnifiedChatItem {
+    fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.conversation
+            .read(cx)
+            .composer
+            .clone()
+            .update(cx, |s, cx| s.composing(window, cx))
+    }
+    fn set_skin(&self, skin: std::sync::Arc<crate::features::ui_templates::Skin>, cx: &mut App) {
+        if !std::sync::Arc::ptr_eq(&self.conversation.read(cx).skin, &skin) {
+            self.conversation
+                .update(cx, |chat, cx| chat.apply_skin(skin, cx));
+        }
+    }
+
     fn kind(&self) -> ItemKind {
         ItemKind::Chat
     }

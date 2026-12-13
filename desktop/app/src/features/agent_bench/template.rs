@@ -57,18 +57,46 @@ impl AgentBench {
         .detach();
     }
     fn use_skin(&mut self, next: Arc<Skin>, cx: &mut Context<Self>) {
-        if self.dragging.is_some() || self.drag_split.is_some() || self.pane_drop.is_some() {
-            self.pending_skin = Some(next);
-            return;
-        }
-        if !Arc::ptr_eq(&next, &self.skin) {
-            self.skin = next;
+        self.pending_skin = (!Arc::ptr_eq(&next, &self.skin)).then_some(next);
+        if self.pending_skin.is_some() {
             cx.notify();
         }
     }
-    pub(super) fn apply_pending_skin(&mut self, cx: &mut Context<Self>) {
-        if let Some(next) = self.pending_skin.take() {
-            self.use_skin(next, cx)
+    pub(super) fn apply_pending_skin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(next) = self.pending_skin.take() else {
+            return;
+        };
+        // Never swap the focused editor's ancestor tree during IME composition
+        // or move an active drop target. Coalesce edits to the latest snapshot.
+        let editing=self.is_showing_global() && self.content_visible &&
+            (self.host.as_ref().is_some_and(|h|h.composing(window,cx))
+            ||self.project().is_some_and(|p|p.layout.groups.values().any(|g|{
+                matches!(g.active.and_then(|t|p.content.get(&t)),Some(Content::Item{item,..}) if item.composing(window,cx))
+            })));
+        if editing
+            || cx.has_active_drag()
+            || self.dragging.is_some()
+            || self.drag_split.is_some()
+            || self.pane_drop.is_some()
+        {
+            self.pending_skin = Some(next);
+            if !self.skin_retry {
+                self.skin_retry = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(100))
+                        .await;
+                    let _ = this.update(cx, |s, cx| {
+                        s.skin_retry = false;
+                        if s.pending_skin.is_some() {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        } else {
+            self.skin = next;
         }
     }
     pub(super) fn active_skin(&self) -> Arc<Skin> {

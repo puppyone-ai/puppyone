@@ -142,9 +142,7 @@ pub(super) fn flow_split(
     for (tail_idx, block) in tail.iter().enumerate() {
         let global_idx = stable.len() + tail_idx;
         let gap = if tail_idx == 0 {
-            stable
-                .last()
-                .map_or(0., |prev| block_gap(prev, block))
+            stable.last().map_or(0., |prev| block_gap(prev, block))
         } else {
             block_gap(&tail[tail_idx - 1], block)
         };
@@ -406,12 +404,67 @@ fn render_block(
     path: &str,
     is_trailing_root: bool,
 ) -> AnyElement {
+    use po_ui_templates::surface::Slot;
+    let slot = match block {
+        Block::Heading(..) => Slot::Heading,
+        Block::Paragraph { .. } => Slot::Paragraph,
+        Block::Quote(..) => Slot::Quote,
+        Block::Table { .. } => Slot::Table,
+        Block::Code { .. } => Slot::CodeBlock,
+        _ => return native_block(block, cx, path, is_trailing_root),
+    };
+    let Some(style) = cx
+        .template
+        .and_then(|n| n.find(slot))
+        .map(|n| &n.paint)
+        .filter(|p| **p != Default::default())
+    else {
+        return native_block(block, cx, path, is_trailing_root);
+    };
+    let outer = cx.width;
+    let ink = cx.ink_override;
+    cx.width = (outer - f32::from(style.horizontal_inset())).max(1.);
+    cx.ink_override = style.ink().map(gpui::rgba).or(ink);
+    let body = native_block(block, cx, path, is_trailing_root);
+    cx.width = outer;
+    cx.ink_override = ink;
+    style
+        .apply(div().w_full().min_w_0(), false)
+        .child(body)
+        .into_any_element()
+}
+
+fn native_block(
+    block: &Block,
+    cx: &mut Context<'_>,
+    path: &str,
+    is_trailing_root: bool,
+) -> AnyElement {
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
     let size = theme::ty().left.content;
     let line = size * 1.7;
+    use po_ui_templates::surface::Slot;
+    let type_style = |slot, default: f32, ratio: f32, weight: FontWeight| {
+        let style = cx.template.and_then(|t| t.find(slot)).map(|n| &n.paint);
+        let size = style
+            .and_then(|s| s.font_px())
+            .map(f32::from)
+            .unwrap_or(default);
+        let line = style
+            .and_then(|s| s.line_px())
+            .map(f32::from)
+            .unwrap_or(size * ratio)
+            .max(size);
+        let weight = style
+            .and_then(|s| s.weight())
+            .map(|w| FontWeight(f32::from(w)))
+            .unwrap_or(weight);
+        (size, line, weight)
+    };
     match block {
         Block::Paragraph { inlines, tight } => {
+            let (size, line, weight) = type_style(Slot::Paragraph, size, 1.7, FontWeight::NORMAL);
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
             } else if let Some(mixed) =
@@ -421,20 +474,14 @@ fn render_block(
             } else if let Some(chips) = try_render_chip_row(inlines, size, cx, path) {
                 chips
             } else {
-                rich(inlines, !tight, FontWeight::NORMAL, size, line, cx, path)
+                rich(inlines, !tight, weight, size, line, cx, path)
             }
         }
         Block::Heading(level, inlines) => {
             let heading = em(HEADING_EM[(*level).clamp(1, 6) - 1]);
-            rich(
-                inlines,
-                false,
-                FontWeight::SEMIBOLD,
-                heading,
-                heading * 1.45,
-                cx,
-                path,
-            )
+            let (heading, line, weight) =
+                type_style(Slot::Heading, heading, 1.45, FontWeight::SEMIBOLD);
+            rich(inlines, false, weight, heading, line, cx, path)
         }
         Block::Rule => div()
             .w_full()
@@ -444,8 +491,13 @@ fn render_block(
         Block::Quote(children) => {
             let outer = cx.width;
             let prev_ink = cx.ink_override;
-            cx.width = outer - 14.;
-            cx.ink_override = Some(a.text_muted);
+            cx.width = (outer - 14.).max(1.);
+            cx.ink_override = cx
+                .template
+                .and_then(|n| n.find(po_ui_templates::surface::Slot::Quote))
+                .and_then(|n| n.paint.ink())
+                .map(gpui::rgba)
+                .or(Some(a.text_muted));
             let content = flow(children, cx, path, false);
             cx.width = outer;
             cx.ink_override = prev_ink;

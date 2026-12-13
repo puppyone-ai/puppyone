@@ -3081,6 +3081,14 @@ pub(crate) fn compose(
 }
 
 impl AgentBenchHost for Entity<AgentBenchLauncher> {
+    fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        let focused = self.read(cx).pages.values()
+            .filter_map(|page| page.input.as_ref())
+            .find(|input| input.focus_handle(cx).contains_focused(window, cx))
+            .cloned();
+        focused.is_some_and(|input| input.update(cx, |s, cx| s.composing(window, cx)))
+    }
+
     fn launcher(&self, context: LauncherContext, window: &mut Window, cx: &mut App) -> AnyElement {
         self.update(cx, |l, cx| l.render_launcher(context, window, cx))
     }

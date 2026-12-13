@@ -18,6 +18,7 @@ impl AgentBenchLauncher {
         &self,
         group: Id,
         tab: Id,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panels = ui_templates::global(cx).read(cx).panels();
@@ -29,7 +30,7 @@ impl AgentBenchLauncher {
             div()
                 .absolute()
                 .left(px(14.))
-                .bottom(px(12.))
+                .bottom(px(if width < 400. { 46. } else { 12. }))
                 .debug_selector(|| "launcher-panel-picker".into())
                 .child(
                     Select::new(
@@ -70,7 +71,7 @@ impl AgentBenchLauncher {
             return;
         };
         let bench = w.read(cx);
-        if !bench.is_global_tabs() || bench.active_blank_launcher() != Some((group, tab)) {
+        if !bench.is_showing_global() || bench.active_blank_launcher() != Some((group, tab)) {
             return;
         }
         let Some(root) = bench.tab_root(tab).cloned() else {
@@ -81,6 +82,16 @@ impl AgentBenchLauncher {
                 .read(cx)
                 .panel(package, id)
                 .is_none()
+        {
+            return;
+        }
+        if let Some(input) = self
+            .pages
+            .get(&LauncherSlot::of(group, Some(tab)))
+            .and_then(|p| p.input.as_ref())
+            && input.update(cx, |i, cx| {
+                i.composing(window, cx) || !i.current_text(cx).is_empty()
+            })
         {
             return;
         }

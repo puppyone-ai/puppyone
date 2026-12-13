@@ -15,12 +15,8 @@ use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
-/// Horizontal gutter around the centered L1 launcher stage: the chat's.
-const STAGE_GUTTER: f32 = crate::features::chat_session::CHAT_GUTTER;
-
-/// The first screen's prompt column: the conversation column
-/// ([`crate::features::chat_session::CHAT_COLUMN_MAX`]), so the composer
-/// keeps its width once the conversation starts.
+/// Default column width shared with the official chat template.
+#[cfg(test)]
 pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::chat_session::CHAT_COLUMN_MAX;
 
 /// Discovery feedback appears only after 200ms (`useDelayedDiscoveryFeedback`).
@@ -493,6 +489,7 @@ impl AgentBenchLauncher {
         let (chats, terminals) = (context.can_chat, context.can_terminal);
 
         let hero_card = self.render_hero_composer(
+            &context.skin,
             slot,
             group,
             tab,
@@ -559,7 +556,7 @@ impl AgentBenchLauncher {
         });
 
         let a = AgentTheme::new(&t);
-        let stage_width = (width - 2. * STAGE_GUTTER).clamp(0., HERO_COLUMN_MAX);
+        let stage_width = (width - 2. * context.skin.gutter()).clamp(0., context.skin.width());
         // Agent view (`context.ade_view == true`) lists threads/channels in the
         // left Agent sidebar and keeps a minimal stage; Files view keeps the
         // recent-chats list and bottom Terminal / History / Scan dock inside
@@ -745,7 +742,9 @@ impl AgentBenchLauncher {
                 .child(message.to_owned())
         });
 
-        let panel_picker = tab.filter(|_| context.global).and_then(|tab| self.panel_picker(group, tab, cx));
+        let panel_picker = tab
+            .filter(|_| context.global)
+            .and_then(|tab| self.panel_picker(group, tab, width, cx));
         let terminal_switch = (context.global || context.ade_view)
             .then(|| self.render_terminal_switch(slot, group, tab, cloud, terminals, cx))
             .flatten();
@@ -803,20 +802,20 @@ impl AgentBenchLauncher {
                             v_flex()
                                 .flex_1()
                                 .w_full()
-                                .px(px(STAGE_GUTTER))
+                                .px(px(context.skin.gutter()))
                                 .when(context.global || context.ade_view, |d| d.pb(px(36.)))
                                 .items_center()
                                 // The prompt sits at the page's optical centre:
                                 // two balanced halves around it. Notices and setup
                                 // hang in the lower half, so they never move it.
-                                .child(div().flex_1().min_h(px(STAGE_GUTTER)))
+                                .child(div().flex_1().min_h(px(context.skin.gutter())))
                                 .child(
                                     v_flex()
                                         .debug_selector(|| "launcher-stage".into())
                                         .relative()
                                         .w_full()
                                         .min_w_0()
-                                        .max_w(px(HERO_COLUMN_MAX))
+                                        .max_w(px(context.skin.width()))
                                         .child(heading)
                                         .children(place_bar)
                                         .child(card)
@@ -825,10 +824,10 @@ impl AgentBenchLauncher {
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_h(px(STAGE_GUTTER))
+                                        .min_h(px(context.skin.gutter()))
                                         .w_full()
                                         .min_w_0()
-                                        .max_w(px(HERO_COLUMN_MAX))
+                                        .max_w(px(context.skin.width()))
                                         .children(
                                             cloud_status_row
                                                 .map(|row| div().mt(px(10.)).child(row)),

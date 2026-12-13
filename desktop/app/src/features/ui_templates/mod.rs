@@ -1,4 +1,4 @@
-//! A process-wide immutable sidebar catalog. Windows share templates, not sessions.
+//! A process-wide catalog of immutable sidebar, workbench and panel templates.
 use super::settings::{LeftSidebarLayout, Preferences};
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use po_ui_templates::sidebar::View;
@@ -11,6 +11,8 @@ use std::{
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+pub(crate) use integration_tests::studio_skin;
 mod load;
 mod skin;
 pub(crate) use skin::{Skin, background, official};

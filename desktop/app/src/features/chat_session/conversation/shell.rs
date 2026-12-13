@@ -1,20 +1,18 @@
 //! Single canonical outer layout (`ChatSessionShell`) rendered by
 //! [`super::UnifiedChatConversation`] across Local, Remote, and Cloud sessions.
 //!
-//! Enforces one column width (`CHAT_COLUMN_MAX`), one horizontal gutter
-//! (`CHAT_GUTTER`), one dock bottom padding (`DOCK_BOTTOM_PADDING`), and one
-//! vertical rhythm (`header → status → transcript(+empty) → dock`), making
-//! cross-surface layout drift structurally impossible.
-use super::super::{
-    CHAT_COLUMN_MAX, CHAT_GUTTER, DOCK_BOTTOM_PADDING, DOCK_TOP_PADDING, STATUS_TOP_PADDING,
-};
+//! The selected template sets shared column metrics. The host retains
+//! the header, status, scrolling transcript, approval and composer lifetimes.
+use super::super::{DOCK_BOTTOM_PADDING, DOCK_TOP_PADDING, STATUS_TOP_PADDING};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
+use po_ui_templates::surface::Region;
 
 /// Outer presentation shell for an active chat session.
 pub struct ChatSessionShell {
+    skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     header: Option<AnyElement>,
     status_items: Vec<AnyElement>,
     transcript: AnyElement,
@@ -26,6 +24,14 @@ pub struct ChatSessionShell {
 }
 
 impl ChatSessionShell {
+    pub(crate) fn skin(
+        mut self,
+        skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+    ) -> Self {
+        self.skin = skin;
+        self
+    }
+
     /// Starts a chat shell around the shared transcript stage.
     ///
     /// Note: `TranscriptView` places its own `.cached(fill())` boundary around
@@ -34,6 +40,7 @@ impl ChatSessionShell {
     /// scrollbar animations never stall and never re-render transcript rows.
     pub fn new(transcript: impl IntoElement) -> Self {
         Self {
+            skin: crate::features::ui_templates::official(),
             header: None,
             status_items: Vec::new(),
             transcript: transcript.into_any_element(),
@@ -99,13 +106,13 @@ impl ChatSessionShell {
             v_flex()
                 .w_full()
                 .flex_shrink_0()
-                .px(px(CHAT_GUTTER))
+                .px(px(self.skin.gutter()))
                 .pt(px(STATUS_TOP_PADDING))
                 .child(
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(CHAT_COLUMN_MAX))
+                        .max_w(px(self.skin.width()))
                         .mx_auto()
                         .gap(px(6.))
                         .children(self.status_items),
@@ -123,7 +130,7 @@ impl ChatSessionShell {
             let mut column = v_flex()
                 .w_full()
                 .min_w_0()
-                .max_w(px(CHAT_COLUMN_MAX))
+                .max_w(px(self.skin.width()))
                 .mx_auto()
                 .gap(px(8.))
                 .children(self.dock_banners);
@@ -135,18 +142,32 @@ impl ChatSessionShell {
                 .w_full()
                 .flex_shrink_0()
                 .pt(px(DOCK_TOP_PADDING))
-                .px(px(CHAT_GUTTER))
+                .px(px(self.skin.gutter()))
                 .pb(px(DOCK_BOTTOM_PADDING))
                 .child(column)
         });
 
-        v_flex()
+        self.skin
+            .root(Region::Layout)
+            .paint
+            .without_background()
+            .apply(v_flex(), false)
             .id("agent-chat-panel")
             .debug_selector(|| "agent-chat-panel".into())
             .key_context("AgentChatPanel")
             .size_full()
             .min_h_0()
-            .bg(t.agent())
+            .relative()
+            .bg(
+                if self.skin.has_background(Region::Workbench)
+                    && !self.skin.has_background(Region::Layout)
+                {
+                    theme::alpha(t.agent(), 0.72)
+                } else {
+                    t.agent()
+                },
+            )
+            .children(self.skin.background(Region::Layout))
             .text_size(px(theme::ty().left.content))
             .text_color(t.text)
             .children(self.header)

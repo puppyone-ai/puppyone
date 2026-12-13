@@ -106,8 +106,8 @@ impl PanelView {
             _ => {
                 let text = match n.slot {
                     Slot::Clock => chrono::Local::now().format("%H:%M").to_string(),
-                    Slot::RunningCount => self.counts.0.to_string(),
-                    Slot::WaitingCount => self.counts.1.to_string(),
+                    Slot::RunningCount => self.counts.running.to_string(),
+                    Slot::WaitingCount => self.counts.waiting.to_string(),
                     _ => n.value.clone(),
                 };
                 let slot = n.slot;

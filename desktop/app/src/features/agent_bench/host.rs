@@ -57,6 +57,10 @@ pub struct PendingCard {
 
 /// The shell's part of the workbench.
 pub trait AgentBenchHost {
+    fn composing(&self, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
+
     /// A launcher tab's content (`renderLauncher(context)`).
     fn launcher(&self, context: LauncherContext, window: &mut Window, cx: &mut App) -> AnyElement;
     /// Optional pending-conversation view shown while a clicked card's target

@@ -27,7 +27,9 @@ mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
 pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
-pub use item::{AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus};
+pub use item::{
+    AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
+};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
@@ -234,6 +236,7 @@ pub enum AgentBenchEvent {
 impl EventEmitter<AgentBenchEvent> for AgentBench {}
 pub struct AgentBench {
     skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+    skin_retry: bool,
     pending_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     projects: HashMap<PathBuf, Project>,
     root: Option<PathBuf>,
@@ -330,6 +333,7 @@ impl AgentBench {
         });
         Self {
             skin: crate::features::ui_templates::official(),
+            skin_retry: false,
             pending_skin: None,
             wake,
             store_tx,
@@ -376,7 +380,7 @@ impl AgentBench {
     pub fn is_global_tabs(&self) -> bool {
         self.global_tabs
     }
-    pub(super) fn is_showing_global(&self) -> bool {
+    pub(crate) fn is_showing_global(&self) -> bool {
         self.global_tabs && self.root.as_deref() == Some(std::path::Path::new(GLOBAL_TAB_STORE_KEY))
     }
     /// Sets (or clears, e.g. in File Mode) the window-top-bar chrome provider
@@ -451,6 +455,7 @@ impl AgentBench {
     /// After every change: the saved state, then which items are shown.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.persist(cx);
+        self.apply_pending_skin(window, cx);
         self.sync_presentation(window, cx);
         let active_project = self.root().cloned();
         let roots = self.open_roots();
@@ -505,7 +510,7 @@ impl AgentBench {
             }
         }
         // Expose only aggregates from visible chats on the same card. No payloads or paths.
-        let mut counts = (0, 0);
+        let mut counts = CardActivity::default();
         if updates
             .iter()
             .any(|(item, shown, _)| *shown && item.kind() == ItemKind::Panel)
@@ -513,11 +518,7 @@ impl AgentBench {
             for (item, shown, _) in &updates {
                 if *shown && item.kind() == ItemKind::Chat {
                     let snapshot = item.snapshot(cx);
-                    if snapshot.waiting {
-                        counts.1 += 1;
-                    } else if snapshot.running {
-                        counts.0 += 1;
-                    }
+                    counts.observe(snapshot.running, snapshot.waiting);
                 }
             }
         }

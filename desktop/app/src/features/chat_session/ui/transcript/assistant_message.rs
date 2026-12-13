@@ -1,12 +1,12 @@
 //! Assistant answer renderer (`AgentMessagePart` for `part.kind == "assistant"`):
 //! unified streaming Markdown flow with progressive disclosure and terminal notices.
 use super::super::markdown;
-use crate::features::chat_session::domain::markdown_policy::initial_window_cow;
 use super::super::theme::AgentTheme;
 use super::view::{
     CONTENT_INSET, TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click,
 };
 use crate::agent::contract::dto::Part;
+use crate::features::chat_session::domain::markdown_policy::initial_window_cow;
 use crate::localization::t;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
@@ -106,6 +106,13 @@ impl TranscriptModel {
         let reveal_now_ms = self.sample_reveal_clock_ms(0);
         let selection = self.selection.clone();
         let reduce_motion = self.reduce_motion;
+        use po_ui_templates::surface::Region;
+        let inset = f32::from(
+            self.skin
+                .root(Region::AssistantMessage)
+                .paint
+                .horizontal_inset(),
+        );
         let markdown_body = (!body.is_empty()).then(|| {
             let reveal = if !reduce_motion && !text.is_empty() {
                 self.reveal_states.get_mut(&id)
@@ -113,11 +120,12 @@ impl TranscriptModel {
                 None
             };
             markdown::render_in_transcript(
+                self.skin.root(Region::Markdown),
                 body,
                 palette,
                 &id,
                 row_index,
-                content_width - 2. * CONTENT_INSET,
+                (content_width - 2. * CONTENT_INSET - inset).max(1.),
                 streaming,
                 Some(language.as_ref()),
                 selection,
@@ -128,8 +136,7 @@ impl TranscriptModel {
                 cx,
             )
         });
-        div()
-            .group(hover_group)
+        let body = div()
             .relative()
             .w_full()
             .pt(px(2.))
@@ -210,7 +217,19 @@ impl TranscriptModel {
                         .child(t("agent.message.partial")),
                 )
             })
-            .child(footer)
-            .into_any_element()
+            .into_any_element();
+        let identity = if self.input.runtime_label.is_empty() {
+            t("agent.name")
+        } else {
+            self.input.runtime_label.as_str()
+        };
+        self.message_layout(
+            Region::AssistantMessage,
+            hover_group,
+            body,
+            footer,
+            identity,
+            streaming,
+        )
     }
 }

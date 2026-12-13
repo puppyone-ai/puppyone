@@ -109,6 +109,7 @@ pub(in crate::features::chat_session) struct ChatRead {
 /// Single GPUI chat conversation view for every PuppyOne machine and runtime:
 /// it reaches the machine only through its session client.
 pub struct UnifiedChatConversation {
+    pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub(in crate::features::chat_session) session: UnifiedSessionController,
     pub(in crate::features::chat_session) presented: bool,
     pub(in crate::features::chat_session) media_source: Option<WorkspaceMediaSource>,
@@ -141,6 +142,21 @@ pub struct UnifiedChatConversation {
 }
 
 impl UnifiedChatConversation {
+    pub(super) fn apply_skin(
+        &mut self,
+        skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript
+            .update(cx, |view, cx| view.set_skin(skin.clone(), cx));
+        self.composer
+            .update(cx, |view, cx| view.set_skin(skin.clone(), cx));
+        self.docks
+            .update(cx, |view, cx| view.set_column(skin.width(), cx));
+        self.skin = skin;
+        cx.notify();
+    }
+
     /// Creates a unified chat conversation backed by [`UnifiedSessionController`]
     /// over any [`AgentSessionPort`] (Cloud Hosted, cloud computer, Remote Host).
     pub fn new(
@@ -209,6 +225,7 @@ impl UnifiedChatConversation {
         cx.subscribe(&docks, |s: &mut Self, _, event, cx| s.dock_event(event, cx))
             .detach();
         Self {
+            skin: crate::features::ui_templates::official(),
             session,
             presented: true,
             media_source,
@@ -437,7 +454,7 @@ impl Render for UnifiedChatConversation {
             let when = cx.background_executor().now() + wait;
             crate::ui::motion::redraw::redraw_at(when, window, cx);
         }
-        let header = build_task_bar(&chat.session);
+        let header = build_task_bar(&chat.session, &self.skin);
         let status_items = if chat.view.show_status {
             self.build_status_items(&chat, cx)
         } else {
@@ -470,8 +487,12 @@ impl Render for UnifiedChatConversation {
                 .into_any_element()
         });
         let empty = chat.view.show_ready_empty_state.then(|| {
-            div()
-                .debug_selector(|| "agent-empty-state".into())
+            use po_ui_templates::surface::{Region, Slot};
+            let mut empty = div().debug_selector(|| "agent-empty-state".into());
+            if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {
+                empty = node.paint.apply(empty, false);
+            }
+            empty
                 .absolute()
                 .inset_0()
                 .child(self.empty_state.clone())
@@ -479,6 +500,7 @@ impl Render for UnifiedChatConversation {
         });
 
         ChatSessionShell::new(self.transcript.clone())
+            .skin(self.skin.clone())
             .header(header)
             .status_items(status_items)
             .empty_state(empty)

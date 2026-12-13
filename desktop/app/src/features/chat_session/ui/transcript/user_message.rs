@@ -28,6 +28,14 @@ impl TranscriptModel {
         weak: &WeakEntity<TranscriptView>,
     ) -> AnyElement {
         let m = theme::ty();
+        let cache_width = ((self.scroll.width() - 2. * self.skin.gutter()).min(self.skin.width())
+            - f32::from(
+                self.skin
+                    .root(po_ui_templates::surface::Region::UserMessage)
+                    .paint
+                    .horizontal_inset(),
+            ))
+        .max(1.);
         let references = part.references.clone().unwrap_or_default();
         let media: Vec<_> = references
             .iter()
@@ -87,7 +95,7 @@ impl TranscriptModel {
                     a.text,
                     WhiteSpace::Normal,
                 )
-                .cache_width(self.scroll.width())
+                .cache_width(cache_width)
                 .with_host(self.selection.clone(), row_index)
                 .selection_color(palette.selection.into())
                 .into_any_element()
@@ -118,7 +126,7 @@ impl TranscriptModel {
                                 a.text,
                                 WhiteSpace::Normal,
                             )
-                            .cache_width(self.scroll.width())
+                            .cache_width(cache_width)
                             .with_host(self.selection.clone(), row_index)
                             .join_before("")
                             .selection_color(palette.selection.into()),
@@ -239,7 +247,12 @@ impl TranscriptModel {
         // Both your own messages and teammates' messages align right; messages
         // from a chat app carry a speaker avatar with the platform's logo badge
         // and "{name} (from {app})"; teammates carry a compact speaker badge.
-        let message_row = if let Some(origin) = chat_origin {
+        let identity = chat_origin
+            .map(|o| o.asker_label.as_str())
+            .or(sender_name)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| t("cloud.agent.sender.you"));
+        let body = if let Some(origin) = chat_origin {
             let asker = origin.asker_label.trim();
             let display_name = if asker.is_empty() {
                 sender_name.unwrap_or_else(|| t("native.chatApps.unknownAsker"))
@@ -313,13 +326,7 @@ impl TranscriptModel {
                 .items_end()
                 .child(header)
                 .child(bubble);
-            v_flex()
-                .group(hover_group)
-                .w_full()
-                .min_w_0()
-                .items_end()
-                .child(column)
-                .child(footer)
+            column.into_any_element()
         } else if is_teammate {
             let name = sender_name.expect("is_teammate guarantees sender_name");
             let sender_key = part.sender_id.as_deref().unwrap_or(name);
@@ -352,22 +359,18 @@ impl TranscriptModel {
                 .items_end()
                 .child(header)
                 .child(bubble);
-            v_flex()
-                .group(hover_group)
-                .w_full()
-                .min_w_0()
-                .items_end()
-                .child(column)
-                .child(footer)
+            column.into_any_element()
         } else {
-            v_flex()
-                .group(hover_group)
-                .w_full()
-                .min_w_0()
-                .items_end()
-                .child(bubble)
-                .child(footer)
+            bubble.into_any_element()
         };
+        let message_row = self.message_layout(
+            po_ui_templates::surface::Region::UserMessage,
+            hover_group,
+            body,
+            footer,
+            identity,
+            false,
+        );
         if let Some(handoff) = handoff_line {
             v_flex()
                 .w_full()

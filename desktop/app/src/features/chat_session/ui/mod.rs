@@ -4,7 +4,7 @@
 //! Boundary invariant: views here see `po-contracts` (`agent::contract`) and
 //! `chat_session::domain` only — never `features::cloud` and never untyped JSON
 //! outside tests.
-pub use crate::features::chat_session::{CHAT_COLUMN_MAX, CHAT_GUTTER};
+pub use crate::features::chat_session::CHAT_COLUMN_MAX;
 
 pub mod activity;
 pub mod composer;

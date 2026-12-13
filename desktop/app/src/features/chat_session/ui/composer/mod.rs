@@ -6,6 +6,8 @@
 //! editor and what it last showed of the draft.
 mod attachments;
 mod commands;
+mod layout;
+pub(crate) use layout::ComposerSlots;
 mod thumbnail;
 pub use thumbnail::attachment_thumbnail;
 #[cfg(test)]
@@ -13,11 +15,10 @@ pub use thumbnail::attachment_thumbnail;
 mod component_tests;
 mod toolbar;
 
-use crate::features::chat_session::domain::view_model::AgentChatViewModel;
-use super::theme::AgentTheme;
 use super::elements::mention_chip;
 use super::pickers::SessionPickers;
 use super::pickers::session_menu::{composer_frame, composer_prompt, composer_toolbar};
+use super::theme::AgentTheme;
 use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
 };
@@ -26,6 +27,7 @@ use crate::features::chat_session::domain::prompt_mentions::{
     agent_prompt_mention_text, is_agent_media_reference, normalize_agent_prompt_mentions,
 };
 use crate::features::chat_session::domain::session_controls::AgentSessionControl;
+use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use crate::localization::{Arg, bidi_isolate, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
@@ -152,6 +154,7 @@ impl EventEmitter<ComposerEvent> for ComposerView {}
 pub type CustomSessionPicker = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 pub struct ComposerView {
+    skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     input: Entity<TextInput>,
     pickers: Entity<SessionPickers>,
     data: ComposerInput,
@@ -311,6 +314,15 @@ fn byte_offset(text: &str, units: usize) -> usize {
 pub use crate::features::chat_session::domain::seeded::mime_for;
 
 impl ComposerView {
+    pub(crate) fn set_skin(
+        &mut self,
+        skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+        cx: &mut Context<Self>,
+    ) {
+        self.skin = skin;
+        cx.notify();
+    }
+
     pub fn new(
         pickers: Entity<SessionPickers>,
         window: &mut Window,
@@ -346,6 +358,7 @@ impl ComposerView {
         Self {
             input,
             pickers,
+            skin: crate::features::ui_templates::official(),
             data: ComposerInput::default(),
             shown_draft: Default::default(),
             references,
@@ -533,21 +546,16 @@ impl ComposerView {
         let visual = self.render_visual_attachments(window, cx);
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
-        let body = v_flex()
-            .w_full()
-            .min_w_0()
-            .child(
-                composer_prompt(has_visual)
-                    .debug_selector(|| "agent-composer-input".into())
-                    .child(self.input.clone()),
-            )
-            .child(
-                composer_toolbar()
-                    .children(leading)
-                    .child(div().flex_1())
-                    .children(unified_control)
-                    .child(primary),
-            );
+        let slots = ComposerSlots {
+            visual,
+            editor: composer_prompt(has_visual)
+                .debug_selector(|| "agent-composer-input".into())
+                .child(self.input.clone())
+                .into_any_element(),
+            leading,
+            picker: unified_control,
+            primary,
+        };
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         div()
@@ -557,11 +565,12 @@ impl ComposerView {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(super::CHAT_COLUMN_MAX))
+                    .max_w(px(self.skin.width()))
                     .mx_auto()
                     .children(commands.map(|c| div().mb(px(6.)).child(c)))
                     .child(
-                        composer_frame(&a, focused)
+                        slots
+                            .mount(composer_frame(&a, focused), &self.skin)
                             .when(view.composer_disabled, |d| d.opacity(0.72))
                             .when(
                                 !view.composer_disabled && view.accepts_resource_drop,
@@ -575,9 +584,7 @@ impl ComposerView {
                                 card.drag_over::<ExternalPaths>(move |s, _, _, _| {
                                     s.border_color(drop_border).bg(drop_surface)
                                 })
-                            })
-                            .children(visual)
-                            .child(body),
+                            }),
                     ),
             )
             .into_any_element()

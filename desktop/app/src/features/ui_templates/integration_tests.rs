@@ -236,3 +236,35 @@ fn a_panel_and_partial_chat_skin_install_together_and_recover_as_one() {
     assert_eq!(store.skin(Some("desk")).width(), 680.);
     assert!(store.panels().is_empty());
 }
+
+// Compile only the checked-in Rust examples here. Installed packages are always data.
+pub(crate) fn studio_skin() -> Arc<Skin> {
+    use po_ui_templates::surface::Region;
+    let mut layouts = official().layouts.clone();
+    macro_rules! mount {
+        ($source:ident,$region:ident) => {
+            mod $source {
+                include!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../ui-templates/examples/studio/chat/",
+                    stringify!($source),
+                    ".rs"
+                ));
+            }
+            layouts.insert(
+                Region::$region,
+                $source::view().export(Region::$region).unwrap(),
+            );
+        };
+    }
+    mount!(layout, Layout);
+    mount!(composer, Composer);
+    mount!(assistant_message, AssistantMessage);
+    mount!(user_message, UserMessage);
+    mount!(activity, Activity);
+    mount!(markdown, Markdown);
+    Arc::new(Skin {
+        layouts,
+        ..Default::default()
+    })
+}

@@ -490,7 +490,6 @@ impl Render for AgentBench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::platform::watchdog::activity("workbench.render");
         let t = cx.palette();
-        self.apply_pending_skin(cx);
         let close_dialog = self.render_close_dialog(window, cx);
         let loading = self.project().is_some_and(|p| p.loading);
         let error = self.project().and_then(|p| p.storage_error.clone());
@@ -522,6 +521,7 @@ impl Render for AgentBench {
         let surface = skin.root(po_ui_templates::surface::Region::Workbench);
         let content = surface
             .paint
+            .without_background()
             .apply(div().size_full().relative().overflow_hidden(), false)
             .children(skin.background(po_ui_templates::surface::Region::Workbench))
             .child(content);

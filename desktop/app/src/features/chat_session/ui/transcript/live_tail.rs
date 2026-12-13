@@ -1,17 +1,16 @@
 //! The live tail (`AgentRunStatus`, `AgentConnectionStatus`) and
 //! `AgentHistoryNotice`, with the run-status rules they follow.
-use crate::features::chat_session::domain::history_presentation::agent_history_notice;
-use super::super::theme::AgentTheme;
 use super::super::elements::run_feedback;
+use super::super::theme::AgentTheme;
 use super::view::{
-    CONTENT_INSET, CONTENT_MAX, TranscriptInput, TranscriptModel, TranscriptView,
-    on_transcript_click,
+    CONTENT_INSET, TranscriptInput, TranscriptModel, TranscriptView, on_transcript_click,
 };
 use crate::agent::contract::dto::{AgentProjection, ConnectionStatus, Part, Turn};
 use crate::agent::contract::session_port::AgentSubmissionStage;
 use crate::features::chat_session::domain::activity_presentation::{
     format_agent_duration, output_for_activity,
 };
+use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::text;
 use crate::theme;
@@ -228,7 +227,7 @@ impl TranscriptModel {
         Some(
             div()
                 .w_full()
-                .max_w(px(CONTENT_MAX + 2. * CONTENT_INSET))
+                .max_w(px(self.skin.width()))
                 .mx_auto()
                 .mb(px(12.))
                 .px(px(CONTENT_INSET))

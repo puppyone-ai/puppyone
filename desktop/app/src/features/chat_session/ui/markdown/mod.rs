@@ -11,12 +11,12 @@ mod code;
 pub(crate) mod highlight;
 mod inline;
 mod inline_images;
-pub(crate) mod media;
-mod mermaid;
-mod table;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub(crate) mod media;
+mod mermaid;
+mod table;
 
 pub(crate) use crate::features::chat_session::domain::markdown::{ast, parse, reference};
 
@@ -60,6 +60,7 @@ pub struct RenderActions {
 }
 
 pub struct Context<'a> {
+    pub(super) template: Option<&'a po_ui_templates::surface::Node>,
     pub t: Theme,
     pub key: String,
     pub order: u64,
@@ -113,6 +114,7 @@ pub fn render(
     app: &mut App,
 ) -> Div {
     render_impl(
+        None,
         text,
         t,
         key,
@@ -143,6 +145,7 @@ pub fn render_with_actions(
     app: &mut App,
 ) -> Div {
     render_impl(
+        None,
         text,
         text_theme(t),
         key,
@@ -170,6 +173,7 @@ fn text_theme(t: Theme) -> Theme {
 /// with two-zone caching and optional soft ink reveal fade-in.
 #[allow(clippy::too_many_arguments)]
 pub fn render_in_transcript(
+    template: &po_ui_templates::surface::Node,
     text: &str,
     t: Theme,
     key: &str,
@@ -185,6 +189,7 @@ pub fn render_in_transcript(
     app: &mut App,
 ) -> Div {
     render_impl(
+        Some(template),
         text,
         t,
         key,
@@ -223,6 +228,7 @@ pub fn language(text: &str) -> SharedString {
 
 #[allow(clippy::too_many_arguments)]
 fn render_impl(
+    template: Option<&po_ui_templates::surface::Node>,
     text: &str,
     t: Theme,
     key: &str,
@@ -246,6 +252,7 @@ fn render_impl(
     };
     let selector = format!("agent-markdown-lang:{language}");
     let mut cx = Context {
+        template,
         t,
         key: key.to_owned(),
         order,

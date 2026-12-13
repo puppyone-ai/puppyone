@@ -1,8 +1,8 @@
 //! The only implementation installed for community panels. No package code runs here.
 use crate::features::{
     agent_bench::{
-        AgentBench, AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
-        RetainedItem,
+        AgentBench, AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,
+        ItemStatus, RetainedItem,
     },
     ui_templates::{self, TemplateStore},
 };
@@ -24,7 +24,7 @@ struct PanelView {
     panel: String,
     focus: FocusHandle,
     details: bool,
-    counts: (usize, usize),
+    counts: CardActivity,
     new_chat: Option<OpenChat>,
 }
 impl TemplatePanelItem {
@@ -44,7 +44,7 @@ impl TemplatePanelItem {
                 panel: panel.clone(),
                 focus: cx.focus_handle(),
                 details: false,
-                counts: (0, 0),
+                counts: CardActivity::default(),
                 new_chat,
             }
         });
@@ -98,7 +98,7 @@ impl AgentBenchItem for TemplatePanelItem {
     fn focus(&self, window: &mut Window, cx: &mut App) {
         self.view.read(cx).focus.clone().focus(window, cx);
     }
-    fn set_card_activity(&self, counts: (usize, usize), cx: &mut App) {
+    fn set_card_activity(&self, counts: CardActivity, cx: &mut App) {
         if self.view.read(cx).counts != counts {
             self.view.update(cx, |s, cx| {
                 s.counts = counts;

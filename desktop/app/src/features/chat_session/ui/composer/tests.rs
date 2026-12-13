@@ -599,3 +599,32 @@ fn composer_respects_shared_chat_column_max_width(cx: &mut TestAppContext) {
         "composer action stays inside centered {col_max}px column: {action:?}"
     );
 }
+
+#[gpui::test]
+fn studio_switch_preserves_the_active_editor_and_submits_once(cx: &mut TestAppContext) {
+    let (composer, log, cx) = setup(cx);
+    cx.simulate_resize(size(px(920.), px(480.)));
+    cx.simulate_input("你好");
+    let before = composer.read_with(cx, |s, _| s.input.entity_id());
+    composer.update(cx, |s, cx| {
+        s.set_skin(crate::features::ui_templates::studio_skin(), cx)
+    });
+    draw(cx);
+    let input = cx.debug_bounds("agent-composer-input").unwrap();
+    let send = cx.debug_bounds("agent-composer-action").unwrap();
+    assert!(
+        input.right() <= send.left(),
+        "editor {input:?} should sit beside send {send:?}"
+    );
+    assert_eq!(text(&composer, cx), "你好");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("世界");
+    composer.update(cx, |s, cx| {
+        s.set_skin(crate::features::ui_templates::official(), cx)
+    });
+    draw(cx);
+    assert_eq!(text(&composer, cx), "你好\n世界");
+    assert_eq!(composer.read_with(cx, |s, _| s.input.entity_id()), before);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(log.borrow().iter().filter(|l| *l == "submit").count(), 1);
+}
