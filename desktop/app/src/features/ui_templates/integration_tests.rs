@@ -268,3 +268,75 @@ pub(crate) fn studio_skin() -> Arc<Skin> {
         ..Default::default()
     })
 }
+
+/// Exercise the public examples with the same validation as installed packages.
+pub(crate) fn afterglow_skin() -> Arc<Skin> {
+    use po_ui_templates::surface::Region;
+    let mut layouts = official().layouts.clone();
+    macro_rules! mount {
+        ($source:literal,$region:ident) => {{
+            mod source {
+                include!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../ui-templates/examples/afterglow/",
+                    $source,
+                    ".rs"
+                ));
+            }
+            layouts.insert(
+                Region::$region,
+                source::view().export(Region::$region).unwrap(),
+            );
+        }};
+    }
+    mount!("chat/composer", Composer);
+    mount!("chat/assistant_message", AssistantMessage);
+    mount!("chat/user_message", UserMessage);
+    mount!("chat/activity", Activity);
+    mount!("chat/markdown", Markdown);
+    mount!("terminal/layout", Terminal);
+    mount!("terminal/theme", TerminalTheme);
+    mount!("agent_sidebar/components/chat_card", ChatCard);
+    mount!("context_drawer/layout", Drawer);
+    mount!("context_drawer/files", Files);
+    mount!("context_drawer/file_card", FileCard);
+    Arc::new(Skin {
+        layouts,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn install_afterglow(cx: &mut App) {
+    let mut bundle = po_ui_templates::bundle::Bundle {
+        schema_version: 2,
+        id: "afterglow".into(),
+        templates: afterglow_skin().layouts.clone(),
+        ..Default::default()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(&bundle.id);
+    for area in bundle.image_areas() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ui-templates/examples/afterglow")
+            .join(area)
+            .join("wallpaper.jpg");
+        let bytes = fs::read(source).unwrap();
+        bundle
+            .images
+            .insert(area.to_string(), blake3::hash(&bytes).to_hex().to_string());
+        fs::create_dir_all(path.join(area)).unwrap();
+        fs::write(path.join(area).join("wallpaper.jpg"), bytes).unwrap();
+    }
+    fs::write(
+        path.join("manifest.json"),
+        serde_json::to_vec(&bundle).unwrap(),
+    )
+    .unwrap();
+    install_for_test(cx, tmp.path());
+    let store = global(cx);
+    assert!(store.read(cx).diagnostic().is_none());
+    assert_eq!(
+        store.read(cx).skin(Some("afterglow")).layouts,
+        bundle.templates
+    );
+}

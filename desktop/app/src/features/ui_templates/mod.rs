@@ -12,8 +12,10 @@ use std::{
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
-pub(crate) use integration_tests::studio_skin;
+pub(crate) use integration_tests::{afterglow_skin, install_afterglow, studio_skin};
 mod load;
+mod parts;
+pub(crate) use parts::{children, decorate, group, label, viewport};
 mod skin;
 pub(crate) use skin::{Skin, background, official};
 mod watch;
