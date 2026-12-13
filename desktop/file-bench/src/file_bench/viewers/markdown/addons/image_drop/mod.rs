@@ -1,10 +1,14 @@
-//! Image drop preview add-on (product `features/image/markdownImageDropPreview.ts`,
+//! File drop preview add-on (product `features/image/markdownImageDropPreview.ts`,
 //! `markdownImageDropGeometry.ts`, `markdown-image-drop.css`; `R8`
 //! `ADDON_CORE_PORTS`): while an image file is dragged over the document,
-//! a 2px accent line marks the block boundary a release inserts it at, and
-//! the view scrolls when the pointer rests near its top or bottom edge. The
-//! line lives in the view's overlay: never in the text, history or
-//! persistence. Imports only the `core::syntax::insert_boundaries` port.
+//! a 2px accent line marks the block boundary a release inserts it at
+//! ([`Insert::Block`]); while any other workspace file is, a 2px accent
+//! caret marks the place in the text its link goes ([`Insert::Inline`],
+//! Obsidian's file drop). The view scrolls when the pointer rests near its
+//! top or bottom edge. The mark lives in the view's overlay: never in the
+//! text, history or persistence. Imports only the
+//! `core::syntax::insert_boundaries` and `core::interaction::link_drop`
+//! ports.
 use crate::file_bench::{
     engines::text::{
         buffer::Buffer,
@@ -13,28 +17,39 @@ use crate::file_bench::{
         state::{Applied, EditorState, Transaction, UserEvent},
     },
     engines::view::{EditorView, extension::plugins::ViewPlugin, layout::DocLayout},
-    viewers::markdown::core::syntax::insert_boundaries::{
-        InsertBoundaries, InsertBoundaryProvider,
+    viewers::markdown::core::{
+        interaction::link_drop::LinkDropPorts,
+        syntax::insert_boundaries::{InsertBoundaries, InsertBoundaryProvider},
     },
 };
 use gpui::{prelude::*, *};
 use std::{any::Any, rc::Rc, time::Instant};
 
-/// The boundary a release inserts at, and where its line is drawn (window
-/// coordinates of the frame it was resolved in).
+/// What the dragged file becomes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Insert {
+    /// An image: its own paragraph at a block boundary.
+    #[default]
+    Block,
+    /// A link to the file, in the text under the pointer.
+    Inline,
+}
+
+/// Where a release inserts, and the mark showing it: the boundary's line or
+/// the caret (window coordinates of the frame it was resolved in).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DropAnchor {
     pub position: usize,
-    pub y: Pixels,
-    pub left: Pixels,
-    pub width: Pixels,
+    pub mark: Bounds<Pixels>,
 }
 
 pub struct ImageDropAddon {
     provider: InsertBoundaryProvider,
+    links: LinkDropPorts,
     cached: Option<Rc<InsertBoundaries>>,
-    /// The pointer of the drag in progress, in window coordinates.
-    point: Option<Point<Pixels>>,
+    /// The pointer of the drag in progress, in window coordinates, and what
+    /// it carries.
+    point: Option<(Point<Pixels>, Insert)>,
     /// What the last preview painted, for the revision it read.
     painted: Option<(u64, Option<DropAnchor>)>,
     scrolling: Option<Task<()>>,
@@ -171,16 +186,48 @@ fn resolve(
     let right = rail.right().min(viewport.right());
     Some(DropAnchor {
         position,
-        y,
-        left,
-        width: (right - left).max(px(0.)),
+        mark: Bounds::new(
+            gpui::point(left, y - px(1.)),
+            size((right - left).max(px(0.)), px(2.)),
+        ),
+    })
+}
+
+/// Where a link released at `pointer` goes: the text offset under it, as
+/// the link port moves it, with the caret there. `None` outside the
+/// viewport, where the port refuses, off the text (a widget block) or when
+/// the caret is out of view.
+fn resolve_inline(
+    view: &EditorView,
+    links: &LinkDropPorts,
+    pointer: Point<Pixels>,
+) -> Option<DropAnchor> {
+    let state = view.state();
+    let layout = view.layout().filter(|l| l.revision == state.revision)?;
+    let viewport = layout.bounds;
+    if !viewport.contains(&pointer) {
+        return None;
+    }
+    let shift = px(view.scroll_top()) - layout.scroll;
+    let (offset, upstream) = layout.offset_at(point(pointer.x, pointer.y + shift));
+    let position = (links.position)(&state.doc, state.revision, offset)?;
+    layout.leaf_of(position)?;
+    let caret = layout.caret(position, upstream && position == offset);
+    let top = caret.top - shift;
+    if top + caret.height < viewport.top() || top > viewport.bottom() {
+        return None;
+    }
+    Some(DropAnchor {
+        position,
+        mark: Bounds::new(point(caret.x - px(1.), top), size(px(2.), caret.height)),
     })
 }
 
 impl ImageDropAddon {
-    pub fn install(provider: InsertBoundaryProvider) -> Box<dyn ViewPlugin> {
+    pub fn install(provider: InsertBoundaryProvider, links: LinkDropPorts) -> Box<dyn ViewPlugin> {
         Box::new(Self {
             provider,
+            links,
             cached: None,
             point: None,
             painted: None,
@@ -204,27 +251,43 @@ impl ImageDropAddon {
         Some(view.plugin_mut::<Self>()?.boundaries(&doc, revision))
     }
 
-    /// Paints the boundary a release at `point` would insert at; `false`
-    /// where no image can go (the drop is refused there).
+    /// Where a release at `point` would insert `insert`, if anywhere.
+    fn resolve_at(
+        view: &mut EditorView,
+        point: Point<Pixels>,
+        insert: Insert,
+    ) -> Option<DropAnchor> {
+        match insert {
+            Insert::Block => {
+                let boundaries = Self::boundaries_of(view)?;
+                resolve(view, &boundaries, point)
+            }
+            Insert::Inline => {
+                let links = view.plugin::<Self>()?.links.clone();
+                resolve_inline(view, &links, point)
+            }
+        }
+    }
+
+    /// Paints where a release at `point` would insert `insert`; `false`
+    /// where it cannot go (the drop is refused there).
     pub fn preview(
         view: &mut EditorView,
         point: Point<Pixels>,
+        insert: Insert,
         cx: &mut Context<EditorView>,
     ) -> bool {
-        if view.read_only() {
+        if view.read_only() || view.plugin::<Self>().is_none() {
             Self::clear(view, cx);
             return false;
         }
-        let Some(boundaries) = Self::boundaries_of(view) else {
-            return false;
-        };
-        let anchor = resolve(view, &boundaries, point);
+        let anchor = Self::resolve_at(view, point, insert);
         let revision = view.state().revision;
         let bounds = view.layout().map(|l| l.bounds);
         let Some(addon) = view.plugin_mut::<Self>() else {
             return false;
         };
-        addon.point = Some(point);
+        addon.point = Some((point, insert));
         if addon.painted != Some((revision, anchor)) {
             addon.painted = Some((revision, anchor));
             cx.notify();
@@ -265,7 +328,7 @@ impl ImageDropAddon {
         carry: &mut f32,
         cx: &mut Context<EditorView>,
     ) -> bool {
-        let Some((point, bounds, max)) = view
+        let Some(((point, insert), bounds, max)) = view
             .plugin::<Self>()
             .and_then(|addon| addon.point)
             .zip(view.layout().map(|l| (l.bounds, l.max_scroll())))
@@ -294,7 +357,7 @@ impl ImageDropAddon {
                 return Self::stop_scrolling(view);
             }
             view.set_scroll_top(next, cx);
-            Self::preview(view, point, cx);
+            Self::preview(view, point, insert, cx);
         }
         true
     }
@@ -321,23 +384,25 @@ impl ImageDropAddon {
         }
     }
 
-    /// The boundary a release at `point` inserts at: once a hover was
-    /// painted, that one (a later relayout must not pick another).
+    /// Where a release at `point` inserts `insert`: once a hover was
+    /// painted, there (a later relayout must not pick another place).
     pub fn capture(
         view: &mut EditorView,
         point: Point<Pixels>,
+        insert: Insert,
         cx: &mut Context<EditorView>,
     ) -> Option<usize> {
         let revision = view.state().revision;
         let addon = view.plugin::<Self>()?;
         let anchor = match (addon.point, addon.painted) {
-            (None, _) => {
-                let boundaries = Self::boundaries_of(view)?;
-                (!view.read_only())
-                    .then(|| resolve(view, &boundaries, point))
-                    .flatten()
+            (None, _) => (!view.read_only())
+                .then(|| Self::resolve_at(view, point, insert))
+                .flatten(),
+            (Some((_, shown)), Some((painted, anchor)))
+                if painted == revision && shown == insert =>
+            {
+                anchor
             }
-            (Some(_), Some((painted, anchor))) if painted == revision => anchor,
             _ => None,
         };
         Self::clear(view, cx);
@@ -365,6 +430,44 @@ impl ImageDropAddon {
         let changes = ChangeSet::new(vec![Change {
             range: position..position,
             insert,
+        }]);
+        view.dispatch(
+            Transaction::edit(changes, Some(Selection::cursor(caret)), UserEvent::Paste),
+            cx,
+        );
+        true
+    }
+}
+
+impl ImageDropAddon {
+    /// A link to the workspace file `path` from the document `document`
+    /// (both workspace-relative) at `position`, where the link port still
+    /// puts one: one source transaction and one undo step, the caret after
+    /// it.
+    pub fn insert_link(
+        view: &mut EditorView,
+        position: usize,
+        document: &str,
+        path: &str,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        if view.read_only() {
+            return false;
+        }
+        let Some(links) = view.plugin::<Self>().map(|addon| addon.links.clone()) else {
+            return false;
+        };
+        let state = view.state();
+        if position > state.doc.len()
+            || (links.position)(&state.doc, state.revision, position) != Some(position)
+        {
+            return false;
+        }
+        let snippet = (links.snippet)(document, path);
+        let caret = position + snippet.len();
+        let changes = ChangeSet::new(vec![Change {
+            range: position..position,
+            insert: snippet,
         }]);
         view.dispatch(
             Transaction::edit(changes, Some(Selection::cursor(caret)), UserEvent::Paste),
@@ -408,13 +511,14 @@ impl ViewPlugin for ImageDropAddon {
         }
         let origin = layout.bounds.origin;
         let accent = crate::theme::Theme::new(view.dark()).accent;
+        let mark = anchor.mark;
         vec![
             div()
                 .absolute()
-                .left(anchor.left - origin.x)
-                .top(anchor.y - origin.y - px(1.))
-                .w(anchor.width)
-                .h(px(2.))
+                .left(mark.left() - origin.x)
+                .top(mark.top() - origin.y)
+                .w(mark.size.width)
+                .h(mark.size.height)
                 .rounded(px(1.))
                 .bg(accent)
                 .into_any_element(),

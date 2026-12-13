@@ -312,6 +312,10 @@ markdown/
                    accepting one makes (`target.rs`: shortest wiki target,
                    relative destination, heading fragment) and the list's
                    placement (pure)
+    interaction/link_drop.rs  a workspace file dropped into the text: where
+                   its link goes (never inside code, front matter or another
+                   link) and what it says (`[[shortest target]]`, else a
+                   relative Markdown link) (pure)
   style/           one typed style per element type + the line cascade + marks
     surface.rs body.rs heading.rs inline.rs blockquote.rs list.rs block.rs
     cascade.rs     the product's line CSS in cascade order
@@ -335,11 +339,13 @@ markdown/
     ring.rs        hover/focus/selected block rings
     source_toggle.rs clamped top-right "show source" toolbar button
   addons/          optional workflow add-ons installed only by markdown/mod.rs
-                   (e.g. ai_review/, block_drag/, image_drop/, heading_outline/ — the
+                   (e.g. ai_review/, block_drag/, image_drop/ — an image between
+                   blocks or a dropped file's link at the caret, heading_outline/ — the
                    heading rail and its centred heading list, selection_toolbar/ — the
                    floating formatting bar and its block / highlight menus,
                    link_completion/ — the suggestion list under the caret), isolated to explicit
-                   core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`)
+                   core ports (`syntax::block_boundaries`, `syntax::insert_boundaries`,
+                   `interaction::link_drop`)
   features/        12 independent vertical slices (zero cross-feature imports)
     front_matter/  YAML front matter property table + source reveal while focused
     math/          inline $…$ (Unicode TeX stand-in, MAX_TEX_DEPTH) + display $$ / ```math

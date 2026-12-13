@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     file_bench::{
-        registry::DocumentDrop,
+        registry::{DocumentDrop, DropKind},
         viewers::markdown::is_drop_image_name,
         workbench::layout::{Direction, Node, Placement, SplitCard},
     },
@@ -46,11 +46,11 @@ pub(super) struct EditorDrop {
     /// The split a release makes, previewed as the half it takes; `None`
     /// (a file outside every card) opens the file in the pane itself.
     pub(super) split: Option<(Direction, Placement)>,
-    /// An image over the pane's document: a release inserts it there
-    /// (`data-drop-kind="insert"`), shown by an accent ring.
+    /// An image, or a link to a file, over the pane's document: a release
+    /// inserts it there (`data-drop-kind="insert"`), shown by an accent ring.
     pub(super) insert: bool,
 }
-/// The document showing where a dragged image would go, and its pane.
+/// The document showing where a dragged file would go, and its pane.
 pub(super) type InsertTarget = (String, Rc<dyn DocumentDrop>);
 /// Where a dropped image comes from.
 enum DroppedImage {
@@ -201,22 +201,31 @@ impl EditorArea {
         path.is_file().then(|| path.clone())
     }
     /// `shouldRouteToDocumentDrop`: the editable document of `pane` under
-    /// `at` when the dragged file is an image (only a split card comes
-    /// before it), with that document's workspace path.
-    fn image_target(
+    /// `at` (only a split card comes before it), with that document's
+    /// workspace path and what the dragged file becomes there: an image
+    /// goes in as one; any other file, when `links` (a workspace file from
+    /// the Explorer), as a link to it (Obsidian's file drop).
+    fn drop_target(
         &self,
         pane: &str,
         name: Option<&std::ffi::OsStr>,
         at: Point<Pixels>,
+        links: bool,
         cx: &App,
-    ) -> Option<(Rc<dyn DocumentDrop>, PathBuf)> {
-        if self.file_mode
-            || !name
-                .and_then(|n| n.to_str())
-                .is_some_and(is_drop_image_name)
-        {
+    ) -> Option<(Rc<dyn DocumentDrop>, PathBuf, DropKind)> {
+        if self.file_mode {
             return None;
         }
+        let kind = if name
+            .and_then(|n| n.to_str())
+            .is_some_and(is_drop_image_name)
+        {
+            DropKind::Image
+        } else if links && name.is_some() {
+            DropKind::Link
+        } else {
+            return None;
+        };
         let docs = self.docs.read(cx);
         let key = docs
             .state()?
@@ -229,24 +238,24 @@ impl EditorArea {
         let slot = docs.slot_for_key(key)?;
         let document = docs.slot(slot)?.document.as_ref()?.relative.clone();
         let target = self.hosts.get(&slot)?.read(cx).document_drop()?;
-        target.contains(at, cx).then_some((target, document))
+        target.contains(at, cx).then_some((target, document, kind))
     }
-    /// Shows where `target` (the document of `pane`) would take the image
+    /// Shows where `target` (the document of `pane`) would take the file
     /// at `at`, or stops showing it; whether the document takes it there.
     fn preview_insert(
         &mut self,
         pane: &str,
-        target: Option<Rc<dyn DocumentDrop>>,
+        target: Option<(Rc<dyn DocumentDrop>, DropKind)>,
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) -> bool {
         if target.is_none() || self.insert_target.as_ref().is_some_and(|(p, _)| p != pane) {
             self.clear_insert(cx);
         }
-        let Some(target) = target else {
+        let Some((target, kind)) = target else {
             return false;
         };
-        let accepts = target.preview_insert(at, cx);
+        let accepts = target.preview_insert(at, kind, cx);
         self.insert_target = Some((pane.to_owned(), target));
         accepts
     }
@@ -267,7 +276,7 @@ impl EditorArea {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let position = target.capture_insert(at, cx);
+        let position = target.capture_insert(at, DropKind::Image, cx);
         self.clear_insert(cx);
         let Some(position) = position else {
             return;
@@ -292,6 +301,27 @@ impl EditorArea {
             });
         if !inserted {
             self.drop_failure = Some("workspace.drag.imageInsertFailed");
+        }
+        cx.emit(EditorEvent::Pump);
+        cx.notify();
+    }
+    /// A workspace file released over a document (Obsidian's file drop): a
+    /// link to it goes in at the caret last shown; a refused spot takes the
+    /// drop and does nothing.
+    fn drop_link(
+        &mut self,
+        target: Rc<dyn DocumentDrop>,
+        document: &Path,
+        file: &Path,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let position = target.capture_insert(at, DropKind::Link, cx);
+        self.clear_insert(cx);
+        if let Some(position) = position
+            && let (Some(document), Some(file)) = (workspace_path(document), workspace_path(file))
+        {
+            target.insert_link(position, &document, &file, cx);
         }
         cx.emit(EditorEvent::Pump);
         cx.notify();
@@ -809,10 +839,16 @@ impl EditorArea {
                                 let target = split
                                     .is_none()
                                     .then(|| {
-                                        s.image_target(&preview_target, name.as_deref(), at, cx)
+                                        s.drop_target(
+                                            &preview_target,
+                                            name.as_deref(),
+                                            at,
+                                            true,
+                                            cx,
+                                        )
                                     })
                                     .flatten()
-                                    .map(|(target, _)| target);
+                                    .map(|(target, _, kind)| (target, kind));
                                 let insert = s.preview_insert(&preview_target, target, at, cx);
                                 let preview = Some(EditorDrop {
                                     pane: preview_target.clone(),
@@ -889,9 +925,11 @@ impl EditorArea {
                                 .and_then(|p| p.file_name())
                                 .map(|n| n.to_os_string());
                             let target = (inside && split.is_none())
-                                .then(|| s.image_target(&external_preview, name.as_deref(), at, cx))
+                                .then(|| {
+                                    s.drop_target(&external_preview, name.as_deref(), at, false, cx)
+                                })
                                 .flatten()
-                                .map(|(target, _)| target);
+                                .map(|(target, _, kind)| (target, kind));
                             let ours = s
                                 .insert_target
                                 .as_ref()
@@ -931,7 +969,8 @@ impl EditorArea {
                         let name = paths.paths().first().and_then(|p| p.file_name());
                         if split.is_none()
                             && !s.gate.modal
-                            && let Some((document, path)) = s.image_target(&target, name, at, cx)
+                            && let Some((document, path, _)) =
+                                s.drop_target(&target, name, at, false, cx)
                         {
                             let image = s
                                 .external_document(paths, cx)
@@ -965,22 +1004,26 @@ impl EditorArea {
                         let Some(bounds) = s.pane_bounds.borrow().get(&file_target).copied() else {
                             return;
                         };
-                        // A split card splits; an image over a Markdown
-                        // document goes into it; anywhere else opens here.
+                        // A split card splits; over a Markdown document an
+                        // image goes into it and any other file is linked
+                        // from it; anywhere else opens here.
                         let at = w.mouse_position();
                         let split = split_card(at, bounds);
                         let target = file_target.clone();
                         if split.is_none()
-                            && let Some((document, doc_path)) =
-                                s.image_target(&target, path.file_name(), at, cx)
+                            && let Some((document, doc_path, kind)) =
+                                s.drop_target(&target, path.file_name(), at, true, cx)
                         {
-                            s.drop_image(
-                                document,
-                                &doc_path,
-                                DroppedImage::Workspace(path),
-                                at,
-                                cx,
-                            );
+                            match kind {
+                                DropKind::Image => s.drop_image(
+                                    document,
+                                    &doc_path,
+                                    DroppedImage::Workspace(path),
+                                    at,
+                                    cx,
+                                ),
+                                DropKind::Link => s.drop_link(document, &doc_path, &path, at, cx),
+                            }
                             cx.stop_propagation();
                             return;
                         }

@@ -25,20 +25,30 @@ use gpui::SharedString;
 use gpui::{AnyElement, App, FocusHandle, Pixels, Point, Subscription, Window};
 use std::{ops::Range, rc::Rc};
 
+/// What a workspace file dropped on a document becomes there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropKind {
+    /// An image: a reference to it at a block boundary.
+    Image,
+    /// Any other file: a link to it in the text under the pointer
+    /// (Obsidian's file drop).
+    Link,
+}
+
 /// `DocumentDropTargetRegistration`: a document that takes a dropped image
-/// (window coordinates throughout). The pane routes the drag; the document
-/// owns where the image goes and the edit.
+/// or a link to a dropped file (window coordinates throughout). The pane
+/// routes the drag; the document owns where the file goes and the edit.
 pub trait DocumentDrop {
     /// `containsPoint`: the editor viewport, empty space included, of an
     /// editable document.
     fn contains(&self, at: Point<Pixels>, cx: &App) -> bool;
-    /// `previewInsert`: shows where a release at `at` inserts; `false` where
-    /// no image can go (the drop is refused there).
-    fn preview_insert(&self, at: Point<Pixels>, cx: &mut App) -> bool;
+    /// `previewInsert`: shows where a release at `at` inserts `kind`;
+    /// `false` where it cannot go (the drop is refused there).
+    fn preview_insert(&self, at: Point<Pixels>, kind: DropKind, cx: &mut App) -> bool;
     fn clear_insert_preview(&self, cx: &mut App);
-    /// `prepareInsert`: the boundary a release at `at` inserts at (the one
+    /// `prepareInsert`: where a release at `at` inserts `kind` (the place
     /// last shown), clearing the preview.
-    fn capture_insert(&self, at: Point<Pixels>, cx: &mut App) -> Option<usize>;
+    fn capture_insert(&self, at: Point<Pixels>, kind: DropKind, cx: &mut App) -> Option<usize>;
     /// Inserts the workspace image `image` into the document `document`
     /// (both workspace-relative) at `position`, as a document-relative
     /// reference with the dropped file's `name` as its alt text: one edit,
@@ -51,6 +61,10 @@ pub trait DocumentDrop {
         name: &str,
         cx: &mut App,
     ) -> bool;
+    /// Inserts a link to the workspace file `target` into the document
+    /// `document` (both workspace-relative) at `position`, written the way
+    /// the document's links find it: one edit, one undo step.
+    fn insert_link(&self, position: usize, document: &str, target: &str, cx: &mut App) -> bool;
 }
 
 /// A companion source view delegates undo/redo to its document's one history.
@@ -328,8 +342,9 @@ pub trait ViewerSurface {
     fn as_companion_history(&self) -> Option<&dyn CompanionHistory> {
         None
     }
-    /// Optional image drop target (`DocumentDropTarget`): a document that
-    /// inserts a dropped image file instead of the pane opening it.
+    /// Optional file drop target (`DocumentDropTarget`): a document that
+    /// inserts a dropped image, or a link to a dropped file, instead of the
+    /// pane opening it.
     fn document_drop(&self) -> Option<Rc<dyn DocumentDrop>> {
         None
     }

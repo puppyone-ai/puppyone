@@ -717,11 +717,12 @@ fn a_pane_moves_by_its_handle_and_escape_cancels_the_move(cx: &mut TestAppContex
 /// Explorer file over a pane shows its four split cards; only a card
 /// previews and makes a split (the pane's edge outside a card does not),
 /// leaving the window clears them, and a release anywhere else in a pane
-/// opens the file there without splitting.
+/// whose document takes no drop (plain text) opens the file there without
+/// splitting.
 #[gpui::test]
 fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    for name in ["a.md", "b.md", "c.md"] {
+    for name in ["a.txt", "b.md", "c.md"] {
         std::fs::write(temp.path().join(name), name).unwrap();
     }
     let (view, cx) = setup(cx);
@@ -739,7 +740,7 @@ fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut Te
                     .any(|r| r.path == std::path::Path::new(name))
             })
     });
-    begin(&view, cx, Intent::OpenFile("a.md".into()));
+    begin(&view, cx, Intent::OpenFile("a.txt".into()));
     settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
     let (pane, _) = panes(&view, cx)[0].clone();
     let bounds = pane_bounds(&view, cx, &pane);
@@ -799,7 +800,7 @@ fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut Te
         (None, None)
     );
 
-    // Released in the first pane's centre, c.md replaces a.md there.
+    // Released in the first pane's centre, c.md replaces a.txt there.
     draw(cx);
     let first = pane_bounds(&view, cx, &pane);
     drag(cx, "c.md");
@@ -817,7 +818,7 @@ fn an_explorer_file_splits_on_a_card_and_opens_in_the_pane_elsewhere(cx: &mut Te
     view.read_with(cx, |s, cx| {
         let state = s.files(cx).state().unwrap();
         assert_eq!(state.layout.active, pane);
-        assert_eq!(state.catalog.editors.len(), 3, "a.md stays open");
+        assert_eq!(state.catalog.editors.len(), 3, "a.txt stays open");
     });
 }
 
@@ -950,6 +951,89 @@ fn an_image_dropped_on_a_markdown_document_is_inserted_not_opened(cx: &mut TestA
     cx.simulate_mouse_up(card, MouseButton::Left, Modifiers::default());
     settle(&view, cx, &|s, cx| s.files(cx).visible_slots().len() == 2);
     assert_eq!(text(&a, cx), body, "the document is unchanged");
+}
+
+/// Obsidian's file drop: a workspace file (no image) dragged from the
+/// Explorer over a Markdown document, off the split cards, rings the pane
+/// and a release inserts a wiki link to it instead of opening it; a card
+/// still splits.
+#[gpui::test]
+fn an_explorer_file_dropped_on_a_markdown_document_is_linked_not_opened(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("docs")).unwrap();
+    std::fs::write(temp.path().join("docs/a.md"), "# A\n\nbody\n").unwrap();
+    std::fs::write(temp.path().join("Plan.md"), "# Plan\n").unwrap();
+    std::fs::write(temp.path().join("data.csv"), "x,y\n1,2\n").unwrap();
+    let (view, cx) = setup(cx);
+    cx.update(|w, _| w.activate_window());
+    begin(&view, cx, Intent::OpenFolder(temp.path().into()));
+    settle(&view, cx, &|s, cx| {
+        s.files(cx).state().is_some()
+            && ["Plan.md", "data.csv"].iter().all(|name| {
+                s.explorer
+                    .session
+                    .read(cx)
+                    .tree()
+                    .rows
+                    .iter()
+                    .any(|r| r.path == Path::new(name))
+            })
+    });
+    begin(&view, cx, Intent::OpenFile("docs/a.md".into()));
+    settle(&view, cx, &|s, cx| s.files(cx).opened().is_some());
+    let (pane, key) = panes(&view, cx)[0].clone();
+    let a = editor_of(&view, cx, &key);
+    let bounds = pane_bounds(&view, cx, &pane);
+    let inserting = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.editor.read(cx).drop.as_ref().is_some_and(|d| d.insert)
+        })
+    };
+    let drag = |cx: &mut VisualTestContext, name: &str, to: Point<Pixels>| {
+        let selector: &'static str = Box::leak(format!("tree-row-name:{name}").into_boxed_str());
+        let row = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(row, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            point(row.x + px(8.), row.y + px(4.)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        draw(cx);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        draw(cx);
+    };
+
+    drag(cx, "Plan.md", bounds.center());
+    assert!(inserting(cx), "the document takes a link");
+    assert!(cx.debug_bounds("editor-insert-ring").is_some());
+    assert_eq!(drop_preview(&view, cx), None, "no split preview");
+    cx.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let linked = text(&a, cx);
+    assert!(linked.contains("[[Plan]]"), "{linked:?}");
+    assert_eq!(linked.replacen("[[Plan]]", "", 1), "# A\n\nbody\n");
+    assert!(!inserting(cx));
+    view.read_with(cx, |s, cx| {
+        let state = s.files(cx).state().unwrap();
+        assert_eq!(state.layout.root.panes().len(), 1);
+        assert_eq!(state.catalog.editors.len(), 1, "Plan.md is not opened");
+    });
+
+    // Any file is linked by its name, its extension kept.
+    drag(cx, "data.csv", bounds.center());
+    cx.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let both = text(&a, cx);
+    assert!(both.contains("[[data.csv]]"), "{both:?}");
+
+    // On a split card the file opens beside the document instead.
+    let frame = SplitCard::Right.frame(f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let card = bounds.origin + point(px(frame.x + frame.w / 2.), px(frame.y + frame.h / 2.));
+    drag(cx, "Plan.md", card);
+    assert!(!inserting(cx));
+    cx.simulate_mouse_up(card, MouseButton::Left, Modifiers::default());
+    settle(&view, cx, &|s, cx| s.files(cx).visible_slots().len() == 2);
+    assert_eq!(text(&a, cx), both, "the document is unchanged");
 }
 
 /// `DesktopEditorSplitView: editor runtimes across panes`: in a nested

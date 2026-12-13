@@ -6,6 +6,7 @@ use super::{
         features::Features,
         interaction::{
             link_completion::{self, CompletionProvider, Model, Sources},
+            link_drop::{self, LinkDropPorts},
             selection_toolbar::{self, ToolbarProvider},
         },
         syntax::{
@@ -29,13 +30,15 @@ use std::{
 };
 
 /// The add-ons' boundary ports over the pipeline's own parse of a revision
-/// (a fresh parse when the cache holds another one): block moves and image
-/// insertion read the same syntax the view shows.
+/// (a fresh parse when the cache holds another one): block moves, image
+/// insertion and a dropped file's link read the same syntax the view shows;
+/// the link's text reads the references link completion has.
 pub(super) fn providers(
     cache: Weak<RefCell<PipelineCache>>,
     features: Features,
     live: Rc<Cell<bool>>,
-) -> (BoundaryProvider, InsertBoundaryProvider) {
+    inputs: Rc<RefCell<CompletionInputs>>,
+) -> (BoundaryProvider, InsertBoundaryProvider, LinkDropPorts) {
     let read = Rc::new(
         move |doc: &Buffer, revision: u64, f: &mut dyn FnMut(&Syntax)| {
             if let Some(rc) = cache.upgrade()
@@ -58,14 +61,29 @@ pub(super) fn providers(
         });
         out
     });
+    let inserts = read.clone();
     let insert_provider: InsertBoundaryProvider = Rc::new(move |doc, revision| {
         let mut out = InsertBoundaries::default();
-        read(doc, revision, &mut |s| {
+        inserts(doc, revision, &mut |s| {
             out = InsertBoundaries::of(doc, s, revision)
         });
         out
     });
-    (block_provider, insert_provider)
+    let links = LinkDropPorts {
+        position: Rc::new(move |doc, revision, offset| {
+            let mut out = None;
+            read(doc, revision, &mut |s| {
+                out = link_drop::position(doc, s, offset)
+            });
+            out
+        }),
+        snippet: Rc::new(move |document, path| {
+            let inputs = inputs.try_borrow().ok();
+            let references = inputs.as_ref().and_then(|i| i.references.as_ref());
+            link_drop::snippet(references, document, path)
+        }),
+    };
+    (block_provider, insert_provider, links)
 }
 
 /// The selection toolbar's port: its model over the pipeline's parse of

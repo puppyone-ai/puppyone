@@ -225,13 +225,14 @@ impl EditorExtension for MarkdownExtension {
     }
 
     fn install_plugins(&mut self, plugins: &mut Vec<Box<dyn ViewPlugin>>) {
-        let (blocks, inserts) = boundaries::providers(
+        let (blocks, inserts, links) = boundaries::providers(
             Rc::downgrade(&self.cache),
             self.features(),
             Rc::clone(&self.live_flag),
+            Rc::clone(&self.completion),
         );
         plugins.push(addons::block_drag::BlockDragAddon::install(blocks));
-        plugins.push(addons::image_drop::ImageDropAddon::install(inserts));
+        plugins.push(addons::image_drop::ImageDropAddon::install(inserts, links));
         let cache = Rc::downgrade(&self.cache);
         let outline: OutlineProvider = Rc::new(move |doc, revision| {
             let rc = cache.upgrade()?;

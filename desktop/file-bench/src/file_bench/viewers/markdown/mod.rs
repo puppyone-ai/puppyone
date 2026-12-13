@@ -96,15 +96,22 @@ pub(crate) fn finish_block_drag_for_tests(
     }
 }
 
-/// The image drop add-on's hooks for the Markdown surface (product
-/// `DocumentDropTargetRegistration`): preview, clear, capture and insert.
+/// The file drop add-on's hooks for the Markdown surface (product
+/// `DocumentDropTargetRegistration`): preview, clear, capture and insert,
+/// for an image ([`Insert::Block`]) or a link to a file ([`Insert::Inline`]).
 pub(crate) mod image_drop {
+    pub use super::addons::image_drop::Insert;
     use super::addons::image_drop::ImageDropAddon;
     use crate::file_bench::engines::view::EditorView;
     use gpui::{Context, Pixels, Point};
 
-    pub fn preview(view: &mut EditorView, at: Point<Pixels>, cx: &mut Context<EditorView>) -> bool {
-        ImageDropAddon::preview(view, at, cx)
+    pub fn preview(
+        view: &mut EditorView,
+        at: Point<Pixels>,
+        insert: Insert,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        ImageDropAddon::preview(view, at, insert, cx)
     }
     pub fn clear(view: &mut EditorView, cx: &mut Context<EditorView>) {
         ImageDropAddon::clear(view, cx);
@@ -112,9 +119,10 @@ pub(crate) mod image_drop {
     pub fn capture(
         view: &mut EditorView,
         at: Point<Pixels>,
+        insert: Insert,
         cx: &mut Context<EditorView>,
     ) -> Option<usize> {
-        ImageDropAddon::capture(view, at, cx)
+        ImageDropAddon::capture(view, at, insert, cx)
     }
     pub fn insert(
         view: &mut EditorView,
@@ -123,5 +131,14 @@ pub(crate) mod image_drop {
         cx: &mut Context<EditorView>,
     ) -> bool {
         ImageDropAddon::insert(view, position, snippet, cx)
+    }
+    pub fn insert_link(
+        view: &mut EditorView,
+        position: usize,
+        document: &str,
+        path: &str,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        ImageDropAddon::insert_link(view, position, document, path, cx)
     }
 }

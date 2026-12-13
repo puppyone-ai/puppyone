@@ -7,7 +7,10 @@
 //! is the selection formatting toolbar's model; the toolbar is the
 //! `addons::selection_toolbar` add-on. [`link_completion`] is what to
 //! suggest while a link target is typed; the popup is the
-//! `addons::link_completion` add-on.
+//! `addons::link_completion` add-on. [`link_drop`] is where a file dropped
+//! into the text links it from and what the link says; the drop caret is
+//! the `addons::image_drop` add-on's.
 pub mod link_completion;
+pub mod link_drop;
 pub mod outline;
 pub mod selection_toolbar;

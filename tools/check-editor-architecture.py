@@ -73,6 +73,8 @@ ADDON_CORE_PORTS = (
     ("interaction", "selection_toolbar"),
     # Link completion reads its suggestions and the edit accepting one makes.
     ("interaction", "link_completion"),
+    # A file dropped into the text: where its link goes and what it says.
+    ("interaction", "link_drop"),
     ("localization",),
     ("syntax", "block_boundaries"),
     ("syntax", "insert_boundaries"),

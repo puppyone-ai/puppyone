@@ -35,7 +35,7 @@ pub use surface::SpecialSurfaceProbe;
 #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
 pub use surface::SurfaceTestProbe;
 pub use surface::{
-    CompanionHistory, DocumentDrop, HtmlWindowTools, PaneEntries, SurfaceEvent, SurfaceEvents,
+    CompanionHistory, DocumentDrop, DropKind, HtmlWindowTools, PaneEntries, SurfaceEvent, SurfaceEvents,
     SurfaceHistory, SurfaceHtmlJsError, SurfaceHtmlToolAction, SurfaceHtmlToolEvent,
     SurfaceHtmlToolMode, SurfaceHtmlToolSnapshot, ViewerSurface,
 };
