@@ -1,0 +1,317 @@
+{
+  "schema_version": 2,
+  "id": "official",
+  "templates": {
+    "workbench": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "pane_tree"
+          }
+        ]
+      }
+    },
+    "pane": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "pane_header"
+          },
+          {
+            "slot": "pane_content"
+          }
+        ]
+      }
+    },
+    "pane_header": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "split_right"
+          },
+          {
+            "slot": "split_down"
+          },
+          {
+            "slot": "close"
+          }
+        ],
+        "gap": 1
+      }
+    },
+    "launcher": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "launcher_body"
+          }
+        ]
+      }
+    },
+    "layout": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "task_bar"
+          },
+          {
+            "slot": "status_region"
+          },
+          {
+            "slot": "transcript"
+          },
+          {
+            "slot": "empty_state"
+          },
+          {
+            "slot": "dock"
+          }
+        ]
+      },
+      "metrics": {
+        "width": 680,
+        "gutter": 24
+      }
+    },
+    "composer": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "attachments"
+          },
+          {
+            "slot": "editor"
+          },
+          {
+            "slot": "row",
+            "children": [
+              {
+                "slot": "leading"
+              },
+              {
+                "slot": "spacer"
+              },
+              {
+                "slot": "picker"
+              },
+              {
+                "slot": "primary"
+              }
+            ],
+            "paint": {
+              "center": true
+            }
+          }
+        ]
+      }
+    },
+    "user_message": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "body"
+          },
+          {
+            "slot": "actions"
+          }
+        ]
+      }
+    },
+    "assistant_message": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "body"
+          },
+          {
+            "slot": "actions"
+          }
+        ]
+      }
+    },
+    "activity": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "activity_body"
+          }
+        ]
+      }
+    },
+    "markdown": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "heading"
+          },
+          {
+            "slot": "quote"
+          },
+          {
+            "slot": "code_block"
+          },
+          {
+            "slot": "table"
+          }
+        ]
+      }
+    }
+  },
+  "panels": {},
+  "sidebar": {
+    "computer_grid": {
+      "layout": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "computer_grid",
+            "gap_px": 4
+          },
+          {
+            "kind": "machine_header"
+          },
+          {
+            "kind": "search_box"
+          },
+          {
+            "kind": "chat_list"
+          },
+          {
+            "kind": "account_footer"
+          }
+        ]
+      },
+      "source": "selected_machine",
+      "rows": "single_line",
+      "machine_header": {
+        "height_px": 32,
+        "after_title": [
+          "more"
+        ],
+        "trailing": [
+          "new_chat"
+        ],
+        "trailing_gap_px": 2
+      }
+    },
+    "computer_rail": {
+      "layout": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "row",
+            "children": [
+              {
+                "kind": "computer_rail"
+              },
+              {
+                "kind": "column",
+                "children": [
+                  {
+                    "kind": "machine_header"
+                  },
+                  {
+                    "kind": "search_box"
+                  },
+                  {
+                    "kind": "chat_list"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "account_footer"
+          }
+        ]
+      },
+      "source": "selected_machine",
+      "rows": "single_line",
+      "machine_header": {
+        "height_px": 32,
+        "after_title": [
+          "more"
+        ],
+        "trailing": [
+          "search",
+          "new_chat"
+        ],
+        "trailing_gap_px": 2
+      }
+    },
+    "machine_sections": {
+      "layout": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "new_chat_row"
+          },
+          {
+            "kind": "search_box"
+          },
+          {
+            "kind": "chat_list"
+          },
+          {
+            "kind": "account_footer"
+          }
+        ]
+      },
+      "source": "machine_sections",
+      "rows": "single_line"
+    },
+    "tree": {
+      "layout": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "new_chat_row"
+          },
+          {
+            "kind": "search_box"
+          },
+          {
+            "kind": "chat_list"
+          },
+          {
+            "kind": "account_footer"
+          }
+        ]
+      },
+      "source": "machine_tree",
+      "rows": "single_line"
+    },
+    "two_line": {
+      "layout": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "new_chat_row"
+          },
+          {
+            "kind": "search_box"
+          },
+          {
+            "kind": "chat_list"
+          },
+          {
+            "kind": "account_footer"
+          }
+        ]
+      },
+      "source": "machine_sections",
+      "rows": "two_line"
+    }
+  },
+  "images": {}
+}

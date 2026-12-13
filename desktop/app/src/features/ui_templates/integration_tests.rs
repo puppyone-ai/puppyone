@@ -182,3 +182,57 @@ fn replacing_wallpaper_is_transactional_and_json_edits_reuse_the_texture() {
     assert!(!Arc::ptr_eq(&red, &texture(&replaced)));
     assert!(texture(&replaced).as_bytes(0).unwrap()[0] > 240);
 }
+
+#[test]
+fn a_panel_and_partial_chat_skin_install_together_and_recover_as_one() {
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("desk");
+    fs::create_dir_all(&dir).unwrap();
+    let mut b = Bundle {
+        id: "desk".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    b.panels.insert(
+        "time".into(),
+        panel().child(local_time()).export(Region::Panel).unwrap(),
+    );
+    b.templates.insert(
+        Region::Layout,
+        chat_page()
+            .column_width(gpui::px(888.))
+            .child(task_bar())
+            .child(status_region())
+            .child(transcript_region())
+            .child(dock())
+            .export(Region::Layout)
+            .unwrap(),
+    );
+    let file = dir.join("manifest.json");
+    fs::write(&file, serde_json::to_vec(&b).unwrap()).unwrap();
+    let mut store = TemplateStore::default();
+    store.catalog = scan(tmp.path(), &store.catalog).unwrap();
+    assert_eq!(store.skin(Some("desk")).width(), 888.);
+    assert_eq!(
+        store.skin(Some("desk")).root(Region::Composer),
+        official().root(Region::Composer)
+    );
+    assert_eq!(store.panels(), vec![("desk".into(), "time".into())]);
+    assert!(store.choices().is_empty());
+    b.templates
+        .get_mut(&Region::Layout)
+        .unwrap()
+        .root
+        .children
+        .pop();
+    fs::write(&file, serde_json::to_vec(&b).unwrap()).unwrap();
+    store.catalog = scan(tmp.path(), &store.catalog).unwrap();
+    assert!(store.diagnostic().is_some());
+    assert_eq!(store.skin(Some("desk")).width(), 888.);
+    assert!(store.panel("desk", "time").is_some());
+    fs::remove_dir_all(&dir).unwrap();
+    store.catalog = scan(tmp.path(), &store.catalog).unwrap();
+    assert_eq!(store.skin(Some("desk")).width(), 680.);
+    assert!(store.panels().is_empty());
+}

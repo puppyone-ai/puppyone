@@ -72,6 +72,25 @@ fn packed(c: Hsla) -> Result<u32, String> {
 }
 
 impl Paint {
+    pub fn horizontal_inset(&self) -> u16 {
+        u16::from(self.padding[1]) + u16::from(self.padding[3]) + 2 * u16::from(self.border)
+    }
+    pub fn has_size(&self) -> bool {
+        self.width.is_some() || self.height.is_some()
+    }
+    pub fn has_alignment(&self) -> bool {
+        self.center || self.justify_center || self.between
+    }
+    pub fn frame_only(&self) -> bool {
+        self.padding == [0; 4] && !self.has_size() && !self.has_alignment()
+    }
+    pub fn ink(&self) -> Option<u32> {
+        self.color
+    }
+    pub fn font_px(&self) -> Option<u8> {
+        self.font
+    }
+
     /// Consume only recognised refinements. The caller rejects any remainder.
     pub(crate) fn capture(
         s: &mut StyleRefinement,

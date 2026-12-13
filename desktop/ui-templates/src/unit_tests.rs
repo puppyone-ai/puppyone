@@ -255,3 +255,70 @@ fn a_wallpaper_is_bounded_decorative_data_only() {
     assert!(package::decode_wallpaper(&oversized).is_err());
     assert!(package::decode_wallpaper(data).is_ok());
 }
+
+#[test]
+fn typed_templates_keep_content_and_actions_in_their_own_regions() {
+    use crate::surface::*;
+    assert!(pane().child(pane_content()).export(Region::Pane).is_err());
+    assert!(
+        pane()
+            .child(pane_header())
+            .child(pane_content())
+            .child(pane_content())
+            .export(Region::Pane)
+            .is_err()
+    );
+    assert!(panel().child(message_body()).export(Region::Panel).is_err());
+    assert!(
+        panel()
+            .child(wallpaper("../../private.jpg"))
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(text("hide").absolute())
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        assistant_message()
+            .child(message_actions())
+            .export(Region::AssistantMessage)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(new_chat_button())
+            .child(new_chat_button())
+            .export(Region::Panel)
+            .is_err()
+    );
+    let mut too_big = panel();
+    for _ in 0..96 {
+        too_big = too_big.child(text("limit"))
+    }
+    assert!(too_big.export(Region::Panel).is_err());
+    let frame = panel()
+        .child(local_time())
+        .child(toggle_details())
+        .child(details().child(running_count()))
+        .export(Region::Panel)
+        .unwrap();
+    assert!(frame.validate(Region::Layout).is_err());
+}
+#[test]
+fn the_embedded_workbench_is_a_public_v2_package() {
+    let bundle = crate::bundle::Bundle::parse(
+        include_bytes!("../../../assets/ui-templates/official/workbench.json"),
+        "official",
+    )
+    .unwrap();
+    assert_eq!(bundle.templates.len(), 10);
+    assert_eq!(bundle.sidebar.len(), 5);
+    let mut invalid = serde_json::to_value(&bundle).unwrap();
+    invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
+    assert!(
+        crate::bundle::Bundle::parse(&serde_json::to_vec(&invalid).unwrap(), "official").is_err()
+    );
+}

@@ -249,6 +249,8 @@ pub struct Experimental {
     /// Installed sidebar package and view. None uses the built-in layout above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_sidebar_template: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbench_template: Option<String>,
     /// Native only: hide computer logos on computer headings in
     /// `MachineSections` and `TwoLine` layouts for a quieter sidebar.
     pub left_sidebar_hide_computer_logo: bool,
@@ -297,6 +299,7 @@ impl Default for Experimental {
             home_space_layout: HomeSpaceLayout::Arc,
             left_sidebar_layout: LeftSidebarLayout::ComputerGrid,
             left_sidebar_template: None,
+        workbench_template: None,
             left_sidebar_hide_computer_logo: false,
             left_sidebar_section_preview_cap: true,
             left_sidebar_rail_two_line: false,

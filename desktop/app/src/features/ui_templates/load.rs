@@ -40,9 +40,16 @@ fn read(parent: &Dir, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn artwork(dir: &Dir, previous: Option<&Views>) -> Result<Arc<Artwork>, String> {
+fn artwork(
+    dir: &Dir,
+    previous: Option<&Arc<Artwork>>,
+    hash: Option<&str>,
+) -> Result<Arc<Artwork>, String> {
     let bytes = read(dir, package::WALLPAPER, package::MAX_WALLPAPER_BYTES)?;
-    if let Some(old) = previous.and_then(|views| views.values().find_map(|v| v.artwork.as_ref()))
+    if hash.is_some_and(|h| blake3::hash(&bytes).to_hex().as_str() != h) {
+        return Err("wallpaper checksum mismatch".into());
+    }
+    if let Some(old) = previous
         && old.bytes == bytes
     {
         return Ok(old.clone());
@@ -67,12 +74,64 @@ fn load_package(
     root: &Dir,
     id: &str,
     revision: &mut Revision,
-    previous: Option<&Views>,
-) -> Result<Views, String> {
+    old: &Catalog,
+) -> Result<(Views, Option<super::skin::Installed>), String> {
     revision.track(root, id);
     let dir = directory(root, id)?;
     revision.track(root, format!("{id}/manifest.json"));
-    let manifest = Manifest::parse(&read(&dir, "manifest.json", MAX_BYTES)?, id)?;
+    let previous = old.packages.get(id);
+    let data = read(&dir, "manifest.json", po_ui_templates::bundle::LIMIT)?;
+    #[derive(serde::Deserialize)]
+    struct Version {
+        schema_version: u8,
+    }
+    if serde_json::from_slice::<Version>(&data)
+        .map_err(|e| e.to_string())?
+        .schema_version
+        == 2
+    {
+        let manifest = po_ui_templates::bundle::Bundle::parse(&data, id)?;
+        let mut skin = super::Skin {
+            layouts: super::official().layouts.clone(),
+            panels: manifest.panels,
+            ..Default::default()
+        };
+        let themed = !manifest.templates.is_empty();
+        skin.layouts.extend(manifest.templates);
+        let mut total = 0;
+        for (area, digest) in manifest.images {
+            revision.track(root, format!("{id}/{area}"));
+            revision.track(root, format!("{id}/{area}/{}", package::WALLPAPER));
+            let folder = directory(&dir, &area)?;
+            let previous = old.bundles.get(id).and_then(|b| b.skin.art.get(&area));
+            let asset = artwork(&folder, previous, Some(&digest))?;
+            total += asset.bytes.len();
+            if total > 2 * package::MAX_WALLPAPER_BYTES as usize {
+                return Err("package artwork exceeds 2 MiB".into());
+            }
+            skin.art.insert(area, asset);
+        }
+        let views = manifest
+            .sidebar
+            .into_iter()
+            .map(|(name, spec)| {
+                let artwork = skin
+                    .art
+                    .get("agent_sidebar")
+                    .filter(|_| spec.has_wallpaper())
+                    .cloned();
+                (name, Arc::new(SidebarView { spec, artwork }))
+            })
+            .collect();
+        return Ok((
+            views,
+            Some(super::skin::Installed {
+                themed,
+                skin: Arc::new(skin),
+            }),
+        ));
+    }
+    let manifest = Manifest::parse(&data, id)?;
     revision.track(root, format!("{id}/agent_sidebar"));
     let sidebar = directory(&dir, "agent_sidebar")?;
     let mut views = BTreeMap::new();
@@ -86,7 +145,11 @@ fn load_package(
         let artwork = if spec.has_wallpaper() {
             if cover.is_none() {
                 revision.track(root, format!("{id}/agent_sidebar/{}", package::WALLPAPER));
-                cover = Some(artwork(&sidebar, previous)?);
+                cover = Some(artwork(
+                    &sidebar,
+                    previous.and_then(|views| views.values().find_map(|v| v.artwork.as_ref())),
+                    None,
+                )?);
             }
             cover.clone()
         } else {
@@ -94,7 +157,7 @@ fn load_package(
         };
         views.insert(name, Arc::new(SidebarView { spec, artwork }));
     }
-    Ok(views)
+    Ok((views, None))
 }
 
 /// A failed edit retains exactly that package's last good version. Missing
@@ -118,12 +181,20 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
         if count > MAX_PACKAGES {
             return Err("too many template directories".into());
         }
-        match load_package(root, &id, revision, old.packages.get(&id)) {
-            Ok(views) => {
-                catalog.packages.insert(id, views);
+        match load_package(root, &id, revision, old) {
+            Ok((views, bundle)) => {
+                if let Some(bundle) = bundle {
+                    catalog.bundles.insert(id.clone(), bundle);
+                }
+                if !views.is_empty() {
+                    catalog.packages.insert(id, views);
+                }
             }
             Err(error) => {
                 catalog.errors.insert(id.clone(), format!("{id}: {error}"));
+                if let Some(bundle) = old.bundles.get(&id) {
+                    catalog.bundles.insert(id.clone(), bundle.clone());
+                }
                 if let Some(views) = old.packages.get(&id) {
                     catalog.packages.insert(id, views.clone());
                 }

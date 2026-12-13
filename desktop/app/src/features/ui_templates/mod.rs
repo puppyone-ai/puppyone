@@ -12,6 +12,8 @@ use std::{
 #[cfg(test)]
 mod integration_tests;
 mod load;
+mod skin;
+pub(crate) use skin::{Skin, background, official};
 mod watch;
 
 /// The image and its layout travel in the same snapshot, also during drag.
@@ -80,6 +82,7 @@ fn official_id(layout: LeftSidebarLayout) -> &'static str {
 
 #[derive(Clone, Default, PartialEq)]
 struct Catalog {
+    bundles: BTreeMap<String, skin::Installed>,
     packages: BTreeMap<String, Views>,
     errors: BTreeMap<String, String>,
 }

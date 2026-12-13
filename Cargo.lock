@@ -7402,6 +7402,7 @@ dependencies = [
 name = "po-ui-templates"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "gpui-kit",
  "image",
  "serde",

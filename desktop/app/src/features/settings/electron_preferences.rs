@@ -482,6 +482,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         home_space_layout: Default::default(),
         left_sidebar_layout: Default::default(),
         left_sidebar_template: None,
+        workbench_template: None,
         left_sidebar_hide_computer_logo: false,
         left_sidebar_section_preview_cap: true,
         left_sidebar_rail_two_line: false,

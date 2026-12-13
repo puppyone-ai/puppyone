@@ -395,6 +395,39 @@ impl SettingsWorkspaceSurface {
                 .collect()
         })
         .width_range(144., 238.);
+        let themes = templates.read(cx).workbenches();
+        let current = state.experimental.workbench_template.clone();
+        let error = error.or_else(|| {
+            current
+                .as_ref()
+                .filter(|id| !themes.contains(id))
+                .map(|_| tr("settings.appearance.sidebarTemplate.missing").to_owned())
+        });
+        let prefs = self.preferences.clone();
+        let workbench = Select::new(
+            "workbench-template",
+            current
+                .clone()
+                .unwrap_or_else(|| tr("settings.appearance.sidebarTemplate.official").to_string()),
+            move |_| {
+                std::iter::once(None)
+                    .chain(themes.iter().cloned().map(Some))
+                    .map(|choice| {
+                        let prefs = prefs.clone();
+                        SelectOption::new(choice.clone().unwrap_or_else(|| {
+                            tr("settings.appearance.sidebarTemplate.official").to_string()
+                        }))
+                        .selected(current == choice)
+                        .on_select(move |_, cx| {
+                            prefs.update(cx, |p, cx| {
+                                p.change(|p| p.experimental.workbench_template = choice.clone(), cx)
+                            })
+                        })
+                    })
+                    .collect()
+            },
+        )
+        .width_range(144., 238.);
         let open = IconButton::new(
             "sidebar-template-folder",
             Icon::product(crate::ui::components::ProductIcon::Folder).small(),
@@ -409,6 +442,10 @@ impl SettingsWorkspaceSurface {
             .child(
                 SettingRow::new(tr("settings.appearance.sidebarTemplate.title"))
                     .control(h_flex().gap(px(4.)).child(select).child(open)),
+            )
+            .child(
+                SettingRow::new(tr("settings.appearance.workbenchTemplate.title"))
+                    .control(workbench),
             )
             .children(error.map(|error| {
                 div()

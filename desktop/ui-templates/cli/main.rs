@@ -4,6 +4,11 @@ use po_ui_templates::{
     sidebar::Sidebar,
 };
 use std::{env, fs, io::Write, path::Path};
+type SourceSurface = (
+    &'static str,
+    &'static str,
+    fn() -> po_ui_templates::surface::Widget,
+);
 type SourceView = (&'static str, fn() -> Sidebar);
 include!(concat!(env!("OUT_DIR"), "/views.rs"));
 
@@ -25,6 +30,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("invalid package path")?;
+    if MULTI {
+        return export_bundle(&dir, id);
+    }
     let manifest = serde_json::to_vec_pretty(&Manifest {
         id: id.into(),
         schema_version: 1,
@@ -61,5 +69,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     publish(&dir.join("manifest.json"), &manifest)?;
     println!("Exported {} views to {}", VIEWS.len(), dir.display());
+    Ok(())
+}
+
+fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use po_ui_templates::{bundle::Bundle, surface::Region};
+    let mut bundle = Bundle {
+        schema_version: 2,
+        id: id.into(),
+        ..Bundle::default()
+    };
+    for (name, make) in VIEWS {
+        bundle.sidebar.insert(name.to_string(), make().export()?);
+    }
+    for &(area, name, make) in SURFACES {
+        let region = Region::from_source(area, name)?;
+        let layout = make()
+            .export(region)
+            .map_err(|e| format!("{area}/{name}.rs: {e}"))?;
+        if region == Region::Panel {
+            bundle.panels.insert(name.to_string(), layout);
+        } else {
+            bundle.templates.insert(region, layout);
+        }
+    }
+    let mut files = Vec::new();
+    for area in bundle.image_areas() {
+        let path = std::path::PathBuf::from(env!("SIDEBAR_AUTHOR_DIR"))
+            .join(area)
+            .join(package::WALLPAPER);
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || meta.len() > package::MAX_WALLPAPER_BYTES as u64 {
+            return Err("expected a bounded regular JPEG".into());
+        }
+        let bytes = fs::read(&path)?;
+        package::decode_wallpaper(&bytes)?;
+        bundle
+            .images
+            .insert(area.into(), blake3::hash(&bytes).to_hex().to_string());
+        files.push((area, bytes));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&bundle)?;
+    bytes.push(b'\n');
+    Bundle::parse(&bytes, id)?;
+    fs::create_dir_all(dir)?;
+    for (area, data) in files {
+        let parent = dir.join(area);
+        fs::create_dir_all(&parent)?;
+        publish(&parent.join(package::WALLPAPER), &data)?;
+    }
+    publish(&dir.join("manifest.json"), &bytes[..bytes.len() - 1])?;
+    println!(
+        "Exported {} layouts and {} panels to {}",
+        bundle.templates.len(),
+        bundle.panels.len(),
+        dir.display()
+    );
     Ok(())
 }
