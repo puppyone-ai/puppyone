@@ -126,7 +126,7 @@ impl AgentSidebar {
                     .child(leading_mark),
             )
             .text_color(if info.draft {
-                t.subtle
+                t.ink_tertiary()
             } else if info.shown || menu_open || info.unread {
                 t.text
             } else {
@@ -198,7 +198,7 @@ impl AgentSidebar {
                     .rounded(px(4.))
                     .bg(theme::alpha(t.muted, 0.14))
                     .text_size(px(theme::ty().left.meta))
-                    .text_color(t.subtle)
+                    .text_color(t.ink_tertiary())
                     .child(badge.clone()),
             );
         }
@@ -260,7 +260,7 @@ impl AgentSidebar {
         let rest_bg = theme::sidebar_nav_row_bg(lit, false, t);
         let hover_bg = theme::sidebar_nav_row_bg(lit, true, t);
         let title_color = if info.draft {
-            t.subtle
+            t.ink_tertiary()
         } else if lit || info.unread {
             t.text
         } else {
@@ -473,12 +473,7 @@ impl AgentSidebar {
         ghost: bool,
         t: &Theme,
     ) -> AnyElement {
-        let sep = |t: &Theme| {
-            div()
-                .flex_shrink_0()
-                .text_color(theme::alpha(t.subtle, 0.55))
-                .child("·")
-        };
+        let sep = |t: &Theme| div().flex_shrink_0().text_color(t.ink_faint()).child("·");
 
         let mut line = h_flex()
             .w_full()
@@ -488,7 +483,7 @@ impl AgentSidebar {
             .overflow_hidden()
             .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
             .line_height(px(theme::ty().left.meta + 4.))
-            .text_color(t.subtle);
+            .text_color(t.ink_tertiary());
 
         // 1. Relative time / date leading line 2.
         let mut has_prev = false;
@@ -523,7 +518,7 @@ impl AgentSidebar {
         // 3. Optional active status words; only the two that need the person
         // carry colour (Needs approval amber, Failed red).
         let status_label = match info.mark {
-            Some(Mark::Running) => Some((tr("puppytwo.sidebar.statusRunning"), t.subtle)),
+            Some(Mark::Running) => Some((tr("puppytwo.sidebar.statusRunning"), t.ink_tertiary())),
             Some(Mark::Waiting) => Some((
                 tr("puppytwo.sidebar.statusWaiting"),
                 theme::sidebar_status_waiting(t.dark),
@@ -557,7 +552,7 @@ impl AgentSidebar {
                 Icon::new("users")
                     .with_size(px(11.))
                     .stroke(1.7)
-                    .color(t.subtle),
+                    .color(t.ink_tertiary()),
             );
         } else if let Some(badge) = &info.remote_badge {
             if has_prev {
@@ -598,7 +593,7 @@ impl AgentSidebar {
                         Icon::new("lock-keyhole")
                             .with_size(px(11.))
                             .stroke(1.8)
-                            .color(t.subtle),
+                            .color(t.ink_tertiary()),
                     ),
             )
     }

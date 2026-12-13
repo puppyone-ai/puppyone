@@ -41,7 +41,7 @@ impl ComposerView {
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
-                .color(cx.palette().muted)
+                .color(cx.palette().ink_secondary())
                 .disabled(view.composer_disabled)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::PickFiles)))
                 .into_any_element(),

@@ -172,7 +172,7 @@ fn trigger_button(
 ) -> (gpui_kit::base::Button, Rgba) {
     let t = cx.palette();
     let m = theme::ty();
-    let ink = if open { t.text } else { t.muted };
+    let ink = if open { t.text } else { t.ink_secondary() };
     let button = gpui_kit::base::Button::new(id)
         .debug_selector(move || selector.to_string())
         .accessibility_label(accessibility_label)

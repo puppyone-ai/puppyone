@@ -189,7 +189,7 @@ impl RenderOnce for SidebarRow {
         let (fg, hover_fg) = match self.variant {
             RowVariant::Tree => (if lit { t.text } else { t.sidebar_text }, t.text),
             RowVariant::Launcher if open => (t.text, t.text),
-            RowVariant::Launcher => (theme::mix(t.subtle, t.sidebar, 0.68), t.subtle),
+            RowVariant::Launcher => (t.ink_tertiary(), t.subtle),
             _ => (if lit { t.text } else { t.muted }, t.text),
         };
         // (resting background, hover background); `None` keeps the rest.
@@ -363,12 +363,20 @@ pub fn selected_gradient(t: Theme) -> Background {
 #[derive(IntoElement)]
 pub struct RowActionButton {
     button: IconButton,
+    quiet: bool,
 }
 impl RowActionButton {
     pub fn new(id: impl Into<ElementId>, icon: impl Into<Icon>) -> Self {
         Self {
             button: IconButton::new(id, icon).with_size(px(metric::TREE_ROW_ACTION_SIZE)),
+            quiet: false,
         }
+    }
+    /// Rests in the tertiary ink (a heading's secondary actions) and
+    /// darkens on hover, instead of fading the whole button.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
     }
     /// The horizontal "⋯" more-actions trigger, matching the app's Lucide
     /// `ellipsis` icon language with a refined compact size for sidebar rows.
@@ -422,7 +430,11 @@ impl RenderOnce for RowActionButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.palette();
         self.button
-            .color(t.muted)
+            .color(if self.quiet {
+                t.ink_tertiary()
+            } else {
+                t.muted
+            })
             .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
     }
 }

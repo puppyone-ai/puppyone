@@ -252,9 +252,9 @@ impl AgentBench {
                 Some(Content::Retained(RetainedItem::Terminal { .. }))
             );
             let action_color = if active || panes <= 1 {
-                theme::alpha(t.subtle, 0.72)
+                t.ink_tertiary()
             } else {
-                theme::alpha(t.subtle, 0.45)
+                t.ink_faint()
             };
             let title_bar = if window_top {
                 window_drag_area(("pane-name", group))

@@ -71,7 +71,7 @@ impl AgentBenchLauncher {
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
-                .color(t.muted)
+                .color(t.ink_secondary())
                 .disabled(!chats)
                 .on_click(cx.listener(move |s, _, w, cx| {
                     s.pick_external_files(slot, group, tab, w, cx);

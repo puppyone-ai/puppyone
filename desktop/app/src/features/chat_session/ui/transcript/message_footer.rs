@@ -168,7 +168,7 @@ impl TranscriptModel {
                 .flex_none()
                 .text_size(px(m.left.meta))
                 .line_height(px(16.))
-                .text_color(a.text_subtle)
+                .text_color(a.text_meta)
                 .child(label)
                 .into_any_element()
         });
@@ -190,7 +190,7 @@ impl TranscriptModel {
                 Icon::new("copy")
                     .with_size(px(13.))
                     .stroke(1.7)
-                    .color(a.text_subtle)
+                    .color(a.text_meta)
                     .group_hover_color(btn_group.clone(), a.text_muted)
             };
             let tip = t(if copied {

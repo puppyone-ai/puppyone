@@ -323,7 +323,7 @@ pub(super) fn code_block(
             .top(px(7.))
             .right(px(10.))
             .text_size(px((code - 1.).max(11.)))
-            .text_color(a.text_subtle)
+            .text_color(a.text_meta)
             .when(copied, |d| d.opacity(0.))
             .when(!copied, |d| {
                 d.group_hover(group_name.clone(), |s| s.opacity(0.))
