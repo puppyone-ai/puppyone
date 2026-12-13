@@ -360,8 +360,10 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     compare!("chat", activity, Activity);
     compare!("chat", markdown, Markdown);
     compare!("agent_sidebar/components", chat_card, ChatCard);
-    compare!("context_drawer", files, Files);
-    compare!("context_drawer", file_card, FileCard);
+    {
+        compare!("context_drawer/files", layout, Files);
+        compare!("context_drawer/files", card, FileCard);
+    }
     compare!("terminal", theme, TerminalTheme);
     {
         compare!("terminal", layout, Terminal);
@@ -586,4 +588,23 @@ fn one_transcript_can_share_a_row_with_tasks_while_the_dock_moves() {
             .export(Region::Layout)
             .is_err()
     );
+}
+
+#[test]
+fn flat_and_grouped_drawer_sources_resolve_to_the_same_region() {
+    use crate::surface::Region;
+    for (old, new, expected) in [
+        ("files", "layout", Region::Files),
+        ("file_card", "card", Region::FileCard),
+    ] {
+        assert_eq!(
+            Region::from_source("context_drawer", old).unwrap(),
+            expected
+        );
+        assert_eq!(
+            Region::from_source("context_drawer/files", new).unwrap(),
+            expected
+        );
+    }
+    assert!(Region::from_source("context_drawer/files/..", "layout").is_err());
 }

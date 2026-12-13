@@ -36,7 +36,8 @@ impl Region {
             Self::Panel => "panels",
             Self::ChatCard => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
-            Self::Drawer | Self::Files | Self::FileCard => "context_drawer",
+            Self::Drawer => "context_drawer",
+            Self::Files | Self::FileCard => "context_drawer/files",
             _ => "chat",
         }
     }
@@ -47,8 +48,9 @@ impl Region {
             ("terminal", "layout") => Terminal,
             ("terminal", "theme") => TerminalTheme,
             ("context_drawer", "layout") => Drawer,
-            ("context_drawer", "files") => Files,
-            ("context_drawer", "file_card") => FileCard,
+            // Flat v2 author paths remain valid. The manifest keys never changed.
+            ("context_drawer", "files") | ("context_drawer/files", "layout") => Files,
+            ("context_drawer", "file_card") | ("context_drawer/files", "card") => FileCard,
             ("panels", name) if valid_id(name) => Panel,
             ("agent_bench", "workbench") => Workbench,
             ("agent_bench", "pane") => Pane,

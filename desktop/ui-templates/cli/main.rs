@@ -89,8 +89,11 @@ fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::err
             .map_err(|e| format!("{area}/{name}.rs: {e}"))?;
         if region == Region::Panel {
             bundle.panels.insert(name.to_string(), layout);
-        } else {
-            bundle.templates.insert(region, layout);
+        } else if bundle.templates.insert(region, layout).is_some() {
+            return Err(format!(
+                "duplicate template for {region:?} at {area}/{name}.rs, keep only one source"
+            )
+            .into());
         }
     }
     let mut files = Vec::new();

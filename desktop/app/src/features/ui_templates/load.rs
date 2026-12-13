@@ -100,9 +100,16 @@ fn load_package(
         skin.layouts.extend(manifest.templates);
         let mut total = 0;
         for (area, digest) in manifest.images {
-            revision.track(root, format!("{id}/{area}"));
-            revision.track(root, format!("{id}/{area}/{}", package::WALLPAPER));
-            let folder = directory(&dir, &area)?;
+            // Only paths returned by Bundle::image_areas reach here. Validate
+            // and watch each parent too, including context_drawer/<page>.
+            let mut path = std::path::PathBuf::from(id);
+            let mut folder = dir.try_clone().map_err(|e| e.to_string())?;
+            for part in area.split('/') {
+                path.push(part);
+                revision.track(root, &path);
+                folder = directory(&folder, part)?;
+            }
+            revision.track(root, path.join(package::WALLPAPER));
             let previous = old.bundles.get(id).and_then(|b| b.skin.art.get(&area));
             let asset = artwork(&folder, previous, Some(&digest))?;
             total += asset.bytes.len();

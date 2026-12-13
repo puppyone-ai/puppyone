@@ -298,8 +298,8 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
     mount!("terminal/theme", TerminalTheme);
     mount!("agent_sidebar/components/chat_card", ChatCard);
     mount!("context_drawer/layout", Drawer);
-    mount!("context_drawer/files", Files);
-    mount!("context_drawer/file_card", FileCard);
+    mount!("context_drawer/files/layout", Files);
+    mount!("context_drawer/files/card", FileCard);
     Arc::new(Skin {
         layouts,
         ..Default::default()

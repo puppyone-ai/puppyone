@@ -16,6 +16,12 @@ fn main() {
         "panels",
         "terminal",
         "context_drawer",
+        "context_drawer/files",
+        "context_drawer/screen",
+        "context_drawer/browser",
+        "context_drawer/history",
+        "context_drawer/settings",
+        "context_drawer/host_tools",
         "agent_sidebar/components",
     ];
     let multi = areas.iter().any(|area| dir.join(area).is_dir());
