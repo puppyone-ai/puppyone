@@ -26,9 +26,7 @@ use crate::agent::contract::session_port::{
     ArtifactSource, extract_explicit_markdown_artifact_paths, normalize_artifact_rel_path,
 };
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use po_workspace::workspace::hosts::agent_session::{
-    PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
-};
+use po_workspace::workspace::hosts::agent_session::{PendingArtifactSnapshot, can_scan};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
@@ -573,9 +571,15 @@ impl AgentSessionRuntime {
                 // and personal libraries are never walked (`can_scan`).
                 let workspace_root = session.workspace_root();
                 let root = std::path::Path::new(&workspace_root);
-                session.state_mut().active_turn_artifact_snapshot =
-                    (!workspace_root.is_empty() && can_scan(root))
-                        .then(|| PendingArtifactSnapshot::start(root));
+                // Some adapters confirm the same start twice. Keep the original
+                // baseline so a repeated notice cannot hide files already written.
+                let repeated = session.state().active_turn_artifact_snapshot.is_some()
+                    && session.active_turn_id().as_deref() == event.turn_id.as_deref();
+                if !repeated {
+                    session.state_mut().active_turn_artifact_snapshot =
+                        (!workspace_root.is_empty() && can_scan(root))
+                            .then(|| PendingArtifactSnapshot::start(root));
+                }
                 let pending_prompt = session.pending_prompt();
                 if let Some(prompt) = pending_prompt.as_deref() {
                     apply_provisional_title(session, prompt);
@@ -625,7 +629,7 @@ impl AgentSessionRuntime {
                         && let Some(before) = pre_snapshot
                         && let Some(turn_id) = turn.as_deref()
                     {
-                        self.emit_turn_fs_diff_artifacts(session, turn_id, &before.wait());
+                        self.emit_turn_fs_diff_artifacts(session, turn_id, before);
                     }
                     if is_completed {
                         schedule_auto_title = true;
@@ -826,9 +830,9 @@ impl AgentSessionRuntime {
         &self,
         session: &SessionRef,
         turn_id: &str,
-        before: &WorkspaceArtifactSnapshot,
+        before: PendingArtifactSnapshot,
     ) {
-        let after = WorkspaceArtifactSnapshot::capture(before.root());
+        const DISCOVERY_BUDGET: Duration = Duration::from_millis(100);
         let projection = session.actor.typed_projection();
         let mut excluded = std::collections::HashSet::new();
         for msg in &projection.messages {
@@ -858,7 +862,7 @@ impl AgentSessionRuntime {
                 }
             }
         }
-        let discovered = diff_turn_artifacts(before, &after, turn_id, &excluded);
+        let discovered = before.finish_within(turn_id.to_owned(), excluded, DISCOVERY_BUDGET);
         for artifact in discovered {
             let ArtifactSource::WorkspacePath { relative_path } = artifact.source else {
                 continue;
