@@ -715,8 +715,8 @@ mod unit_tests {
     fn sample_colors(dark: bool) -> (String, String) {
         let t = crate::file_bench::tokens::Tokens::get(dark, Default::default());
         (
-            super::super::hex(t.color("--po-md-mermaid-background")),
-            super::super::hex(t.color("--po-md-mermaid-text")),
+            super::super::hex(t.md.mermaid_background),
+            super::super::hex(t.md.mermaid_text),
         )
     }
 

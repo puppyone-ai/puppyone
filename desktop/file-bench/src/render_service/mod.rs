@@ -819,16 +819,16 @@ mod unit_tests {
     fn theme(dark: bool) -> MermaidTheme<'static> {
         let t = crate::file_bench::tokens::Tokens::get(dark, Default::default());
         MermaidTheme {
-            background: t.color("--po-md-mermaid-background"),
-            panel: t.color("--po-md-mermaid-panel"),
-            text: t.color("--po-md-mermaid-text"),
-            muted: t.color("--po-md-mermaid-muted"),
-            accent: t.color("--po-md-mermaid-accent"),
-            border: t.color("--po-md-mermaid-border"),
-            success: t.color("--po-md-mermaid-success"),
-            warning: t.color("--po-md-mermaid-warning"),
-            danger: t.color("--po-md-mermaid-danger"),
-            font_family: t.raw("--po-md-mermaid-font"),
+            background: t.md.mermaid_background,
+            panel: t.md.mermaid_panel,
+            text: t.md.mermaid_text,
+            muted: t.md.mermaid_muted,
+            accent: t.md.mermaid_accent,
+            border: t.md.mermaid_border,
+            success: t.md.mermaid_success,
+            warning: t.md.mermaid_warning,
+            danger: t.md.mermaid_danger,
+            font_family: &t.md.mermaid_font,
             font_size: 15.,
         }
     }

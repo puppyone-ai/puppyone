@@ -36,36 +36,34 @@ pub struct InlineStyle {
 
 impl InlineStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
-        let code_size = (!t.raw("--po-md-inline-code-font-size").is_empty())
-            .then(|| t.len("--po-md-inline-code-font-size", size));
+        let code_size = t.md.inline_code_font_size.map(|l| l.at(size));
         Self {
-            strong_color: t.color("--po-md-strong-color"),
-            strong_weight: t.number("--po-md-strong-weight"),
-            emphasis_color: t.color("--po-md-emphasis-color"),
-            strike_color: t.color("--po-md-strikethrough-color"),
-            link_color: t.color("--po-md-link-color"),
-            markup_color: t.color("--po-md-markup-color"),
-            code_color: (t.raw("--po-md-inline-code-color") != "currentColor")
-                .then(|| t.color("--po-md-inline-code-color")),
-            code_background: t.color("--po-md-inline-code-background"),
-            code_padding: t.edges_at("--po-md-inline-code-padding", code_size.unwrap_or(size)),
+            strong_color: t.md.strong_color,
+            strong_weight: t.md.strong_weight,
+            emphasis_color: t.md.emphasis_color,
+            strike_color: t.md.strikethrough_color,
+            link_color: t.md.link_color,
+            markup_color: t.md.markup_color,
+            code_color: t.md.inline_code_color,
+            code_background: t.md.inline_code_background,
+            code_padding: crate::file_bench::tokens::edges(t.md.inline_code_padding, code_size.unwrap_or(size)),
             code_size,
             highlight_background: {
-                let accent = t.color("--po-accent");
+                let accent = t.style.accent;
                 Rgba {
                     a: accent.a * 0.32,
                     ..accent
                 }
             },
             missing_underline: {
-                let accent = t.color("--po-accent");
+                let accent = t.style.accent;
                 Rgba {
                     a: accent.a * 0.46,
                     ..accent
                 }
             },
             ambiguous_underline: {
-                let link = t.color("--po-md-link-color");
+                let link = t.md.link_color;
                 Rgba {
                     a: link.a * 0.62,
                     ..link

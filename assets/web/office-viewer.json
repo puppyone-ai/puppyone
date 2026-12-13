@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "ab95f836305b739adcf42352288d70a68b72e693",
+  "sourceCommit": "2f86790fa0e0e144c556818a891ef5c12dceff2e",
   "entry": "tools/office-viewer-entry.tsx",
   "entryHash": "dcf53380e0c1b2cac0263e4fd9e4d14a911518c2d7b82d456b5f007a2761a405",
   "outputs": {
@@ -7,7 +7,7 @@
     "office-validation.worker.js": "6468f088fc639db7e310b7a7d659b19d5079ff820ae2f03263de833373f4e6ba",
     "office-spreadsheet.worker.js": "590841773edcd640c2e74af3eebeddba38c81a36f3748a3f146e600a8fda2179",
     "office-text.worker.js": "2a10c81e4ca4c7875648f767ca87e3dc4fc646a76cb600efede3bcc4739c233c",
-    "office-viewer.css": "848bdd30317cd7db976cacf4731a82bbf36267a838d7104873ba1c566c3b1016"
+    "office-viewer.css": "4ad6ab9500aff9a8516723506053e0d6038bbbfd65d90766cd7ea0f636ce8276"
   },
   "sourceHashes": {
     "locales/manifest.json": "89f4c41fb37190504c04f185cdfe5732f82342c4414f9daf33028cb9fe6898d8",
@@ -68,7 +68,7 @@
     "web-ui/shared-ui/styles/floating-notice.css": "2b4b2942af26b8a7dc59226011c3aa5205f7919e195f095eae7c2d3ecca20e5e",
     "web-ui/shared-ui/styles/loading-mark.css": "733f198e5b1bf3cc347fa325d8d0b44a26031b9a6c4ab6525383063c9218fb50",
     "web-ui/shared-ui/styles/loading-placeholder.css": "5bcd91ef6774350439c70d427abc50c37af9f5cd769db124e37a4c00a4005c4f",
-    "web-ui/styles/fallback-theme.generated.css": "eb2953ed7b9daf748d89c95341b5b833d24eb1019d002608259f7ff1300d6236",
+    "web-ui/styles/fallback-theme.generated.css": "5c01b871dc303f68e6b695f385b6c07ff86d7e5596a5199dbaac3638f72c96e2",
     "web-ui/styles/tokens.css": "a7c2fc2d44992683d188226c7a52a762e9c5c8c02e04b394ae7da58cb34bffd4",
     "web-ui/styles/tooltip.css": "1c6d2e0bbfbbfda10d923acb6f0c376f61bd7d18e9c2ccd8c5577e8406b0c97a",
     "web-ui/styles/typography/foundations.css": "5a02ef0503ff34b6d20334f0048c0cb5e18f91381dde86a7ff812c27f89a1282",

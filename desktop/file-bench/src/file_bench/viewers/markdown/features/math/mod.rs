@@ -116,12 +116,12 @@ impl MarkdownFeature for MathFeature {
         let range = cx.doc.clamp_range(element.range.clone());
         let formula = cx.doc.slice_cow(element.content.clone()?);
         let t = crate::file_bench::tokens::Tokens::get(cx.theme.dark, cx.theme.scale);
-        let editor_bg = t.color("--po-editor-bg");
+        let editor_bg = t.style.surface_editor;
         let request = Request {
             kind: RenderKind::Math {
                 display: false,
-                color: hex(t.color("--po-md-content-color")),
-                font_size: t.len("--po-md-math-inline-font-size", 15.),
+                color: hex(t.md.content_color),
+                font_size: t.md.math_inline_font_size.at(15.),
             },
             source: formula.into_owned(),
             background: hex(editor_bg),

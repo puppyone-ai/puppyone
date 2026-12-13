@@ -173,6 +173,18 @@ the code run's size fraction (`InlineHighlight::font_size_scale`, default
 bold); `mark_highlight` reads both. Unset, nothing changes. The Markdown
 editor sets 1 and 600 (`src/editor/view/editor.rs`).
 
+## The patch: inline code keeps its own size range
+
+`text_size_ranges` (`src/text/inline.rs`) splits a line where the font size
+changes and merged neighbours of equal scale. With the code scale at 1 (the
+patch above) an inline code span merged with the plain text around it, and
+the compact code background, painted over the whole range, covered the
+line. A highlight with a `font_size_scale` now stays its own range at any
+scale, as it always did upstream at 0.875. Neutral's inline code background
+is transparent, so only a theme that gives inline code a background showed
+it (checked with a theme that does, by dev-capture screenshot; this crate's
+own tests do not run in the workspace).
+
 ## The patch: observed accessibility range values
 
 `test_support::ElementSnapshot` exposes `numeric_value`, `min_numeric_value`

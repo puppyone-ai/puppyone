@@ -19,9 +19,9 @@ pub struct BlockStyle {
 impl BlockStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
         Self {
-            radius: t.len("--po-md-block-radius", size),
-            hover_ring: t.color("--cm-md-block-hover-ring"),
-            selected_ring: t.color("--cm-md-block-selected-ring"),
+            radius: t.md.block_radius.at(size),
+            hover_ring: t.block_hover_ring,
+            selected_ring: t.block_selected_ring,
             ring_width: 2.,
         }
     }

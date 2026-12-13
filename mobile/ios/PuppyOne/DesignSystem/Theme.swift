@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// PuppyOne's own look, as desktop draws it (assets/themes.json "Neutral", desktop/ui/src/theme.rs): a warm
+// PuppyOne's own look, as desktop draws it (assets/themes/builtin/default-neutral.json, desktop/ui/src/theme.rs): a warm
 // paper canvas, ink text, hairlines instead of cards. Liquid glass stays on a few floating controls only
 // (the bar's buttons, the computers' lens, the composer, the tab switch).
 

@@ -187,7 +187,7 @@ fn t3_01_blockquote_publishes_single_inline_foreground_context() {
         );
         assert_eq!(
             theme.list.marker_color,
-            Tokens::get(dark, scale).color("--po-md-list-marker-color")
+            Tokens::get(dark, scale).md.list_marker_color
         );
     }
 }
@@ -251,10 +251,7 @@ fn t3_02_reading_width_matches_shared_document_token(cx: &mut TestAppContext) {
             "decorations::surface max_text_width must expose the shared reading width"
         );
         let tokens = Tokens::get(dark, scale);
-        assert_eq!(
-            tokens.len("--po-markdown-editor-text-width", theme.body.text.size),
-            READING_CONTENT_WIDTH
-        );
+        assert_eq!(tokens.text_width, READING_CONTENT_WIDTH);
     }
 }
 
@@ -664,11 +661,11 @@ fn t3_math_01_native_frontend_never_injects_font_into_math_render_requests() {
         let inline_req = Request {
             kind: Kind::Math {
                 display: false,
-                color: render_service::hex(t.color("--po-md-content-color")),
-                font_size: t.len("--po-md-math-inline-font-size", theme.body.text.size),
+                color: render_service::hex(t.md.content_color),
+                font_size: t.md.math_inline_font_size.at(theme.body.text.size),
             },
             source: r"\alpha + \beta".into(),
-            background: render_service::hex(t.color("--po-editor-bg")),
+            background: render_service::hex(t.style.surface_editor),
             scale: 1.,
         };
         for (label, req) in [("display", display_req), ("inline", inline_req)] {

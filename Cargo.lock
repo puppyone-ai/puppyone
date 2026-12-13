@@ -7154,6 +7154,7 @@ dependencies = [
  "po-platform",
  "po-provider-catalog",
  "po-providers",
+ "po-theme",
  "po-ui",
  "po-ui-templates",
  "po-workspace",
@@ -7244,6 +7245,7 @@ dependencies = [
  "objc2-web-kit",
  "po-contracts",
  "po-platform",
+ "po-theme",
  "po-ui",
  "po-workspace",
  "pulldown-cmark",
@@ -7316,6 +7318,7 @@ dependencies = [
  "oo7",
  "pdfium-render",
  "po-contracts",
+ "po-theme",
  "portable-pty",
  "raw-window-handle",
  "regex",
@@ -7383,6 +7386,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-theme"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "po-ui"
 version = "0.1.0"
 dependencies = [
@@ -7391,6 +7401,7 @@ dependencies = [
  "image",
  "po-contracts",
  "po-platform",
+ "po-theme",
  "po-workspace",
  "qrcodegen",
  "serde",

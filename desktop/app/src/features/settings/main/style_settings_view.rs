@@ -654,7 +654,7 @@ impl SettingsWorkspaceSurface {
                 .text_color(t.muted)
                 .children(diagnostics.into_iter().map(|d| {
                     div().child(
-                        gpui::StyledText::new(format!("{}: {}", d.source, d.message))
+                        gpui::StyledText::new(format!("{}: {}", d.source, sub_theme_catalog::describe(&d.message)))
                             .with_highlights([(
                                 0..d.source.len(),
                                 HighlightStyle {

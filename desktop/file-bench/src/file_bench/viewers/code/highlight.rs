@@ -79,17 +79,17 @@ impl SyntaxColors {
     /// Resolves all eleven syntax colour roles from pre-fetched [`Tokens`].
     pub fn from_tokens(t: &Tokens, dark: bool) -> Self {
         let raw = Self {
-            comment: t.color("--po-md-syntax-comment"),
-            keyword: t.color("--po-md-syntax-keyword"),
-            string: t.color("--po-md-syntax-string"),
-            constant: t.color("--po-md-syntax-constant"),
-            special: t.color("--po-md-syntax-special"),
-            type_name: t.color("--po-md-syntax-type"),
-            function: t.color("--po-md-syntax-function"),
-            property: t.color("--po-md-syntax-property"),
-            operator: t.color("--po-md-syntax-operator"),
-            meta: t.color("--po-md-syntax-meta"),
-            invalid: t.color("--po-md-error-color"),
+            comment: t.md.syntax_comment,
+            keyword: t.md.syntax_keyword,
+            string: t.md.syntax_string,
+            constant: t.md.syntax_constant,
+            special: t.md.syntax_special,
+            type_name: t.md.syntax_type,
+            function: t.md.syntax_function,
+            property: t.md.syntax_property,
+            operator: t.md.syntax_operator,
+            meta: t.md.syntax_meta,
+            invalid: t.md.error_color,
         };
         apply_chromatic_fallback(raw, dark)
     }

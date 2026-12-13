@@ -46,28 +46,28 @@ pub struct TableStyle {
 
 impl TableStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
-        let table = t.len("--po-md-table-font-size", size);
+        let table = t.md.table_font_size.at(size);
         Self {
-            color: t.color("--po-md-table-color"),
-            header_color: t.color("--po-md-table-header-color"),
-            body_color: t.color("--po-md-table-body-color"),
-            header_weight: t.number("--po-md-table-header-weight"),
+            color: t.md.table_color,
+            header_color: t.md.table_header_color,
+            body_color: t.md.table_body_color,
+            header_weight: t.md.table_header_weight,
             size: table,
-            line_height: t.number("--po-md-table-line-height"),
-            face: Face::of(t.raw("--po-md-table-font")),
-            background: t.color("--po-md-table-background"),
-            header_background: t.color("--po-md-table-header-background"),
-            border: t.color("--po-md-table-border"),
-            cell_border: t.color("--po-md-table-cell-border"),
-            cell_padding: t.edges_at("--po-md-table-cell-padding", table),
-            handle_gutter: t.len("--po-editable-table-handle-gutter", table),
-            action_gutter: t.len("--po-editable-table-action-gutter", table),
+            line_height: t.md.table_line_height,
+            face: Face::of(&t.md.table_font),
+            background: t.md.table_background,
+            header_background: t.md.table_header_background,
+            border: t.md.table_border,
+            cell_border: t.md.table_cell_border,
+            cell_padding: crate::file_bench::tokens::edges(t.md.table_cell_padding, table),
+            handle_gutter: t.editable.handle_gutter,
+            action_gutter: t.editable.action_gutter,
             wrap_bottom: 18.,
-            radius: t.len("--po-editable-table-radius", table),
-            row_min_height: t.len("--po-editable-table-row-min-height", table),
-            structure_background: t.color("--po-editable-table-structure-background"),
-            document_selection: t.color("--po-md-selection-bg"),
-            document_selection_inactive: t.color("--po-md-selection-inactive-bg"),
+            radius: t.editable.radius.at(table),
+            row_min_height: t.editable.row_min_height,
+            structure_background: t.editable.structure_background,
+            document_selection: t.md.selection_bg,
+            document_selection_inactive: t.md.selection_inactive_bg,
             editable: EditableTableStyle::resolve(t, table),
         }
     }

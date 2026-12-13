@@ -18,7 +18,6 @@ pub struct BodyStyle {
 
 impl BodyStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
-        let len = |name: &str| t.len(name, size);
         Self {
             text: TextStyle {
                 size,
@@ -27,14 +26,14 @@ impl BodyStyle {
                 weight: crate::file_bench::engines::view::style::READING_WEIGHT,
                 italic: false,
                 mono: false,
-                color: t.color("--po-md-content-color"),
+                color: t.md.content_color,
                 tabular: false,
-                line_height: LineHeight::Factor(t.number("--po-md-content-line-height")),
-                face: Face::of(t.raw("--po-md-content-font")),
+                line_height: LineHeight::Factor(t.md.content_line_height),
+                face: Face::of(&t.md.content_font),
             },
-            source_line_gap: len("--po-md-source-line-gap"),
-            paragraph_gap_before: len("--po-md-paragraph-gap-before"),
-            paragraph_gap_after: len("--po-md-paragraph-gap-after"),
+            source_line_gap: t.md.source_line_gap.at(size),
+            paragraph_gap_before: t.md.paragraph_gap_before.at(size),
+            paragraph_gap_after: t.md.paragraph_gap_after.at(size),
         }
     }
 }

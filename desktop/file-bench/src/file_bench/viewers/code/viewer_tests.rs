@@ -621,9 +621,13 @@ fn markdown_source_highlighting_subtheme_tokens_and_indent_guides(cx: &mut TestA
     });
 
     // Install a custom Sub Theme overriding `--po-md-syntax-keyword` and verify runtime update!
-    let mut custom_doc = crate::platform::themes::document::Document::default();
-    custom_doc.markdown[1].push(("--po-md-syntax-keyword".into(), "#ff2288".into()));
-    crate::file_bench::tokens::set_installed(vec![("test.pink".into(), custom_doc)]);
+    let (pink, _) = po_theme::file::parse(
+        r##"{"id": "test.pink", "name": "Pink", "themes": [
+            {"appearance": "dark", "markdown": {"syntax.keyword": "#ff2288"}}
+        ]}"##,
+    )
+    .unwrap();
+    crate::theme::set_installed(vec![pink]);
     crate::theme::set_pack("test.pink");
     draw(cx);
     let overridden_kw = SyntaxColors::resolve(true, Scale::Medium).keyword;
@@ -638,7 +642,7 @@ fn markdown_source_highlighting_subtheme_tokens_and_indent_guides(cx: &mut TestA
         );
     });
     crate::theme::set_pack(crate::theme::DEFAULT_PACK);
-    crate::file_bench::tokens::set_installed(Vec::new());
+    crate::theme::set_installed(Vec::new());
 }
 
 /// CE-20 & CE-21: standalone file-window `40px` chrome inset keeps line 1 below

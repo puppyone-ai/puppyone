@@ -16,10 +16,10 @@ pub struct QuoteStyle {
 impl QuoteStyle {
     pub fn resolve(t: &Tokens, size: f32) -> Self {
         Self {
-            color: t.color("--po-md-blockquote-color"),
-            border_color: t.color("--po-md-blockquote-border-color"),
-            border_width: t.len("--po-md-blockquote-border-width", size),
-            padding: t.len("--po-md-blockquote-padding-inline", size),
+            color: t.md.blockquote_color,
+            border_color: t.md.blockquote_border_color,
+            border_width: t.md.blockquote_border_width.at(size),
+            padding: t.md.blockquote_padding_inline.at(size),
         }
     }
 }

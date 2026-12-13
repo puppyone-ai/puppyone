@@ -1,7 +1,7 @@
 // Shared harness: bundle real product modules with the product's renderer CSS
 // and theme projection, and load them into an isolated, offline Electron page.
-// Used by reference-editor.mjs (pixel references) and import-editor-theme.mjs
-// (token contract). Not an application entry point.
+// Used by reference-editor.mjs (pixel references). Not an application entry
+// point.
 import {BrowserWindow} from 'electron';
 import {readFile, writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';

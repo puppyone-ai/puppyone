@@ -377,7 +377,7 @@ pub fn normalize_sub_theme_id(id: &str) -> Option<String> {
             chars.next().is_some_and(|c| c.is_ascii_lowercase())
                 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         });
-    (valid && id != crate::platform::themes::service::LEGACY_CUSTOM_THEME_ID).then(|| id.to_owned())
+    (valid && id != crate::platform::themes::folder::LEGACY_CUSTOM_THEME_ID).then(|| id.to_owned())
 }
 
 /// One entry of the project open history (`useProjectOpenHistory`).

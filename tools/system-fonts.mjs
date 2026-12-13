@@ -3,12 +3,10 @@
 // Themes); every importer that copies product CSS or resolved tokens passes
 // them through `systemFonts`, which drops those faces' @font-face rules and
 // names the configured stack of the same kind in their place. After editing
-// fonts.json, re-run: import-theme-contract.mjs, import-html-visual.mjs,
-// import-app-preview.mjs, import-office-viewer.mjs,
-// import-structured-viewers.mjs, import-render-service.mjs and
-// `electron tools/import-editor-theme.mjs [--csv]` (each `--check` fails
-// until then). Web views do not load files fonts.json bundles; they draw the
-// next family of the stack.
+// fonts.json, re-run: import-html-visual.mjs, import-app-preview.mjs,
+// import-office-viewer.mjs, import-structured-viewers.mjs and
+// import-render-service.mjs (each `--check` fails until then). Web views do
+// not load files fonts.json bundles; they draw the next family of the stack.
 import {readFileSync} from 'node:fs';
 
 const config = JSON.parse(readFileSync(new URL('../assets/typography/fonts.json', import.meta.url), 'utf8'));

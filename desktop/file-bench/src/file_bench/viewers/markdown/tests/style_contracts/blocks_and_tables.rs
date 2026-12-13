@@ -768,10 +768,10 @@ fn t3_24_prose_dividers_use_markdown_rule_and_tables_use_shared_tokens() {
     for (dark, scale, theme) in all_variants() {
         let t = Tokens::get(dark, scale);
         let csv_tokens = Tokens::csv(dark, scale);
-        let csv_size = csv_tokens.len("--po-editable-table-font-size", theme.body.text.size);
+        let csv_size = csv_tokens.editable.font_size.at(theme.body.text.size);
         let csv = EditableTableStyle::resolve(csv_tokens, csv_size);
 
-        assert_eq!(theme.rule.color, t.color("--po-md-rule-color"));
+        assert_eq!(theme.rule.color, t.md.rule_color);
         assert_eq!(theme.rule.thickness, 1.0);
         assert_eq!(theme.rule.height, 37.0);
         assert_eq!(
@@ -809,7 +809,7 @@ fn t3_26_markdown_and_csv_share_pixel_centered_structure_rail_controls(cx: &mut 
     for (dark, scale, theme) in all_variants() {
         let md = &theme.table.editable;
         let csv_tokens = Tokens::csv(dark, scale);
-        let csv_size = csv_tokens.len("--po-editable-table-font-size", theme.body.text.size);
+        let csv_size = csv_tokens.editable.font_size.at(theme.body.text.size);
         let csv = EditableTableStyle::resolve(csv_tokens, csv_size);
 
         assert_eq!(

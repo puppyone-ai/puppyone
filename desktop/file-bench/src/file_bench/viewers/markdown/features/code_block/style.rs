@@ -31,19 +31,19 @@ pub struct CodeBlockStyle {
 
 impl CodeBlockStyle {
     pub fn resolve(t: &Tokens, size: f32, dark: bool) -> Self {
-        let code = t.len("--po-md-code-block-font-size", size);
+        let code = t.md.code_block_font_size.at(size);
         Self {
-            background: t.color("--po-md-code-block-background"),
-            color: t.color("--po-md-code-block-color"),
+            background: t.md.code_block_background,
+            color: t.md.code_block_color,
             size: code,
-            weight: t.number("--po-md-code-block-font-weight"),
-            line_height: t.len("--po-md-code-block-line-height", code),
-            padding: t.edges_at("--po-md-code-block-padding", code),
-            radius: t.len("--po-md-code-block-radius", code),
-            gap_before: t.len("--po-md-code-block-gap-before", size),
-            gap_after: t.len("--po-md-code-block-gap-after", size),
-            caret: t.color("--po-md-code-caret-color"),
-            focus_background: t.color("--po-md-code-focus-background"),
+            weight: t.md.code_block_font_weight,
+            line_height: t.md.code_block_line_height.at(code),
+            padding: crate::file_bench::tokens::edges(t.md.code_block_padding, code),
+            radius: t.md.code_block_radius.at(code),
+            gap_before: t.md.code_block_gap_before.at(size),
+            gap_after: t.md.code_block_gap_after.at(size),
+            caret: t.md.code_caret_color,
+            focus_background: t.md.code_focus_background,
             syntax: SyntaxColors::from_tokens(t, dark),
         }
     }

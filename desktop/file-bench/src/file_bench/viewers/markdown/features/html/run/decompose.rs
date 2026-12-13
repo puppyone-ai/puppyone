@@ -423,7 +423,7 @@ fn player(
                         MediaKind::Audio
                     },
                     title: title.as_deref(),
-                    background: t.color("--po-editor-bg"),
+                    background: t.style.surface_editor,
                     assets: &assets,
                     dark,
                 },

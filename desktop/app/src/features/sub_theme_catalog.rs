@@ -1,15 +1,12 @@
-//! The Sub Theme catalog (`useSubThemeCatalog`, `createSubThemeCatalogSnapshot`
-//! and `resolveSubTheme`): the built-in themes plus the Themes Folder,
-//! refreshed at start-up, whenever a window becomes active and after the add
-//! action creates a theme. Installed Application palettes are registered with `theme` so a
-//! selection paints at once; an id that is missing, incompatible or lacks the
-//! effective mode resolves to the Default interface's Neutral theme.
-use crate::platform::themes::{
-    contract::{Mode, Target},
-    palette,
-    service::{self, Diagnostic, Service, Theme},
-};
+//! The theme catalog: the built-in themes plus the Themes Folder's JSON
+//! theme files, refreshed at start-up, whenever a window becomes active and
+//! after the add action creates a theme. Installed families are registered
+//! with `theme` so a selection paints at once; an id that is missing or has
+//! no theme for the effective mode resolves to Neutral.
+use crate::localization::{Arg, tf};
+use crate::platform::themes::folder::{self, Diagnostic, Folder, Installed, Message};
 use gpui::{Action, App, AppContext as _, Context, Entity, Global, Menu, MenuItem, actions};
+use po_theme::{Appearance, Kind, Problem};
 
 actions!(themes, [OpenThemesFolder]);
 /// Theme → Visual Variant → a theme (`theme.pack.<id>`).
@@ -19,28 +16,29 @@ pub struct SelectSubTheme {
     pub id: String,
 }
 
-/// `getInterfaceStyleSubThemePolicy("default").allowedTargets`.
-const REQUIRED_TARGETS: [Target; 3] = [Target::Application, Target::Markdown, Target::Csv];
-
 #[derive(Default)]
 pub struct Catalog {
-    installed: Vec<Theme>,
+    installed: Vec<Installed>,
     diagnostics: Vec<Diagnostic>,
+    /// CSS themes converted this session: said until the app quits.
+    converted: Vec<Diagnostic>,
     pub error: Option<String>,
     generation: u64,
+    /// A listing is on its way.
+    loading: bool,
 }
 
 struct Handle(Entity<Catalog>);
 impl Global for Handle {}
 
-fn service() -> Service {
+fn folder() -> Folder {
     // Tests never touch the real Themes Folder.
     if cfg!(test) {
-        Service::new(
+        Folder::new(
             std::env::temp_dir().join(format!("puppyone-test-themes-{}", std::process::id())),
         )
     } else {
-        Service::new(crate::platform::data_dir())
+        Folder::new(crate::platform::data_dir())
     }
 }
 
@@ -52,6 +50,12 @@ pub fn init(cx: &mut App) {
 
 pub fn global(cx: &App) -> Option<Entity<Catalog>> {
     cx.try_global::<Handle>().map(|h| h.0.clone())
+}
+
+/// Whether the catalog shows the folder as last listed (captures wait).
+#[cfg(feature = "dev-capture")]
+pub fn settled(cx: &App) -> bool {
+    global(cx).is_none_or(|catalog| !catalog.read(cx).loading)
 }
 
 /// Theme → Open Themes Folder.
@@ -131,21 +135,18 @@ impl Catalog {
     /// `listThemes` off the main thread; a later refresh wins.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.loading = true;
         let generation = self.generation;
-        let task = cx.background_spawn(async move {
-            service().list().map(|snapshot| {
-                let palettes = palettes(&snapshot.themes);
-                (snapshot, palettes)
-            })
-        });
+        let task = cx.background_spawn(async move { folder().list() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |c, cx| {
                 if generation != c.generation {
                     return;
                 }
+                c.loading = false;
                 match result {
-                    Ok((snapshot, palettes)) => c.install(snapshot, palettes),
+                    Ok(snapshot) => c.install(snapshot),
                     Err(error) => c.error = Some(error),
                 }
                 cx.notify();
@@ -154,47 +155,38 @@ impl Catalog {
         })
         .detach();
     }
-    fn install(&mut self, snapshot: service::Snapshot, palettes: Vec<crate::theme::InstalledPack>) {
-        crate::theme::set_installed(palettes);
-        crate::file_bench::tokens::set_installed(
-            snapshot
-                .themes
+    fn install(&mut self, snapshot: folder::Snapshot) {
+        let families = snapshot.installed.iter().map(|i| i.family.clone()).collect();
+        let broken = crate::theme::set_installed(families);
+        let (converted, mut diagnostics): (Vec<_>, Vec<_>) = snapshot
+            .diagnostics
+            .into_iter()
+            .partition(|d| matches!(d.message, Message::Converted(_)));
+        for (id, problem) in broken {
+            let source = snapshot
+                .installed
                 .iter()
-                .map(|t| {
-                    (
-                        t.id.clone(),
-                        crate::platform::themes::document::Document::of(t),
-                    )
-                })
-                .collect(),
-        );
-        let mut diagnostics = snapshot.diagnostics;
-        let mut installed = Vec::new();
-        for theme in snapshot.themes {
-            // `createSubThemeCatalogSnapshot`: built-in ids win.
-            if crate::theme::pack_choices().any(|(id, _)| id == theme.id) {
-                diagnostics.push(Diagnostic {
-                    source: theme.name.clone(),
-                    message: format!(
-                        "Sub Theme id conflicts with a built-in variant: {}.",
-                        theme.id
-                    ),
-                });
-                continue;
-            }
-            installed.push(theme);
+                .find(|i| i.family.id == id)
+                .map_or(id, |i| i.file.clone());
+            diagnostics.push(Diagnostic {
+                source,
+                message: Message::Theme(problem),
+            });
         }
-        self.installed = installed;
+        self.converted.extend(converted);
+        self.installed = snapshot.installed;
         self.diagnostics = diagnostics;
         self.error = None;
     }
-    pub fn diagnostics(&self) -> &[Diagnostic] {
-        &self.diagnostics
+    /// What Settings lists under the themes: CSS themes converted this
+    /// session, then what the folder's files got wrong.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.converted.iter().chain(&self.diagnostics).cloned().collect()
     }
     /// `openDirectory`.
     pub fn open_directory(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async move {
-            let root = service().ensure_root()?;
+            let root = folder().ensure_root()?;
             crate::platform::desktop::open_directory(&root)
                 .map_err(|e| format!("Unable to open the themes directory: {e}"))
         });
@@ -217,44 +209,48 @@ impl Catalog {
         cx: &mut Context<Self>,
     ) {
         let task = cx.background_spawn(async move {
-            let created = service().create()?;
+            let created = folder().create()?;
             crate::platform::desktop::reveal(&created.path)
                 .map_err(|e| format!("Unable to reveal the new theme: {e}"))?;
-            let snapshot = service().list()?;
-            let palettes = palettes(&snapshot.themes);
-            Ok::<_, String>((created.theme_id, snapshot, palettes))
+            let snapshot = folder().list()?;
+            Ok::<_, String>((created.id, snapshot))
         });
         self.generation += 1;
+        self.loading = true;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |c, cx| match result {
-                Ok((id, snapshot, palettes)) => {
-                    if generation == c.generation {
-                        c.install(snapshot, palettes);
-                    }
-                    cx.notify();
-                    cx.defer(move |cx| select(id, cx));
+            this.update(cx, |c, cx| {
+                if generation == c.generation {
+                    c.loading = false;
                 }
-                Err(error) => {
-                    c.error = Some(error);
-                    cx.notify();
+                match result {
+                    Ok((id, snapshot)) => {
+                        if generation == c.generation {
+                            c.install(snapshot);
+                        }
+                        cx.notify();
+                        cx.defer(move |cx| select(id, cx));
+                    }
+                    Err(error) => {
+                        c.error = Some(error);
+                        cx.notify();
+                    }
                 }
             })
             .ok();
         })
         .detach();
     }
-    /// `listSelectableSubThemes`: built-ins, then installed themes that
-    /// support the mode and every Default-interface target.
+    /// Built-ins, then installed themes with a theme for the mode.
     pub fn selectable(&self, dark: bool) -> Vec<(String, String)> {
         crate::theme::pack_choices()
             .map(|(id, name)| (id.to_owned(), name.to_owned()))
             .chain(
                 self.installed
                     .iter()
-                    .filter(|t| compatible(t, dark))
-                    .map(|t| (t.id.clone(), t.name.clone())),
+                    .filter(|i| has_mode(i, dark))
+                    .map(|i| (i.family.id.clone(), i.family.name.clone())),
             )
             .collect()
     }
@@ -262,14 +258,14 @@ impl Catalog {
     /// is not offered as "missing").
     pub fn contains(&self, id: &str) -> bool {
         crate::theme::pack_choices().any(|(known, _)| known == id)
-            || self.installed.iter().any(|t| t.id == id)
+            || self.installed.iter().any(|i| i.family.id == id)
     }
     pub fn effective(&self, requested: &str, dark: bool) -> String {
         let known = crate::theme::pack_choices().any(|(id, _)| id == requested)
             || self
                 .installed
                 .iter()
-                .any(|t| t.id == requested && compatible(t, dark));
+                .any(|i| i.family.id == requested && has_mode(i, dark));
         if known {
             requested.to_owned()
         } else {
@@ -277,51 +273,63 @@ impl Catalog {
         }
     }
     #[cfg(test)]
-    fn with(themes: Vec<Theme>) -> Self {
-        let palettes = palettes(&themes);
+    fn with(snapshot: folder::Snapshot) -> Self {
         let mut catalog = Self::default();
-        catalog.install(
-            service::Snapshot {
-                themes,
-                diagnostics: vec![],
-            },
-            palettes,
-        );
+        catalog.install(snapshot);
         catalog
     }
 }
 
-/// `getSubThemeCompatibility(...) === "compatible"` for the Default root.
-fn compatible(theme: &Theme, dark: bool) -> bool {
-    theme
-        .compatible_root_theme_ids
-        .iter()
-        .any(|id| id == "default")
-        && theme
-            .modes
-            .contains(if dark { &Mode::Dark } else { &Mode::Light })
-        && REQUIRED_TARGETS.iter().all(|t| theme.targets.contains(t))
+fn has_mode(installed: &Installed, dark: bool) -> bool {
+    installed
+        .family
+        .theme(Appearance::from_dark(dark))
+        .is_some()
 }
 
-fn palettes(themes: &[Theme]) -> Vec<crate::theme::InstalledPack> {
-    themes
-        .iter()
-        .filter_map(|theme| {
-            let [light, dark] = theme.application.as_ref()?;
-            Some(crate::theme::InstalledPack {
-                id: theme.id.clone(),
-                name: theme.name.clone(),
-                light: theme
-                    .modes
-                    .contains(&Mode::Light)
-                    .then(|| palette::project(light, false)),
-                dark: theme
-                    .modes
-                    .contains(&Mode::Dark)
-                    .then(|| palette::project(dark, true)),
-            })
-        })
-        .collect()
+/// A diagnostic as Settings says it: where in the file, then what.
+pub fn describe(message: &Message) -> String {
+    let key = |name: &str| format!("settings.appearance.themes.problem.{name}");
+    let text = |name: &str, args: &[(&str, &str)]| {
+        let args: Vec<(&str, Arg)> = args.iter().map(|(k, v)| (*k, Arg::from(*v))).collect();
+        tf(&key(name), &args)
+    };
+    match message {
+        Message::Theme(diagnostic) => {
+            let what = match &diagnostic.problem {
+                Problem::NotJson(detail) => text("notJson", &[("detail", detail)]),
+                Problem::Required(_) => text("required", &[]),
+                Problem::UnknownField => text("unknownField", &[]),
+                Problem::UnknownKey => text("unknownKey", &[]),
+                Problem::BadValue(kind, value) => {
+                    let kind = match kind {
+                        Kind::Color | Kind::ColorOrInherit => "color",
+                        Kind::Length | Kind::LengthOrInherit => "length",
+                        Kind::Number => "number",
+                        Kind::Edges => "edges",
+                        Kind::Text => "text",
+                    };
+                    let expected = crate::localization::t(&key(&format!("kind.{kind}")));
+                    text("badValue", &[("value", value), ("kind", expected)])
+                }
+                Problem::BadAppearance(value) => text("badAppearance", &[("value", value)]),
+                Problem::DuplicateAppearance => text("duplicateAppearance", &[]),
+                Problem::UnknownInherits(id) => text("unknownInherits", &[("id", id)]),
+                Problem::InheritsLoop(id) => text("inheritsLoop", &[("id", id)]),
+            };
+            if diagnostic.path.is_empty() {
+                what
+            } else {
+                format!("{}: {what}", diagnostic.path)
+            }
+        }
+        Message::Unreadable(detail) => text("unreadable", &[("detail", detail)]),
+        Message::DuplicateId(id) => text("duplicateId", &[("id", id)]),
+        Message::BuiltinId(id) => text("builtinId", &[("id", id)]),
+        Message::Converted(file) => text("converted", &[("file", file), ("folder", folder::CSS_BACKUP)]),
+        Message::NotConverted(detail) => text("notConverted", &[("detail", detail)]),
+        Message::NameTaken(file) => text("nameTaken", &[("file", file)]),
+    }
 }
 
 #[cfg(test)]

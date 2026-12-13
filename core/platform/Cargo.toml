@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 po-contracts = { path = "../contracts" }
+po-theme = { path = "../theme" }
 anyhow = "1"
 async-channel = "2"
 base64 = "0.22"

@@ -556,14 +556,7 @@ new MutationObserver(bind).observe(document.documentElement,{{childList:true,sub
 /// The trusted entry page: the bundled surface, its styles under the
 /// active Sub Theme's tokens, and the boot data.
 fn page(params: &Params, generation: u64) -> String {
-    let tokens: String = crate::theme::pack_tokens(params.dark)
-        .iter()
-        .filter(|(name, value)| {
-            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && !value.contains(['<', '>', '{', '}', ';'])
-        })
-        .map(|(name, value)| format!("--po-{name}:{value};"))
-        .collect();
+    let tokens = crate::theme::webview_variables(params.dark);
     let locale = crate::localization::current_code();
     let boot = serde_json::json!({
         "text": params.text,
