@@ -68,6 +68,7 @@ pub(super) enum FilesBrowserEvent {
 
 /// Finder-style 3-view browser entity over the window's shared `Explorer`.
 pub(super) struct FilesBrowser {
+    pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     explorer: Entity<Explorer>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
@@ -85,6 +86,7 @@ pub(super) struct FilesBrowser {
     list_scroll: UniformListScrollHandle,
     search_scroll: UniformListScrollHandle,
     grid_reflow: GridReflow,
+    grid_width: Option<f32>,
     crumbs_menu_open: bool,
     search_open: bool,
     search_input: Option<Entity<TextInput>>,
@@ -143,6 +145,7 @@ impl FilesBrowser {
         })
         .detach();
         Self {
+            skin: crate::features::ui_templates::official(),
             explorer,
             session,
             preferences,
@@ -158,6 +161,7 @@ impl FilesBrowser {
             list_scroll: UniformListScrollHandle::new(),
             search_scroll: UniformListScrollHandle::new(),
             grid_reflow: GridReflow::default(),
+            grid_width: None,
             crumbs_menu_open: false,
             search_open: false,
             search_input: None,
@@ -329,9 +333,30 @@ impl FilesBrowser {
         self.grid_reflow.reset();
     }
 
-    /// Exact logical width of the FilesBrowser content pane on this frame,
-    /// derived directly from `PaneLayout` (zero 1-frame layout lag during drags).
+    pub(super) fn apply_skin(
+        &mut self,
+        skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+        cx: &mut Context<Self>,
+    ) {
+        use po_ui_templates::surface::Region;
+        if self.skin.layout(Region::FileCard) != skin.layout(Region::FileCard) {
+            self.grid_reflow.reset();
+        }
+        if self.skin.layout(Region::Drawer) != skin.layout(Region::Drawer)
+            || self.skin.layout(Region::Files) != skin.layout(Region::Files)
+        {
+            self.grid_width = None;
+        }
+        self.skin = skin;
+        cx.notify();
+    }
+
+    /// Standard navigation occupies the full pane width. A side rail or
+    /// additional padding in a custom layout changes the actual viewport.
     pub(super) fn current_grid_width(&self, cx: &App) -> f32 {
+        if let Some(measured) = self.grid_width {
+            return measured;
+        }
         (self.panes.read(cx).right_content_width() - crate::theme::metric::PEER_DIVIDER_WIDTH)
             .max(0.)
     }
@@ -547,20 +572,29 @@ impl Render for FilesBrowser {
             window.request_animation_frame();
         }
 
-        v_flex()
+        use po_ui_templates::surface::{Region, Slot};
+        let root = self.skin.root(Region::Files);
+        let frame = v_flex()
             .id("ade-files-browser")
             .debug_selector(|| "ade-files-browser".into())
             .size_full()
             .min_h_0()
-            .bg(t.canvas)
+            .when(!self.skin.has_background(Region::Drawer), |d| {
+                d.bg(t.canvas)
+            })
+            .when(!self.search_open && root.slot == Slot::Row, |d| {
+                d.flex_row()
+            })
+            .gap(px(root.gap as f32))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && s.search_open {
                     cx.stop_propagation();
                     s.close_search(window, cx);
                 }
-            }))
-            .child(self.render_toolbar(view_mode, root_name, cx))
-            .child(div().relative().flex_1().min_h_0().w_full().child(body))
+            }));
+        root.paint
+            .apply(frame, false)
+            .children(self.render_page(view_mode, root_name, body, cx))
             .into_any_element()
     }
 }

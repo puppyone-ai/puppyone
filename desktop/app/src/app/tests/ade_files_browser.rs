@@ -9,7 +9,27 @@ use core::prelude::v1::test;
 fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_preview(
     cx: &mut TestAppContext,
 ) {
+    check_drawer_navigation(cx, false);
+}
+
+#[gpui::test]
+fn afterglow_drawer_controls_keep_the_same_navigation_and_preview(cx: &mut TestAppContext) {
+    check_drawer_navigation(cx, true);
+}
+
+fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     let (view, cx) = setup(cx);
+    if custom {
+        cx.update(|_, cx| crate::features::ui_templates::install_afterglow(cx));
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = Some("afterglow".into()),
+                    cx,
+                )
+            })
+        });
+    }
     cx.update(|_, cx| cx.set_reduce_motion(true));
     command(
         &view,
@@ -57,7 +77,23 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
     cx.run_until_parked();
     draw(cx);
 
-    assert!(cx.debug_bounds("ade-files-toolbar").is_some());
+    if custom {
+        let tab = cx.debug_bounds("inspector-tab-files").unwrap();
+        assert!(tab.top() > cx.debug_bounds("ade-files-crumbs").unwrap().bottom());
+        for (button, expected) in [
+            ("ade-view-list", "ade-files-list"),
+            ("ade-view-tree", "ade-files-tree"),
+            ("ade-view-grid", "ade-files-grid"),
+        ] {
+            let b = cx.debug_bounds(button).unwrap();
+            cx.simulate_click(b.center(), Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+            assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+        }
+    } else {
+        assert!(cx.debug_bounds("ade-files-toolbar").is_some());
+    }
     assert!(cx.debug_bounds("ade-files-nav-back").is_some());
     assert!(cx.debug_bounds("ade-files-nav-forward").is_some());
     assert!(cx.debug_bounds("ade-files-crumbs").is_some());
@@ -82,7 +118,13 @@ fn ade_files_browser_switches_three_views_navigates_folders_and_drills_into_prev
 
     // Clicking the magnifying glass replaces breadcrumbs inline in Row 2 with
     // the search box while keeping Back/Forward on the left; Esc closes it.
-    let toolbar_bounds = cx.debug_bounds("ade-files-toolbar").unwrap();
+    let toolbar_bounds = cx
+        .debug_bounds(if custom {
+            "ade-files-browser"
+        } else {
+            "ade-files-toolbar"
+        })
+        .unwrap();
     let search_btn = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
     cx.simulate_click(search_btn, Modifiers::none());
     draw(cx);

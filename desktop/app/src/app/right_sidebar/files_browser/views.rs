@@ -15,10 +15,11 @@ use super::{
     FilesBrowser,
     reflow::{
         GRID_COL_GAP, GRID_PAD_BOTTOM, GRID_PAD_TOP, GRID_PAD_X, GRID_ROW_HEIGHT, GRID_TILE_WIDTH,
-        anchored_scroll_top, grid_columns,
+        GridGeometry,
     },
     state::{collapse_breadcrumbs, format_modified_date},
 };
+use crate::features::ui_templates as parts;
 use crate::{
     features::{cloud::CatalogState, settings::AdeFilesView},
     localization::{Arg, t as tr, tf},
@@ -39,12 +40,62 @@ use gpui_kit::{
     base::{h_flex, v_flex},
     component::Sizable as _,
 };
+use po_ui_templates::surface::{Region, Slot};
 use std::{path::PathBuf, time::Instant};
 
 /// Uniform row height for virtualized List and Search result rows.
 const LIST_ROW_HEIGHT: f32 = 30.;
 
 impl FilesBrowser {
+    /// Only the visible record is rendered. The surrounding hit target keeps
+    /// the original path, drag payload, native menu and open operation.
+    fn file_card(
+        &self,
+        name: &str,
+        folder: bool,
+        empty: bool,
+        info: &str,
+        theme: &str,
+        pose: Option<TilePose>,
+    ) -> Option<AnyElement> {
+        let root = self.skin.root(Region::FileCard);
+        if root.find(Slot::FileItemBody).is_some() {
+            return None;
+        }
+        let children = parts::children(root, |n| {
+            Some(match n.slot {
+                Slot::FileName => parts::label(n, name.to_owned()),
+                Slot::FileInfo if !info.is_empty() => parts::label(n, info.to_owned()),
+                Slot::FileIcon => {
+                    let size = n
+                        .paint
+                        .width_px()
+                        .map(f32::from)
+                        .unwrap_or(if pose.is_some() { 32. } else { 18. });
+                    let icon = if folder {
+                        FileTileIcon::folder(theme.to_owned()).folder_empty(empty)
+                    } else {
+                        FileTileIcon::file(name.to_owned(), theme.to_owned())
+                    };
+                    parts::decorate(
+                        n,
+                        icon.size_px(size)
+                            .pose(pose.unwrap_or(TilePose::REST))
+                            .into_any_element(),
+                    )
+                }
+                _ => return None,
+            })
+        });
+        Some(
+            parts::group(root)
+                .w_full()
+                .overflow_hidden()
+                .children(children)
+                .into_any_element(),
+        )
+    }
+
     /// Builds a standard workspace [`ResourceDrag`] payload for one file or
     /// folder entry so it can be dropped onto Local/Cloud Chats, Terminals, or
     /// Editor panes using the same contract as the left `Explorer`.
@@ -102,18 +153,21 @@ impl FilesBrowser {
         if let Some(pid) = hosted_project
             && !cloud_entries.iter().any(|(id, _)| id == pid)
         {
-            cloud_entries.insert(0, (pid.to_owned(), tr("cloud.home.location.cloud").to_owned()));
+            cloud_entries.insert(
+                0,
+                (pid.to_owned(), tr("cloud.home.location.cloud").to_owned()),
+            );
         }
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _)| id.as_str()).collect();
-        let identities = if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
-        {
-            sessions
-                .read(cx)
-                .library()
-                .resolve_computer_identities(&cloud_ids)
-        } else {
-            crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
-        };
+        let identities =
+            if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade) {
+                sessions
+                    .read(cx)
+                    .library()
+                    .resolve_computer_identities(&cloud_ids)
+            } else {
+                crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
+            };
         if let Some(project_id) = hosted_project {
             let fallback = ComputerIdentity::local_default();
             let identity = identities.get(project_id).unwrap_or(&fallback);
@@ -141,12 +195,13 @@ impl FilesBrowser {
     /// Row 2 (`v3.1.html` `.nav`, 38px):
     /// - Browsing: `<` `>` `[… ›] [parent ›] [current]` ... `🔍`
     /// - Searching: `<` `>` `[🔍  query                    Esc]`
-    pub(super) fn render_toolbar(
+    pub(super) fn render_page(
         &self,
         view_mode: AdeFilesView,
         root_name: String,
+        body: AnyElement,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let t = cx.palette();
         let ty = theme::ty();
         let tree_mode = view_mode == AdeFilesView::Tree;
@@ -205,7 +260,7 @@ impl FilesBrowser {
                     .color(if can_fwd { t.muted } else { disabled_fg }),
             );
 
-        let mut bar = h_flex()
+        let bar = h_flex()
             .id("ade-files-toolbar")
             .debug_selector(|| "ade-files-toolbar".into())
             .w_full()
@@ -213,9 +268,7 @@ impl FilesBrowser {
             .flex_shrink_0()
             .px(px(6.))
             .gap(px(2.))
-            .items_center()
-            .child(back_btn)
-            .child(fwd_btn);
+            .items_center();
 
         if self.search_open
             && let Some(input) = self.search_input.clone()
@@ -263,7 +316,19 @@ impl FilesBrowser {
                         }))
                         .child("Esc"),
                 );
-            return bar.child(find_box).into_any_element();
+            return vec![
+                bar.child(back_btn)
+                    .child(fwd_btn)
+                    .child(find_box)
+                    .into_any_element(),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(body)
+                    .into_any_element(),
+            ];
         }
 
         let crumbs = if tree_mode || self.session.read(cx).switching_target().is_some() {
@@ -329,7 +394,10 @@ impl FilesBrowser {
                         let selector = if path.as_os_str().is_empty() {
                             "ade-files-crumb-menu:root".to_owned()
                         } else {
-                            format!("ade-files-crumb-menu:{}", super::state::selector_path(&path))
+                            format!(
+                                "ade-files-crumb-menu:{}",
+                                super::state::selector_path(&path)
+                            )
                         };
                         menu = menu.item(
                             MenuItem::new(label.clone())
@@ -345,16 +413,14 @@ impl FilesBrowser {
                     }
                     menu
                 });
-            trail = trail
-                .child(ellipsis_menu)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(ty.left.content))
-                        .line_height(px(ty.left.line_height))
-                        .text_color(sep_color)
-                        .child("›"),
-                );
+            trail = trail.child(ellipsis_menu).child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
+                    .text_color(sep_color)
+                    .child("›"),
+            );
         }
 
         let last_idx = collapsed.visible.len().saturating_sub(1);
@@ -429,8 +495,85 @@ impl FilesBrowser {
                     .color(t.muted),
             );
 
-        bar = bar.child(trail).child(search_btn);
-        bar.into_any_element()
+        let root = self.skin.root(Region::Files);
+        let mut body = Some(body);
+        if root.find(Slot::FilesToolbar).is_some() {
+            let mut toolbar = Some(
+                bar.child(back_btn)
+                    .child(fwd_btn)
+                    .child(trail)
+                    .child(search_btn)
+                    .into_any_element(),
+            );
+            return parts::children(root, |n| match n.slot {
+                Slot::FilesToolbar => toolbar.take(),
+                Slot::FileViewport => Some(parts::viewport(n, body.take()?)),
+                _ => None,
+            });
+        }
+        let mut back = Some(back_btn.into_any_element());
+        let mut forward = Some(fwd_btn.into_any_element());
+        let mut crumbs = Some(trail.into_any_element());
+        let mut search = Some(search_btn.into_any_element());
+        parts::children(root, |n| {
+            let control = match n.slot {
+                Slot::FileViewport => return Some(parts::viewport(n, body.take()?)),
+                Slot::Back => back.take()?,
+                Slot::Forward => forward.take()?,
+                Slot::Breadcrumb => {
+                    return Some(
+                        n.paint
+                            .apply(h_flex().flex_1().min_w_0(), false)
+                            .child(crumbs.take()?)
+                            .into_any_element(),
+                    );
+                }
+                Slot::Search => search.take()?,
+                Slot::ViewSwitcher => h_flex()
+                    .items_center()
+                    .children(
+                        [
+                            (
+                                AdeFilesView::Grid,
+                                "ade-view-grid",
+                                "layout-grid",
+                                "ade.files.view.icons",
+                            ),
+                            (
+                                AdeFilesView::List,
+                                "ade-view-list",
+                                "list",
+                                "ade.files.view.list",
+                            ),
+                            (
+                                AdeFilesView::Tree,
+                                "ade-view-tree",
+                                "list-tree",
+                                "ade.files.view.outline",
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(mode, id, icon, label)| {
+                            gpui_kit::base::Button::new(id)
+                                .debug_selector(move || id.into())
+                                .accessibility_label(tr(label))
+                                .size(px(24.))
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor(theme::clickable_cursor())
+                                .when(view_mode == mode, |d| d.bg(t.selected))
+                                .hover(move |d| d.bg(hover_bg))
+                                .child(Icon::new(icon).with_size(px(14.)).color(t.text))
+                                .on_click(cx.listener(move |s, _, _, cx| s.set_view_mode(mode, cx)))
+                        }),
+                    )
+                    .into_any_element(),
+                _ => return None,
+            };
+            Some(parts::decorate(n, control))
+        })
     }
 
     /// View 1 (`Icons` / Grid, `v1.2.3.html` + `ade-files-resize/v1.html` Plan A):
@@ -452,7 +595,21 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let item_count = self.dir_cache.entries.len();
-        let cols = grid_columns(self.current_grid_width(cx));
+        let card = self.skin.root(Region::FileCard);
+        let geometry = GridGeometry {
+            width: card
+                .paint
+                .width_px()
+                .map(f32::from)
+                .unwrap_or(GRID_TILE_WIDTH),
+            pitch: card
+                .paint
+                .height_px()
+                .map(|h| f32::from(h) + 2.)
+                .unwrap_or(GRID_ROW_HEIGHT),
+        };
+        self.grid_reflow.geometry = geometry;
+        let cols = geometry.grid_columns(self.current_grid_width(cx));
 
         if let Some(prev_cols) = self.grid_reflow.last_cols()
             && prev_cols != cols
@@ -463,8 +620,13 @@ impl FilesBrowser {
                 let bounds_h = f32::from(state.base_handle.bounds().size.height);
                 ((-offset_y).max(0.0), bounds_h.max(0.0))
             };
-            let new_scroll_top =
-                anchored_scroll_top(old_scroll_top, prev_cols, cols, item_count, viewport_h);
+            let new_scroll_top = geometry.anchored_scroll_top(
+                old_scroll_top,
+                prev_cols,
+                cols,
+                item_count,
+                viewport_h,
+            );
             if (new_scroll_top - old_scroll_top).abs() > 0.25 {
                 self.grid_scroll
                     .0
@@ -472,13 +634,8 @@ impl FilesBrowser {
                     .base_handle
                     .set_offset(point(px(0.), px(-new_scroll_top)));
             }
-            self.grid_reflow.sync_columns(
-                cols,
-                old_scroll_top,
-                new_scroll_top,
-                reduce_motion,
-                now,
-            );
+            self.grid_reflow
+                .sync_columns(cols, old_scroll_top, new_scroll_top, reduce_motion, now);
         } else {
             self.grid_reflow
                 .sync_columns(cols, 0.0, 0.0, reduce_motion, now);
@@ -509,7 +666,7 @@ impl FilesBrowser {
                     let end = (start + cols).min(entries.len());
                     let mut row = h_flex()
                         .w_full()
-                        .h(px(GRID_ROW_HEIGHT))
+                        .h(px(geometry.pitch))
                         .pb(px(2.))
                         .gap(px(GRID_COL_GAP))
                         .items_start();
@@ -524,7 +681,9 @@ impl FilesBrowser {
                         let spin_period = if folder {
                             None
                         } else {
-                            spin_period_secs(&po_contracts::formats::semantic_kind(&name, None, None))
+                            spin_period_secs(&po_contracts::formats::semantic_kind(
+                                &name, None, None,
+                            ))
                         };
                         let pose = if reduce_motion {
                             TilePose::REST
@@ -545,15 +704,29 @@ impl FilesBrowser {
                         } else {
                             s.grid_reflow.tile_offset(idx, now)
                         };
-                        let (icon_box, label) = grid_tile_visuals(
-                            name.clone(),
-                            folder,
-                            folder_empty,
-                            icon_theme.clone(),
-                            pose,
-                            label_opacity,
-                            t.text,
+                        let custom = s.file_card(
+                            &entry.name,
+                            entry.folder,
+                            entry.folder_empty,
+                            &entry.size_text,
+                            &icon_theme,
+                            Some(pose),
                         );
+                        let content = if let Some(card) = custom {
+                            vec![card]
+                        } else {
+                            let (icon_box, label) = grid_tile_visuals(
+                                entry.name.clone(),
+                                folder,
+                                folder_empty,
+                                icon_theme.clone(),
+                                pose,
+                                label_opacity,
+                                t.text,
+                            );
+                            vec![icon_box, label]
+                        };
+
                         let drag = s.resource_drag(path.clone(), &name, folder, cx);
                         let hover_path = path.clone();
                         let down_path = path.clone();
@@ -563,22 +736,24 @@ impl FilesBrowser {
                             v_flex()
                                 .id(("ade-files-tile", idx))
                                 .debug_selector(move || path_selector.clone())
-                                .w(px(GRID_TILE_WIDTH))
+                                .w(px(geometry.width))
                                 .flex_shrink_0()
                                 .when(dx.abs() > 0.05 || dy.abs() > 0.05, |d| {
                                     d.relative().left(px(dx)).top(px(dy))
                                 })
-                                .items_center()
-                                .gap(px(5.))
-                                .pt(px(8.))
-                                .pb(px(6.))
-                                .px(px(2.))
+                                .when(content.len() == 2, |d| {
+                                    d.items_center()
+                                        .gap(px(5.))
+                                        .pt(px(8.))
+                                        .pb(px(6.))
+                                        .px(px(2.))
+                                })
                                 .rounded(px(8.))
                                 .cursor(theme::clickable_cursor())
                                 .maybe_tooltip(overflow_tooltip(
                                     name,
                                     theme::ty().left.meta,
-                                    GRID_TILE_WIDTH - 8.,
+                                    geometry.width - 8.,
                                 ))
                                 .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
                                     s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
@@ -610,8 +785,7 @@ impl FilesBrowser {
                                     s.trigger_tile_open(path.clone(), folder, cx);
                                 }))
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                                .child(icon_box)
-                                .child(label),
+                                .children(content),
                         );
                     }
                     rows.push(row.into_any_element());
@@ -635,11 +809,34 @@ impl FilesBrowser {
         let t = cx.palette();
         let takes_files = self.explorer.read(cx).takes_files(cx);
         let drop_target = self.nav.current.clone();
+        let official = crate::features::ui_templates::official();
+        let measure = [Region::Drawer, Region::Files]
+            .into_iter()
+            .any(|r| self.skin.layout(r) != official.layout(r));
+        let browser = cx.weak_entity();
         div()
             .id("ade-files-grid")
             .debug_selector(|| "ade-files-grid".into())
             .relative()
             .size_full()
+            .when(measure, |d| {
+                d.child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            let width = f32::from(bounds.size.width);
+                            let _ = browser.update(cx, |s, cx| {
+                                if width > 0. && s.grid_width != Some(width) {
+                                    s.grid_width = Some(width);
+                                    cx.notify();
+                                }
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .child(
                 div()
                     .size_full()
@@ -712,13 +909,32 @@ impl FilesBrowser {
                     let size_text = entry.size_text.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
                     let context_path = path.clone();
+                    let custom = s.file_card(
+                        &name,
+                        folder,
+                        folder_empty,
+                        &([date_text.clone(), size_text.clone()]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("  ·  ")),
+                        &icon_theme,
+                        None,
+                    );
+                    let height = s
+                        .skin
+                        .root(Region::FileCard)
+                        .paint
+                        .height_px()
+                        .map(f32::from)
+                        .unwrap_or(LIST_ROW_HEIGHT);
                     rows.push(
                         h_flex()
                             .id(("ade-files-row", idx))
                             .debug_selector(move || path_selector.clone())
                             .w_full()
-                            .h(px(LIST_ROW_HEIGHT))
-                            .px(px(10.))
+                            .h(px(height))
+                            .when(custom.is_none(), |d| d.px(px(10.)))
                             .gap(px(10.))
                             .items_center()
                             .rounded(px(7.))
@@ -731,71 +947,76 @@ impl FilesBrowser {
                                 MouseButton::Right,
                                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    s.open_entry_context_menu(
-                                        context_path.clone(),
-                                        e.position,
-                                        cx,
-                                    );
+                                    s.open_entry_context_menu(context_path.clone(), e.position, cx);
                                 }),
                             )
                             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .w(px(18.))
-                                            .h(px(18.))
-                                            .flex_none()
-                                            .flex()
+                            .map(|row| {
+                                if let Some(card) = custom {
+                                    row.child(card)
+                                } else {
+                                    row.child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
                                             .items_center()
-                                            .justify_center()
-                                            .text_color(t.muted)
-                                            .child(if folder {
-                                                FileTileIcon::folder(icon_theme.clone())
-                                                    .folder_empty(folder_empty)
-                                                    .size_px(18.)
-                                                    .into_any_element()
-                                            } else {
-                                                FileTileIcon::file(name.clone(), icon_theme.clone())
-                                                    .size_px(18.)
-                                                    .into_any_element()
-                                            }),
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .w(px(18.))
+                                                    .h(px(18.))
+                                                    .flex_none()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_color(t.muted)
+                                                    .child(if folder {
+                                                        FileTileIcon::folder(icon_theme.clone())
+                                                            .folder_empty(folder_empty)
+                                                            .size_px(18.)
+                                                            .into_any_element()
+                                                    } else {
+                                                        FileTileIcon::file(
+                                                            name.clone(),
+                                                            icon_theme.clone(),
+                                                        )
+                                                        .size_px(18.)
+                                                        .into_any_element()
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(ty.left.content))
+                                                    .line_height(px(ty.left.line_height))
+                                                    .text_color(t.text)
+                                                    .child(name),
+                                            ),
                                     )
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
+                                            .w(px(96.))
+                                            .flex_none()
                                             .truncate()
-                                            .text_size(px(ty.left.content))
-                                            .line_height(px(ty.left.line_height))
-                                            .text_color(t.text)
-                                            .child(name),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(96.))
-                                    .flex_none()
-                                    .truncate()
-                                    .text_size(px(ty.left.meta))
-                                    .line_height(px(ty.right.caption_line_height))
-                                    .text_color(t.muted)
-                                    .child(date_text),
-                            )
-                            .child(
-                                div()
-                                    .w(px(60.))
-                                    .flex_none()
-                                    .text_right()
-                                    .text_size(px(ty.left.meta))
-                                    .line_height(px(ty.right.caption_line_height))
-                                    .text_color(t.muted)
-                                    .child(size_text),
-                            )
+                                            .text_size(px(ty.left.meta))
+                                            .line_height(px(ty.right.caption_line_height))
+                                            .text_color(t.muted)
+                                            .child(date_text),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(60.))
+                                            .flex_none()
+                                            .text_right()
+                                            .text_size(px(ty.left.meta))
+                                            .line_height(px(ty.right.caption_line_height))
+                                            .text_color(t.muted)
+                                            .child(size_text),
+                                    )
+                                }
+                            })
                             .into_any_element(),
                     );
                 }
@@ -877,13 +1098,28 @@ impl FilesBrowser {
                     let location = hit.location.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
                     let context_path = path.clone();
+                    let custom = s.file_card(
+                        &name,
+                        folder,
+                        folder_empty,
+                        &(location.clone()),
+                        &icon_theme,
+                        None,
+                    );
+                    let height = s
+                        .skin
+                        .root(Region::FileCard)
+                        .paint
+                        .height_px()
+                        .map(f32::from)
+                        .unwrap_or(LIST_ROW_HEIGHT);
                     rows.push(
                         h_flex()
                             .id(("ade-files-search-row", idx))
                             .debug_selector(move || path_selector.clone())
                             .w_full()
-                            .h(px(LIST_ROW_HEIGHT))
-                            .px(px(10.))
+                            .h(px(height))
+                            .when(custom.is_none(), |d| d.px(px(10.)))
                             .gap(px(10.))
                             .items_center()
                             .rounded(px(7.))
@@ -896,61 +1132,66 @@ impl FilesBrowser {
                                 MouseButton::Right,
                                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    s.open_entry_context_menu(
-                                        context_path.clone(),
-                                        e.position,
-                                        cx,
-                                    );
+                                    s.open_entry_context_menu(context_path.clone(), e.position, cx);
                                 }),
                             )
                             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .w(px(18.))
-                                            .h(px(18.))
-                                            .flex_none()
-                                            .flex()
+                            .map(|row| {
+                                if let Some(card) = custom {
+                                    row.child(card)
+                                } else {
+                                    row.child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
                                             .items_center()
-                                            .justify_center()
-                                            .text_color(t.muted)
-                                            .child(if folder {
-                                                FileTileIcon::folder(icon_theme.clone())
-                                                    .folder_empty(folder_empty)
-                                                    .size_px(18.)
-                                                    .into_any_element()
-                                            } else {
-                                                FileTileIcon::file(name.clone(), icon_theme.clone())
-                                                    .size_px(18.)
-                                                    .into_any_element()
-                                            }),
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .w(px(18.))
+                                                    .h(px(18.))
+                                                    .flex_none()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_color(t.muted)
+                                                    .child(if folder {
+                                                        FileTileIcon::folder(icon_theme.clone())
+                                                            .folder_empty(folder_empty)
+                                                            .size_px(18.)
+                                                            .into_any_element()
+                                                    } else {
+                                                        FileTileIcon::file(
+                                                            name.clone(),
+                                                            icon_theme.clone(),
+                                                        )
+                                                        .size_px(18.)
+                                                        .into_any_element()
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(ty.left.content))
+                                                    .line_height(px(ty.left.line_height))
+                                                    .text_color(t.text)
+                                                    .child(name),
+                                            ),
                                     )
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
+                                            .flex_shrink_0()
+                                            .max_w(px(170.))
                                             .truncate()
-                                            .text_size(px(ty.left.content))
-                                            .line_height(px(ty.left.line_height))
-                                            .text_color(t.text)
-                                            .child(name),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(px(170.))
-                                    .truncate()
-                                    .text_size(px(ty.right.micro))
-                                    .line_height(px(ty.right.micro_line_height))
-                                    .text_color(t.muted)
-                                    .child(location),
-                            )
+                                            .text_size(px(ty.right.micro))
+                                            .line_height(px(ty.right.micro_line_height))
+                                            .text_color(t.muted)
+                                            .child(location),
+                                    )
+                                }
+                            })
                             .into_any_element(),
                     );
                 }
@@ -1007,11 +1248,7 @@ impl FilesBrowser {
             .into_any_element()
     }
 
-    pub(super) fn render_switching_error(
-        &self,
-        err: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_switching_error(&self, err: String, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty();
         v_flex()
@@ -1181,7 +1418,10 @@ impl UniformListDecoration for ExitingTilesDecoration {
         let s = self.browser.read(cx);
         let entries = &s.dir_cache.entries;
         let item_count = entries.len();
-        let rendered_start = visible_range.start.saturating_mul(self.cols).min(item_count);
+        let rendered_start = visible_range
+            .start
+            .saturating_mul(self.cols)
+            .min(item_count);
         let rendered_end = visible_range.end.saturating_mul(self.cols).min(item_count);
         let scroll_top = (-f32::from(scroll_offset.y)).max(0.0);
         let viewport_h = f32::from(bounds.size.height) + GRID_PAD_TOP + GRID_PAD_BOTTOM;
@@ -1199,6 +1439,7 @@ impl UniformListDecoration for ExitingTilesDecoration {
 
         let t = cx.palette();
         let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
+        let geometry = s.grid_reflow.geometry;
         let mut layer = div().relative().size_full();
 
         for (idx, cur_x, cur_y) in exiting {
@@ -1206,29 +1447,44 @@ impl UniformListDecoration for ExitingTilesDecoration {
                 continue;
             };
             let pose = s.tile_motions.pose(&entry.path, self.now);
-            let (icon_box, label) = grid_tile_visuals(
-                entry.name.clone(),
+            let custom = s.file_card(
+                &entry.name,
                 entry.folder,
                 entry.folder_empty,
-                icon_theme.clone(),
-                pose,
-                pose.label_opacity(),
-                t.text,
+                &entry.size_text,
+                &icon_theme,
+                Some(pose),
             );
+            let content = if let Some(card) = custom {
+                vec![card]
+            } else {
+                let (icon_box, label) = grid_tile_visuals(
+                    entry.name.clone(),
+                    entry.folder,
+                    entry.folder_empty,
+                    icon_theme.clone(),
+                    pose,
+                    pose.label_opacity(),
+                    t.text,
+                );
+                vec![icon_box, label]
+            };
+
             layer = layer.child(
                 v_flex()
                     .absolute()
                     .left(px(cur_x))
                     .top(px(cur_y))
-                    .w(px(GRID_TILE_WIDTH))
-                    .items_center()
-                    .gap(px(5.))
-                    .pt(px(8.))
-                    .pb(px(6.))
-                    .px(px(2.))
+                    .w(px(geometry.width))
+                    .when(content.len() == 2, |d| {
+                        d.items_center()
+                            .gap(px(5.))
+                            .pt(px(8.))
+                            .pb(px(6.))
+                            .px(px(2.))
+                    })
                     .rounded(px(8.))
-                    .child(icon_box)
-                    .child(label),
+                    .children(content),
             );
         }
 

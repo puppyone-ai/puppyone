@@ -1,5 +1,7 @@
 //! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
+use crate::features::ui_templates as parts;
+use po_ui_templates::surface::{Node,Slot};
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
     features::settings::AdeFilesView,
@@ -18,7 +20,12 @@ use gpui_kit::{base::h_flex, component::Sizable as _};
 impl ContextDrawer {
     /// Row 1 (`v3.html` Design B, streamlined):
     /// `[ComputerMark 20px] [ComputerName] [•]   Files  Screen         ···`
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_frame(
+        &self,
+        root: &Node,
+        body: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let t = cx.palette();
         let ty = theme::ty().left;
         let computer = self.resolve_computer(cx);
@@ -211,7 +218,7 @@ impl ContextDrawer {
                     .line_height(px(ty.line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
-                    .child(computer.label),
+                    .child(computer.label.clone()),
             )
             .when(computer.running, |d| {
                 d.child(
@@ -254,6 +261,7 @@ impl ContextDrawer {
         let can_install_screen = hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
         let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
         let host = cx.weak_entity();
+        let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
             .anchor(Anchor::TopRight)
             .offset(px(metric::MENU_PADDING))
@@ -417,6 +425,84 @@ impl ContextDrawer {
                 )
             });
 
+        let mut body = Some(body);
+        if root.find(Slot::DrawerHeader).is_none() {
+            let mut files = Some(files_tab.into_any_element());
+            let mut screen = screen_tab.map(IntoElement::into_any_element);
+            let mut more = Some(actions_menu.into_any_element());
+            return parts::children(root, |n| {
+                let control = match n.slot {
+                    Slot::ActiveSurface => return Some(parts::viewport(n, body.take()?)),
+                    Slot::ComputerName => return Some(parts::label(n, computer.label.clone())),
+                    Slot::ComputerIcon => ComputerMark::from_identity(&computer.identity)
+                        .size(n.paint.width_px().map(f32::from).unwrap_or(18.))
+                        .busy(computer.busy, format!("drawer-computer-{}", computer.key))
+                        .into_any_element(),
+                    Slot::Online => {
+                        return Some(
+                            n.paint
+                                .apply(
+                                    div()
+                                        .id("inspector-computer-running-dot")
+                                        .size(px(6.))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(if computer.running {
+                                            t.success
+                                        } else {
+                                            t.subtle
+                                        }),
+                                    true,
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    Slot::FilesButton => files.take()?,
+                    Slot::ScreenButton => screen.take()?,
+                    Slot::More => more.take()?,
+                    Slot::HistoryButton => tab_pill(
+                        "inspector-tab-history",
+                        "inspector-tab-history",
+                        history_selected,
+                        history_title.clone(),
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenHistory)))
+                    .into_any_element(),
+                    Slot::SettingsButton => {
+                        tab_pill(
+                            "inspector-tab-settings",
+                            "inspector-tab-settings",
+                            settings_selected,
+                            tr("puppytwo.inspector.settings").to_owned(),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::OpenComputerSettings)
+                        }))
+                        .into_any_element()
+                    }
+                    Slot::Collapse => gpui_kit::base::Button::new("inspector-computer-identity")
+                        .debug_selector(|| "inspector-computer-identity".into())
+                        .accessibility_label(collapse_label)
+                        .size(px(theme::control_compact()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor(theme::clickable_cursor())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.collapsed_from_chip = true;
+                            cx.emit(ContextDrawerEvent::Collapse);
+                        }))
+                        .child(
+                            Icon::new("sidebar-drawer-collapse")
+                                .with_size(px(15.))
+                                .color(t.muted),
+                        )
+                        .into_any_element(),
+                    _ => return None,
+                };
+                Some(parts::decorate(n, control))
+            });
+        }
         let hidden_header = self.preferences.read(cx).state.experimental.hidden_header;
         let spacer: AnyElement = if hidden_header {
             title_bar::drag_area("header-drag-inspector")
@@ -427,7 +513,7 @@ impl ContextDrawer {
             div().flex_1().min_w_0().into_any_element()
         };
 
-        h_flex()
+        let header = h_flex()
             .id("inspector-drawer-header")
             .debug_selector(|| "inspector-drawer-header".into())
             .w_full()
@@ -451,7 +537,13 @@ impl ContextDrawer {
             )
             .child(spacer)
             .child(actions_menu)
-            .into_any_element()
+            .into_any_element();
+        let mut header = Some(header);
+        parts::children(root, |n| match n.slot {
+            Slot::DrawerHeader => header.take(),
+            Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
+            _ => None,
+        })
     }
 
 }
