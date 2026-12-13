@@ -114,6 +114,34 @@ impl Skin {
             .into_any_element()
     }
 
+    /// Pass only visual values into FileBench. Document contents never
+    /// cross this boundary, including on a live template reload.
+    pub fn reading_style(&self) -> crate::file_bench::registry::ReadingStyle {
+        let layout = self.layout(Region::FileMarkdown);
+        let root = &layout.root;
+        let paragraph = root.find(Slot::Paragraph).map(|node| &node.paint);
+        let ink = |slot| root.find(slot).and_then(|n| n.paint.ink()).map(gpui::rgba);
+        let fill = |slot| {
+            root.find(slot)
+                .and_then(|n| n.paint.background)
+                .map(gpui::rgba)
+        };
+        crate::file_bench::registry::ReadingStyle {
+            paper: root.paint.background.map(gpui::rgba),
+            width: layout.metrics.width,
+            gutter: layout.metrics.gutter,
+            text: ink(Slot::Paragraph),
+            size: paragraph.and_then(|p| p.font_px()),
+            line_height: paragraph.and_then(|p| p.line_px()),
+            heading: ink(Slot::Heading),
+            quote: ink(Slot::Quote),
+            code_text: ink(Slot::CodeBlock),
+            code_background: fill(Slot::CodeBlock),
+            table_text: ink(Slot::Table),
+            table_background: fill(Slot::Table),
+        }
+    }
+
     pub fn width(&self) -> f32 {
         self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
     }
@@ -158,10 +186,14 @@ impl TemplateStore {
             .collect()
     }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
-        choice
-            .and_then(|id| self.catalog.bundles.get(id))
+        self.studio
+            .previewing()
+            .then(|| self.catalog.bundles.get(super::studio::ID))
+            .flatten()
             .filter(|b| b.themed)
-            .map(|b| b.skin.clone())
+            .or_else(|| choice.and_then(|id| self.catalog.bundles.get(id)))
+            .filter(|b| b.themed)
+            .map(|b| b.appearance(self.dark).clone())
             .unwrap_or_else(official)
     }
     pub fn panels(&self) -> Vec<(String, String)> {
@@ -172,12 +204,23 @@ impl TemplateStore {
             .collect()
     }
     pub fn panel(&self, package: &str, id: &str) -> Option<Arc<Skin>> {
-        let b = &self.catalog.bundles.get(package)?.skin;
+        let b = self.catalog.bundles.get(package)?.appearance(self.dark);
         b.panels.contains_key(id).then(|| b.clone())
     }
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct Installed {
+    pub manifest: blake3::Hash,
     pub themed: bool,
     pub skin: Arc<Skin>,
+    pub dark: Option<(super::Views, Arc<Skin>)>,
+}
+impl Installed {
+    fn appearance(&self, dark: bool) -> &Arc<Skin> {
+        if dark && let Some((_, skin)) = &self.dark {
+            skin
+        } else {
+            &self.skin
+        }
+    }
 }

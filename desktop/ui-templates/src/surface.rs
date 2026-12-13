@@ -29,6 +29,7 @@ pub enum Region {
     FileCard,
     FileTree,
     FileState,
+    FileMarkdown,
     Preview,
     Screen,
     ScreenActivation,
@@ -48,9 +49,12 @@ impl Region {
             Self::ChatCard => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
             Self::Drawer => "context_drawer",
-            Self::Files | Self::FileCard | Self::FileTree | Self::FileState | Self::Preview => {
-                "context_drawer/files"
-            }
+            Self::Files
+            | Self::FileCard
+            | Self::FileTree
+            | Self::FileState
+            | Self::FileMarkdown
+            | Self::Preview => "context_drawer/files",
             Self::Screen | Self::ScreenActivation => "context_drawer/screen",
             Self::Browser => "context_drawer/browser",
             Self::Git | Self::History | Self::Record => "context_drawer/history",
@@ -72,6 +76,7 @@ impl Region {
             ("context_drawer/files", "tree") => FileTree,
             ("context_drawer/files", "state") => FileState,
             ("context_drawer/files", "preview") => Preview,
+            ("context_drawer/files", "markdown") => FileMarkdown,
             ("context_drawer/screen", "layout") => Screen,
             ("context_drawer/screen", "activation") => ScreenActivation,
             ("context_drawer/browser", "layout") => Browser,
@@ -251,6 +256,23 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub states: ButtonColors,
 }
+impl Slot {
+    fn accepts_text(self, region: Region) -> bool {
+        use Slot::*;
+        matches!(
+            self,
+            Text | Clock
+                | RunningCount
+                | WaitingCount
+                | Identity
+                | Indicator
+                | Quote
+                | Heading
+                | Paragraph
+        ) || (region == Region::FileMarkdown && matches!(self, CodeBlock | Table))
+    }
+}
+
 impl Node {
     pub fn find(&self, slot: Slot) -> Option<&Self> {
         if self.slot == slot {
@@ -302,8 +324,14 @@ impl Layout {
                 .metrics
                 .width
                 .is_some_and(|w| !(400..=1440).contains(&w))
-            || self.metrics.gutter.is_some_and(|g| g > 40)
-            || (region != Region::Layout && self.metrics != Metrics::default())
+            || match region {
+                Region::Layout => self.metrics.gutter.is_some_and(|g| g > 40),
+                // Leave room for the block drag handle and editable table controls.
+                Region::FileMarkdown => {
+                    self.metrics.gutter.is_some_and(|g| !(24..=64).contains(&g))
+                }
+                _ => self.metrics != Metrics::default(),
+            }
         {
             return Err("invalid template root or column metrics".into());
         }
@@ -374,6 +402,7 @@ impl Layout {
             | Region::ComputerSettings
             | Region::HostTools => self.parts_valid(region, &slots),
             Region::TerminalTheme => false,
+            Region::FileMarkdown => self.reading_style_valid(&leaves),
             Region::Markdown => {
                 !slots.is_empty()
                     && slots.iter().all(|s| {
@@ -454,11 +483,7 @@ impl Node {
             return self.validate_part(r, d, count, out);
         }
         let label = matches!(self.slot, Text | Clock | RunningCount | WaitingCount);
-        let ink = label
-            || matches!(
-                self.slot,
-                Heading | Paragraph | Quote | Indicator | Identity
-            );
+        let ink = self.slot.accepts_text(r);
         let bound = match r {
             Region::Panel => 7,
             Region::Layout => 2,
@@ -702,13 +727,13 @@ impl Widget {
     pub fn export(mut self, region: Region) -> Result<Layout, String> {
         let metrics = std::mem::take(&mut self.metrics);
         let view = Layout {
-            root: self.compile(region == Region::TerminalTheme)?,
+            root: self.compile(region)?,
             metrics,
         };
         view.validate(region)?;
         Ok(view)
     }
-    fn compile(mut self, theme: bool) -> Result<Node, String> {
+    fn compile(mut self, region: Region) -> Result<Node, String> {
         use Slot::*;
         let mut allowed = StyleRefinement::default();
         if self.metrics != Metrics::default() {
@@ -757,18 +782,9 @@ impl Widget {
             paint = Paint::capture(
                 &mut self.style,
                 true,
-                matches!(
-                    self.slot,
-                    Text | Clock
-                        | RunningCount
-                        | WaitingCount
-                        | Identity
-                        | Indicator
-                        | Quote
-                        | Heading
-                        | Paragraph
-                ) || self.slot.ink_part()
-                    || theme,
+                self.slot.accepts_text(region)
+                    || self.slot.ink_part()
+                    || region == Region::TerminalTheme,
             )?;
         }
         if self.style != allowed {
@@ -783,7 +799,7 @@ impl Widget {
             children: self
                 .children
                 .into_iter()
-                .map(|child| child.compile(false))
+                .map(|child| child.compile(region))
                 .collect::<Result<_, _>>()?,
         })
     }

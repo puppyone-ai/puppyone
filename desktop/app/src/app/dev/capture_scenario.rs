@@ -98,6 +98,8 @@ enum Step {
     /// The colour mode (`dark` or `light`), switched while the window runs.
     Mode(bool),
     SidebarLayout(crate::features::settings::LeftSidebarLayout),
+    /// Select an installed, validated data pack. Captures never compile source.
+    WorkbenchTemplate(String),
     /// `hidden-header`: the window without the Header (experimental).
     HiddenHeader,
     /// The pointer moved to a window point.
@@ -260,6 +262,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 }
                 "pack" => Step::Pack(arg.trim().to_owned()),
                 "mode" => Step::Mode(arg.trim() == "dark"),
+                "workbench-template" => Step::WorkbenchTemplate(arg.trim().to_owned()),
                 // `sidebar-layout:<default|computer_rail|computer_grid|machine_sections|two_line>`.
                 "sidebar-layout" => Step::SidebarLayout(
                     serde_json::from_value(serde_json::Value::String(arg.trim().to_owned()))
@@ -827,6 +830,12 @@ impl Shell {
                     .store
                     .update(cx, |p, cx| p.change(|p| p.theme_mode = mode, cx))
             }
+            Step::WorkbenchTemplate(name) => self.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = Some(name.clone()),
+                    cx,
+                )
+            }),
             Step::SidebarLayout(layout) => {
                 let layout = *layout;
                 self.prefs.store.update(cx, |p, cx| {

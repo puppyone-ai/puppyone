@@ -350,6 +350,19 @@ impl ViewerSurface for TextSurface {
         });
     }
 
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        if self
+            .editor
+            .read(cx)
+            .extension::<MarkdownExtension>()
+            .is_some_and(|ext| ext.reading_style != style)
+        {
+            self.editor.update(cx, |view, cx| {
+                view.dispatch(config_transaction(style), cx);
+            });
+        }
+    }
+
     fn set_chrome_inset(&self, top: f32, cx: &mut App) {
         self.editor.update(cx, |e, cx| e.set_chrome_inset(top, cx));
     }

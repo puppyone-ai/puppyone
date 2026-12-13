@@ -18,6 +18,29 @@ fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestC
     (view, cx)
 }
 
+/// Appearance also contains template authoring controls. GPUI can report a
+/// painted button below the scroll clip, so bring it into the middle of
+/// the page with real wheel events before sending the pointer click.
+fn sidebar_setting(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    let size = cx.update(|w, _| w.viewport_size());
+    let center = point(size.width / 2., size.height / 2.);
+    let locate = |cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing sidebar setting {selector}"))
+    };
+    let mut button = locate(cx);
+    for _ in 0..4 {
+        if button.bottom() <= size.height * 0.7 {
+            break;
+        }
+        wheel_down(cx, center);
+        cx.run_until_parked();
+        draw(cx);
+        button = locate(cx);
+    }
+    button
+}
+
 #[gpui::test]
 fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
     use crate::features::settings::LeftSidebarLayout;
@@ -3533,9 +3556,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
-    let badge_seg = cx
-        .debug_bounds("experimental-left-sidebar-card-mark-badge")
-        .expect("Badge option painted under Appearance › ADE sidebar");
+    let badge_seg = sidebar_setting(cx, "experimental-left-sidebar-card-mark-badge");
     cx.simulate_click(badge_seg.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
@@ -3587,9 +3608,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
-    let minimap_seg = cx
-        .debug_bounds("experimental-left-sidebar-card-mark-minimap")
-        .expect("Split minimap (Default) option painted under Left Sidebar Features");
+    let minimap_seg = sidebar_setting(cx, "experimental-left-sidebar-card-mark-minimap");
     cx.simulate_click(minimap_seg.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
@@ -4646,7 +4665,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
             view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
             cx.run_until_parked();
             draw(cx);
-            let seg = cx.debug_bounds(selector).expect("layout button");
+            let seg = sidebar_setting(cx, selector);
             cx.simulate_click(seg.center(), Modifiers::none());
             cx.run_until_parked();
             command(view, cx, Command::Escape);
@@ -4737,9 +4756,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
         cx.run_until_parked();
         draw(cx);
-        let seg = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("expected the ADE sidebar layout button `{selector}` on Appearance"));
+        let seg = sidebar_setting(cx, selector);
         cx.simulate_click(seg.center(), Modifiers::none());
         cx.run_until_parked();
         command(view, cx, Command::Escape);
@@ -5918,9 +5935,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
-    let rail = cx
-        .debug_bounds("experimental-left-sidebar-layout-computer-rail")
-        .unwrap();
+    let rail = sidebar_setting(cx, "experimental-left-sidebar-layout-computer-rail");
     cx.simulate_click(rail.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);

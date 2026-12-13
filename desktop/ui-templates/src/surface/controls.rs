@@ -163,6 +163,31 @@ impl Slot {
     }
 }
 impl Layout {
+    // The document supplies its text, hierarchy and controls. Every child
+    // styles one existing element type. Order never changes the document.
+    pub(super) fn reading_style_valid(&self, slots: &[Slot]) -> bool {
+        use Slot::*;
+        self.root.gap == 0
+            && self.root.paint.background_only()
+            && self.root.children.iter().all(|n| {
+                let p = &n.paint;
+                slots.iter().filter(|&&s| s == n.slot).count() == 1
+                    && p.ink().is_none_or(|rgba| rgba & 0xff != 0)
+                    && match n.slot {
+                        Paragraph => {
+                            p.paragraph_only()
+                                && p.font_px().is_none_or(|size| (12..=24).contains(&size))
+                                && p.line_px().is_none_or(|h| {
+                                    (p.font_px().unwrap_or(16) + 2..=48).contains(&h)
+                                })
+                        }
+                        Heading | Quote => p.colors_only() && p.background.is_none(),
+                        CodeBlock | Table => p.colors_only(),
+                        _ => false,
+                    }
+            })
+    }
+
     pub(super) fn validate_theme(&self) -> Result<(), String> {
         let n = &self.root;
         let p = &n.paint;

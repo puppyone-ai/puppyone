@@ -194,6 +194,7 @@ pub struct DocumentEditor {
     /// Chrome floating over the document's top (a file window's title bar);
     /// every surface it shows keeps that room at rest.
     chrome_inset: f32,
+    reading_style: registry::ReadingStyle,
     pub pane_drag: Option<crate::file_bench::workbench::pane::PaneDrag>,
     session: Option<Session>,
     surface: Option<Box<dyn ViewerSurface>>,
@@ -232,6 +233,12 @@ impl EventEmitter<ClientMessage> for DocumentEditor {}
 
 impl DocumentEditor {
     #[cfg(feature = "test-support")]
+    pub fn editor_paper_for_test(&self, cx: &App) -> Option<Rgba> {
+        let editor = self.surface.as_ref()?.as_test_probe()?.editor_view()?;
+        Some(editor.read(cx).surface().background)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn csv_editor(&self) -> Option<Entity<crate::file_bench::viewers::csv::CsvEditor>> {
         self.surface.as_ref()?.as_test_probe()?.csv_editor()
     }
@@ -256,6 +263,7 @@ impl DocumentEditor {
             workbench: false,
             file_mode: false,
             chrome_inset: 0.,
+            reading_style: Default::default(),
             read_only: false,
             pane_drag: None,
             session: None,
@@ -654,6 +662,7 @@ impl DocumentEditor {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             surface.set_reference_context(refs, cx);
             surface.set_chrome_inset(inset, cx);
+            surface.set_reading_style(self.reading_style, cx);
         }));
         let host = cx.weak_entity();
         let input_id = id.to_owned();
@@ -1210,6 +1219,20 @@ impl DocumentEditor {
         self.apply_gate(window, cx);
         cx.notify();
         replies
+    }
+
+    /// Keep the presentation local to this host, including a newly bound surface.
+    pub fn set_reading_style(&mut self, style: registry::ReadingStyle, cx: &mut Context<Self>) {
+        if self.reading_style == style {
+            return;
+        }
+        self.reading_style = style;
+        if let Some(surface) = &self.surface
+            && let Err(payload) =
+                catch_unwind(AssertUnwindSafe(|| surface.set_reading_style(style, cx)))
+        {
+            self.degrade_to_faulted("set_reading_style", panic_payload_summary(payload), cx);
+        }
     }
 
     /// See `chrome_inset`.

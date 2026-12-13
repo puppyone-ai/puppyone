@@ -116,6 +116,7 @@ impl WindowPreferences {
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
             .apply(Some(window), cx);
+        crate::features::ui_templates::sync_appearance(cx);
         let code = crate::localization::resolve_preference(
             &p.locale,
             crate::platform::environment::system_languages(),
@@ -151,5 +152,6 @@ impl WindowPreferences {
         crate::ui::appearance::Appearance::default()
             .with_dark(self.dark)
             .apply(Some(window), cx);
+        crate::features::ui_templates::sync_appearance(cx);
     }
 }

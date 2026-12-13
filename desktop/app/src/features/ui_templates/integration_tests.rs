@@ -300,6 +300,7 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
     mount!("context_drawer/files/tree", FileTree);
     mount!("context_drawer/files/state", FileState);
     mount!("context_drawer/files/preview", Preview);
+    mount!("context_drawer/files/markdown", FileMarkdown);
     mount!("context_drawer/screen/layout", Screen);
     mount!("context_drawer/screen/activation", ScreenActivation);
     mount!("context_drawer/browser/layout", Browser);
@@ -403,4 +404,45 @@ fn nested_drawer_art_reloads_atomically_without_replacing_other_regions() {
         std::os::unix::fs::symlink("other", &orig).unwrap();
         assert!(reload(&mut rev, &repaired).errors.contains_key("part"));
     }
+}
+
+#[test]
+fn nested_drawer_document_only_pack_leaves_chat_and_preview_controls_alone() {
+    use po_ui_templates::{bundle::Bundle, surface::Region};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("reader");
+    fs::create_dir(&dir).unwrap();
+    let mut bundle = Bundle {
+        id: "reader".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    let sample = afterglow_skin();
+    let key = Region::FileMarkdown;
+    bundle.templates.insert(key, sample.layout(key).clone());
+    let manifest = dir.join("manifest.json");
+    fs::write(&manifest, serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let good = scan(root.path(), &Catalog::default()).unwrap();
+    let skin = &good.bundles["reader"].skin;
+    assert_eq!(official().reading_style(), Default::default());
+    assert_eq!(skin.reading_style(), sample.reading_style());
+    assert_eq!(skin.reading_style().width, Some(620));
+    assert_eq!(skin.reading_style().gutter, Some(28));
+    assert!(skin.reading_style().code_text.is_some());
+    assert!(skin.reading_style().table_text.is_some());
+    assert_eq!(skin.reading_style().size, Some(17));
+    assert_eq!(skin.reading_style().line_height, Some(29));
+    for (&region, layout) in &official().layouts {
+        if region != key {
+            assert_eq!(skin.layout(region), layout);
+        }
+    }
+    // A corrupt refresh cannot replace an already installed, valid document skin.
+    bundle
+        .templates
+        .insert(key, sample.layout(Region::Preview).clone());
+    fs::write(&manifest, serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let bad = scan(root.path(), &good).unwrap();
+    assert!(bad.errors.contains_key("reader"));
+    assert!(Arc::ptr_eq(&bad.bundles["reader"].skin, skin));
 }

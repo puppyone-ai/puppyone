@@ -249,6 +249,7 @@ impl EditorArea {
             let mut editor = DocumentEditor::new(cx);
             editor.workbench = true;
             editor.file_mode = file_mode;
+            editor.set_reading_style(self.reading_style, cx);
             editor.pane_drag = Some(crate::file_bench::workbench::pane::PaneDrag {
                 owner,
                 slot,

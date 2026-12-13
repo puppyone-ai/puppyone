@@ -250,6 +250,28 @@
         ]
       }
     },
+    "file_markdown": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "paragraph"
+          },
+          {
+            "slot": "heading"
+          },
+          {
+            "slot": "quote"
+          },
+          {
+            "slot": "code_block"
+          },
+          {
+            "slot": "table"
+          }
+        ]
+      }
+    },
     "preview": {
       "root": {
         "slot": "column",

@@ -314,7 +314,7 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         "official",
     )
     .unwrap();
-    assert_eq!(bundle.templates.len(), 27);
+    assert_eq!(bundle.templates.len(), 28);
     assert_eq!(bundle.sidebar.len(), 5);
     let mut invalid = serde_json::to_value(&bundle).unwrap();
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
@@ -372,6 +372,7 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     }
     {
         compare!("context_drawer/files", preview, Preview);
+        compare!("context_drawer/files", markdown, FileMarkdown);
     }
     {
         compare!("context_drawer/screen", layout, Screen);
@@ -787,5 +788,114 @@ fn untrusted_data_cannot_rebind_a_screen_action_to_another_page() {
             .children[3]
             .slot = slot;
         assert!(Bundle::parse(&encode(&bundle), "monitor").is_err());
+    }
+}
+
+#[test]
+fn drawer_markdown_only_styles_existing_document_elements() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px, rgb};
+    let region = Region::from_source("context_drawer/files", "markdown").unwrap();
+    assert_eq!(region, Region::FileMarkdown);
+    assert_ne!(region, Region::Markdown);
+    let page = markdown()
+        .column_width(px(540.))
+        .gutter(px(28.))
+        .child(table().bg(rgb(0x331133)).text_color(rgb(0xffffff)))
+        .export(region)
+        .unwrap();
+    assert_eq!(page.metrics.width, Some(540));
+    assert_eq!(page.metrics.gutter, Some(28));
+    assert!(
+        markdown()
+            .child(heading().text_color(rgb(0xabcdef)))
+            .export(region)
+            .is_ok()
+    );
+    for bad in [
+        markdown().gutter(px(20.)).child(quote()),
+        markdown().gutter(px(65.)).child(quote()),
+        markdown().column_width(px(300.)).child(heading()),
+        markdown().child(quote().text_color(gpui_kit::rgba(0xabcdef00))),
+        markdown().child(heading().bg(rgb(0x121212))),
+        markdown().child(paragraph().border_1()),
+        markdown().child(text("replace the document")),
+        markdown().child(copy_button()),
+        markdown().child(code_block().child(copy_button())),
+        markdown().child(table().p_1()),
+        markdown().child(quote()).child(quote()),
+        markdown().child(paragraph().text_size(px(11.))),
+        markdown().child(paragraph().text_size(px(20.)).line_height(px(21.))),
+        markdown().child(heading().h(px(30.))),
+        markdown().child(wallpaper("wallpaper.jpg")),
+    ] {
+        assert!(bad.export(region).is_err());
+    }
+    let mut data = markdown().child(quote()).export(region).unwrap();
+    data.root.children[0].slot = Slot::EditorViewport;
+    assert!(data.validate(region).is_err());
+}
+
+#[test]
+fn template_studio_validates_both_modes_as_a_single_contract() {
+    use crate::{
+        bundle::{Adaptive, Bundle},
+        for_appearance, is_dark,
+    };
+    let make = || {
+        let mut b = Bundle {
+            schema_version: 2,
+            id: "ink".into(),
+            ..Default::default()
+        };
+        let mut v = grid();
+        v.machine_header.as_mut().unwrap().height_px = if is_dark() { 38 } else { 32 };
+        b.sidebar.insert("grid".into(), v);
+        b
+    };
+    let mut pair = Adaptive {
+        schema_version: 3,
+        id: "ink".into(),
+        light: for_appearance(false, make),
+        dark: for_appearance(true, make),
+    };
+    assert!(!is_dark());
+    assert_ne!(pair.light, pair.dark);
+    let check = |p: &Adaptive| Adaptive::parse(&serde_json::to_vec(p).unwrap(), "ink");
+    assert!(check(&pair).is_ok());
+    pair.dark.id = "other".into();
+    assert!(check(&pair).is_err());
+    pair.dark.id = "ink".into();
+    pair.dark.sidebar.insert("other".into(), grid());
+    assert!(check(&pair).is_err());
+    pair.dark.sidebar.remove("other");
+    pair.dark
+        .sidebar
+        .get_mut("grid")
+        .unwrap()
+        .machine_header
+        .as_mut()
+        .unwrap()
+        .height_px = 1;
+    assert!(check(&pair).is_err());
+    assert!(crate::bundle::asset_name("../bad").is_err());
+}
+
+#[test]
+fn template_studio_examples_follow_the_export_mode() {
+    use crate::surface::Region;
+    mod files {
+        include!("../examples/ink/context_drawer/files/layout.rs");
+    }
+    mod reading {
+        include!("../examples/ink/context_drawer/files/markdown.rs");
+    }
+    for (key, view) in [
+        (Region::Files, files::view as fn() -> crate::surface::Widget),
+        (Region::FileMarkdown, reading::view),
+    ] {
+        let light = crate::for_appearance(false, view).export(key).unwrap();
+        let dark = crate::for_appearance(true, view).export(key).unwrap();
+        assert_ne!(light.root.paint.background, dark.root.paint.background);
     }
 }

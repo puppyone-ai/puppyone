@@ -70,8 +70,10 @@ pub(super) struct PipelineCache {
 
 pub(super) struct PipelineInput<'a> {
     pub(super) theme: &'a MarkdownTheme,
+    pub(super) reading_style: crate::file_bench::registry::ReadingStyle,
     pub(super) scale: Scale,
     pub(super) theme_key: u64,
+    pub(super) dialect: crate::formats::markdown::MarkdownDialect,
     pub(super) live: bool,
     pub(super) preview: &'a PreviewState,
     pub(super) features: Features,
@@ -80,6 +82,28 @@ pub(super) struct PipelineInput<'a> {
 }
 
 impl PipelineCache {
+    /// Invalidate cached decorations, keeping parsed syntax and block identities.
+    pub(super) fn invalidate_presentation(&mut self) {
+        self.config_epoch = self.config_epoch.wrapping_add(1);
+    }
+
+    /// Both the editor and the incremental renderer must see the same key.
+    pub(super) fn document_key(&self, cfg: &PipelineInput<'_>) -> u64 {
+        let mut h = DefaultHasher::new();
+        (
+            &cfg.preview.features,
+            cfg.live,
+            cfg.dialect,
+            cfg.scale as u8,
+            crate::file_bench::tokens::theme_key(),
+            crate::localization::current().code,
+            self.config_epoch,
+            self.pending_async.is_some(),
+        )
+            .hash(&mut h);
+        h.finish()
+    }
+
     fn resolved_theme(
         &mut self,
         doc: &Buffer,
@@ -92,6 +116,9 @@ impl PipelineCache {
             } else {
                 MarkdownTheme::resolve(dark, cfg.scale)
             };
+        if cfg.live && cfg.reading_style != Default::default() {
+            theme.apply_reading_style(cfg.reading_style);
+        }
         let language = self
             .reading_language
             .resolve_buffer(doc, &crate::localization::current().code);
@@ -375,20 +402,7 @@ impl PipelineCache {
         cfg: &PipelineInput<'_>,
     ) -> Rc<Decorations> {
         let _ = self.adopt_pending_async(state, &cfg.preview.features, cfg.features, false);
-        let doc_key = {
-            let mut h = DefaultHasher::new();
-            (
-                &cfg.preview.features,
-                cfg.live,
-                cfg.scale as u8,
-                crate::file_bench::tokens::theme_key(),
-                crate::localization::current().code,
-                self.config_epoch,
-                self.pending_async.is_some(),
-            )
-                .hash(&mut h);
-            h.finish()
-        };
+        let doc_key = self.document_key(cfg);
 
         if let Some(pending) = self.pending_async.as_ref()
             && pending.revision == state.revision

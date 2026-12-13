@@ -860,8 +860,21 @@ fn check_live_editor(cx: &mut TestAppContext, custom: bool) {
                 s.session.docs.read(cx).active_slot(),
             )
         };
+        let paper =
+            |s: &Shell, cx: &App| s.editor.read(cx).front.read(cx).editor_paper_for_test(cx);
+        let native = view.read_with(cx, paper).unwrap();
         let original = view.read_with(cx, identity);
         let before = cx.debug_bounds("context-preview-back").unwrap();
+        use_afterglow(&view, cx, true);
+        assert_eq!(view.read_with(cx, identity), original);
+        let custom_paper = crate::features::ui_templates::afterglow_skin()
+            .reading_style()
+            .paper
+            .unwrap();
+        assert_ne!(custom_paper, native);
+        assert_eq!(view.read_with(cx, paper), Some(custom_paper));
+        use_afterglow(&view, cx, false);
+        assert_eq!(view.read_with(cx, paper), Some(native));
         use_afterglow(&view, cx, true);
         assert_eq!(view.read_with(cx, identity), original);
         assert!(cx.debug_bounds("context-preview-back").unwrap().top() > before.bottom());

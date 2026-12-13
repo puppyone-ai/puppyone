@@ -669,6 +669,34 @@ pub fn run_observed(
     )
 }
 
+/// Invoke a fixed tool without inheriting the application's credentials.
+pub(super) fn run_clean(
+    executable: &Path,
+    args: &[&str],
+    root: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    environment: &[(&str, &str)],
+) -> Result<Output, String> {
+    run_observed_inner(
+        executable,
+        args,
+        root,
+        None,
+        timeout,
+        cancel,
+        OutputOptions {
+            limits: OutputLimits {
+                stdout: 256 * 1024,
+                stderr: 256 * 1024,
+            },
+            environment,
+        },
+        true,
+        None,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_observed_inner(
     executable: &Path,

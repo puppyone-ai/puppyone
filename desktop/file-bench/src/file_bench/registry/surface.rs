@@ -25,6 +25,24 @@ use gpui::SharedString;
 use gpui::{AnyElement, App, FocusHandle, Subscription, Window};
 use std::rc::Rc;
 
+/// Optional reading styles for an existing surface. These values carry
+/// neither document data nor callbacks. Unspecified values track the app theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReadingStyle {
+    pub paper: Option<gpui::Rgba>,
+    pub width: Option<u16>,
+    pub gutter: Option<u8>,
+    pub text: Option<gpui::Rgba>,
+    pub size: Option<u8>,
+    pub line_height: Option<u8>,
+    pub heading: Option<gpui::Rgba>,
+    pub quote: Option<gpui::Rgba>,
+    pub code_text: Option<gpui::Rgba>,
+    pub code_background: Option<gpui::Rgba>,
+    pub table_text: Option<gpui::Rgba>,
+    pub table_background: Option<gpui::Rgba>,
+}
+
 /// A companion source view delegates undo/redo to its document's one history.
 pub type SurfaceHistory = Rc<dyn Fn(bool, &mut App)>;
 
@@ -211,6 +229,9 @@ pub trait ViewerSurface {
         _cx: &mut App,
     ) {
     }
+    /// Change presentation without recreating a surface or modifying its document.
+    fn set_reading_style(&self, _style: ReadingStyle, _cx: &mut App) {}
+
     /// Notifies the surface whether it is currently visible to the user
     /// (active pane/tab, drawer open, not covered by Homepage or a modal),
     /// allowing animated viewers to pause timers and background decoding

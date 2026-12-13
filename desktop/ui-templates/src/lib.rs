@@ -1,4 +1,5 @@
 //! Data-only desktop templates. Source modules are linked into the author tool only.
+pub mod areas;
 mod author;
 pub mod bundle;
 pub mod package;
@@ -10,3 +11,25 @@ pub mod surface;
 extern crate self as po_ui_templates;
 #[cfg(test)]
 mod unit_tests;
+
+// A trusted Rust author runs twice during export. The app reads data only.
+thread_local! {
+    static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The effective appearance at export time. Omit colors to inherit native ones.
+pub fn is_dark() -> bool {
+    DARK.get()
+}
+
+#[doc(hidden)]
+pub fn for_appearance<T>(dark: bool, render: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DARK.set(self.0);
+        }
+    }
+    let _restore = Restore(DARK.replace(dark));
+    render()
+}
