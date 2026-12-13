@@ -88,6 +88,7 @@ pub(super) struct EditorArea {
     /// Mounted inside a pane that already has its own top header bar
     /// (`inspector-drawer-header`), so headerless mode needs no extra top inset.
     embedded_under_header: bool,
+    reading_style: crate::file_bench::registry::ReadingStyle,
     pub(super) gate: EditorGate,
     /// Context for the empty-project start view (`editor_start.rs`).
     pub(super) start: StartContext,
@@ -200,6 +201,7 @@ impl EditorArea {
             weak: cx.weak_entity(),
             file_mode: false,
             embedded_under_header: false,
+            reading_style: Default::default(),
             gate: EditorGate::default(),
             start: StartContext::default(),
             front,
@@ -216,6 +218,21 @@ impl EditorArea {
             split_bounds: Default::default(),
         }
     }
+    /// Apply drawer styles to retained hosts as well as the active tab.
+    pub fn set_reading_style(
+        &mut self,
+        style: crate::file_bench::registry::ReadingStyle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reading_style == style {
+            return;
+        }
+        self.reading_style = style;
+        for host in self.hosts.values() {
+            host.update(cx, |editor, cx| editor.set_reading_style(style, cx));
+        }
+    }
+
     /// A file window's editors have no workspace around them.
     pub fn set_file_mode(&mut self, file_mode: bool) {
         self.file_mode = file_mode;

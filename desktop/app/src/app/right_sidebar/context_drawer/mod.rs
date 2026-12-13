@@ -259,6 +259,14 @@ impl ContextDrawer {
         );
         bind!(host_tools, HostTools, changed(HostTools));
         bind!(cloud_screen, Screen, changed(Screen) || changed(Drawer));
+        let reading_style = if active == Some(Surface::Preview) {
+            skin.reading_style()
+        } else {
+            Default::default()
+        };
+        self.context
+            .editor
+            .update(cx, |editor, cx| editor.set_reading_style(reading_style, cx));
     }
 
     pub fn set_surface(&mut self, surface: Surface, agent_shell: bool, cx: &mut Context<Self>) {

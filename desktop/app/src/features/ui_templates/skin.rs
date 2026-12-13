@@ -114,6 +114,34 @@ impl Skin {
             .into_any_element()
     }
 
+    /// Pass only visual values into FileBench. Document contents never
+    /// cross this boundary, including on a live template reload.
+    pub fn reading_style(&self) -> crate::file_bench::registry::ReadingStyle {
+        let layout = self.layout(Region::FileMarkdown);
+        let root = &layout.root;
+        let paragraph = root.find(Slot::Paragraph).map(|node| &node.paint);
+        let ink = |slot| root.find(slot).and_then(|n| n.paint.ink()).map(gpui::rgba);
+        let fill = |slot| {
+            root.find(slot)
+                .and_then(|n| n.paint.background)
+                .map(gpui::rgba)
+        };
+        crate::file_bench::registry::ReadingStyle {
+            paper: root.paint.background.map(gpui::rgba),
+            width: layout.metrics.width,
+            gutter: layout.metrics.gutter,
+            text: ink(Slot::Paragraph),
+            size: paragraph.and_then(|p| p.font_px()),
+            line_height: paragraph.and_then(|p| p.line_px()),
+            heading: ink(Slot::Heading),
+            quote: ink(Slot::Quote),
+            code_text: ink(Slot::CodeBlock),
+            code_background: fill(Slot::CodeBlock),
+            table_text: ink(Slot::Table),
+            table_background: fill(Slot::Table),
+        }
+    }
+
     pub fn width(&self) -> f32 {
         self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
     }
