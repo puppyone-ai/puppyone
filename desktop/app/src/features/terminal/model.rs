@@ -97,10 +97,32 @@ impl Default for Grid {
     }
 }
 impl Grid {
-    pub(super) fn measure(window: &Window, cx: &App) -> Self {
+    pub(super) fn measure(
+        window: &Window,
+        cx: &App,
+        layout: &po_ui_templates::surface::Layout,
+    ) -> Self {
         let mut font = crate::ui::fonts::font(crate::typography::fonts::Role::Terminal, cx);
-        font.weight = WEIGHT;
-        let size = crate::theme::ty().right.terminal;
+        if let Some(name) = layout
+            .metrics
+            .terminal
+            .as_ref()
+            .and_then(|opts| opts.family.as_ref())
+        {
+            font = gpui::font(name.clone());
+        }
+        font.weight = layout
+            .root
+            .paint
+            .weight()
+            .map(|v| FontWeight(v as f32))
+            .unwrap_or(WEIGHT);
+        let size = layout
+            .root
+            .paint
+            .font_px()
+            .map(f32::from)
+            .unwrap_or_else(|| crate::theme::ty().right.terminal);
         let text = window.text_system();
         let id = text.resolve_font(&font);
         let advance = text
@@ -109,8 +131,16 @@ impl Grid {
             .unwrap_or(size * 0.6);
         let ascent = f32::from(text.ascent(id, px(size)));
         let descent = f32::from(text.descent(id, px(size))).abs();
-        let (cell_w, cell_h, baseline) =
+        let (cell_w, measured, base) =
             cell_metrics(advance, ascent, descent, window.scale_factor());
+        let cell_h = layout
+            .root
+            .paint
+            .line_px()
+            .map(f32::from)
+            .unwrap_or_default()
+            .max(measured);
+        let baseline = base + ((cell_h - measured) * 0.5).floor();
         Self {
             font,
             size,

@@ -1083,6 +1083,7 @@ impl Sessions {
                 }
             }
             AgentBenchEvent::GlobalPanesResized => self.keep_sizes(cx),
+            AgentBenchEvent::NewTerminalBeside(tab) => self.terminal_beside(*tab, window, cx),
             AgentBenchEvent::Split { tab, edge } => self.new_beside(*tab, *edge, window, cx),
             AgentBenchEvent::Close(tab) => self.close_pane(*tab, window, cx),
             AgentBenchEvent::ForkCloudTask {
@@ -1544,6 +1545,62 @@ impl Sessions {
                 self.library.remove(&card_id);
                 cx.notify();
             }
+        }
+    }
+
+    /// Resolve the actual tab at click time. Never take a directory, command,
+    /// remote identity or process id from an installed template.
+    fn terminal_beside(&mut self, tab: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.session_of_tab(tab) else {
+            return;
+        };
+        let Some(card) = self.library.card_of(&source) else {
+            return;
+        };
+        if self.shown() != Some(card.id.as_str())
+            || card.sessions.len() >= CARD_SESSIONS
+            || !card
+                .sessions
+                .iter()
+                .any(|s| s.id == source && s.machine() == Machine::Local)
+        {
+            return;
+        }
+        let card = card.id.clone();
+        let Some(root) = self.workbench.read(cx).tab_root(tab).cloned() else {
+            return;
+        };
+        if !self
+            .workbench
+            .read(cx)
+            .can_create_for(&root, ItemKind::Terminal)
+        {
+            return;
+        }
+        let item = RetainedItem::Terminal {
+            title: crate::features::terminal::path_label(&root),
+            runtime: None,
+        };
+        let mut session = Session::draft(Some(root.clone()));
+        session.saved = Some(item.clone());
+        let id = session.id.clone();
+        if !self
+            .library
+            .add_session(&card, session, Some((&source, Edge::Right)))
+        {
+            return;
+        }
+        if let Some((_, new_tab)) = self
+            .workbench
+            .update(cx, |w, cx| w.open_retained(root, item, window, cx))
+        {
+            self.live.insert(
+                id.clone(),
+                Live::new(new_tab, State::Terminal(state::TerminalState::Starting)),
+            );
+            self.show_card(&card, Some(id), window, cx);
+        } else {
+            self.library.remove_session(&id);
         }
     }
 

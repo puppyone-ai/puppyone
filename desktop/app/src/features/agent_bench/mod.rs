@@ -177,6 +177,8 @@ pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome
 #[derive(Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
 pub enum AgentBenchEvent {
+    /// The specific, still-present local terminal requested a sibling.
+    NewTerminalBeside(Id),
     OpenModelConnections,
     /// A chat asked for the account (`onOpenAccount`).
     OpenAccount,
@@ -545,5 +547,26 @@ impl AgentBench {
     }
     fn project_mut(&mut self) -> Option<&mut Project> {
         self.root.as_ref().and_then(|r| self.projects.get_mut(r))
+    }
+}
+
+impl AgentBench {
+    pub(crate) fn request_terminal_beside(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        if !self.is_showing_global() {
+            return;
+        }
+        let Some(project) = self.project() else {
+            return;
+        };
+        for group in project.layout.groups.values() {
+            let Some(tab) = group.active else { continue };
+            if let Some(Content::Item { item, .. }) = project.content.get(&tab)
+                && item.kind() == ItemKind::Terminal
+                && item.view().entity_id() == view
+            {
+                cx.emit(AgentBenchEvent::NewTerminalBeside(tab));
+                break;
+            }
+        }
     }
 }

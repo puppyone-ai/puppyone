@@ -467,3 +467,114 @@ fn a_color_only_theme_change_keeps_the_grid_and_the_pty_size(cx: &mut TestAppCon
         grid
     );
 }
+
+#[gpui::test]
+fn afterglow_terminal_preserves_the_bridge_and_wide_cells_across_skin_changes(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::ui_templates::{afterglow_skin, official};
+    let slot = Rc::new(RefCell::new(None));
+    let (view, cx) = cx.add_window_view({
+        let slot = slot.clone();
+        move |window, cx| {
+            TerminalView::start(
+                move |wake| {
+                    let (terminal, bridge) = Terminal::bridged(wake);
+                    *slot.borrow_mut() = Some(bridge);
+                    terminal
+                },
+                false,
+                window,
+                cx,
+            )
+        }
+    });
+    let bridge = slot.borrow_mut().take().unwrap();
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    };
+    draw(cx);
+    let resized = |bridge: &Bridge| {
+        bridge
+            .requests
+            .try_iter()
+            .filter(|r| matches!(r, Request::Resize(_, _)))
+            .count()
+    };
+    assert!(resized(&bridge) > 0, "the first frame fits the PTY");
+    let grid = view.read_with(cx, |s, _| {
+        (s.grid.cell_w, s.grid.cell_h, s.parser.screen().size())
+    });
+
+    bridge
+        .outlet
+        .send(Event::Data("中文 abc".as_bytes().to_vec()));
+    cx.run_until_parked();
+    let mut color_only = official().layouts.clone();
+    color_only.insert(
+        Region::Terminal,
+        po_ui_templates::surface::terminal_page()
+            .bg(rgb(0x131420))
+            .child(po_ui_templates::surface::terminal_grid())
+            .export(Region::Terminal)
+            .unwrap(),
+    );
+    let color_only = std::sync::Arc::new(Skin {
+        layouts: color_only,
+        ..Default::default()
+    });
+    view.update(cx, |s, cx| s.apply_skin(color_only, "scratch", false, cx));
+    draw(cx);
+    assert_eq!(resized(&bridge), 0);
+    view.update(cx, |s, cx| {
+        s.apply_skin(afterglow_skin(), "scratch", false, cx)
+    });
+    draw(cx);
+    assert!(resized(&bridge) > 0);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.grid.size, 14.);
+        assert!(s.grid.cell_h >= 21.);
+        assert_eq!(s.screen_text(), "中文 abc");
+        assert!(s.parser.screen().cell(0, 1).unwrap().is_wide_continuation());
+        let palette = s.terminal_palette(cx.palette());
+        assert_eq!(palette.terminal_fg, rgb(0xfff5dd));
+        assert_eq!(palette.ansi[1], rgb(0xff7597));
+        assert_eq!(palette.terminal_cursor, rgb(0x69ffee));
+    });
+    bridge.outlet.send(Event::Data(b" still here".to_vec()));
+    cx.run_until_parked();
+    view.update(cx, |s, cx| s.apply_skin(official(), "scratch", false, cx));
+    draw(cx);
+    view.read_with(cx, |s, _| {
+        assert_eq!(s.screen_text(), "中文 abc still here");
+        assert_eq!(
+            (s.grid.cell_w, s.grid.cell_h, s.parser.screen().size()),
+            grid
+        );
+    });
+}
+
+#[gpui::test]
+fn afterglow_only_default_cells_reveal_wallpaper(cx: &mut TestAppContext) {
+    let mut parser = vt100::Parser::new(2, 10, 10);
+    parser.process(b"A\x1b[48;2;5;6;7mB\x1b[0;7mC\x1b[0mD");
+    let mut t = cx.update(|cx| cx.palette());
+    t.canvas = rgb(0x050607);
+    t.terminal_bg = t.canvas;
+    let grid = Grid::default();
+    let bg = |col, selection| {
+        CellPaint::of(&t, &grid, parser.screen(), 0, col, selection, false)
+            .unwrap()
+            .bg
+    };
+    assert_eq!(bg(0, None), None);
+    assert_eq!(bg(1, None), Some(ground(&t)));
+    assert_eq!(bg(2, None), Some(t.terminal_fg));
+    assert_eq!(
+        bg(3, Some(t.terminal_selection)),
+        Some(t.terminal_selection)
+    );
+}
