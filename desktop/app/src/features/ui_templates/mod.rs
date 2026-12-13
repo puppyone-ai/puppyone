@@ -96,6 +96,16 @@ pub struct TemplateStore {
 struct Handle(Entity<TemplateStore>);
 impl Global for Handle {}
 
+#[cfg(test)]
+pub(crate) fn install_for_test(cx: &mut App, root: &std::path::Path) {
+    global(cx).update(cx, |s, cx| {
+        s.catalog = watch::Revision::default()
+            .refresh(root, &s.catalog)
+            .unwrap()
+            .unwrap();
+        cx.notify();
+    });
+}
 pub fn global(cx: &mut App) -> Entity<TemplateStore> {
     if let Some(handle) = cx.try_global::<Handle>() {
         return handle.0.clone();

@@ -504,7 +504,27 @@ impl AgentBench {
                 updates.push((item.clone(), presented, command_target));
             }
         }
+        // Expose only aggregates from visible chats on the same card. No payloads or paths.
+        let mut counts = (0, 0);
+        if updates
+            .iter()
+            .any(|(item, shown, _)| *shown && item.kind() == ItemKind::Panel)
+        {
+            for (item, shown, _) in &updates {
+                if *shown && item.kind() == ItemKind::Chat {
+                    let snapshot = item.snapshot(cx);
+                    if snapshot.waiting {
+                        counts.1 += 1;
+                    } else if snapshot.running {
+                        counts.0 += 1;
+                    }
+                }
+            }
+        }
         for (item, presented, command_target) in updates {
+            if presented && item.kind() == ItemKind::Panel {
+                item.set_card_activity(counts, cx);
+            }
             if presented {
                 item.set_skin(self.active_skin(), cx);
             }

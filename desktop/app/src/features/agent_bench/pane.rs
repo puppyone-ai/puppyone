@@ -169,7 +169,7 @@ impl AgentBench {
                         item.provider_icon_key()
                             .unwrap_or_else(|| SHELL_MARK.to_owned()),
                     ),
-                    RetainedItem::Launcher => None,
+                    RetainedItem::Launcher | RetainedItem::Panel { .. } => None,
                 };
                 (icon, item.title().into())
             }

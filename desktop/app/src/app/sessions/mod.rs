@@ -757,6 +757,7 @@ impl Sessions {
                 item.provider_icon_key()
                     .unwrap_or_else(|| SHELL_MARK.to_owned()),
             ),
+            Some(RetainedItem::Panel { .. }) => None,
             _ => self.launcher.read(cx).draft_icon_key(),
         }
     }
@@ -1013,8 +1014,9 @@ impl Sessions {
         let Some(card) = self.library.card_of(&id).map(|c| c.id.clone()) else {
             return cx.notify();
         };
-        let goes =
-            live.state.is_terminal() || self.library.session(&id).is_some_and(Session::is_draft);
+        let goes = matches!(live.state, State::Panel)
+            || live.state.is_terminal()
+            || self.library.session(&id).is_some_and(Session::is_draft);
         if goes {
             self.library.remove_session(&id);
             self.unread.remove(&id);
@@ -1266,6 +1268,26 @@ impl Sessions {
                 self.library.remove_session(&session.id);
                 continue;
             };
+            // A panel is local UI even on a cloud card. Reopening it requires no connection.
+            if matches!(&item, RetainedItem::Panel { .. }) {
+                let root = match (
+                    &session.cloud_project,
+                    &session.remote_device,
+                    &session.remote_folder,
+                ) {
+                    (Some(project), _, _) => Machine::cloud_tab_root(project),
+                    (_, Some(device), Some(folder)) => Machine::remote_tab_root(device, folder),
+                    _ => session.folder.clone().unwrap_or_else(|| home.clone()),
+                };
+                if let Some((_, tab)) = self
+                    .workbench
+                    .update(cx, |w, cx| w.open_retained(root, item, window, cx))
+                {
+                    self.live
+                        .insert(session.id.clone(), Live::new(tab, State::Panel));
+                }
+                continue;
+            }
             if let Some(project_id) = &session.cloud_project {
                 let chat_plane_ready = self
                     .launcher
@@ -1603,6 +1625,15 @@ impl Sessions {
             .is_some_and(|l| l.state.is_terminal())
         {
             self.close_terminal(&session, cx);
+        } else if self
+            .live
+            .get(&session)
+            .is_some_and(|l| l.state == State::Panel)
+        {
+            self.workbench.update(cx, |w, cx| w.close_tab(tab, cx));
+            if !shared {
+                self.new_session(None, window, cx);
+            }
         } else if !self.has_started(&session) {
             // The new conversation the window rests on has nowhere to go.
             if shared {
@@ -2153,10 +2184,8 @@ impl Sessions {
         let mut session = Session::draft(folder);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::contract::runtime::Runtime::from_static(
-                "codex",
-            )
-            .to_provider_id(),
+            runtime: crate::agent::contract::runtime::Runtime::from_static("codex")
+                .to_provider_id(),
             thread: Some(format!("thread-{title}")),
             title: title.into(),
             runtime_id: Some("codex".into()),
@@ -2265,8 +2294,7 @@ impl Sessions {
         let mut session = Session::cloud_draft(project_id);
         session.title = title.into();
         session.saved = Some(RetainedItem::Chat {
-            runtime: crate::agent::contract::runtime::Runtime::PUPPYONE
-                .to_provider_id(),
+            runtime: crate::agent::contract::runtime::Runtime::PUPPYONE.to_provider_id(),
             thread: Some(session_id.into()),
             title: title.into(),
             runtime_id: Some(crate::features::cloud::agent_compute::built_in_agent()),
@@ -2323,7 +2351,7 @@ fn follow_tab(
         .flatten()
         .filter(|item| match item {
             RetainedItem::Chat { thread, .. } => thread.is_some(),
-            RetainedItem::Terminal { .. } => true,
+            RetainedItem::Terminal { .. } | RetainedItem::Panel { .. } => true,
             RetainedItem::Launcher => false,
         });
     if let Some(item) = saved

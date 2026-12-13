@@ -43,6 +43,16 @@ impl AgentBench {
                     .color(fg)
                     .into_any_element()
             }
+            Content::Retained(RetainedItem::Panel { .. }) => Icon::new("layout-grid")
+                .small()
+                .color(fg)
+                .into_any_element(),
+            Content::Item { item, .. } if item.kind() == ItemKind::Panel => {
+                Icon::new("layout-grid")
+                    .small()
+                    .color(fg)
+                    .into_any_element()
+            }
             Content::Retained(item @ RetainedItem::Chat { .. }) => {
                 let mark = item
                     .provider_icon_key()

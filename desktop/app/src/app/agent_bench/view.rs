@@ -745,6 +745,7 @@ impl AgentBenchLauncher {
                 .child(message.to_owned())
         });
 
+        let panel_picker = tab.filter(|_| context.global).and_then(|tab| self.panel_picker(group, tab, cx));
         let terminal_switch = (context.global || context.ade_view)
             .then(|| self.render_terminal_switch(slot, group, tab, cloud, terminals, cx))
             .flatten();
@@ -848,5 +849,6 @@ impl AgentBenchLauncher {
                 &scroll,
             ))
             .children(terminal_switch)
+            .children(panel_picker)
     }
 }

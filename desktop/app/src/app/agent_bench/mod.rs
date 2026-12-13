@@ -22,6 +22,7 @@ mod kernel;
 mod lab;
 mod machine_pool;
 mod new_machine;
+mod panels;
 mod pending;
 mod place;
 mod provider_popover;
@@ -3056,6 +3057,9 @@ impl AgentBenchLauncher {
                 window,
                 cx,
             ))),
+            RetainedItem::Panel { package, panel, instance } => {
+                Ok(self.panel_item(root, package, panel, instance, cx))
+            }
             RetainedItem::Launcher => Err("A launcher has no item.".into()),
         }
     }

@@ -72,6 +72,12 @@ fn packed(c: Hsla) -> Result<u32, String> {
 }
 
 impl Paint {
+    pub fn without_background(&self) -> Self {
+        Self {
+            background: None,
+            ..self.clone()
+        }
+    }
     pub fn horizontal_inset(&self) -> u16 {
         u16::from(self.padding[1]) + u16::from(self.padding[3]) + 2 * u16::from(self.border)
     }

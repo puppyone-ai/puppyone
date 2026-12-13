@@ -33,6 +33,7 @@ pub enum TerminalState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
+    Panel,
     Agent(AgentState),
     Terminal(TerminalState),
 }
@@ -41,6 +42,7 @@ impl State {
     /// How the session in `tab` stands.
     pub fn of(tab: &GlobalTab) -> Self {
         match tab.kind {
+            Some(ItemKind::Panel) => Self::Panel,
             None => Self::Agent(AgentState::Draft),
             Some(ItemKind::Chat) => Self::Agent(if tab.waiting {
                 AgentState::Waiting
@@ -65,6 +67,7 @@ impl State {
         match item {
             RetainedItem::Terminal { .. } => Self::Terminal(TerminalState::Starting),
             RetainedItem::Chat { .. } => Self::Agent(AgentState::Idle),
+            RetainedItem::Panel { .. } => Self::Panel,
             RetainedItem::Launcher => Self::Agent(AgentState::Draft),
         }
     }

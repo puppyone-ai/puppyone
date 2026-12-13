@@ -6025,3 +6025,87 @@ fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
 }
+
+#[gpui::test]
+fn community_panel_keeps_its_tab_across_reload_and_removal(cx: &mut TestAppContext) {
+    use crate::features::{
+        agent_bench::{ItemKind, RetainedItem},
+        ui_templates::install_for_test,
+    };
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let tmp = tempfile::tempdir().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("desk");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut b = Bundle {
+        id: "desk".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    b.panels.insert(
+        "time".into(),
+        panel()
+            .child(local_time())
+            .child(toggle_details())
+            .child(details().child(running_count()).child(waiting_count()))
+            .child(new_chat_button())
+            .export(Region::Panel)
+            .unwrap(),
+    );
+    std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        install_for_test(cx, tmp.path())
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let (wb, launcher, sessions) = view.read_with(cx, |s, _| {
+        (
+            s.agent.bench.clone(),
+            s.agent.launcher.clone(),
+            s.agent.sessions.clone(),
+        )
+    });
+    let tab = wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    assert!(cx.debug_bounds("launcher-panel-picker").is_some());
+    view.update_in(cx, |_, window, cx| {
+        launcher.update(cx, |l, cx| {
+            l.open_panel(tab.group.unwrap(), tab.tab, "desk", "time", window, cx)
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let saved = wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    assert_eq!(saved.kind, Some(ItemKind::Panel));
+    assert!(
+        matches!(&saved.retained,Some(RetainedItem::Panel{panel,instance,..}) if panel=="time"&&!instance.is_empty())
+    );
+    assert_eq!(sessions.read_with(cx, |s, _| s.rows_for_test()).len(), 1);
+    assert!(cx.debug_bounds("panel-Clock").is_some());
+    assert!(cx.debug_bounds("panel-RunningCount").is_none());
+    let point = cx.debug_bounds("panel-toggle").unwrap().center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-RunningCount").is_some());
+    cx.update(|_, cx| install_for_test(cx, empty.path()));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-missing").is_some());
+    cx.update(|_, cx| install_for_test(cx, tmp.path()));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("panel-WaitingCount").is_some());
+    assert_eq!(
+        wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].retained.clone()),
+        saved.retained
+    );
+    let point = cx.debug_bounds("panel-open-chat").unwrap().center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(wb.read_with(cx, |w, _| w.active_blank_launcher().is_some()));
+    assert_eq!(sessions.read_with(cx, |s, _| s.rows_for_test()).len(), 1);
+}

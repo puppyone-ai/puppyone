@@ -13,14 +13,15 @@ use gpui::{AnyElement, AnyView, App, Context, Rgba, Subscription, Window};
 pub enum ItemKind {
     Chat,
     Terminal,
+    Panel,
 }
 
 impl ItemKind {
-    /// `maximumItems`: 8 Agent Chats and 32 terminals per project.
+    /// `maximumItems`: 8 Agent Chats, 32 terminals and 32 panels per project.
     pub fn maximum_items(self) -> usize {
         match self {
             Self::Chat => 8,
-            Self::Terminal => 32,
+            Self::Terminal | Self::Panel => 32,
         }
     }
 
@@ -29,7 +30,7 @@ impl ItemKind {
     pub fn minimum_size(self) -> (f32, f32) {
         match self {
             Self::Chat => (280., 260.),
-            Self::Terminal => (188., 196.),
+            Self::Terminal | Self::Panel => (188., 196.),
         }
     }
 }
@@ -90,6 +91,7 @@ pub trait AgentBenchItem {
     fn snapshot(&self, cx: &App) -> ItemSnapshot;
     /// The item's content view.
     fn view(&self) -> AnyView;
+    fn set_card_activity(&self, _counts: (usize, usize), _cx: &mut App) {}
     fn set_skin(&self, _skin: std::sync::Arc<crate::features::ui_templates::Skin>, _cx: &mut App) {}
     /// `renderStatus`: the item's own status mark instead of the generic one
     /// drawn from the snapshot.
