@@ -433,7 +433,7 @@ impl AgentBench {
     }
 
     /// Whether the shown project is still restoring its saved tabs.
-    #[cfg(feature = "dev-capture")]
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn loading(&self) -> bool {
         self.project().is_none_or(|p| p.loading)
     }

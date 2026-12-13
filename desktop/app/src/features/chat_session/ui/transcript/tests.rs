@@ -1913,3 +1913,82 @@ fn work_inside_a_reply_sits_in_even_space_and_only_the_answer_has_a_footer(
         "opened, the steps keep the work gap below ({below_open} vs {below})"
     );
 }
+
+#[gpui::test]
+fn turn_template_preserves_both_native_rows_through_streaming_and_revert(cx: &mut TestAppContext) {
+    use po_ui_templates::ui::{self, Overrides, prelude::*};
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    let apply = |view: &Entity<TranscriptView>, cx: &mut VisualTestContext, split: bool| {
+        let mut skin = (*crate::features::ui_templates::official()).clone();
+        if split {
+            let scene = ui::Scene::render(
+                &Default::default(),
+                Overrides {
+                    turn: |ui, t| {
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                column()
+                                    .w(px(210.))
+                                    .child(ui.user_message(t))
+                                    .child(ui.activity(t)),
+                            )
+                            .child(ui.assistant_message(t).flex_1())
+                    },
+                    ..Default::default()
+                },
+            );
+            skin.scene = Some(std::sync::Arc::new(scene));
+        }
+        view.update(cx, |v, cx| v.set_skin(std::sync::Arc::new(skin), cx));
+        draw(cx);
+    };
+    let mut events = vec![
+        json!({"type":"turn.started","turnId":"t1","payload":{"prompt":"Hello"}}),
+        json!({"type":"assistant.delta","turnId":"t1","itemId":"a","payload":{"delta":"Hi there"}}),
+    ];
+    apply(&view, cx, true);
+    show(&view, projected(events.clone()), cx);
+    events.push(json!({"type":"assistant.completed","turnId":"t1","itemId":"a","payload":{"text":"Hi there"}}));
+    events.push(json!({"type":"turn.completed","turnId":"t1","payload":{}}));
+    show(&view, projected(events), cx);
+    let ids = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .rows
+            .iter()
+            .filter(|r| matches!(r.row.kind.as_str(), "assistant" | "user"))
+            .map(|r| r.row.id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(ids.len(), 2);
+    let positions = |cx: &mut VisualTestContext| {
+        ids.iter()
+            .map(|id| {
+                let label = Box::leak(format!("agent-row:{id}").into_boxed_str());
+                cx.debug_bounds(label)
+                    .unwrap_or_else(|| panic!("missing {id}"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let split = positions(cx);
+    assert!(split[1].left() > split[0].left());
+    // Around the composition limit the entire turn must fall back together.
+    view.read_with(cx, |v, _| {
+        let mut model = v.model.borrow_mut();
+        let saved = model.rows.clone();
+        let first = model.rows[0].clone();
+        std::sync::Arc::make_mut(&mut model.rows).resize(64, first.clone());
+        assert_eq!(model.composed_range(63), Some(0..64));
+        std::sync::Arc::make_mut(&mut model.rows).push(first);
+        for index in 0..65 {
+            assert!(model.composed_range(index).is_none());
+        }
+        model.rows = saved;
+    });
+    apply(&view, cx, false);
+    let original = positions(cx);
+    assert_eq!(original[0].left(), original[1].left());
+    assert!(original[1].top() > original[0].top());
+}

@@ -5,6 +5,7 @@ use po_ui_templates::surface::*;
 pub fn view() -> Widget {
     chat_page()
         .column_width(px(680.))
+        .user_messages_left()
         .gutter(px(24.))
         .child(wallpaper("wallpaper.jpg").size_full())
         .child(task_bar())

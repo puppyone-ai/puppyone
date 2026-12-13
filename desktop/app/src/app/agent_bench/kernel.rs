@@ -29,6 +29,8 @@ pub(in crate::app) struct AgentCore {
     /// Row-1 pane bar (tracked so `Shell` updates `agent_main_pane` on header
     /// changes).
     pub bench_has_header: bool,
+    /// Window-local template input and the last validated view.
+    pub(in crate::app) live: crate::app::template_view::Live,
     /// Shared per-frame Row-1 chrome snapshot read by `AgentBench`'s chrome provider.
     pub bench_top_state: Rc<Cell<crate::app::views::TopChromeState>>,
 }
@@ -81,6 +83,7 @@ impl AgentCore {
             sessions,
             sidebar,
             new_machine,
+            live: Default::default(),
             bench_has_header: false,
             bench_top_state: Rc::new(Cell::new(crate::app::views::TopChromeState::default())),
         }

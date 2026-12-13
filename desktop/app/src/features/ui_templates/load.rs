@@ -3,7 +3,8 @@
 use super::{Artwork, Catalog, SidebarView, Views, builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle, IMAGE_LIMIT, PAIR_LIMIT, asset_name},
+    bundle::{Adaptive, Bundle, IMAGE_LIMIT, asset_name},
+    live::{self, Package},
     package::{self, MAX_BYTES, Manifest},
 };
 use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
@@ -90,7 +91,7 @@ fn load_package(
     let dir = directory(root, id)?;
     revision.track(root, format!("{id}/manifest.json"));
     let previous = old.packages.get(id);
-    let data = read(&dir, "manifest.json", PAIR_LIMIT)?;
+    let data = read(&dir, "manifest.json", live::MAX_MANIFEST)?;
     #[derive(serde::Deserialize)]
     struct Version {
         schema_version: u8,
@@ -98,17 +99,25 @@ fn load_package(
     let version = serde_json::from_slice::<Version>(&data)
         .map_err(|e| e.to_string())?
         .schema_version;
-    if version == 2 || version == 3 {
-        return load_bundle(id, &data, version, old, |area, name| {
+    if (2..=4).contains(&version) {
+        return load_bundle(id, &data, version, old, true, |area, name| {
             let mut path = std::path::PathBuf::from(id);
             let mut folder = dir.try_clone().map_err(|e| e.to_string())?;
-            for part in area.split('/') {
+            for part in area.split('/').filter(|p| !p.is_empty()) {
                 path.push(part);
                 revision.track(root, &path);
                 folder = directory(&folder, part)?;
             }
             revision.track(root, path.join(name));
-            read(&folder, name, package::MAX_WALLPAPER_BYTES)
+            read(
+                &folder,
+                name,
+                if area.is_empty() {
+                    live::MAX_MODULE
+                } else {
+                    package::MAX_WALLPAPER_BYTES
+                },
+            )
         });
     }
     let manifest = Manifest::parse(&data, id)?;
@@ -191,9 +200,38 @@ pub(super) fn load_bundle(
     data: &[u8],
     version: u8,
     old: &Catalog,
+    preflight: bool,
     mut asset: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
 ) -> Result<(Views, Option<super::skin::Installed>), String> {
-    let (light, dark) = if version == 3 {
+    let mut program = None;
+    let (light, dark) = if version == 4 {
+        let p = Package::parse(data, id)?;
+        let bytes = asset("", &p.module_name())?;
+        p.verify(&bytes)?;
+        let previous = old
+            .bundles
+            .get(id)
+            .and_then(|b| b.skin.program.as_ref())
+            .filter(|it| it.digest == p.digest);
+        program = Some(if let Some(previous) = previous {
+            previous.clone()
+        } else {
+            if preflight {
+                for dark in [false, true] {
+                    let input = po_ui_templates::ui::Input {
+                        dark,
+                        ..Default::default()
+                    };
+                    live::evaluate(super::scene::worker()?, &bytes, &input)?;
+                }
+            }
+            Arc::new(super::Program {
+                digest: p.digest,
+                module: bytes,
+            })
+        });
+        (p.base.light, Some(p.base.dark))
+    } else if version == 3 {
         let pair = Adaptive::parse(data, id)?;
         (pair.light, Some(pair.dark))
     } else {
@@ -214,13 +252,14 @@ pub(super) fn load_bundle(
     } else {
         None
     };
-    let themed = family.is_some() || !light.templates.is_empty();
+    let themed = program.is_some() || family.is_some() || !light.templates.is_empty();
     let old = old.bundles.get(id);
     let mut total = 0;
     let mut assets = BTreeMap::new();
     let mut resolve =
         |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
             let mut skin = super::Skin {
+                program: program.clone(),
                 layouts: super::official().layouts.clone(),
                 panels: manifest.panels,
                 ..Default::default()
@@ -232,7 +271,7 @@ pub(super) fn load_bundle(
                     skin.art.insert(area, Arc::clone(shared));
                     continue;
                 }
-                let name = if version == 3 {
+                let name = if version >= 3 {
                     asset_name(&digest)?
                 } else {
                     package::WALLPAPER.to_string()

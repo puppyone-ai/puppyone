@@ -12,6 +12,11 @@
 use crate::typography::{Metrics, Scale};
 use gpui::{Rgba, rgb, rgba};
 
+/// Decode the portable view SDK's packed RRGGBBAA values at the GPUI boundary.
+pub fn template_color(value: u32) -> Rgba {
+    rgba(value)
+}
+
 thread_local! {static SCALE: std::cell::Cell<Scale> = const {std::cell::Cell::new(Scale::Medium)};}
 pub fn set_scale(scale: Scale) {
     SCALE.with(|s| s.set(scale));

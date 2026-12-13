@@ -43,6 +43,7 @@ pub(crate) mod right_sidebar;
 mod session;
 mod sessions;
 mod sidebar;
+mod template_view;
 mod user_account;
 mod views;
 mod window_cloud;
@@ -341,6 +342,12 @@ impl Shell {
         .detach();
         cx.observe_window_appearance(window, |s, w, cx| s.apply_appearance(w, cx))
             .detach();
+        cx.observe(&s.agent.sessions, |s, _, cx| {
+            if s.agent.live_enabled() {
+                cx.notify();
+            }
+        })
+        .detach();
         let styles = crate::features::ui_templates::global(cx);
         cx.observe_in(&styles, window, |s, _, w, cx| s.apply_appearance(w, cx)).detach();
         cx.observe_window_bounds(window, Self::window_bounds_changed)
@@ -733,8 +740,11 @@ impl Render for Shell {
         let folder_notices = if !home && !opening { self.folder_notices(cx) } else { Default::default() };
         let layers = if is_agent {
             let preview_open = self.right_shows(Surface::Preview, cx);
+            let selected = self.prefs.store.read(cx).state.experimental.workbench_template.clone();
+            let template = self.agent.template_frame(selected.as_deref(), &frame, window, cx);
             let (layers, has_header) = views::render_ade_shell(
                 views::AdeShellHandles {
+                    template,
                     chrome: &self.chrome,
                     panes: &self.panes,
                     home: &self.home,

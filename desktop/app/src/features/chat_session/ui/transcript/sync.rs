@@ -141,12 +141,16 @@ impl TranscriptView {
             } else {
                 for index in 0..common_prefix {
                     if previous[index].1 != next[index].1 {
-                        self.list.remeasure_items(index..index + 1);
+                        self.list.remeasure_items(m.turn_start(index)..index + 1);
                     }
                 }
                 if common_prefix < previous.len() || common_prefix < next.len() {
                     self.list
                         .splice(common_prefix..previous.len(), next.len() - common_prefix);
+                    if m.skin.turn_layout().is_some() && common_prefix > 0 {
+                        self.list
+                            .remeasure_items(m.turn_start(common_prefix - 1)..common_prefix);
+                    }
                     self.selection.invalidate_cached_rows_from(common_prefix);
                 }
             }
@@ -219,7 +223,7 @@ impl TranscriptView {
     pub(super) fn splice_row(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
         let mut m = self.model.borrow_mut();
         if let Some(index) = m.rows.iter().position(|r| r.row.id == row_id) {
-            self.list.remeasure_items(index..index + 1);
+            self.list.remeasure_items(m.turn_start(index)..index + 1);
             let signature = m.row_signature(index, &m.rows[index]);
             if let Some(entry) = m.row_signatures.get_mut(index) {
                 entry.1 = signature;

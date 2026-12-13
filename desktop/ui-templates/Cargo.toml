@@ -10,6 +10,9 @@ name = "puppyone-template"
 path = "cli/main.rs"
 
 [dependencies]
+puppyone-ui = { path = "../puppyone-ui" }
+wasmi = { version = "0.46", default-features = false, features = ["std"] }
+syn = { version = "2", features = ["full", "parsing"] }
 po-theme = { path = "../../core/theme" }
 blake3 = "1.8"
 # Keep Styled and gpui_kit::base::StyledExt, without UI components and bundled assets.
@@ -18,3 +21,6 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+[dev-dependencies]
+wat = "1"

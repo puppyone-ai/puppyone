@@ -68,6 +68,7 @@ pub(in crate::app) struct TopChromeState {
 /// Shared handles needed to render the complete Agent-first **ADE Shell**
 /// (`WorkspaceView::Agent`).
 pub(super) struct AdeShellHandles<'a> {
+    pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
     pub home: &'a Entity<home::Homepage>,
@@ -295,7 +296,7 @@ pub(super) fn render_ade_shell(
                 .into_any_element(),
         );
     }
-    if !frame.home {
+    if !frame.home && handles.template.standard {
         layers.extend(
             panes::edges(handles.panes, frame.panes, frame.w, 0., true, window, cx)
                 .into_iter()
@@ -423,9 +424,65 @@ fn render_agent_body(
     window: &mut Window,
     cx: &App,
 ) -> (AnyElement, bool) {
-    let bar = frame.headerless.then(|| {
-        chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.)
-    });
+    let bar = frame
+        .headerless
+        .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
+    let template = &handles.template;
+    if !template.standard && !frame.home && !frame.opening {
+        use po_ui_templates::ui::Kind;
+        let mut main = Some(handles.agent_bench.clone().into_any_element());
+        let mut sidebar =
+            Some(AgentSidebarColumn::new(handles.agent_sidebar.clone()).into_any_element());
+        let mut end = frame.panes.end.map(|_| {
+            chrome::seam::end_column(
+                bar,
+                handles.sidebar,
+                frame.opening,
+                frame.headerless,
+                window,
+                cx,
+            )
+            .into_any_element()
+        });
+        let body = crate::features::ui_templates::draw_scene(
+            &template.scene.root,
+            Some((&template.open, template.accent)),
+            |kind| match kind {
+                Kind::Sidebar => sidebar.take(),
+                Kind::Workbench | Kind::Chat(_) => main.take(),
+                Kind::Drawer => end.take(),
+                _ => None,
+            },
+        );
+        let top = if frame.headerless {
+            0.
+        } else {
+            crate::theme::HEADER
+        };
+        let mut root = div()
+            .absolute()
+            .top(px(top))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .overflow_hidden()
+            .child(body);
+        if let Some(drawer) = end {
+            root = root.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(frame.layout.auxiliary.w))
+                    .child(drawer),
+            );
+        }
+        return (
+            root.into_any_element(),
+            handles.agent_bench.read(cx).has_top_header(),
+        );
+    }
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);

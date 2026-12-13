@@ -10,8 +10,15 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct Program {
+    pub digest: String,
+    pub module: Vec<u8>,
+}
+#[derive(Debug, Default, PartialEq, Clone)]
 pub struct Skin {
+    pub(crate) program: Option<Arc<Program>>,
+    pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
     pub(crate) layouts: BTreeMap<Region, Layout>,
     pub(crate) panels: BTreeMap<String, Layout>,
     pub(crate) art: BTreeMap<String, Arc<Artwork>>,
@@ -142,10 +149,50 @@ impl Skin {
         }
     }
 
+    pub(crate) fn chat_layout(&self) -> Option<&po_ui_templates::ui::View> {
+        let chat = &self.scene.as_ref()?.chat;
+        static DEFAULT: LazyLock<po_ui_templates::ui::View> = LazyLock::new(|| {
+            po_ui_templates::ui::Scene::render(&Default::default(), Default::default()).chat
+        });
+        (chat != &*DEFAULT).then_some(chat)
+    }
+    pub(crate) fn stream_style(&self) -> Option<&po_ui_templates::ui::Style> {
+        self.chat_layout()?
+            .find(&po_ui_templates::ui::Kind::Stream)
+            .map(|n| &n.style)
+    }
+    pub(crate) fn composer_width(&self) -> f32 {
+        self.chat_layout().map_or_else(
+            || match self.layout(Region::Layout).metrics.composer_width {
+                Some(0) => 8192.,
+                Some(w) => w as f32,
+                None => self.width(),
+            },
+            |scene| {
+                scene
+                    .find(&po_ui_templates::ui::Kind::Composer)
+                    .and_then(|c| c.style.max_w.or(c.style.w))
+                    .unwrap_or(8192.)
+            },
+        )
+    }
+    pub(crate) fn turn_layout(&self) -> Option<&po_ui_templates::ui::View> {
+        let turn = &self.scene.as_ref()?.turn;
+        static DEFAULT: LazyLock<po_ui_templates::ui::View> = LazyLock::new(|| {
+            po_ui_templates::ui::Scene::render(&Default::default(), Default::default()).turn
+        });
+        (turn != &*DEFAULT).then_some(turn)
+    }
     pub fn width(&self) -> f32 {
+        if let Some(w) = self.stream_style().and_then(|s| s.max_w) {
+            return w.clamp(160., 8192.);
+        }
         self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
     }
     pub fn gutter(&self) -> f32 {
+        if let Some(px) = self.stream_style().and_then(|s| s.gutter) {
+            return px;
+        }
         self.layout(Region::Layout).metrics.gutter.unwrap_or(24) as f32
     }
     pub fn has_background(&self, r: Region) -> bool {
@@ -262,12 +309,8 @@ impl TemplateStore {
             .collect()
     }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
-        self.studio
-            .previewing()
-            .then(|| self.catalog.bundles.get(super::studio::ID))
-            .flatten()
-            .filter(|b| b.themed)
-            .or_else(|| choice.and_then(|id| self.catalog.bundles.get(id)))
+        self.workbench_choice(choice)
+            .and_then(|id| self.catalog.bundles.get(id))
             .filter(|b| b.themed)
             .map(|b| b.appearance(self.dark).clone())
             .unwrap_or_else(official)

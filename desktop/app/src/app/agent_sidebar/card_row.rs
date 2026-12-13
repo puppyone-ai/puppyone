@@ -377,6 +377,17 @@ impl AgentSidebar {
                 Some(el)
             });
             let text_color = t.text;
+            let transparent = root.paint.background.is_some_and(|c| c & 255 == 0);
+            let rest_bg = if transparent {
+                theme::alpha(t.accent, if lit { 0.22 } else { 0. })
+            } else {
+                rest_bg
+            };
+            let hover_bg = if transparent {
+                theme::alpha(t.accent, if lit { 0.28 } else { 0.13 })
+            } else {
+                hover_bg
+            };
             parts::group(root)
                 .id(row_id)
                 .group(row_group.clone())

@@ -19,6 +19,9 @@ mod parts;
 mod presets;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
+pub(crate) use skin::Program;
+mod scene;
+pub(crate) use scene::{ActionHandler, draw as draw_scene, worker as template_worker};
 pub(crate) use skin::{Skin, Style, background, official};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
@@ -101,6 +104,7 @@ pub struct TemplateStore {
     dark: bool,
     studio: studio::Studio,
     error: Option<String>,
+    view_error: Option<String>,
     _monitor: Option<gpui::Task<()>>,
     scanned: bool,
 }
@@ -130,17 +134,7 @@ pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
         return None;
     }
     let store = cx.try_global::<Handle>()?.0.read(cx);
-    let id = if store.studio.previewing()
-        && store
-            .catalog
-            .bundles
-            .get(studio::ID)
-            .is_some_and(|b| b.themed)
-    {
-        studio::ID
-    } else {
-        prefs.experimental.workbench_template.as_deref()?
-    };
+    let id = store.workbench_choice(prefs.experimental.workbench_template.as_deref())?;
     store
         .catalog
         .bundles
@@ -204,13 +198,13 @@ impl TemplateStore {
         self.catalog.packages.get(id)
     }
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
-        if self.studio.previewing()
-            && let Some((_, view)) = self.draft_sidebar(prefs)
-        {
-            return view.clone();
-        }
         let exp = &prefs.experimental;
-        let official = if let Some((package, id)) = &exp.left_sidebar_template {
+        let official = if self.previewing_layout() {
+            if let Some((_, view)) = self.draft_sidebar(prefs) {
+                return view.clone();
+            }
+            official_id(exp.left_sidebar_layout)
+        } else if let Some((package, id)) = &exp.left_sidebar_template {
             if let Some(view) = self.views(package).and_then(|views| views.get(id)) {
                 return view.clone();
             }
@@ -246,10 +240,18 @@ impl TemplateStore {
             .flat_map(|(id, views)| views.keys().map(move |name| (id.clone(), name.clone())))
             .collect()
     }
+    pub(crate) fn view_failure(&mut self, message: Option<String>, cx: &mut Context<Self>) {
+        if self.view_error != message {
+            self.view_error = message;
+            cx.notify();
+        }
+    }
     pub fn diagnostic(&self) -> Option<&str> {
-        self.error
-            .as_deref()
-            .or_else(|| self.catalog.errors.values().next().map(String::as_str))
+        self.view_error.as_deref().or_else(|| {
+            self.error
+                .as_deref()
+                .or_else(|| self.catalog.errors.values().next().map(String::as_str))
+        })
     }
     pub fn open_directory(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async {

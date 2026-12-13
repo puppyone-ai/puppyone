@@ -6,6 +6,7 @@ pub fn view() -> Widget {
     let dark = po_ui_templates::is_dark();
     chat_card()
         .flex_row()
+        .bg(rgba(0))
         .items_center()
         .h(px(38.))
         .gap(px(10.))

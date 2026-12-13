@@ -278,6 +278,8 @@ pub fn install(cache: &Path, cancel: &AtomicBool) -> Result<(), String> {
             "minimal",
             "--default-toolchain",
             RUST,
+            "--target",
+            "wasm32-unknown-unknown",
         ],
         root,
         &[("RUSTUP_INIT_SKIP_PATH_CHECK", "yes")],
@@ -286,6 +288,106 @@ pub fn install(cache: &Path, cancel: &AtomicBool) -> Result<(), String> {
     )?;
     tools.run(&tools.cargo, &["--version"], root, &[], 30, cancel)?;
     fs::write(root.join("ready"), RUST).map_err(|e| e.to_string())
+}
+
+/// Build the portable library from the shipped workspace only. The user's
+/// directory is never a Cargo workspace, and cannot supply flags or build hooks.
+pub fn build_view(
+    cache: &Path,
+    sdk: &Path,
+    stage: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let tools = Tools::discover(cache).ok_or("Rust toolchain unavailable")?;
+    let target = cache.join("portable");
+    let path = |p: &Path| {
+        p.to_str()
+            .map(str::to_owned)
+            .ok_or("invalid build directory")
+    };
+    let env = [
+        ("CARGO_TARGET_DIR", path(&target)?),
+        ("CARGO_TERM_COLOR", "never".into()),
+    ];
+    let fields = env.each_ref().map(|(k, v)| (*k, v.as_str()));
+    let triple = "wasm32-unknown-unknown";
+    tools.run(&tools.cargo,&["build","--quiet","--release","-p","puppyone-ui","--target",triple],sdk,&fields,900,cancel)
+        .map_err(|e|if e.contains("target may not be installed")||e.contains("can't find crate for"){format!("Install the Rust wasm32-unknown-unknown target with rustup target add wasm32-unknown-unknown. {e}")}else{e})?;
+    let dir = target.join(triple).join("release");
+    let library = format!("puppyone_ui={}", path(&dir.join("libpuppyone_ui.rlib"))?);
+    let deps = format!("dependency={}", path(&dir.join("deps"))?);
+    let host_deps = format!("dependency={}", path(&target.join("release/deps"))?);
+    let args = [
+        "--edition=2024",
+        "--target",
+        triple,
+        "--crate-type=cdylib",
+        "--crate-name",
+        "agent_view",
+        "--extern",
+        &library,
+        "-L",
+        &deps,
+        "-L",
+        &host_deps,
+        "-Copt-level=s",
+        "-Cpanic=abort",
+        "-Cstrip=symbols",
+        "guest.rs",
+        "-o",
+        "view.wasm",
+    ];
+    let rustc = tools.cargo.with_file_name(binary("rustc"));
+    #[cfg(target_os = "macos")]
+    {
+        // Compilation is separate from execution. Constrain rustc and its linker
+        // as well, including include_bytes! and diagnostic expansion.
+        let stage = stage.canonicalize().map_err(|e| e.to_string())?;
+        let rustup = tools
+            .private
+            .as_ref()
+            .map(|r| r.join("rustup"))
+            .or_else(|| env::var_os("RUSTUP_HOME").map(PathBuf::from))
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")))
+            .ok_or("missing rustup directory")?;
+        let policy = r#"(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath (param "STAGE")) (literal "/dev/null"))
+(deny file-read-data (subpath (param "HOME_DIR")) (subpath "/Users") (subpath "/private/tmp") (subpath "/private/var/folders"))
+(allow file-read-data (subpath (param "RUSTUP")) (subpath (param "TOOLS")) (subpath (param "LIB")) (subpath (param "STAGE")))
+(allow file-write* (subpath (string-append (param "RUSTUP") "/tmp")))"#;
+        let mut params = Vec::new();
+        for (key, p) in [
+            (
+                "HOME_DIR",
+                PathBuf::from(env::var_os("HOME").ok_or("missing home")?),
+            ),
+            ("TOOLS", rustc.parent().unwrap().to_path_buf()),
+            ("RUSTUP", rustup),
+            ("LIB", target),
+            ("STAGE", stage.clone()),
+        ] {
+            params.push(format!("{key}={}", path(&p.canonicalize().unwrap_or(p))?));
+        }
+        let mut sandbox = Vec::new();
+        for param in &params {
+            sandbox.extend(["-D", param.as_str()]);
+        }
+        sandbox.extend(["-p", policy, rustc.to_str().ok_or("invalid Rust path")?]);
+        sandbox.extend(args);
+        tools.run(
+            Path::new("/usr/bin/sandbox-exec"),
+            &sandbox,
+            &stage,
+            &[("TMPDIR", stage.to_str().unwrap())],
+            90,
+            cancel,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    tools.run(&rustc, &args, stage, &[], 90, cancel)
 }
 
 #[cfg(test)]

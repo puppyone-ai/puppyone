@@ -6,7 +6,7 @@ use po_ui_templates::{
 };
 use std::{fs, path::Path};
 
-fn folder(path: &Path) -> Workspace {
+pub(super) fn folder(path: &Path) -> Workspace {
     Workspace {
         config: path.join("config space"),
         cache: path.join("cache"),
@@ -58,7 +58,7 @@ fn stage(path: &Path, pair: &Adaptive) {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("manifest.json"), serde_json::to_vec(pair).unwrap()).unwrap();
 }
-fn scan(path: &Path, old: &Catalog) -> Catalog {
+pub(super) fn scan(path: &Path, old: &Catalog) -> Catalog {
     load::scan(
         &load::root_dir(path).unwrap(),
         old,
@@ -227,8 +227,13 @@ fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
         .unwrap();
     assert!(built > std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400));
     let first = w.signature().unwrap();
-    assert!(src.join("chat/layout.rs").is_file());
-    assert!(file.is_file());
+    assert!(
+        src.parent()
+            .unwrap()
+            .join("official/chat/layout.rs")
+            .is_file()
+    );
+    assert!(!file.exists());
     let example = src.parent().unwrap().join("presets/paper/theme.rs");
     let paper = fs::read(&example).unwrap();
     fs::write(example, "// reference only").unwrap();
@@ -274,4 +279,109 @@ fn invalid_package_theme_keeps_the_entire_previous_style() {
         next.errors
     );
     assert!(next.bundles[ID] == old.bundles[ID]);
+}
+
+#[test]
+fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    assert!(!src.join("theme.rs").exists());
+    assert!(!src.join("chat/composer.rs").exists());
+    let reference = src.parent().unwrap().join("official");
+    for name in [
+        "main.rs",
+        "chat/turn.rs",
+        "chat/layout.rs",
+        "chat/composer.rs",
+        "theme.rs",
+    ] {
+        assert!(reference.join(name).is_file(), "{name}");
+    }
+    let empty = w.signature().unwrap();
+    fs::write(src.join("main.rs"), "mod station;").unwrap();
+    let root = w.signature().unwrap();
+    assert_ne!(root, empty);
+    let helper = src.join("station.rs");
+    fs::write(&helper, "// application code").unwrap();
+    assert_ne!(w.signature().unwrap(), root);
+    fs::remove_file(helper).unwrap();
+    assert_eq!(w.signature().unwrap(), root);
+    fs::remove_file(src.join("main.rs")).unwrap();
+    assert_eq!(w.signature().unwrap(), empty);
+    assert_eq!(
+        fs::read(w.theme_source().unwrap()).unwrap(),
+        fs::read(reference.join("theme.rs")).unwrap()
+    );
+    let initial = w.signature().unwrap();
+    fs::write(src.join("theme.rs"), "// manual theme").unwrap();
+    w.prepare().unwrap();
+    assert_ne!(w.signature().unwrap(), initial);
+    assert_eq!(
+        fs::read_to_string(w.theme_source().unwrap()).unwrap(),
+        "// manual theme"
+    );
+}
+#[test]
+fn sparse_draft_rejects_build_hooks_and_linked_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    for name in ["build.rs", "Cargo.toml", ".cargo"] {
+        fs::write(src.join(name), "untrusted").unwrap();
+        assert!(w.signature().is_err(), "{name}");
+        fs::remove_file(src.join(name)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            src.parent().unwrap().join("official"),
+            src.join("elsewhere"),
+        )
+        .unwrap();
+        assert!(w.signature().is_err());
+    }
+}
+
+#[test]
+fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
+    use super::super::{official, presets};
+    let mut store = TemplateStore::default();
+    store.catalog = presets::catalog().unwrap();
+    let mut prefs = Preferences::default();
+    prefs.experimental.left_sidebar_template = Some(("soda".into(), "soda".into()));
+    prefs.experimental.workbench_template = Some("board".into());
+    let selected = prefs.experimental.workbench_template.as_deref();
+    let previous = store.resolve(&prefs);
+    assert_ne!(previous, *builtin("computer_grid").unwrap());
+    assert!(store.skin(selected).program.is_some());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = folder(tmp.path());
+    workspace.prepare().unwrap();
+    workspace
+        .build(workspace.signature().unwrap(), &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let draft = scan(workspace.output().parent().unwrap(), &Catalog::default());
+    store.catalog.bundles.extend(draft.bundles);
+    store.studio.preview = true;
+    assert_eq!(store.resolve(&prefs), *builtin("computer_grid").unwrap());
+    assert_eq!(store.skin(selected), official());
+
+    // A sidebar-only draft must remain visible even if the previous
+    // root omitted the sidebar. A panel-only package changes neither.
+    store.catalog.bundles.remove(ID);
+    store
+        .catalog
+        .packages
+        .insert(ID.into(), [("soda".into(), previous.clone())].into());
+    assert_eq!(store.resolve(&prefs), previous);
+    assert_eq!(store.skin(selected), official());
+    store.catalog.packages.remove(ID);
+    assert!(store.skin(selected).program.is_some());
+
+    store.studio.preview = false;
+    assert_eq!(store.resolve(&prefs), previous);
+    assert!(store.skin(selected).program.is_some());
 }

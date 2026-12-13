@@ -207,7 +207,12 @@ impl TranscriptModel {
             .bg(if is_teammate {
                 a.control_surface
             } else {
-                a.user_message_surface
+                self.skin
+                    .scene
+                    .as_ref()
+                    .and_then(|scene| scene.theme.user_bubble)
+                    .map(gpui::rgba)
+                    .unwrap_or(a.user_message_surface)
             })
             .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
             .when(!is_teammate, |d| face.frame().apply(d, false))

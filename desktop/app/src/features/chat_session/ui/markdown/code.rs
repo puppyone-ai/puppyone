@@ -114,10 +114,12 @@ pub(super) fn code_block(
     let copy = text.to_owned();
     use crate::features::ui_templates as parts;
     use po_ui_templates::surface::Slot;
-    let header = cx
-        .template
-        .and_then(|t| t.find(Slot::CodeBlock))
-        .and_then(|n| n.children.first());
+    let code_template = cx.template.and_then(|t| t.find(Slot::CodeBlock));
+    let outer_fill = code_template.is_some_and(|n| n.paint.background.is_some());
+    let radius = code_template
+        .and_then(|n| n.paint.radius_px())
+        .map_or(8., f32::from);
+    let header = code_template.and_then(|n| n.children.first());
     let display_lang = meaningful_language(language);
     let is_diff = display_lang
         .as_deref()
@@ -384,8 +386,8 @@ pub(super) fn code_block(
         .w_full()
         .min_w_0()
         .overflow_hidden()
-        .rounded(px(8.))
-        .bg(a.code_surface)
+        .rounded(px(radius))
+        .when(!outer_fill, |el| el.bg(a.code_surface))
         .children(custom_header)
         .child(
             div()

@@ -66,6 +66,7 @@ pub enum Command {
     Escape,
     /// ⌘V outside a text field: a template link on the clipboard opens its
     /// card; anything else keeps its usual paste.
+    RestoreOfficialTemplate,
     PasteTemplateLink,
     /// ⌘/ or ⇧⌘M in a Markdown document: live view ↔ source
     /// (`isModeToggleShortcut`).
@@ -153,6 +154,7 @@ shell_actions! {
     CloseFile => CloseFile,
     Quit => QuitApp,
     Escape => Escape,
+    RestoreOfficialTemplate => RestoreOfficialTemplate,
     PasteTemplateLink => PasteTemplateLink,
     ToggleMarkdownSource => ToggleMarkdownSource,
     ManageExecutions => ManageExecutions,
