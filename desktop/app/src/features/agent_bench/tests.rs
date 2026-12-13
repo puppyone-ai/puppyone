@@ -1,6 +1,10 @@
 use super::*;
 use core::prelude::v1::test;
 use std::cell::{Cell, RefCell};
+
+#[path = "tests/chat_menus.rs"]
+mod chat_menus;
+
 /// `{ kind: "blocked" }` and "closing never stops": an unconfirmed
 /// submission keeps its tab; a confirmed running one closes unasked.
 #[gpui::test]
@@ -767,8 +771,15 @@ fn plus_adds_independent_blank_tabs_and_an_item_fills_the_one_it_was_chosen_in(
             w.draw(cx).clear(cx);
         });
     };
+    // The first frame measures the tab rail. Let its deferred layout
+    // finish before locating the button, including after each new tab.
     draw(cx);
     for _ in 0..2 {
+        cx.run_until_parked();
+        draw(cx);
+        let plus = cx.debug_bounds("workbench-new-tab-0").unwrap().center();
+        cx.simulate_mouse_move(plus, None, Modifiers::none());
+        draw(cx);
         let plus = cx.debug_bounds("workbench-new-tab-0").unwrap().center();
         cx.simulate_click(plus, Modifiers::none());
         draw(cx);

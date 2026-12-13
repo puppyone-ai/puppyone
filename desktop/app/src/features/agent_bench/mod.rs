@@ -283,7 +283,7 @@ pub struct AgentBench {
     /// `creationFailure`: an item a launcher tab could not become.
     creation_failure: Option<CreationFailure>,
     /// The close dialog refuses (an unconfirmed Cloud submission).
-    close_blocked: bool,
+    close_reason: CloseDecision,
     /// Tabs whose item is being released.
     closing: std::collections::HashSet<(PathBuf, Id)>,
     /// What the host last heard (it hears only changes).
@@ -364,7 +364,7 @@ impl AgentBench {
             pane_drop: None,
             drop_intent: None,
             creation_failure: None,
-            close_blocked: false,
+            close_reason: CloseDecision::Close,
             closing: Default::default(),
             shown: AgentBenchView::default(),
             content_visible: true,
@@ -409,6 +409,9 @@ impl AgentBench {
     /// The sidebar showed or hid the workbench.
     pub fn set_content_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if !visible {
+            self.context_menu = None;
+            self.overflow = None;
+            self.confirm = None;
             for project in self.projects.values_mut() {
                 project.ensure_tab_on_load = false;
             }
@@ -478,14 +481,20 @@ impl AgentBench {
                 cx.emit(AgentBenchEvent::ActiveProjectChanged(next_root));
             }
         }
-        // The close dialog follows its item: a vanished item takes it down.
+        // A confirmation is for the current decision, not a standing request
+        // to remove this tab once a run ends or a missing receipt arrives.
         if let Some(tab) = self.confirm
-            && self.close_copy(tab, cx).is_none()
+            && !self.close_prompt_current(tab, cx)
         {
-            self.confirm = None;
+            self.dismiss_close(cx);
         }
         if std::mem::take(&mut self.close_focus_pending) && self.confirm.is_some() {
             self.close_focus.focus(window, cx);
+        } else if self.confirm.is_none()
+            && self.content_visible
+            && self.close_focus.contains_focused(window, cx)
+        {
+            self.focus_active(window, cx);
         }
     }
     /// `presented` (the shown tab of its group) and `commandTarget` (that

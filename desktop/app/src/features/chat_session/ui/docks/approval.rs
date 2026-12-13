@@ -202,7 +202,7 @@ impl DocksView {
             .debug_selector(|| "agent-approval:accept".into())
             .on_click(resolve("accept")),
         );
-        self.dock_card(&a)
+        self.dock_card(&a, "agent-approval-dock", &self.approval_scroll)
             .child(
                 h_flex()
                     .gap(px(8.))
@@ -264,7 +264,7 @@ impl DocksView {
             .child(footer)
             .child(crate::ui::scrollbar::vertical(
                 "agent-interaction-dock-scrollbar",
-                &self.scroll,
+                &self.approval_scroll,
             ))
             .into_any_element()
     }

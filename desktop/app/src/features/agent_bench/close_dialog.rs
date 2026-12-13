@@ -27,7 +27,7 @@ impl AgentBench {
         let content = self.project()?.content.get(&tab)?;
         let title = content.title(cx);
         Some(match content.item() {
-            Some(item) => item.close_copy(self.close_blocked, title),
+            Some(item) => item.close_copy(self.close_reason == CloseDecision::Blocked, title),
             // Launchers never ask; the pixel lab's dialog shows over a chat.
             None => CloseCopy {
                 title: tf("agent.closeDialog.activeTitle", &[("title", title.into())]),
@@ -41,6 +41,11 @@ impl AgentBench {
     /// (`data-desktop-dialog-initial-focus`).
     pub(super) fn request_close_confirmation(&mut self, tab: Id, cx: &mut Context<Self>) {
         self.confirm = Some(tab);
+        self.close_reason = self
+            .project()
+            .and_then(|p| p.content.get(&tab))
+            .and_then(Content::item)
+            .map_or(CloseDecision::Close, |item| item.close_decision(cx));
         self.close_choice = 0;
         self.close_keyboard = false;
         self.close_focus_pending = true;
@@ -48,8 +53,31 @@ impl AgentBench {
     }
     pub(super) fn dismiss_close(&mut self, cx: &mut Context<Self>) {
         self.confirm = None;
-        self.close_blocked = false;
         cx.notify();
+    }
+    fn cancel_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_close(cx);
+        if self.content_visible {
+            self.focus_active(window, cx);
+        }
+    }
+    pub(super) fn close_prompt_current(&self, tab: Id, cx: &App) -> bool {
+        let Some(content) = self.project().and_then(|p| p.content.get(&tab)) else {
+            return false;
+        };
+        content.item().is_none_or(|item| {
+            item.kind() != ItemKind::Chat || item.close_decision(cx) == self.close_reason
+        })
+    }
+    fn confirm_close(&mut self, tab: Id, cx: &mut Context<Self>) {
+        if self.confirm != Some(tab) || self.close_reason == CloseDecision::Blocked {
+            return;
+        }
+        if !self.close_prompt_current(tab, cx) {
+            self.dismiss_close(cx);
+            return;
+        }
+        self.close(tab, true, cx);
     }
     /// Whether the window-level close dialog is up (gates native surfaces).
     pub fn dialog_open(&self) -> bool {
@@ -107,6 +135,7 @@ impl AgentBench {
             .child(
                 // `DesktopDialogCloseButton`: 24px, its cross drawn in a 12px box.
                 gpui_kit::base::Button::new("workbench-close-dialog-dismiss")
+                    .debug_selector(|| "workbench-close-dialog-dismiss".into())
                     .accessibility_label(tr("common.action.close"))
                     .size(px(24.))
                     .flex_shrink_0()
@@ -116,7 +145,7 @@ impl AgentBench {
                     .rounded(px(6.))
                     .text_color(t.subtle)
                     .hover(|s| s.bg(t.active).text_color(t.muted))
-                    .on_click(cx.listener(|s, _, _, cx| s.dismiss_close(cx)))
+                    .on_click(cx.listener(|s, _, window, cx| s.cancel_close(window, cx)))
                     .child(
                         svg()
                             .path("icons/dialog-close.svg")
@@ -147,6 +176,7 @@ impl AgentBench {
         let action = |id: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .h(px(theme::control_compact()))
                 .px(px(10.))
                 .flex()
@@ -164,7 +194,7 @@ impl AgentBench {
             action("workbench-close-dialog-cancel")
                 .border_color(theme::alpha(t.border, 0.))
                 .text_color(t.muted)
-                .on_click(cx.listener(|s, _, _, cx| s.dismiss_close(cx)))
+                .on_click(cx.listener(|s, _, window, cx| s.cancel_close(window, cx)))
                 .child(if copy.blocked {
                     copy.action
                 } else {
@@ -182,7 +212,7 @@ impl AgentBench {
                         .bg(theme::alpha(t.danger, 0.15))
                         .text_color(t.danger)
                 })
-                .on_click(cx.listener(move |s, _, _, cx| s.close(tab, true, cx)))
+                .on_click(cx.listener(move |s, _, _, cx| s.confirm_close(tab, cx)))
                 .child(copy.action),
             self.close_keyboard && self.close_choice == 1,
         );
@@ -226,13 +256,13 @@ impl AgentBench {
                 match e.keystroke.key.as_str() {
                     "escape" => s.dismiss_close(cx),
                     "tab" | "left" | "right" => {
-                        s.close_choice = 1 - s.close_choice;
+                        s.close_choice = if copy.blocked { 0 } else { 1 - s.close_choice };
                         s.close_keyboard = true;
                         cx.notify();
                     }
                     "enter" | "space" => {
                         if s.close_choice == 1 {
-                            s.close(tab, true, cx);
+                            s.confirm_close(tab, cx);
                         } else {
                             s.dismiss_close(cx);
                         }

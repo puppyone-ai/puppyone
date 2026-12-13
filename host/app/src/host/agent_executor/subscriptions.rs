@@ -291,8 +291,9 @@ impl SessionFrameDispatcher {
                     turn_id: turn.clone(),
                 });
                 drop(bindings);
-                step.events
-                    .extend(run.projector.observe(&state.projection).events);
+                let projected = run.projector.observe(&state.projection);
+                step.events.extend(projected.events);
+                step.retired_approvals = projected.retired_approvals;
                 // Display patches may be partial, late, or from an earlier
                 // turn. Only the Core's matching terminal fact can end a run.
                 step.terminal = confirmed_outcome(&state.control, &turn);
@@ -334,7 +335,7 @@ impl SessionFrameDispatcher {
                 }
             }
             let keep = step.terminal.is_none();
-            if !keep || !step.events.is_empty() {
+            if !keep || !step.events.is_empty() || !step.retired_approvals.is_empty() {
                 emissions.push((run.sink.clone(), step));
             }
             keep
@@ -571,6 +572,9 @@ fn flush_steps(steps: Vec<(HostRunSink, IncrementalStep)>) {
 }
 
 fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
+    if !step.retired_approvals.is_empty() {
+        sink.retire_approvals(&step.retired_approvals);
+    }
     for event in step.events {
         sink.emit(event);
     }

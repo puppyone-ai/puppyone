@@ -185,7 +185,7 @@ impl FromValue for String {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     #[test]
     fn document_units_resolve_in_the_current_font() {

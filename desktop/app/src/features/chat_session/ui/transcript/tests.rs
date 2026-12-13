@@ -1,4 +1,6 @@
 //! TS history-status acceptance through the real virtualized transcript.
+#[path = "tests/continuity.rs"]
+mod continuity;
 #[path = "tests/scroll_compositing.rs"]
 mod scroll_compositing;
 #[path = "tests/selection.rs"]

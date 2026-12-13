@@ -108,7 +108,7 @@ impl TranscriptView {
                 .zip(next.iter())
                 .take_while(|(a, b)| a.0 == b.0)
                 .count();
-            if common_prefix == 0 && !previous.is_empty() && !next.is_empty() {
+            if common_prefix == 0 && !previous.is_empty() {
                 reset_conversation = true;
                 self.list.reset(next.len());
                 self.selection.invalidate_cached_rows();
@@ -122,6 +122,10 @@ impl TranscriptView {
                 m.copied_part = None;
                 self.copied_reset = None;
                 m.pending_times.clear();
+                m.expanded.clear();
+                m.group_selected.clear();
+                m.open_folds.clear();
+                m.full_answers.clear();
                 m.expanded_detail_outputs.clear();
                 m.open_turn_timelines.clear();
                 m.turn_timeline_table.clear();

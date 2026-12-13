@@ -1691,12 +1691,24 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
         "{panes:?}"
     );
 
-    // The new chats never sent go when closed.
-    for tab in [under, beside] {
-        workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Close(tab)));
+    // Resolve the live header again after each reflow. A neighboring pane
+    // must never receive the close meant for this one.
+    let close_from_bar = |cx: &mut VisualTestContext, tab| {
+        let group = group_of(cx, tab);
+        let button = cx
+            .debug_bounds(selector("pane-close", group))
+            .expect("close in this pane's header");
+        cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
-    }
-    draw(cx);
+        draw(cx);
+        assert!(cx.debug_bounds("workbench-close-dialog-confirm").is_none());
+    };
+    // The new chats never sent go when closed.
+    close_from_bar(cx, under);
+    let remaining = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.contains(&weekly) && remaining.contains(&beside));
+    close_from_bar(cx, beside);
     assert_eq!(
         sessions.read_with(cx, |s, _| s.tabs_for_test(&card)),
         [weekly]
@@ -1705,9 +1717,7 @@ fn a_pane_splits_and_closes_from_its_bar(cx: &mut TestAppContext) {
 
     // Alone, the conversation closed makes way for a new chat; it stays
     // listed, its tab running unseen.
-    workbench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Close(weekly)));
-    cx.run_until_parked();
-    draw(cx);
+    close_from_bar(cx, weekly);
     let rows = sessions.read_with(cx, |s, _| s.rows_for_test());
     assert_eq!(
         rows,

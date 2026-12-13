@@ -87,6 +87,9 @@ pub struct IncrementalStep {
     /// Why the turn failed, when it did and the Agent said why
     /// ([`turn_failure_reason`]).
     pub terminal_reason: Option<String>,
+    /// Standalone request placeholders no longer in the native pending set.
+    /// Their disappearance alone does not say whether access was granted.
+    pub retired_approvals: Vec<String>,
     /// True when the turn is currently paused waiting on a user approval decision.
     pub waiting_approval: bool,
     /// True when the turn is currently paused waiting on a user question answer.
@@ -265,6 +268,23 @@ impl IncrementalRunProjector {
                 };
                 self.emit_tool_if_changed(next_tool, &mut step.events);
             }
+        }
+
+        // A standalone permission has no activity to emit a later ToolUpdated.
+        // Ignore frames for a different turn. Matched activities have already
+        // advanced above, and must keep their real output and state.
+        if target_turn.is_some_and(|id| {
+            projection.running_turn_id.as_deref() == Some(id)
+                || projection.turns.iter().any(|turn| turn.id == id)
+        }) {
+            self.emitted_tools.retain(|id, tool| {
+                if tool.state == "waiting" && !approval_ids.contains(id) {
+                    step.retired_approvals.push(id.clone());
+                    return false;
+                }
+                true
+            });
+            step.retired_approvals.sort_unstable();
         }
 
         // 3b. Emit pending structured questions when changed.

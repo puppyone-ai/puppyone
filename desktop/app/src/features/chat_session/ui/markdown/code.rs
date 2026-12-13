@@ -200,7 +200,9 @@ pub(super) fn code_block(
 
     let group_name = SharedString::from(format!("{}:{path}:code-group", cx.key));
     let btn_group = SharedString::from(format!("{}:{path}:copy-btn-group", cx.key));
-    let copy_key = format!("{}:{path}:copy", cx.key);
+    // A streaming correction can replace the source at the very same path.
+    // Unrelated prose deltas should not clear the confirmation, though.
+    let copy_key = format!("{}:{path}:copy:{}", cx.key, blake3::hash(text.as_bytes()));
     let local_copied = cx.on_copy.is_none().then(|| {
         cx.window.use_keyed_state(
             SharedString::from(format!("{copy_key}:local-copied")),

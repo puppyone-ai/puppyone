@@ -492,6 +492,19 @@ pub struct DurableRun {
 }
 
 impl DurableRun {
+    /// A turn may still be active without accepting answers (queued, stopping, publishing).
+    pub fn accepts_answers(&self) -> bool {
+        !self.stop_requested
+            && matches!(
+                self.state,
+                DurableRunState::Running | DurableRunState::WaitingApproval
+            )
+    }
+
+    pub fn has_pending_approval(&self) -> bool {
+        self.accepts_answers() && self.tools.iter().any(|tool| tool.state == "waiting")
+    }
+
     /// The task may still be running. A warning replaces the progress
     /// indicator while the same run stays subscribed for its actual outcome.
     pub fn stop_pending(&self) -> bool {

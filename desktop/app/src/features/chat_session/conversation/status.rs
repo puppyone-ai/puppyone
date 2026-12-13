@@ -16,7 +16,6 @@ use crate::features::chat_session::{
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
-use std::rc::Rc;
 
 impl UnifiedChatConversation {
     pub(in crate::features::chat_session) fn build_status_items(
@@ -102,7 +101,7 @@ impl UnifiedChatConversation {
                 diagnostics.push(detail);
             }
             let diag_block = (!failed || detail.is_some())
-                .then(|| self.diagnostics_block("agent-diagnostics", diagnostics, cx));
+                .then(|| DiagnosticsBlock::new("agent-diagnostics", diagnostics));
             let retry_label = t(if runtime_exited {
                 "agent.readiness.reconnect"
             } else {
@@ -162,7 +161,7 @@ impl UnifiedChatConversation {
                 StatusTone::Danger
             };
             let diag_block = (!diag.lines.is_empty())
-                .then(|| self.diagnostics_block("hosted-diagnostics", diag.lines, cx));
+                .then(|| DiagnosticsBlock::new("hosted-diagnostics", diag.lines));
             let action = if diag.retryable {
                 agent_button(
                     "hosted-retry",
@@ -193,24 +192,29 @@ impl UnifiedChatConversation {
                     .into_any_element(),
             );
         } else if let Some(err) = &snapshot.error {
-            let mut card = StatusCard::new(err.message.clone()).tone(StatusTone::Danger);
-            if err.retryable {
-                let retry = agent_button(
-                    "unified-retry",
-                    t("common.action.retry").into(),
-                    ButtonTone::Secondary,
-                    false,
-                    &a,
-                )
-                .on_click(cx.listener(|s, _, _, _| s.session.retry()));
-                card = card.actions(vec![retry.into_any_element()]);
-            }
-            items.push(card.into_any_element());
+            // A retryable transport error isn't a retryable session command.
+            // Let the person review the restored draft or still-pending dock;
+            // only the explicit machine diagnostic above offers port.retry().
+            let close = agent_button(
+                "agent-error-dismiss",
+                t("common.action.close").into(),
+                ButtonTone::Secondary,
+                false,
+                &a,
+            )
+            .debug_selector(|| "agent-error-dismiss".into())
+            .on_click(cx.listener(|s, _, _, _| s.session.dismiss_error()));
+            items.push(
+                StatusCard::new(err.message.clone())
+                    .tone(StatusTone::Danger)
+                    .actions(vec![close.into_any_element()])
+                    .into_any_element(),
+            );
         }
 
         // The last turn ended in a state the person should know about.
         if let Some(exceptional) = snapshot.exceptional_state.as_deref() {
-            items.push(self.exceptional_card(exceptional, snapshot, cx));
+            items.push(Self::exceptional_card(exceptional, snapshot));
         }
 
         // The display fell behind, or a stop is not confirmed yet.
@@ -302,10 +306,8 @@ impl UnifiedChatConversation {
     /// The card for a last turn that ended `exceptional`
     /// ([`present_turn_ending`]).
     fn exceptional_card(
-        &self,
         exceptional: &str,
         snapshot: &crate::features::chat_session::UnifiedSessionState,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let words = present_turn_ending(
             exceptional,
@@ -317,34 +319,11 @@ impl UnifiedChatConversation {
             card = card.description(description);
         }
         if !words.diagnostics.is_empty() {
-            card = card.diagnostics(Some(self.diagnostics_block(
+            card = card.diagnostics(Some(DiagnosticsBlock::new(
                 "turn-failure-diagnostics",
                 words.diagnostics,
-                cx,
             )));
         }
         card.into_any_element()
-    }
-
-    /// The expandable diagnostics under a status card.
-    fn diagnostics_block(
-        &self,
-        selector: &'static str,
-        lines: Vec<String>,
-        cx: &mut Context<Self>,
-    ) -> DiagnosticsBlock {
-        let weak = cx.weak_entity();
-        DiagnosticsBlock {
-            id: selector.into(),
-            selector: Some(selector.into()),
-            open: self.diagnostics_open,
-            lines,
-            on_toggle: Rc::new(move |_, cx| {
-                let _ = weak.update(cx, |s, cx| {
-                    s.diagnostics_open = !s.diagnostics_open;
-                    cx.notify();
-                });
-            }),
-        }
     }
 }

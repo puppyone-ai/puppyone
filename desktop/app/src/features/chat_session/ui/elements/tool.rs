@@ -174,6 +174,9 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(props.active, |slot| {
+                    slot.debug_selector(|| "agent-tool-active".into())
+                })
                 .child(props.icon),
         )
         .child(name)

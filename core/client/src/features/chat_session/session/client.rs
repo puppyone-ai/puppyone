@@ -36,12 +36,15 @@ pub(super) struct ControllerCore {
     pub(super) state: Mutex<UnifiedSessionState>,
     /// The draft's references, for machines that take them inline.
     pub(super) references: Mutex<InlineReferences>,
+    pub(super) controls: Mutex<super::turn::ControlFeedback>,
     /// The session's display as last read.
     pub(super) display: Mutex<FollowedDisplay>,
     /// A worker follows the display of a port that does not wake the client.
     pub(super) following: AtomicBool,
     /// The display should be read again once the worker is done.
     pub(super) follow_wanted: AtomicBool,
+    /// Interrupt the slow wait for an answer when this client acts or closes.
+    pub(super) waiting_reader: Mutex<Option<std::thread::Thread>>,
     pub(super) wake: Wake,
     pub(super) closed: AtomicBool,
 }
@@ -208,9 +211,11 @@ impl UnifiedSessionController {
             display_stale: AtomicBool::new(true),
             state: Mutex::new(state),
             references: Mutex::default(),
+            controls: Mutex::default(),
             display: Mutex::default(),
             following: AtomicBool::new(false),
             follow_wanted: AtomicBool::new(false),
+            waiting_reader: Mutex::default(),
             wake,
             closed: AtomicBool::new(false),
         });
@@ -233,11 +238,14 @@ impl UnifiedSessionController {
         self.core.attach_wake_subscription(&next_port);
         *self.core.display.lock().unwrap() = FollowedDisplay::default();
         *self.core.adopted_draft.lock().unwrap() = 0;
+        *self.core.controls.lock().unwrap() = Default::default();
         self.core.patch(|s| {
             s.capabilities = next_caps;
             s.selected_provider_id = next_provider;
             s.error = None;
             s.diagnostic = None;
+            s.submitting = false;
+            s.last_progress_at = None;
             s.pending_request_id = None;
             s.pending_prompt = None;
             s.pending_run_id = None;
@@ -272,6 +280,11 @@ impl UnifiedSessionController {
             .clone()
             .filter(|_| !client_turn_pending(&base, &display));
         let mut state = merge(base, status, &display, pushes);
+        self.core
+            .controls
+            .lock()
+            .unwrap()
+            .apply(&mut state, &display);
         if let Some(shown) = shown {
             // The display shows the sent turn now: it no longer goes out
             // (unless another turn went out since).
@@ -429,6 +442,7 @@ impl UnifiedSessionController {
 
     pub fn close(&self) {
         self.core.closed.store(true, Ordering::SeqCst);
+        self.core.wake_waiting_reader();
         if let Some(unsub) = self.core.wake_subscription.lock().unwrap().take() {
             unsub();
         }

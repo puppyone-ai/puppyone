@@ -1,4 +1,4 @@
-//! `approvals.test.ts`: the approval dock.
+//! Controls for pending approvals and questions.
 use super::*;
 use core::prelude::v1::test;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -16,6 +16,9 @@ fn approval(fields: Value) -> Approval {
     }
     serde_json::from_value(value).unwrap()
 }
+
+#[path = "question_tests.rs"]
+mod questions;
 
 type Decisions = Rc<RefCell<Vec<&'static str>>>;
 
@@ -56,6 +59,23 @@ fn show(
         )
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+#[gpui::test]
+fn advancing_the_queue_starts_at_the_new_scope_not_the_previous_scroll_offset(
+    cx: &mut TestAppContext,
+) {
+    let (view, _, cx) = setup(cx);
+    let first = approval(json!({"command": "review\n".repeat(60)}));
+    show(&view, cx, first.clone(), 2, false);
+    view.update(cx, |v, _| {
+        v.approval_scroll.set_offset(point(px(0.), px(-80.)))
+    });
+    show(&view, cx, first, 2, true);
+    view.update(cx, |v, _| assert!(v.approval_scroll.offset().y < px(0.)));
+    let next = approval(json!({"requestId": "next", "command": "another scope\n".repeat(60)}));
+    show(&view, cx, next, 1, false);
+    view.update(cx, |v, _| assert_eq!(v.approval_scroll.offset().y, px(0.)));
 }
 
 fn leak(text: String) -> &'static str {

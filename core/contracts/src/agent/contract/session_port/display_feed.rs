@@ -192,7 +192,7 @@ struct RunSession {
 impl RunSession {
     fn upsert(&mut self, run: &DurableRun) {
         match self.runs.iter_mut().find(|r| r.id == run.id) {
-            Some(known) if takes_record(known, run.state, run.sequence) => *known = run.clone(),
+            Some(known) if takes_record(known, run, run.sequence) => *known = run.clone(),
             Some(_) => {}
             None => self.runs.push(run.clone()),
         }
@@ -201,7 +201,8 @@ impl RunSession {
     /// The run whose events are still coming.
     fn followed(&self) -> Option<(String, u64)> {
         current_run(&self.runs)
-            .filter(|r| r.state.is_active() && r.state != DurableRunState::WaitingApproval)
+            // The approval may be answered in another window while this reader waits.
+            .filter(|r| r.state.is_active())
             .map(|r| (r.id.clone(), r.sequence))
     }
 }
@@ -414,8 +415,8 @@ impl RunSessions {
             runs_empty: runs.is_empty(),
             running: active,
             stopping: last.is_some_and(DurableRun::stop_pending),
-            waiting_approval: last.is_some_and(|r| r.state == DurableRunState::WaitingApproval),
-            waiting_question: active && last.is_some_and(|r| !r.questions.is_empty()),
+            waiting_approval: last.is_some_and(DurableRun::has_pending_approval),
+            waiting_question: last.is_some_and(|r| r.accepts_answers() && !r.questions.is_empty()),
             can_release: true,
             exceptional_state: last.and_then(|r| {
                 if r.awaiting_confirmation() {

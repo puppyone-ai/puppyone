@@ -409,6 +409,12 @@ impl TranscriptView {
                 m.input.startup_loading,
                 agent_history_notice(&m.input.projection),
             );
+            if m.input.projection.running_turn() != input.projection.running_turn() {
+                m.run_summary_open = false;
+            }
+            if prev.1 != agent_history_notice(&input.projection) {
+                m.history_notice_open = false;
+            }
             m.input = input;
             prev
         };

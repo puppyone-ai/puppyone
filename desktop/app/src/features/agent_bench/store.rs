@@ -144,6 +144,7 @@ impl AgentBench {
         }
         self.bounds.clear();
         self.overflow = None;
+        self.context_menu = None;
         self.pane_drop = None;
         cx.notify();
     }
@@ -288,6 +289,9 @@ impl AgentBench {
             .collect();
         for id in unowned {
             project.tab_roots.insert(id, fallback_root.clone());
+        }
+        if self.root.as_ref() != Some(&key) {
+            self.context_menu = None;
         }
         self.root = Some(key);
     }
@@ -774,6 +778,9 @@ impl AgentBench {
             );
             ui_state_store::load(root.clone(), self.store_tx.clone(), self.wake.clone());
         }
+        if self.root.as_ref() != Some(&root) {
+            self.context_menu = None;
+        }
         self.root = Some(root);
         self.confirm = None;
         self.bounds.clear();
@@ -932,6 +939,7 @@ impl AgentBench {
             host.shutdown(cx);
         }
         self.root = None;
+        self.context_menu = None;
         self.default_root = None;
         self.last_active_project = None;
         cx.notify();
@@ -1023,7 +1031,9 @@ impl AgentBench {
         let key = (root.clone(), id);
         // A close already committed waits for its release: asking again
         // commits nothing more.
-        if (force && self.close_blocked) || self.closing.contains(&key) {
+        if (force && self.confirm == Some(id) && self.close_reason == CloseDecision::Blocked)
+            || self.closing.contains(&key)
+        {
             return;
         }
         let item = self
@@ -1039,7 +1049,6 @@ impl AgentBench {
         };
         match item.close_decision(cx) {
             CloseDecision::Blocked => {
-                self.close_blocked = true;
                 self.request_close_confirmation(id, cx);
                 return;
             }
@@ -1111,10 +1120,15 @@ impl AgentBench {
         {
             self.creation_failure = None;
         }
-        if self.confirm == Some(id) {
-            self.confirm = None;
+        if self.root.as_deref() == Some(root) {
+            if matches!(self.context_menu, Some(super::menus::ContextMenu::Tab { tab, .. }) if tab == id)
+            {
+                self.context_menu = None;
+            }
+            if self.confirm == Some(id) {
+                self.confirm = None;
+            }
         }
-        self.close_blocked = false;
         if global {
             cx.emit(AgentBenchEvent::GlobalTabClosed(id));
         }

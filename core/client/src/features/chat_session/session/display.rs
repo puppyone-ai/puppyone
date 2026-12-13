@@ -5,9 +5,8 @@
 //! the port only for what changed after the copy's revision. A port that
 //! wakes the client when its session changes is read on the next look after
 //! the wake, at once. Any other is followed by a worker that reads until the
-//! session settles (nothing going out, nothing running, or a turn waiting
-//! for the person); sending, controlling or opening a session starts it
-//! again.
+//! session settles. A turn waiting for a person is still live: they may
+//! answer elsewhere, so keep watching at a slower cadence.
 use super::client::ControllerCore;
 use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::{AgentSessionPort, DisplayRead};
@@ -18,13 +17,13 @@ use std::time::{Duration, Instant};
 /// The least time between two reads of a port that answers at once with
 /// nothing new (one that waits for changes paces itself).
 const EMPTY_READ_BACKOFF: Duration = Duration::from_millis(25);
+const WAITING_READ_BACKOFF: Duration = Duration::from_secs(2);
 
 impl ControllerCore {
     /// The display as the client knows it now; a port that wakes the client
     /// is read first when it changed since.
     pub(super) fn current_display(&self, port: &Arc<dyn AgentSessionPort>) -> AgentProjection {
-        if self.pushes.load(Ordering::SeqCst) && self.display_stale.swap(false, Ordering::SeqCst)
-        {
+        if self.pushes.load(Ordering::SeqCst) && self.display_stale.swap(false, Ordering::SeqCst) {
             let session_id = self.state.lock().unwrap().session_id.clone();
             let mut followed = self.display.lock().unwrap();
             match port.read_display(session_id.as_deref(), followed.revision) {
@@ -57,6 +56,7 @@ impl ControllerCore {
         }
         self.follow_wanted.store(true, Ordering::SeqCst);
         if self.following.swap(true, Ordering::SeqCst) {
+            self.wake_waiting_reader();
             return;
         }
         let core = self.clone();
@@ -76,8 +76,8 @@ impl ControllerCore {
 
     /// Reads the display of a port that does not wake the client until the
     /// session settles.
-    fn follow_until_settled(&self) {
-        while !self.closed.load(Ordering::SeqCst) {
+    fn follow_until_settled(self: &Arc<Self>) {
+        while !self.closed.load(Ordering::SeqCst) && Arc::strong_count(self) > 1 {
             let port = self.current_port();
             let session_id = self.state.lock().unwrap().session_id.clone();
             let revision = self.display.lock().unwrap().revision;
@@ -102,21 +102,37 @@ impl ControllerCore {
                 self.wake.notify();
                 continue;
             }
-            if self.settled(&port, session_id.as_deref()) {
+            let Some(backoff) = self.next_read(&port, session_id.as_deref()) else {
                 return;
+            };
+            if let Some(delay) = backoff.checked_sub(started.elapsed()) {
+                *self.waiting_reader.lock().unwrap() = Some(std::thread::current());
+                if !self.closed.load(Ordering::SeqCst) && !self.follow_wanted.load(Ordering::SeqCst)
+                {
+                    std::thread::park_timeout(delay);
+                }
+                self.waiting_reader.lock().unwrap().take();
             }
-            let elapsed = started.elapsed();
-            if elapsed < EMPTY_READ_BACKOFF {
-                std::thread::sleep(EMPTY_READ_BACKOFF - elapsed);
+            // Hand a local action back to the outer loop to consume follow_wanted.
+            if self.follow_wanted.load(Ordering::SeqCst) {
+                return;
             }
         }
     }
 
-    /// Nothing is going out or running, or the running turn waits for the
-    /// person (an approval or a question).
-    fn settled(&self, port: &Arc<dyn AgentSessionPort>, session_id: Option<&str>) -> bool {
+    pub(super) fn wake_waiting_reader(&self) {
+        if let Some(reader) = self.waiting_reader.lock().unwrap().as_ref() {
+            reader.unpark();
+        }
+    }
+
+    fn next_read(
+        &self,
+        port: &Arc<dyn AgentSessionPort>,
+        session_id: Option<&str>,
+    ) -> Option<Duration> {
         if self.state.lock().unwrap().submitting {
-            return false;
+            return Some(EMPTY_READ_BACKOFF);
         }
         let status = port.status(session_id);
         let display = self.display.lock().unwrap();
@@ -125,6 +141,10 @@ impl ControllerCore {
             || status.waiting_question
             || !display.display.approvals.is_empty()
             || !display.display.questions.is_empty();
-        !running || waiting
+        running.then_some(if waiting {
+            WAITING_READ_BACKOFF
+        } else {
+            EMPTY_READ_BACKOFF
+        })
     }
 }

@@ -980,6 +980,37 @@ mod unit_tests {
 
     /// What the Python backend sends, the Host decodes to the same request.
     #[test]
+    fn ade_replay_matches_the_pinned_receipt_at_every_resume_cursor() {
+        use crate::agent::contract::session_port::{apply_run_event, project_durable_runs};
+        let replies = &pinned()["responses"];
+        let base: DurableRun =
+            serde_json::from_value(replies["run"]["result"]["run"].clone()).unwrap();
+        let events: Vec<RunEvent> =
+            serde_json::from_value(replies["events_stream"]["result"]["events"].clone()).unwrap();
+        let receipt: DurableRun =
+            serde_json::from_value(replies["receipt"]["result"]["run"].clone()).unwrap();
+        for cursor in 0..=events.len() {
+            let mut run = base.clone();
+            for ev in &events[..cursor] {
+                assert!(apply_run_event(&mut run, ev));
+            }
+            // A reconnect can replay a prefix, including the last accepted frame.
+            for ev in &events {
+                assert_eq!(apply_run_event(&mut run, ev), ev.seq > cursor as u64);
+            }
+            assert_eq!(run.state, receipt.state);
+            assert_eq!(run.sequence, receipt.sequence);
+            assert_eq!(run.assistant_text, receipt.assistant_text);
+            assert_eq!(run.tools.len(), 1);
+            assert_eq!(run.tools[0].state, "completed");
+            let view = project_durable_runs(&[run], None);
+            assert_eq!(view.messages.len(), 2);
+            assert_eq!(view.activities.len(), 2); // tool and published artifact
+            assert_eq!(view.activities[0].media.len(), 1);
+        }
+    }
+
+    #[test]
     fn every_request_example_decodes_to_itself() {
         let contract = pinned();
         let requests = contract["requests"].as_object().unwrap();
@@ -1102,7 +1133,10 @@ mod unit_tests {
             runtime_id: None,
             refresh: false,
         };
-        assert_eq!(serde_json::to_value(&whole).unwrap(), json!({"op": "capabilities"}));
+        assert_eq!(
+            serde_json::to_value(&whole).unwrap(),
+            json!({"op": "capabilities"})
+        );
         assert_eq!(
             serde_json::from_value::<AgentSessionRequest>(json!({"op": "capabilities"})).unwrap(),
             whole
@@ -1110,7 +1144,12 @@ mod unit_tests {
 
         // The readiness of the asked runtime travels only when there is one.
         let mut caps = MachineCapabilities::local(Vec::new(), true, true);
-        assert!(serde_json::to_value(&caps).unwrap().get("runtimeReadiness").is_none());
+        assert!(
+            serde_json::to_value(&caps)
+                .unwrap()
+                .get("runtimeReadiness")
+                .is_none()
+        );
         caps.runtime_readiness = Some(Box::new(crate::agent::contract::dto::RuntimeReadiness {
             runtime_id: Some("codex".into()),
             provider: "codex".into(),

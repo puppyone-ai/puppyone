@@ -165,6 +165,13 @@ jobs:
         run: |
           cargo test --locked --offline --workspace -- unit_tests::
           cargo test --locked --offline --workspace -- component_tests::
+      # Some real conversation fixtures only exist with dev-capture. Run the
+      # native click/keyboard and recovery paths before the full workspace gate.
+      - name: Native GPUI Chat interactions (including captured local sessions)
+        run: |
+          cargo test --locked --offline -p po-app --bin puppy-one-rust --features dev-capture -- \
+            --test-threads=3 features::chat_session:: features::agent_bench:: \
+            app::integration_tests::agent_view:: app::integration_tests::multi_machine_switch::
       - name: Install WebView & release tooling dependencies
         working-directory: .
         run: npm ci

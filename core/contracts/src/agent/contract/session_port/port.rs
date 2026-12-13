@@ -196,7 +196,7 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
         RunEventKind::Reset { run: snapshot } | RunEventKind::Terminal { run: snapshot } => {
             if snapshot.id != run.id
                 || snapshot.session_id != run.session_id
-                || !takes_record(run, snapshot.state, event.seq)
+                || !takes_record(run, snapshot, event.seq)
             {
                 return false;
             }
@@ -344,16 +344,32 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
     }
 }
 
-/// Whether `known` takes a whole record of itself in `state` at `sequence`.
+/// Whether `known` takes a whole record of itself at `sequence`.
 /// A finished run never runs again (a late reset or old history cannot
 /// revive it), but a newer record of it that is still finished is its own:
 /// a takeover hands it to another sender, for one.
-pub(super) fn takes_record(known: &DurableRun, state: DurableRunState, sequence: u64) -> bool {
+pub(super) fn takes_record(known: &DurableRun, next: &DurableRun, sequence: u64) -> bool {
     if known.state.is_terminal() {
-        state.is_terminal() && sequence > known.sequence
-    } else {
-        sequence >= known.sequence
+        return next.state.is_terminal() && sequence > known.sequence;
     }
+    if sequence != known.sequence || next.state.is_terminal() {
+        return sequence >= known.sequence;
+    }
+    // Older machines can acknowledge a control without advancing the cursor.
+    // A concurrent read at that cursor must not undo a decision or a Stop.
+    if known.stop_requested && !next.stop_requested {
+        return false;
+    }
+    !next.tools.iter().any(|tool| {
+        tool.state == "waiting"
+            && known.tools.iter().any(|old| {
+                old.call_id == tool.call_id
+                    && matches!(
+                        old.state.as_str(),
+                        "approved" | "rejected" | "completed" | "failed"
+                    )
+            })
+    })
 }
 
 /// A queued request can be displayed immediately without taking control
@@ -369,8 +385,8 @@ pub(super) fn current_run(runs: &[DurableRun]) -> Option<&DurableRun> {
 fn run_phase(run: Option<&DurableRun>) -> &'static str {
     match run {
         Some(run)
-            if run.state == DurableRunState::WaitingApproval
-                || (run.state.is_active() && !run.questions.is_empty()) =>
+            if run.has_pending_approval()
+                || (run.accepts_answers() && !run.questions.is_empty()) =>
         {
             "waiting"
         }
@@ -400,11 +416,20 @@ fn tool_kind(tool: &DurableToolCall) -> &'static str {
     }
 }
 
-fn map_tool_status(state: &str, is_error: bool) -> &'static str {
-    if is_error {
+fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str {
+    if tool.is_error {
         return "failed";
     }
-    match state {
+    match tool.state.as_str() {
+        // The last event need not include a final tool patch. Keep the
+        // evidence, but don't spin forever or invent a successful result.
+        "waiting" | "approved" | "executing" | "running" if run.is_terminal() => {
+            if run == DurableRunState::Stopped {
+                "interrupted"
+            } else {
+                "unknown"
+            }
+        }
         "waiting" | "approved" | "executing" | "running" => "running",
         "rejected" => "cancelled",
         "failed" | "error" => "failed",
@@ -515,7 +540,7 @@ pub fn project_durable_runs(
                 "itemId": tool.call_id,
                 "kind": tool_kind(tool),
                 "label": tool.name,
-                "status": map_tool_status(&tool.state, tool.is_error),
+                "status": map_tool_status(tool, run.state),
                 "detail": Value::Object(detail),
                 "output": tool.output_text,
                 "sequence": at,
@@ -527,7 +552,10 @@ pub fn project_durable_runs(
             part_ids.push(part_id);
             activities.push(act);
 
-            if Some(&run.id) == current.map(|c| &c.id) && run.state.is_active() && tool.state == "waiting" {
+            if Some(&run.id) == current.map(|c| &c.id)
+                && run.accepts_answers()
+                && tool.state == "waiting"
+            {
                 approvals.push(json!({
                     "requestId": tool.call_id,
                     "turnId": run.id,
@@ -672,7 +700,7 @@ pub fn project_durable_runs(
     }
 
     let questions = current
-        .filter(|r| r.state.is_active())
+        .filter(|r| r.accepts_answers())
         .map(|r| serde_json::to_value(&r.questions).unwrap_or_else(|_| Value::Array(Vec::new())))
         .unwrap_or_else(|| Value::Array(Vec::new()));
     let full = runs.len() == 100;

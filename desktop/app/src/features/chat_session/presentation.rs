@@ -223,6 +223,13 @@ pub(crate) fn chat_view(
     if !snapshot.capabilities.reports_session_state {
         status_decides(&mut view, snapshot, reveal_loading);
     }
+    // Never replace the provider's in-flight reply with an idle transport flag.
+    view.approval_resolving |= snapshot.resolving;
+    view.question_resolving |= snapshot.resolving;
+    if snapshot.stopping || snapshot.is_teammate_readonly() {
+        view.approval = None;
+        view.question = None;
+    }
     view
 }
 
@@ -264,7 +271,6 @@ fn status_decides(
         t("agent.composer.placeholder.default").into()
     };
     view.pending_submission_id = snapshot.pending_request_id.clone();
-    view.approval_resolving = snapshot.resolving;
     view.steer_available = snapshot.capabilities.supports_steer;
 }
 

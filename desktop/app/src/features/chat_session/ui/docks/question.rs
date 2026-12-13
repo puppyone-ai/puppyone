@@ -1,7 +1,7 @@
 //! `AgentQuestionDock`: the runtime's questions, their options and free
 //! answers, Skip and Continue.
-use super::super::theme::AgentTheme;
 use super::super::elements::{ButtonTone, agent_button};
+use super::super::theme::AgentTheme;
 use super::{DockEvent, DocksView};
 use crate::agent::contract::dto::Question;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
@@ -9,12 +9,30 @@ use crate::localization::{Arg, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
-use crate::ui::form_input::TextInput;
+use crate::ui::form_input::{InputEvent, TextInput};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 impl DocksView {
+    // Presets and free text are different input sources. In particular the
+    // first letter of a typed answer may itself be an option label.
+    fn answer_values(&self, request: &str, index: usize, cx: &App) -> Vec<String> {
+        let mut values = self
+            .question_answers
+            .get(request)
+            .and_then(|answers| answers.get(&index))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(input) = self.question_inputs.get(&format!("{request}:{index}")) {
+            let text = input.read(cx).text();
+            if !text.trim().is_empty() && !values.iter().any(|v| v == text) {
+                values.push(text.to_owned());
+            }
+        }
+        values
+    }
+
     /// `AgentQuestionDock`.
     pub(super) fn render_question_dock(
         &mut self,
@@ -36,35 +54,46 @@ impl DocksView {
             .unwrap_or_default();
         let complete = !questions.is_empty()
             && (0..questions.len()).all(|index| {
-                answers
-                    .get(&index)
-                    .is_some_and(|values| values.iter().any(|answer| !answer.trim().is_empty()))
+                self.answer_values(&request_id, index, cx)
+                    .iter()
+                    .any(|v| !v.trim().is_empty())
             });
-        let mut card = self.dock_card(&a).child(
-            h_flex()
-                .gap(px(8.))
-                .child(
-                    Icon::new("circle-help")
-                        .with_size(px(15.))
-                        .color(a.blocking_icon),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t("agent.question.inputNeeded")),
-                )
-                .when(queue_length > 1, |d| {
-                    d.child(
-                        div()
-                            .text_size(px(m.left.meta))
-                            .text_color(a.text_subtle)
-                            .child(tf(
-                                "agent.question.pending",
-                                &[("count", Arg::Number(queue_length as i64))],
-                            )),
+        let mut card = self
+            .dock_card(&a, "agent-question-dock", &self.question_scroll)
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(
+                        Icon::new("circle-help")
+                            .with_size(px(15.))
+                            .color(a.blocking_icon),
                     )
-                }),
-        );
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t("agent.question.inputNeeded")),
+                    )
+                    .when(resolving, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "agent-question:submitting".into())
+                                .text_size(px(m.left.meta))
+                                .text_color(a.text_subtle)
+                                .child(t("agent.approval.resolving")),
+                        )
+                    })
+                    .when(!resolving && queue_length > 1, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(m.left.meta))
+                                .text_color(a.text_subtle)
+                                .child(tf(
+                                    "agent.question.pending",
+                                    &[("count", Arg::Number(queue_length as i64))],
+                                )),
+                        )
+                    }),
+            );
         for (index, question) in questions.iter().enumerate() {
             let header = Some(question.header.clone())
                 .filter(|h| !h.is_empty())
@@ -94,7 +123,7 @@ impl DocksView {
                         .whitespace_normal()
                         .child(question.question.clone()),
                 );
-            for option in &options {
+            for (option_index, option) in options.iter().enumerate() {
                 let label = option.label.clone();
                 let checked = selected.contains(&label);
                 let description = Some(option.description.clone()).filter(|d| !d.is_empty());
@@ -104,6 +133,9 @@ impl DocksView {
                         .id(SharedString::from(format!(
                             "question-{request_id}-{index}-{label}"
                         )))
+                        .debug_selector(move || {
+                            format!("agent-question:{index}:{option_index}").into()
+                        })
                         .items_start()
                         .gap(px(9.))
                         .px(px(9.))
@@ -128,6 +160,11 @@ impl DocksView {
                                 }
                             } else {
                                 *current = vec![value.clone()];
+                                if let Some(input) =
+                                    s.question_inputs.get(&format!("{request}:{index}"))
+                                {
+                                    input.update(cx, |i, cx| i.clear(cx));
+                                }
                             }
                             cx.notify();
                         }))
@@ -172,40 +209,49 @@ impl DocksView {
                     .or_insert_with(|| {
                         let entity =
                             cx.new(|cx| TextInput::new(placeholder, false, 8_000, window, cx));
-                        let (request, option_labels) = (
-                            request_id.clone(),
-                            options.iter().map(|o| o.label.clone()).collect::<Vec<_>>(),
-                        );
-                        cx.observe(&entity, move |s: &mut Self, input, cx| {
-                            let custom = input.read(cx).text().to_string();
-                            let answers = s.question_answers.entry(request.clone()).or_default();
-                            let current = answers.entry(index).or_default();
-                            let chosen: Vec<String> = current
-                                .iter()
-                                .filter(|a| option_labels.contains(a))
-                                .cloned()
-                                .collect();
-                            *current = if multiple {
-                                chosen
-                                    .into_iter()
-                                    .chain((!custom.is_empty()).then_some(custom))
-                                    .collect()
-                            } else if custom.is_empty() {
-                                Vec::new()
-                            } else {
-                                vec![custom]
-                            };
-                            cx.notify();
-                        })
+                        let request = request_id.clone();
+                        cx.subscribe(
+                            &entity,
+                            move |s: &mut Self, input, event: &InputEvent, cx| {
+                                if !matches!(event, InputEvent::Changed)
+                                    || s.data.question_resolving
+                                    || s.question_inputs.get(&format!("{request}:{index}"))
+                                        != Some(&input)
+                                {
+                                    return;
+                                }
+                                if !multiple
+                                    && !input.read(cx).text().is_empty()
+                                    && let Some(answers) = s.question_answers.get_mut(&request)
+                                {
+                                    answers.remove(&index);
+                                }
+                                cx.notify();
+                            },
+                        )
                         .detach();
                         entity
                     })
                     .clone();
-                fieldset = fieldset.child(div().mt(px(4.)).child(input));
+                if input.read(cx).disabled != resolving {
+                    if resolving && input.focus_handle(cx).contains_focused(window, cx) {
+                        window.blur(cx);
+                    }
+                    input.update(cx, |field, cx| {
+                        field.disabled = resolving;
+                        cx.notify();
+                    });
+                }
+                fieldset = fieldset.child(
+                    div()
+                        .debug_selector(move || format!("agent-question:input:{index}").into())
+                        .mt(px(4.))
+                        .child(input),
+                );
             }
             card = card.child(fieldset);
         }
-        let skip_request = request.clone();
+        let skip_request = request_id.clone();
         let answer_request = request_id.clone();
         let count = questions.len();
         card.child(
@@ -221,12 +267,15 @@ impl DocksView {
                         resolving,
                         &a,
                     )
+                    .debug_selector(|| "agent-question:skip".into())
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        let _ = &skip_request;
-                        cx.emit(DockEvent::Answer(QuestionResolution {
-                            rejected: Some(true),
-                            ..QuestionResolution::default()
-                        }));
+                        cx.emit(DockEvent::Answer {
+                            request_id: skip_request.clone(),
+                            resolution: QuestionResolution {
+                                rejected: Some(true),
+                                ..QuestionResolution::default()
+                            },
+                        });
                     })),
                 )
                 .child(
@@ -237,25 +286,24 @@ impl DocksView {
                         resolving || !complete,
                         &a,
                     )
+                    .debug_selector(|| "agent-question:continue".into())
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        let answers = s
-                            .question_answers
-                            .get(&answer_request)
-                            .cloned()
-                            .unwrap_or_default();
                         let values: Vec<Vec<String>> = (0..count)
-                            .map(|index| answers.get(&index).cloned().unwrap_or_default())
+                            .map(|index| s.answer_values(&answer_request, index, cx))
                             .collect();
-                        cx.emit(DockEvent::Answer(QuestionResolution {
-                            answers: Some(values),
-                            ..QuestionResolution::default()
-                        }));
+                        cx.emit(DockEvent::Answer {
+                            request_id: answer_request.clone(),
+                            resolution: QuestionResolution {
+                                answers: Some(values),
+                                ..QuestionResolution::default()
+                            },
+                        });
                     })),
                 ),
         )
         .child(crate::ui::scrollbar::vertical(
             "agent-interaction-dock-scrollbar",
-            &self.scroll,
+            &self.question_scroll,
         ))
         .into_any_element()
     }

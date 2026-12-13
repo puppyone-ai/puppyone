@@ -13,7 +13,11 @@ const OVERFLOW_MENU_MAX_HEIGHT: f32 = 320.;
 
 /// The open context menu and where it was opened.
 pub(super) enum ContextMenu {
-    Tab { tab: Id, at: Point<Pixels> },
+    Tab {
+        tab: Id,
+        at: Point<Pixels>,
+        previous_focus: Option<FocusHandle>,
+    },
 }
 
 impl AgentBench {
@@ -30,19 +34,43 @@ impl AgentBench {
     pub(super) fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<AnchoredMenu> {
         let host = cx.weak_entity();
         let (at, surface) = match self.context_menu.as_ref()? {
-            ContextMenu::Tab { tab, at } => {
+            ContextMenu::Tab {
+                tab,
+                at,
+                previous_focus,
+            } => {
                 let tab = *tab;
+                let root = self.root.clone();
+                let previous_focus = previous_focus.clone();
+                let escape = host.clone();
                 let content = self.project()?.content.get(&tab)?;
                 let title = self.tab_title(tab, content, cx);
-                let surface = Menu::new("workbench-tab-menu").min_w(px(200.));
+                let surface = Menu::new("workbench-tab-menu")
+                    .min_w(px(200.))
+                    .keyboard_navigation()
+                    .on_escape(move |window, cx| {
+                        let _ = escape.update(cx, |s, cx| s.close_context_menu(cx));
+                        if let Some(focus) = &previous_focus {
+                            focus.focus(window, cx);
+                        }
+                    });
                 let host = host.clone();
                 let close =
                     crate::localization::tf("terminal.closeSession", &[("title", title.into())]);
                 (
                     *at,
-                    surface.item(MenuItem::new(close).on_click(move |_, cx| {
-                        let _ = host.update(cx, |s, cx| s.close(tab, false, cx));
-                    })),
+                    surface.item(
+                        MenuItem::new(close)
+                            .selector("workbench-menu-close-tab")
+                            .on_click(move |_, cx| {
+                                let _ = host.update(cx, |s, cx| {
+                                    // A queued click must not outlive the tab's project.
+                                    if s.root == root && matches!(s.context_menu, Some(ContextMenu::Tab { tab: open, .. }) if open == tab) {
+                                        s.close(tab, false, cx);
+                                    }
+                                });
+                            }),
+                    ),
                 )
             }
         };

@@ -61,6 +61,23 @@ impl UnifiedChatConversation {
             view,
         } = chat;
         let mut docks = DocksInput::of(agent, view);
+        // The banner is unmounted while Stop is in flight. Keep the editors
+        // only while the machine still reports the same pending question, so
+        // a refusal can restore its answers without reviving a retired prompt.
+        if session.stopping && !session.is_teammate_readonly() {
+            docks.question = agent
+                .projection
+                .questions
+                .first()
+                .map(|q| q.as_ref().clone());
+            docks.question_resolving = true;
+            docks.approval = agent
+                .projection
+                .approvals
+                .first()
+                .map(|a| a.as_ref().clone());
+            docks.approval_resolving = true;
+        }
         if let (Some(sync), Some(approval)) = (&chat_sync, &view.approval)
             && sync.platform_wire == "slack"
             && sync.active

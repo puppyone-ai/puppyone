@@ -3,8 +3,10 @@
 //! **Cloud** execute through the **EXACT SAME** [`UnifiedSessionController`],
 //! [`UnifiedChatConversation`], and [`UnifiedChatItem`] with zero machine
 //! conditionals.
+mod interaction_flow;
 #[cfg(feature = "dev-capture")]
 mod local_panel;
+mod pane_actions;
 use super::{UnifiedChatConversation, UnifiedChatItem, UnifiedSessionController};
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
@@ -370,6 +372,8 @@ fn unified_controller_parity_across_local_remote_russh_and_cloud() {
 fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2_media(
     cx: &mut TestAppContext,
 ) {
+    // Real port workers (including the loopback SSH reader) wake GPUI.
+    cx.executor().allow_parking();
     crate::localization::set_current("en");
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -384,6 +388,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
         let label = case.label;
         let expected_kind = case.kind;
         let (wake, rx) = Wake::channel();
+        let notifications = rx.clone();
         let ctrl = UnifiedSessionController::new(case.port, None, Some("user-me".into()), wake);
         let media_source = case.media.clone();
         let (conv, vcx) = cx.add_window_view(|window, cx| {
@@ -429,6 +434,12 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
             assert!(!snap.title.is_empty(), "{label}: tab snapshot has title");
         });
         seen_kinds.lock().unwrap().push(expected_kind);
+        drop(item);
+        drop(conv);
+        vcx.update(|window, _| window.remove_window());
+        vcx.run_until_parked();
+        assert_eq!(notifications.receiver_count(), 1, "{label}: stale listener");
+        ctrl.close();
     }
 
     assert_eq!(
@@ -822,14 +833,17 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
         ));
     });
 
-    // Resolve approval -> run completes cleanly.
-    ctrl.resolve_approval("call-1".into(), "dec-1".into(), true, None);
+    // Go through the actual dock and conversation event handler, not just the controller.
+    assert!(port.approved_calls.lock().unwrap().is_empty());
+    pane_actions::click(vcx, "agent-approval:accept");
     wait_for_settled(&ctrl);
     assert_eq!(
         port.approved_calls.lock().unwrap().as_slice(),
         &[("call-1".to_owned(), true)]
     );
     assert!(shown_turns(&ctrl)[0].answer.ends_with("done"));
+    pane_actions::draw(vcx);
+    assert!(vcx.debug_bounds("agent-approval:accept").is_none());
 
     // Dynamic Channel 2 media upgrade after cold mount.
     let ws = crate::workspace::Workspace::open_with(&root, false).expect("open local workspace");
@@ -931,6 +945,9 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
 /// code behind the diagnostics toggle.
 #[gpui::test]
 fn a_failed_turn_shows_why_in_the_chat(cx: &mut TestAppContext) {
+    // MemorySessionPort publishes on an OS worker, not the virtual clock.
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
     struct Refusing;
     impl MemoryBackend for Refusing {
         fn execute_turn(&self, _: MemoryTurnPayload) -> Result<String, SessionPortError> {
@@ -950,18 +967,28 @@ fn a_failed_turn_shows_why_in_the_chat(cx: &mut TestAppContext) {
     let port: Arc<dyn AgentSessionPort> =
         Arc::new(MemorySessionPort::new(caps, Arc::new(Refusing)));
     let (wake, rx) = Wake::channel();
+    let notifications = rx.clone();
     let ctrl = UnifiedSessionController::new(port, None, Some("user-me".into()), wake);
     let (conv, vcx) = cx.add_window_view(|window, cx| {
         UnifiedChatConversation::new(ctrl.clone(), rx, None, window, cx)
     });
-    conv.update_in(vcx, |v, window, cx| {
-        v.controller().set_draft("继续做".into());
-        v.submit(window, cx);
-    });
+    conv.update_in(vcx, |v, window, cx| v.focus_composer(window, cx));
+    pane_actions::draw(vcx);
+    vcx.simulate_input("继续做");
+    pane_actions::click(vcx, "agent-composer-action");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while ctrl.snapshot().exceptional_state.is_none() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        vcx.run_until_parked();
+    // Status can already say Failed while the last display read is pending.
+    // Wait for presentation and shut the receiver down on its owning thread.
+    while vcx.debug_bounds("turn-failure-diagnostics").is_none()
+        || ctrl.projection().turns.is_empty()
+        || ctrl.snapshot().submitting
+    {
+        assert!(
+            Instant::now() < deadline,
+            "failed turn never reached the UI"
+        );
+        pane_actions::draw(vcx);
+        std::thread::yield_now();
     }
     let shown = ctrl.snapshot();
     assert_eq!(shown.exceptional_state.as_deref(), Some("failed"));
@@ -977,4 +1004,9 @@ fn a_failed_turn_shows_why_in_the_chat(cx: &mut TestAppContext) {
         vcx.debug_bounds("turn-failure-diagnostics").is_some(),
         "the failure card is on screen"
     );
+    drop(conv);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    assert_eq!(notifications.receiver_count(), 1, "stale failure listener");
+    ctrl.close();
 }

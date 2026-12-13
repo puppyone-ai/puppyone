@@ -360,6 +360,12 @@ impl Layout {
         }
     }
     pub fn split(&mut self, target: Id, axis: Axis, after: bool, tab: Option<Id>) -> Id {
+        // A drag may outlive its source tab or destination group.
+        if !self.groups.contains_key(&target)
+            || tab.is_some_and(|id| !self.groups.values().any(|g| g.tabs.contains(&id)))
+        {
+            return self.active_group;
+        }
         // A lone tab dropped on the side of its sibling it already holds
         // stays where it is, with its split and ratio.
         if let Some(tab) = tab
@@ -510,6 +516,9 @@ impl Layout {
         find(&self.tree, id)
     }
     pub fn resize(&mut self, id: Id, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         fn resize(node: &mut Node, id: Id, value: f32) {
             if let Node::Split {
                 id: own,
@@ -520,7 +529,7 @@ impl Layout {
             } = node
             {
                 if *own == id {
-                    *ratio = (value.clamp(0., 1.) * 1_000.).round() / 1_000.;
+                    *ratio = (value.clamp(0.1, 0.9) * 1_000.).round() / 1_000.;
                 } else {
                     resize(first, id, value);
                     resize(second, id, value);
@@ -535,6 +544,92 @@ pub const DIVIDER: f32 = 1.;
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    #[test]
+    fn stale_drag_targets_do_not_move_the_tab_or_leave_an_unreachable_group() {
+        let mut layout = Layout::default();
+        let tab = layout.add(0);
+        let next = layout.next_id();
+        for (target, source) in [(99, Some(tab)), (0, Some(99)), (99, None)] {
+            layout.split(target, Axis::Vertical, true, source);
+            assert!(layout.valid());
+            assert_eq!(layout.next_id(), next);
+            assert_eq!(layout.order(), [tab]);
+            assert_eq!(layout.active_group, 0);
+        }
+    }
+
+    #[test]
+    fn a_degenerate_resize_does_not_invalidate_the_saved_layout() {
+        let mut layout = Layout::default();
+        layout.split(0, Axis::Horizontal, true, None);
+        let Node::Split { id, .. } = layout.tree else {
+            unreachable!()
+        };
+        for (value, expected) in [
+            (0.6, 0.6),
+            (f32::NAN, 0.6),
+            (f32::INFINITY, 0.6),
+            (-1., 0.1),
+            (1.5, 0.9),
+        ] {
+            layout.resize(id, value);
+            assert!(layout.valid(), "resize({value})");
+            let Node::Split { ratio, .. } = layout.tree else {
+                unreachable!()
+            };
+            assert_eq!(ratio, expected);
+        }
+    }
+
+    #[test]
+    fn generated_moves_splits_and_closes_conserve_every_open_tab() {
+        for seed in [1_u64, 13, 42, 97, 2047, 65537, 99001, 0xade] {
+            let mut state = seed;
+            let mut pick = |len: usize| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (state >> 32) as usize % len
+            };
+            let mut layout = Layout::default();
+            let mut expected = vec![layout.add(0)];
+            for step in 0..400 {
+                let target = *layout.groups.keys().nth(pick(layout.groups.len())).unwrap();
+                let tab = expected[pick(expected.len())];
+                let op = pick(7);
+                match op {
+                    0 if expected.len() < 12 => expected.push(layout.add(target)),
+                    1 if expected.len() > 1 => {
+                        layout.remove(tab);
+                        expected.retain(|id| *id != tab);
+                    }
+                    2 => layout.move_tab(tab, target, pick(13)),
+                    3 | 4 if layout.groups.len() < 6 => {
+                        let axis = if op == 3 {
+                            Axis::Horizontal
+                        } else {
+                            Axis::Vertical
+                        };
+                        layout.split(target, axis, pick(2) == 1, Some(tab));
+                    }
+                    5 => {
+                        layout.remove_empty_group(target);
+                    }
+                    _ => layout.activate(target, tab),
+                }
+                let mut actual = layout.order();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "seed={seed} step={step} op={op}");
+                assert!(layout.valid(), "seed={seed} step={step} op={op} {layout:?}");
+                if let Some(tree) = layout.pane_tree() {
+                    let active = layout.groups[&layout.active_group].active;
+                    let roundtrip = Layout::from_tree(Some(&tree), active, layout.next_id());
+                    assert!(roundtrip.valid(), "seed={seed} step={step}");
+                    assert_eq!(roundtrip.pane_tree(), Some(tree), "seed={seed} step={step}");
+                    assert_eq!(roundtrip.groups[&roundtrip.active_group].active, active);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_pane_tree_lays_out_and_reads_back() {
         // 7 on the left; on the right, 3 above 9.

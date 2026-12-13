@@ -90,7 +90,7 @@ impl SessionPickers {
     /// `AgentSessionControlPicker`: `control`'s trigger, and its options
     /// while open.
     pub fn picker(
-        &self,
+        &mut self,
         control: &AgentSessionControl,
         width: f32,
         disabled: bool,
@@ -99,6 +99,9 @@ impl SessionPickers {
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
         let id = control.id;
+        if disabled && self.open == Some(id) {
+            self.close(cx);
+        }
         let label = control
             .value
             .as_ref()
