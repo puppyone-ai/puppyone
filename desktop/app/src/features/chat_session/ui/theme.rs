@@ -42,8 +42,10 @@ pub struct AgentTheme {
     pub row_hover: Rgba,
     pub tool_action: Rgba,
     pub tool_active: Rgba,
-    /// One step line: the quiet glyph and the readable object.
-    pub tool_glyph: Rgba,
+    /// One resting step line (glyph, verb, subject, folder context, facts,
+    /// chevron) shares this single quiet tone so the row never mixes grays.
+    pub tool_step: Rgba,
+    /// Readable object text inside expanded tool detail surfaces.
     pub tool_subject: Rgba,
     /// Borderless quiet detail surface & inline step status tones.
     pub tool_card_surface: Rgba,
@@ -114,11 +116,12 @@ impl AgentTheme {
             inline_code_surface: Self::chat_tint(t, canvas, text),
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
-            // uniform muted gray icon, calm verb, quieter muted subject, and
-            // contained mini-terminal cards for expanded commands.
+            // one uniform quiet gray across icon, verb, subject, and context
+            // on resting step lines, and contained mini-terminal cards for
+            // expanded commands.
             tool_action: mix(text_muted, t.subtle, 0.22),
             tool_active: mix(text, text_muted, 0.65),
-            tool_glyph: mix(text_muted, t.subtle, 0.58),
+            tool_step: alpha(t.subtle, 0.78),
             tool_subject: mix(text_muted, t.subtle, 0.58),
             tool_card_surface: Self::chat_tint(t, canvas, text),
             tool_ok: mix(t.success, text, 0.78),
@@ -245,6 +248,29 @@ mod unit_tests {
                     assert!(
                         step > 0.015 && step < 0.045,
                         "tint out of whisper-soft band ({pack}, dark={dark}, agent_stage={agent_stage}): step={step:.4}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resting_tool_step_line_uses_one_quietest_tone() {
+        for pack in [
+            "default.neutral",
+            "default.warm",
+            "default.graphite",
+            "default.github",
+            "default.newspaper",
+        ] {
+            for dark in [false, true] {
+                for agent_stage in [false, true] {
+                    let t = pack_theme(pack, dark).with_agent_stage(agent_stage);
+                    let a = AgentTheme::new(&t);
+                    assert_eq!(
+                        a.tool_step,
+                        crate::theme::alpha(a.text_subtle, 0.78),
+                        "step line must use the quiet folder-context tone ({pack}, dark={dark}, agent_stage={agent_stage})"
                     );
                 }
             }

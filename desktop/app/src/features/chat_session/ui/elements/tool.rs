@@ -62,7 +62,7 @@ pub fn explore_icon(a: &AgentTheme) -> AnyElement {
     Icon::new("compass")
         .with_size(px(STEP_ICON_SIZE))
         .stroke(STEP_ICON_STROKE)
-        .color(a.tool_glyph)
+        .color(a.tool_step)
         .into_any_element()
 }
 
@@ -71,7 +71,7 @@ pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
     Icon::new("square-terminal")
         .with_size(px(STEP_ICON_SIZE))
         .stroke(STEP_ICON_STROKE)
-        .color(a.tool_glyph)
+        .color(a.tool_step)
         .into_any_element()
 }
 
@@ -80,18 +80,18 @@ pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
 pub fn step_icon(id: impl Into<SharedString>, icon: StepIcon, a: &AgentTheme) -> AnyElement {
     match icon {
         StepIcon::Glyph { kind, active } => {
-            let color = if active { a.tool_active } else { a.tool_glyph };
+            let color = if active { a.tool_active } else { a.tool_step };
             tool_glyph(id, kind, active, color)
         }
         StepIcon::Brain => Icon::new("brain")
             .with_size(px(STEP_ICON_SIZE))
             .stroke(STEP_ICON_STROKE)
-            .color(a.tool_glyph)
+            .color(a.tool_step)
             .into_any_element(),
         StepIcon::ListTodo => Icon::new("list-todo")
             .with_size(px(STEP_ICON_SIZE))
             .stroke(STEP_ICON_STROKE)
-            .color(a.tool_glyph)
+            .color(a.tool_step)
             .into_any_element(),
     }
 }
@@ -118,7 +118,7 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
     let verb_color = if props.active {
         a.tool_active
     } else {
-        a.tool_action
+        a.tool_step
     };
     let name = div()
         .flex_none()
@@ -139,7 +139,7 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
             let chevron = Icon::new("chevron-right")
                 .with_size(px(STEP_ICON_SIZE))
                 .stroke(1.7)
-                .color(a.text_subtle)
+                .color(a.tool_step)
                 .when(angle > 0.001, |icon| icon.rotate(angle));
             d.opacity(if chevron_visible { 1.0 } else { 0.0 })
                 .group_hover(group.clone(), |s| s.opacity(1.0))
@@ -183,7 +183,7 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_color(a.tool_subject)
+                .text_color(a.tool_step)
                 .group_hover(group, move |s| s.text_color(a.text_muted))
                 .children(props.subject),
         )
@@ -205,7 +205,7 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
             .min_w_0()
             .flex_shrink(100.)
             .truncate()
-            .text_color(theme::alpha(a.text_subtle, 0.78))
+            .text_color(a.tool_step)
             .child(text)
     };
     match subject {
@@ -250,7 +250,7 @@ pub fn metadata_element(metadata: &StepMetadata, a: &AgentTheme) -> Option<AnyEl
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(px(STEP_META_FONT_SIZE))
-                .text_color(a.text_subtle)
+                .text_color(a.tool_step)
                 .child(text.clone())
                 .into_any_element(),
         ),
