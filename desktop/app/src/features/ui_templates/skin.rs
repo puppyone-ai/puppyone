@@ -19,6 +19,7 @@ pub(crate) struct Program {
 pub struct Skin {
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
+    pub(crate) activity: Option<Arc<po_ui_templates::ui::ActivityLayouts>>,
     pub(crate) layouts: BTreeMap<Region, Layout>,
     pub(crate) panels: BTreeMap<String, Layout>,
     pub(crate) art: BTreeMap<String, Arc<Artwork>>,
@@ -35,6 +36,7 @@ pub fn official() -> Arc<Skin> {
         .expect("embedded official layouts");
         Arc::new(Skin {
             layouts: b.templates,
+            activity: b.activity.map(Arc::new),
             ..Default::default()
         })
     });

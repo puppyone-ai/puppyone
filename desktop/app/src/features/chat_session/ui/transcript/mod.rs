@@ -2,6 +2,7 @@
 //! messages, steps, live tail, incremental list reconciliation, vertical rhythm,
 //! and keyboard bindings.
 mod activity;
+mod activity_template;
 mod assistant_message;
 #[cfg(test)]
 #[path = "tests.rs"]

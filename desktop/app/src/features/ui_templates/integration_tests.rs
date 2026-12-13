@@ -465,6 +465,26 @@ fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
         assert!(style.themed);
         let bundle = &store.catalog.bundles[&style.id];
         assert!(bundle.dark.is_some());
+        for skin in [&bundle.skin, &bundle.dark.as_ref().unwrap().1] {
+            use po_ui_templates::ui::{ActivityKind, ActivityStatus};
+            let layouts = skin
+                .activity
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} has no activity layouts", style.id));
+            let get = |kind, status| {
+                layouts
+                    .get(kind, status)
+                    .unwrap_or_else(|| panic!("{} missing {kind:?} {status:?}", style.id))
+            };
+            assert_ne!(
+                get(ActivityKind::Command, ActivityStatus::Completed),
+                get(ActivityKind::Command, ActivityStatus::Failed)
+            );
+            assert_ne!(
+                get(ActivityKind::Timeline, ActivityStatus::Completed),
+                get(ActivityKind::Thinking, ActivityStatus::Completed)
+            );
+        }
         if bundle.skin.program.is_some() {
             assert!(bundle.dark.as_ref().unwrap().1.program.is_some());
             continue;

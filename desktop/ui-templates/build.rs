@@ -30,6 +30,7 @@ fn main() {
         "const THEME:Option<fn(&mut po_ui_templates::theme::Theme)>={theme_fn};\n"
     ));
     let (mut entries, mut surfaces) = (String::new(), String::new());
+    let mut activity = String::new();
     for &area in areas {
         if !multi && area != "agent_sidebar" {
             continue;
@@ -52,13 +53,17 @@ fn main() {
             code.push_str(&format!("#[path={path:?}] mod {module};\n"));
             if area == "agent_sidebar" {
                 entries.push_str(&format!("({id:?},{module}::view),\n"))
+            } else if area == "chat" && id == "activity" {
+                activity =
+                    format!("po_ui_templates::bundle::install_activity(bundle,{module}::view)?;");
             } else {
                 surfaces.push_str(&format!("({area:?},{id:?},{module}::view),\n"))
             }
         }
     }
     code.push_str(&format!(
-        "const VIEWS:&[SourceView]=&[{entries}];\nconst SURFACES:&[SourceSurface]=&[{surfaces}];"
+        "const VIEWS:&[SourceView]=&[{entries}];\nconst SURFACES:&[SourceSurface]=&[{surfaces}];\n\
+        fn install_activity(bundle:&mut po_ui_templates::bundle::Bundle)->Result<(),String>{{let _=&bundle;{activity}Ok(())}}"
     ));
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("views.rs"),

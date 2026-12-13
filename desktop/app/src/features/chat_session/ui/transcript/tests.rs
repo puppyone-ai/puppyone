@@ -1461,6 +1461,40 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
         (visual_detail_right - timeline_right).abs() < 1.0,
         "expanded tool detail card right edge ({visual_detail_right}) must align with timeline card right edge ({timeline_right})"
     );
+
+    // Editing only chat/activity.rs must invalidate measured rows without
+    // discarding either open disclosure. The body may precede its header.
+    use po_ui_templates::ui::{ActivityLayouts, ActivityKind, column, row};
+    for height in [38., 57.] {
+        let mut skin = (*crate::features::ui_templates::soda_skin()).clone();
+        skin.activity = Some(std::sync::Arc::new(
+            ActivityLayouts::compile(false, |cx| match cx.kind() {
+                ActivityKind::Timeline => row().child(cx.title()).child(cx.ribbon()),
+                ActivityKind::Command => column()
+                    .child(cx.body())
+                    .child(row().h(height).child(cx.summary()).child(cx.duration())),
+                _ => cx.default_view(),
+            })
+            .unwrap(),
+        ));
+        view.update(cx, |v, cx| v.set_skin(std::sync::Arc::new(skin), cx));
+        draw(cx);
+        let header = cx.debug_bounds("agent-step:activity:command-1").unwrap();
+        assert_eq!(header.size.height, px(height));
+        let detail = cx
+            .debug_bounds("agent-step-detail:activity:command-1")
+            .unwrap();
+        assert!(detail.bottom() <= header.top());
+        assert!(cx.debug_bounds("agent-turn-timeline-card").is_some());
+    }
+    let summary = cx.debug_bounds("agent-turn-summary:Worked for 5s").unwrap();
+    cx.simulate_click(summary.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("agent-turn-timeline-card").is_none());
+    assert!(
+        cx.debug_bounds("agent-step-detail:activity:command-1")
+            .is_some()
+    );
 }
 
 #[gpui::test]

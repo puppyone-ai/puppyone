@@ -27,6 +27,8 @@ pub enum Kind {
     User,
     Activity,
     Assistant,
+    ActivityPart(super::ActivityPart),
+    DefaultActivity,
 }
 impl Kind {
     pub fn view(self) -> View {
@@ -91,6 +93,8 @@ pub struct Style {
     pub lines: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub center_text: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<super::LaneColors>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +154,10 @@ impl View {
     /// Clockwise edge padding in logical pixels (top, right, bottom, left).
     pub fn padding(mut self, edges: [f32; 4]) -> Self {
         self.style.padding = Some(edges);
+        self
+    }
+    pub fn lane_colors(mut self, colors: super::LaneColors) -> Self {
+        self.style.lanes = Some(colors);
         self
     }
     pub fn border(mut self, width: f32, color: u32) -> Self {

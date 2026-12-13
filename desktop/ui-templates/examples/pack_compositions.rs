@@ -33,7 +33,7 @@ macro_rules! native_presets {
                 match id {
                     $(stringify!($preset) => {
                         b.theme = Some(po_ui_templates::theme::Snapshot::capture($preset::colors::theme)?);
-                        b.templates.insert(Region::Activity, $preset::activity::view().export(Region::Activity)?);
+                        po_ui_templates::bundle::install_activity(&mut b, $preset::activity::view)?;
                         b.templates.insert(Region::Markdown, $preset::markdown::view().export(Region::Markdown)?);
                         b.templates.insert(Region::Composer, $preset::composer::view().export(Region::Composer)?);
                     })+

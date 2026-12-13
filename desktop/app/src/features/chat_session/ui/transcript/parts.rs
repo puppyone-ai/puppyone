@@ -530,8 +530,20 @@ impl TranscriptModel {
             });
         });
 
+        use po_ui_templates::ui::{ActivityKind, ActivityStatus};
+        let status = if model.live {
+            ActivityStatus::Running
+        } else {
+            ActivityStatus::Completed
+        };
+        let layout = self
+            .skin
+            .activity
+            .as_ref()
+            .and_then(|views| views.get(ActivityKind::Timeline, status));
         turn_timeline_row(
             TurnTimelineProps {
+                layout,
                 row_id,
                 header_label,
                 selector,

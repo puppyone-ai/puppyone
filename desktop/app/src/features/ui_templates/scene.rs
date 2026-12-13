@@ -193,7 +193,18 @@ pub(crate) fn draw(
                 }
                 .child(text.clone());
             }
-            Kind::ComputerName
+            Kind::ActivityPart(po_ui_templates::ui::ActivityPart::Body) => {
+                d = d.flex_col().child(native(&v.kind)?);
+            }
+            Kind::ActivityPart(po_ui_templates::ui::ActivityPart::Summary) => {
+                d = d
+                    .flex_shrink(100.)
+                    .truncate()
+                    .items_center()
+                    .child(native(&v.kind)?);
+            }
+            Kind::ActivityPart(_)
+            | Kind::ComputerName
             | Kind::SessionAgent(_)
             | Kind::SessionAge(_)
             | Kind::SessionIcon(_) => {
