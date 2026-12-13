@@ -230,9 +230,15 @@ impl Element for DocumentSelectionHost {
                     .collect();
                 frame.projected = projected;
                 self.selection.row_count.get() > 0 || !frame.runs.is_empty()
+            } else if let Some(snapshot) = snapshot.as_ref()
+                && let Some(projected) = frame.reflow_ranges(snapshot.anchor(), snapshot.cursor())
+            {
+                frame.projected = projected;
+                true
             } else if let Some(snapshot) = snapshot
                 && let Some(points) = snapshot.window_points()
             {
+                frame.reflowed = false;
                 let mut projected = std::collections::HashMap::new();
                 for run in &frame.runs {
                     if let Some(range) = project_run_range(
