@@ -17,6 +17,28 @@ use super::model::{CardPresentation, format_compact_time};
 use super::*;
 
 impl AgentSidebar {
+    fn card_template(&self) -> Option<&po_ui_templates::surface::Node> {
+        use po_ui_templates::surface::{Region, Slot};
+        let root = self.card_skin.root(Region::ChatCard);
+        root.find(Slot::CardBody).is_none().then_some(root)
+    }
+
+    pub(super) fn card_stride(&self, two_line: bool) -> f32 {
+        if let Some(node) = self.card_template() {
+            return node
+                .paint
+                .height_px()
+                .map(f32::from)
+                .unwrap_or_else(two_line_row_height)
+                .max(28.);
+        }
+        if two_line {
+            two_line_row_height()
+        } else {
+            theme::sidebar_stride()
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_card_row(
         &self,
@@ -52,6 +74,13 @@ impl AgentSidebar {
         };
         let row_group = SharedString::from(format!("sidebar-row-{row_id}"));
 
+        // Custom cards share the ID, rename field and complete click/drag/menu
+        // path of the native two-line row, including drag ghosts.
+        let style = if self.card_template().is_some() {
+            CardRowStyle::TwoLine
+        } else {
+            style
+        };
         let element = match style {
             CardRowStyle::Standard => self.render_standard_card_row(
                 s, card, &info, index, row_id, row_group, menu_open, renaming, ghost, t, cx,
@@ -287,77 +316,152 @@ impl AgentSidebar {
                 .into_any_element(),
         };
 
-        let meta_line = Self::two_line_meta_line(&id, info, subtitle, ghost, t);
-
-        let has_more = !info.draft && !ghost;
-        let two_line_pl = if in_rail {
-            metric::SIDEBAR_ROW_CONTENT_LEFT
-        } else if compact_two_line {
-            metric::SIDEBAR_ROW_CONTENT_LEFT + SECTION_ICON_ALIGN_INSET
-        } else {
-            metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET
-        };
-        let two_line_gap = if compact_two_line {
-            TWO_LINE_COMPACT_GAP
-        } else {
-            AVATAR_GAP
-        };
-        let row_h = two_line_row_height() - 2.;
-        let mut row = h_flex()
-            .id(row_id)
-            .group(row_group.clone())
-            .relative()
-            .w_full()
-            .min_w_0()
-            .h(px(row_h))
-            .pl(px(two_line_pl))
-            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .py(px(6.))
-            .gap(px(two_line_gap))
-            .items_start()
-            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .bg(rest_bg)
-            .text_color(title_color)
-            .cursor(theme::clickable_cursor())
-            .hover({
-                let hover_fg = t.text;
-                move |s| s.bg(hover_bg).text_color(hover_fg)
-            })
-            .child(leading)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        h_flex()
-                            .w_full()
+        let mut row = if let Some(root) = self.card_template() {
+            use crate::features::ui_templates as parts;
+            use po_ui_templates::surface::Slot;
+            let mut title = Some(title_el);
+            let children = parts::children(root, |node| {
+                let edge = node.paint.width_px().map(f32::from).unwrap_or(16.);
+                let el = match node.slot {
+                    Slot::AgentIcon => parts::decorate(
+                        node,
+                        card_mark::inline_agent_glyph(info.agent_icon_key.as_deref(), edge, t)
+                            .into_any_element(),
+                    ),
+                    Slot::CardTitle => {
+                        let main = h_flex()
+                            .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(5.))
-                            .text_size(px(theme::ty().left.content))
-                            .line_height(px(theme::ty().left.line_height))
-                            .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(title_el)
+                            .gap(px(4.))
+                            .children(title.take())
                             .children(Self::chat_origin_element(&id, info, ghost, t))
-                            .children(Self::teammate_owner_element(&id, info, ghost)),
-                    )
-                    .child(meta_line),
-            )
-            .when(has_more, |d| {
-                let more = self.card_more_action(&id, menu_open, cx);
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(5.))
-                        .right(px(metric::TREE_ROW_ACTION_INSET))
-                        .when(!menu_open, |d| {
-                            d.invisible()
-                                .group_hover(row_group.clone(), |s| s.visible())
-                        })
-                        .child(more),
-                )
+                            .children(Self::teammate_owner_element(&id, info, ghost));
+                        node.paint.apply(main, true).into_any_element()
+                    }
+                    Slot::Subtitle => {
+                        parts::label(node, info.remote_badge.as_ref().or(subtitle)?.clone())
+                    }
+                    Slot::Timestamp => parts::label(node, format_compact_time(info.updated_at_ms)?),
+                    Slot::Running | Slot::Unread => {
+                        let mark = if node.slot == Slot::Unread {
+                            if !info.unread {
+                                return None;
+                            }
+                            Mark::Unread
+                        } else {
+                            let mark = info.mark?;
+                            if matches!(mark, Mark::Unread) {
+                                return None;
+                            }
+                            mark
+                        };
+                        let key = format!("{}-{ghost}-{:?}", id, node.slot);
+                        parts::decorate(
+                            node,
+                            Self::styled_status_mark(mark, &key, edge, node.paint.ink().map(rgba)),
+                        )
+                    }
+                    Slot::More if !info.draft && !ghost => {
+                        let selector = format!("agent-template-more-{id}");
+                        parts::decorate(
+                            node,
+                            div()
+                                .debug_selector(move || selector)
+                                .child(self.card_more_action(&id, menu_open, cx))
+                                .into_any_element(),
+                        )
+                    }
+                    _ => return None,
+                };
+                Some(el)
             });
+            let text_color = t.text;
+            parts::group(root)
+                .id(row_id)
+                .group(row_group.clone())
+                .relative()
+                .w_full()
+                .h(px(self.card_stride(true) - 2.))
+                .overflow_hidden()
+                .when(root.paint.background.is_none() || lit, |d| d.bg(rest_bg))
+                .text_color(title_color)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover_bg).text_color(text_color))
+                .children(children)
+        } else {
+            let meta_line = Self::two_line_meta_line(&id, info, subtitle, ghost, t);
+
+            let has_more = !info.draft && !ghost;
+            let two_line_pl = if in_rail {
+                metric::SIDEBAR_ROW_CONTENT_LEFT
+            } else if compact_two_line {
+                metric::SIDEBAR_ROW_CONTENT_LEFT + SECTION_ICON_ALIGN_INSET
+            } else {
+                metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET
+            };
+            let two_line_gap = if compact_two_line {
+                TWO_LINE_COMPACT_GAP
+            } else {
+                AVATAR_GAP
+            };
+            let row_h = two_line_row_height() - 2.;
+            h_flex()
+                .id(row_id)
+                .group(row_group.clone())
+                .relative()
+                .w_full()
+                .min_w_0()
+                .h(px(row_h))
+                .pl(px(two_line_pl))
+                .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
+                .py(px(6.))
+                .gap(px(two_line_gap))
+                .items_start()
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .bg(rest_bg)
+                .text_color(title_color)
+                .cursor(theme::clickable_cursor())
+                .hover({
+                    let hover_fg = t.text;
+                    move |s| s.bg(hover_bg).text_color(hover_fg)
+                })
+                .child(leading)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_size(px(theme::ty().left.content))
+                                .line_height(px(theme::ty().left.line_height))
+                                .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .child(title_el)
+                                .children(Self::chat_origin_element(&id, info, ghost, t))
+                                .children(Self::teammate_owner_element(&id, info, ghost)),
+                        )
+                        .child(meta_line),
+                )
+                .when(has_more, |d| {
+                    let more = self.card_more_action(&id, menu_open, cx);
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(5.))
+                            .right(px(metric::TREE_ROW_ACTION_INSET))
+                            .when(!menu_open, |d| {
+                                d.invisible()
+                                    .group_hover(row_group.clone(), |s| s.visible())
+                            })
+                            .child(more),
+                    )
+                })
+        };
 
         if !ghost {
             let selector = format!("agent-sidebar-row-{index}");

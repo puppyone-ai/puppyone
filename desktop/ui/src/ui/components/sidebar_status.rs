@@ -51,6 +51,7 @@ pub struct SidebarStatusMark {
     kind: SidebarStatusKind,
     id: SharedString,
     size: f32,
+    ink: Option<Rgba>,
 }
 
 impl SidebarStatusMark {
@@ -59,7 +60,14 @@ impl SidebarStatusMark {
             kind,
             id: id.into(),
             size: 16.,
+            ink: None,
         }
+    }
+
+    /// Waiting and failure keep their semantic colours.
+    pub fn ink(mut self, ink: Rgba) -> Self {
+        self.ink = Some(ink);
+        self
     }
 
     pub fn size(mut self, size: f32) -> Self {
@@ -157,7 +165,10 @@ fn ring(id: SharedString, size: f32, t: &theme::Theme, still: bool) -> AnyElemen
 
 impl RenderOnce for SidebarStatusMark {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = cx.palette();
+        let mut t = cx.palette();
+        if let Some(ink) = self.ink {
+            t.text = ink;
+        }
         let size = self.size;
         let kind = self.kind;
         let selector = format!("sidebar-status-{}-{}", kind.slug(), self.id);

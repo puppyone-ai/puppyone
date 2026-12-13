@@ -182,6 +182,7 @@ pub(super) struct AgentSidebar {
     preferences: Entity<PreferencesStore>,
     templates: Entity<TemplateStore>,
     view: std::sync::Arc<ui_templates::SidebarView>,
+    card_skin: std::sync::Arc<ui_templates::Skin>,
     /// Cloud Project id currently opening in this window (if any).
     opening_cloud: Option<String>,
     /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
@@ -289,6 +290,7 @@ impl AgentSidebar {
             sessions,
             catalog,
             preferences,
+            card_skin: ui_templates::official(),
             templates,
             view,
             opening_cloud: None,
@@ -762,6 +764,10 @@ impl AgentSidebar {
     // ------------------------------------------------------------ drawing
 
     pub(super) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
+        Self::styled_status_mark(mark, id, size, None)
+    }
+
+    fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
         let kind = match mark {
             Mark::Running => SidebarStatusKind::Running,
             Mark::Waiting => SidebarStatusKind::Waiting,
@@ -770,6 +776,7 @@ impl AgentSidebar {
         };
         SidebarStatusMark::new(kind, SharedString::from(format!("agent-sidebar-{id}")))
             .size(size)
+            .when_some(ink, |s, c| s.ink(c))
             .into_any_element()
     }
 
@@ -1582,6 +1589,20 @@ impl Render for AgentSidebar {
         }
         // Keep drop targets and drawn geometry on the same snapshot until drop.
         if self.drag.active.is_none() && !cx.has_active_drag() {
+            let choice = &self
+                .preferences
+                .read(cx)
+                .state
+                .experimental
+                .workbench_template;
+            let skin = self.templates.read(cx).skin(choice.as_deref());
+            if !std::sync::Arc::ptr_eq(&self.card_skin, &skin) && self.renaming.is_none() {
+                self.layout_dirty |= self
+                    .card_skin
+                    .layout(po_ui_templates::surface::Region::ChatCard)
+                    != skin.layout(po_ui_templates::surface::Region::ChatCard);
+                self.card_skin = skin;
+            }
             let next = self
                 .templates
                 .read(cx)

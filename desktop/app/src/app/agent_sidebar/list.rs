@@ -838,7 +838,7 @@ impl AgentSidebar {
             space: Some(space_id.to_owned()),
         };
         let all = self.visible_rows(s, &place);
-        let row_stride = theme::sidebar_stride();
+        let row_stride = self.card_stride(false);
         let mut children = Vec::new();
         let mut children_h = 0.;
         if all.is_empty() {
@@ -943,7 +943,7 @@ impl AgentSidebar {
             ));
             height += SUBHEADING_HEIGHT;
         }
-        let row_stride = theme::sidebar_stride();
+        let row_stride = self.card_stride(false);
         for card in &cards {
             body.push(self.render_card_row(
                 s,
@@ -1904,11 +1904,7 @@ impl AgentSidebar {
         } else {
             theme::control()
         };
-        let row_stride = if mode.two_line {
-            layout::two_line_row_height()
-        } else {
-            theme::sidebar_stride()
-        };
+        let row_stride = self.card_stride(mode.two_line);
         if !self.layout_dirty
             && self.layout.mode == mode
             && !self.motion.is_running()
