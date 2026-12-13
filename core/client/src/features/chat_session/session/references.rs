@@ -62,6 +62,26 @@ impl InlineReferences {
         self.previews.remove(id);
     }
 
+    /// Reserve the next id even while a refused submission may come back.
+    fn take_draft(&mut self) -> Self {
+        std::mem::replace(
+            self,
+            Self {
+                next_id: self.next_id,
+                ..Self::default()
+            },
+        )
+    }
+
+    /// Never combine a refused turn and a newer attachment-only draft.
+    pub(super) fn restore_if_empty(&mut self, mut previous: Self) -> bool {
+        if !self.list.is_empty() || self.next_id != previous.next_id {
+            return false;
+        }
+        std::mem::swap(self, &mut previous);
+        true
+    }
+
     /// The draft emptied: mentions went with its text, images stay.
     pub(super) fn keep_images_only(&mut self) {
         let attachments = &self.attachments;
@@ -271,29 +291,28 @@ impl UnifiedSessionController {
 
     /// The draft's references as parts of the turn being sent; inline ones
     /// leave the draft with it.
-    pub(super) fn take_reference_parts(&self) -> Vec<InputPart> {
+    pub(super) fn take_reference_parts(&self) -> (Vec<InputPart>, Option<InlineReferences>) {
         if self.stages_references() {
-            return self
+            let parts = self
                 .snapshot()
                 .references
                 .into_iter()
                 .map(|r| InputPart::StagedReference { id: r.id })
                 .collect();
+            return (parts, None);
         }
-        let inline = std::mem::take(&mut *self.core.references.lock().unwrap());
+        let inline = self.core.references.lock().unwrap().take_draft();
         let mut parts = Vec::new();
-        for reference in inline.list {
+        for reference in &inline.list {
             if let Some(attachment) = inline.attachments.get(&reference.id) {
                 parts.push(InputPart::Attachment(attachment.clone()));
-            } else if let Some(relative_path) = reference.relative_path {
+            } else if let Some(relative_path) = &reference.relative_path {
                 parts.push(InputPart::WorkspaceMention {
-                    relative_path,
-                    display_name: Some(reference.display_name),
+                    relative_path: relative_path.clone(),
+                    display_name: Some(reference.display_name.clone()),
                 });
             }
         }
-        // Ids keep counting up across turns.
-        self.core.references.lock().unwrap().next_id = inline.next_id;
-        parts
+        (parts, Some(inline))
     }
 }

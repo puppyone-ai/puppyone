@@ -431,12 +431,13 @@ impl AgentBench {
                 })
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |s, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         s.open_context_menu(
                             super::menus::ContextMenu::Tab {
                                 tab,
                                 at: e.position,
+                                previous_focus: window.focused(cx),
                             },
                             cx,
                         );

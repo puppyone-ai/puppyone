@@ -150,6 +150,76 @@ fn a_large_catalog_is_bounded_and_searchable(cx: &mut TestAppContext) {
     );
 }
 
+fn catalog() -> AgentSessionControl {
+    models(
+        (0..10)
+            .map(|i| option(&format!("m{i}"), &format!("Choice {i}")))
+            .collect(),
+        "m0",
+    )
+}
+
+#[gpui::test]
+fn disabling_an_open_picker_revokes_both_pointer_and_keyboard_access(cx: &mut TestAppContext) {
+    let (host, cx) = setup(cx, catalog(), false);
+    click(cx, "agent-picker-Model");
+    cx.simulate_input("Choice 2");
+    draw(cx);
+    assert!(cx.debug_bounds("menu-item:Choice 2").is_some());
+    host.update(cx, |h, cx| {
+        h.disabled = true;
+        cx.notify()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("menu-item:Choice 2").is_none());
+    cx.simulate_keystrokes("enter");
+    host.update(cx, |h, cx| {
+        h.disabled = false;
+        cx.notify()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("menu-item:Choice 2").is_none());
+    click(cx, "agent-picker-Model");
+    assert!(cx.debug_bounds("menu-item:Choice 0").is_some());
+    assert!(host.read_with(cx, |h, _| h.chosen.is_empty()));
+}
+
+#[gpui::test]
+fn search_without_results_consumes_enter_then_escape_resets_the_filter(cx: &mut TestAppContext) {
+    let (host, cx) = setup(cx, catalog(), false);
+    click(cx, "agent-picker-Model");
+    cx.simulate_input("missing");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(host.read_with(cx, |h, cx| h.chosen.is_empty()
+        && h.pickers.read(cx).is_open()));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!host.read_with(cx, |h, cx| h.pickers.read(cx).is_open()));
+    click(cx, "agent-picker-Model");
+    click(cx, "menu-item:Choice 1");
+    assert_eq!(host.read_with(cx, |h, _| h.chosen.clone()), ["m1"]);
+}
+
+#[gpui::test]
+fn clicking_outside_discards_keyboard_navigation(cx: &mut TestAppContext) {
+    let (host, cx) = setup(
+        cx,
+        models(vec![option("a", "Alpha"), option("b", "Beta")], "a"),
+        false,
+    );
+    click(cx, "agent-picker-Model");
+    cx.simulate_keystrokes("down");
+    cx.simulate_click(point(px(500.), px(20.)), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("menu-item:Beta").is_none());
+    click(cx, "agent-picker-Model");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(host.read_with(cx, |h, _| h.chosen.clone()), ["a"]);
+}
+
 /// The picker's keys: arrows move, Enter chooses and closes, Escape closes
 /// without a choice.
 #[gpui::test]

@@ -345,12 +345,15 @@ impl ComposerView {
         let renderer = token_renderer(references.clone(), cx.weak_entity());
         input.update(cx, |input, _| input.token_renderer = Some(renderer));
         // `onPaste`: pasted images and files become references.
-        cx.subscribe(&input, |_, _, pasted: &PastedFiles, cx| {
-            cx.emit(ComposerEvent::Paste(pasted.clone()))
+        cx.subscribe(&input, |s: &mut Self, _, pasted: &PastedFiles, cx| {
+            if !s.data.composer_disabled {
+                cx.emit(ComposerEvent::Paste(pasted.clone()));
+            }
         })
         .detach();
         cx.subscribe(&input, |s, _, event: &InputEvent, cx| match event {
-            InputEvent::Submit => cx.emit(ComposerEvent::Submit),
+            InputEvent::Submit if !s.data.composer_disabled => cx.emit(ComposerEvent::Submit),
+            InputEvent::Submit => {}
             InputEvent::Changed => s.changed(cx),
         })
         .detach();
@@ -387,6 +390,12 @@ impl ComposerView {
             .iter()
             .map(|r| (r.id.clone(), r.clone()))
             .collect();
+        if !self.data.session_controls.is_empty()
+            && (data.configuration_disabled || data.session_controls.is_empty())
+            && self.pickers.read(cx).is_open()
+        {
+            self.pickers.update(cx, |p, cx| p.close(cx));
+        }
         self.data = data;
         let placeholder = if crate::text::trim(&self.data.placeholder).is_empty() {
             crate::localization::t("agent.composer.placeholder.default").to_string()

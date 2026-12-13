@@ -110,6 +110,9 @@ pub(in crate::features::chat_session) struct ChatRead {
 /// it reaches the machine only through its session client.
 pub struct UnifiedChatConversation {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+    // The session can outlive its tab. Cancel its foreground listener when
+    // the view goes away, even if the machine sends no further updates.
+    _session_listener: Task<()>,
     pub(in crate::features::chat_session) session: UnifiedSessionController,
     pub(in crate::features::chat_session) presented: bool,
     pub(in crate::features::chat_session) media_source: Option<WorkspaceMediaSource>,
@@ -119,7 +122,6 @@ pub struct UnifiedChatConversation {
     pub(in crate::features::chat_session) docks: Entity<DocksView>,
     pub(in crate::features::chat_session) empty_state: Entity<EmptyStateView>,
     pub(in crate::features::chat_session) notices: Entity<ProviderNoticesView>,
-    pub(in crate::features::chat_session) diagnostics_open: bool,
     pub(in crate::features::chat_session) drop_notice: Option<SharedString>,
     pub(in crate::features::chat_session) last_presentation: Option<AgentChatTabPresentation>,
     pub(in crate::features::chat_session) typing_wake_task: Option<Task<()>>,
@@ -166,7 +168,7 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.spawn_in(window, async move |this, cx| {
+        let listener = cx.spawn_in(window, async move |this, cx| {
             while changes.recv().await.is_ok() {
                 while changes.try_recv().is_ok() {}
                 if this
@@ -176,9 +178,8 @@ impl UnifiedChatConversation {
                     break;
                 }
             }
-        })
-        .detach();
-        let mut view = Self::with_session(controller, media_source, window, cx);
+        });
+        let mut view = Self::with_session(controller, listener, media_source, window, cx);
         if view.reports_agent_state() {
             view.start_setup_watchers(cx);
         }
@@ -199,6 +200,7 @@ impl UnifiedChatConversation {
 
     fn with_session(
         session: UnifiedSessionController,
+        listener: Task<()>,
         media_source: Option<WorkspaceMediaSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -222,10 +224,18 @@ impl UnifiedChatConversation {
         })
         .detach();
         let docks = cx.new(|_| DocksView::default());
-        cx.subscribe(&docks, |s: &mut Self, _, event, cx| s.dock_event(event, cx))
-            .detach();
+        cx.subscribe_in(&docks, window, |s: &mut Self, _, event, window, cx| {
+            s.dock_event(event, cx);
+            // Hand typing back at the local click, not when a delayed receipt
+            // arrives (the person may already have moved to another pane).
+            if s.presented && s.setup.command_target {
+                s.focus_composer(window, cx);
+            }
+        })
+        .detach();
         Self {
             skin: crate::features::ui_templates::official(),
+            _session_listener: listener,
             session,
             presented: true,
             media_source,
@@ -235,7 +245,6 @@ impl UnifiedChatConversation {
             docks,
             empty_state: cx.new(|_| EmptyStateView::default()),
             notices: cx.new(|_| ProviderNoticesView::default()),
-            diagnostics_open: false,
             drop_notice: None,
             last_presentation: None,
             typing_wake_task: None,

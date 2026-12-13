@@ -179,6 +179,27 @@ impl HostRunSink {
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }
                 | RunEventKind::ToolCompleted { tool } => {
+                    // An older provider frame can arrive after a successful RPC.
+                    // A distinct request still gets through, even in the same turn.
+                    if tool.state == "waiting" {
+                        if store
+                            .retired_approvals
+                            .get(&self.run_id)
+                            .is_some_and(|ids| ids.contains(&tool.call_id))
+                        {
+                            return false;
+                        }
+                    } else if run
+                        .tools
+                        .iter()
+                        .any(|old| old.call_id == tool.call_id && old.state == "waiting")
+                    {
+                        store
+                            .retired_approvals
+                            .entry(self.run_id.clone())
+                            .or_default()
+                            .insert(tool.call_id.clone());
+                    }
                     upsert_durable_tool(&mut run.tools, tool.clone());
                 }
                 RunEventKind::QuestionsUpdated { questions } => {
@@ -207,6 +228,40 @@ impl HostRunSink {
             notify_signal(&self.signal);
         }
         emitted
+    }
+
+    /// A native permission without a matching activity left the pending set.
+    /// Drop only the placeholder: do not invent a grant or a tool result.
+    pub(crate) fn retire_approvals(&self, ids: &[String]) {
+        let mut folders = self.folders.lock().unwrap();
+        let Some(store) = folders.get_mut(&self.folder_id) else {
+            return;
+        };
+        let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+            return;
+        };
+        if run.state.is_terminal() {
+            return;
+        }
+        let before = run.tools.len();
+        run.tools
+            .retain(|tool| tool.state != "waiting" || !ids.contains(&tool.call_id));
+        if run.tools.len() == before {
+            return;
+        }
+        store
+            .retired_approvals
+            .entry(self.run_id.clone())
+            .or_default()
+            .extend(ids.iter().cloned());
+        run.updated_at = now_rfc3339();
+        let mut snapshot = Box::new(run.clone());
+        snapshot.sequence += 1;
+        let (event, session) =
+            store.append_event(&self.run_id, RunEventKind::Reset { run: snapshot });
+        publish_event_to_subscribers(&self.subscribers, &self.folder_id, &session, &event);
+        drop(folders);
+        notify_signal(&self.signal);
     }
 
     /// Transitions the run to a terminal state, appends a `Terminal` event,
@@ -837,6 +892,10 @@ struct FolderStore {
     runs_by_id: HashMap<String, DurableRun>,
     runs_by_request: HashMap<String, String>,
     intents: HashMap<String, blake3::Hash>,
+    // Different windows mint independent decision IDs for the same tool call.
+    approval_claims: HashSet<(String, String)>,
+    // Only for the lifetime of the active run, separate from in-flight claims.
+    retired_approvals: HashMap<String, HashSet<String>>,
     preparing: HashMap<String, std::sync::Weak<Mutex<()>>>,
     events_by_run: HashMap<String, Vec<RunEvent>>,
     artifact_snapshots_by_run: HashMap<String, PendingArtifactSnapshot>,
@@ -852,6 +911,10 @@ impl FolderStore {
     }
 
     fn append_event(&mut self, run_id: &str, kind: RunEventKind) -> (RunEvent, String) {
+        if matches!(kind, RunEventKind::Terminal { .. }) {
+            self.approval_claims.retain(|(id, _)| id != run_id);
+            self.retired_approvals.remove(run_id);
+        }
         let (seq, session_id) = {
             let run = self
                 .runs_by_id
@@ -1654,6 +1717,8 @@ impl HostAgentSessionService {
                         let existed = store.sessions.remove(&session_id).is_some();
                         if let Some(run_ids) = store.runs_by_session.remove(&session_id) {
                             for rid in run_ids {
+                                store.approval_claims.retain(|(id, _)| id != &rid);
+                                store.retired_approvals.remove(&rid);
                                 if let Some(run) = store.runs_by_id.remove(&rid)
                                     && !run.request_id.is_empty()
                                 {
@@ -2309,33 +2374,73 @@ impl HostAgentSessionService {
                         .runs_by_id
                         .get_mut(run_id)
                         .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
-                    if run.state.is_terminal() {
-                        return Err(SessionPortError::conflict("This run has already finished."));
+                    let waiting = run
+                        .tools
+                        .iter()
+                        .any(|tool| tool.call_id == call_id && tool.state == "waiting");
+                    if !run.accepts_answers()
+                        || !waiting
+                        || !store
+                            .approval_claims
+                            .insert((run_id.to_owned(), call_id.clone()))
+                    {
+                        return Err(SessionPortError::conflict(
+                            "This approval is no longer pending.",
+                        ));
                     }
                 }
+                // Reserve under the store lock, but never call into the executor
+                // with that lock held: the sink can publish events synchronously.
                 let sink = self.sink_for(folder_id, run_id);
-                let mode = self.executor.start_resolve_approval_with_decision(
+                let result = self.executor.start_resolve_approval_with_decision(
                     folder_id,
                     run_id,
                     &call_id,
                     allow,
                     decision.as_deref(),
                     sink,
-                )?;
+                );
                 let run = {
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders
                         .get_mut(folder_id)
                         .ok_or_else(|| SessionPortError::not_found("Run not found."))?;
+                    // An indeterminate reply is not permission to dispatch again.
+                    if !matches!(&result, Err(err) if err.code == crate::agent::contract::session_port::SessionPortErrorCode::OutcomeUnknown)
+                    {
+                        store
+                            .approval_claims
+                            .remove(&(run_id.to_owned(), call_id.clone()));
+                    }
+                    let mode = result?;
                     if let Some(run) = store.runs_by_id.get_mut(run_id)
                         && !run.state.is_terminal()
-                        && let Some(tool) = run.tools.iter_mut().find(|t| t.call_id == call_id)
+                        && let Some(tool) = run
+                            .tools
+                            .iter_mut()
+                            .find(|t| t.call_id == call_id && t.state == "waiting")
                     {
+                        // A state change alone leaves every other subscriber's tool waiting.
                         tool.state = if allow { "approved" } else { "rejected" }.into();
+                        store
+                            .retired_approvals
+                            .entry(run_id.to_owned())
+                            .or_default()
+                            .insert(call_id.clone());
+                        run.updated_at = now_rfc3339();
+                        let kind = RunEventKind::ToolUpdated { tool: tool.clone() };
+                        let (event, session_id) = store.append_event(run_id, kind);
+                        publish_event_to_subscribers(
+                            &self.subscribers,
+                            folder_id,
+                            &session_id,
+                            &event,
+                        );
                     }
                     if mode == HostExecutionMode::Streaming
                         && let Some(run) = store.runs_by_id.get_mut(run_id)
                         && run.state == DurableRunState::WaitingApproval
+                        && !run.tools.iter().any(|tool| tool.state == "waiting")
                     {
                         run.state = DurableRunState::Running;
                         run.updated_at = now_rfc3339();

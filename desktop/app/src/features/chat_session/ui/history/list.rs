@@ -231,6 +231,9 @@ impl HistoryBrowser {
                 )
         };
         let notes = history.source_notes();
+        if notes.is_empty() {
+            self.details_open = false;
+        }
         let more_disabled = state.loading_more || state.refreshing;
         let more_label = if state.loading_more {
             tr("agent.history.loadingMore")

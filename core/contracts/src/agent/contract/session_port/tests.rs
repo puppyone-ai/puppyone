@@ -1065,6 +1065,157 @@ fn provider_model_info_carries_reasoning_efforts_and_v1_defaults_compat() {
 }
 
 #[test]
+fn a_standalone_approval_disappears_while_another_is_still_waiting() {
+    let mut run = DurableRun {
+        id: "turn".into(),
+        session_id: "session".into(),
+        state: DurableRunState::Running,
+        ..Default::default()
+    };
+    let mut projector = IncrementalRunProjector::new(Some(run.id.clone()));
+    for pending in [vec!["a", "b"], vec!["b"], vec![]] {
+        // No matching activity row: providers can ask directly, and a Slack
+        // approval can clear a request without a local control receipt.
+        let mut source = run.clone();
+        source.tools = pending
+            .iter()
+            .map(|id| DurableToolCall {
+                call_id: (*id).into(),
+                name: "Review".into(),
+                state: "waiting".into(),
+                ..Default::default()
+            })
+            .collect();
+        let mut display = project_durable_runs(&[source], None);
+        display.activities.clear();
+        let step = projector.observe(&display);
+        run.tools
+            .retain(|t| !step.retired_approvals.contains(&t.call_id));
+        for kind in step.events {
+            let event = RunEvent {
+                run_id: run.id.clone(),
+                seq: run.sequence + 1,
+                kind,
+            };
+            assert!(apply_run_event(&mut run, &event));
+        }
+        let visible = project_durable_runs(&[run.clone()], None);
+        let ids: Vec<_> = visible
+            .approvals
+            .iter()
+            .map(|a| a.request_id.as_str())
+            .collect();
+        assert_eq!(ids, pending);
+        let repeated = projector.observe(&display);
+        assert!(repeated.events.is_empty() && repeated.retired_approvals.is_empty());
+    }
+    assert_eq!(run.state, DurableRunState::Running);
+}
+
+#[test]
+fn delayed_same_cursor_history_cannot_undo_a_control_receipt() {
+    let sessions = RunSessions::new(None);
+    let mut run = DurableRun {
+        id: "turn".into(),
+        session_id: "session".into(),
+        state: DurableRunState::WaitingApproval,
+        sequence: 7,
+        tools: vec![DurableToolCall {
+            call_id: "review".into(),
+            state: "waiting".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    sessions.track(&run);
+    let stale = run.clone();
+    run.state = DurableRunState::Running;
+    run.tools[0].state = "approved".into();
+    sessions.track(&run);
+    sessions.track(&stale);
+    let sid = Some("session");
+    assert!(sessions.current_projection(sid).approvals.is_empty());
+    assert!(!sessions.status(sid).waiting_approval);
+    run.tools[0].state = "executing".into();
+    run.sequence += 1;
+    sessions.track(&run);
+    assert_eq!(sessions.runs("session")[0].tools, run.tools);
+}
+
+#[test]
+fn stopping_and_publishing_do_not_present_an_actionable_dock() {
+    for state in [
+        DurableRunState::Running,
+        DurableRunState::WaitingApproval,
+        DurableRunState::Publishing,
+        DurableRunState::Queued,
+    ] {
+        let question = json!({"requestId":"q", "turnId":"turn", "questions":[]});
+        let run = DurableRun {
+            id: "turn".into(),
+            session_id: "session".into(),
+            state,
+            stop_requested: matches!(
+                state,
+                DurableRunState::Running | DurableRunState::WaitingApproval
+            ),
+            tools: vec![DurableToolCall {
+                call_id: "old".into(),
+                state: "waiting".into(),
+                ..Default::default()
+            }],
+            questions: vec![serde_json::from_value(question).unwrap()],
+            ..Default::default()
+        };
+        let sessions = RunSessions::new(None);
+        sessions.track(&run);
+        let view = sessions.current_projection(Some("session"));
+        assert!(
+            view.approvals.is_empty() && view.questions.is_empty(),
+            "{state:?}"
+        );
+        let status = sessions.status(Some("session"));
+        assert!(!status.waiting_approval && !status.waiting_question);
+    }
+}
+
+#[test]
+fn terminal_history_preserves_real_tool_results_and_never_fabricates_missing_ones() {
+    for (state, expected) in [
+        (DurableRunState::Running, "running"),
+        (DurableRunState::Stopped, "interrupted"),
+        (DurableRunState::Succeeded, "unknown"),
+        (DurableRunState::Failed, "unknown"),
+        (DurableRunState::Conflict, "unknown"),
+        (DurableRunState::OutcomeUnknown, "unknown"),
+    ] {
+        let run = DurableRun {
+            id: "r".into(),
+            state,
+            tools: ["completed", "failed", "rejected", "executing"]
+                .map(|phase| DurableToolCall {
+                    call_id: phase.into(),
+                    state: phase.into(),
+                    output_text: format!("output-{phase}"),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let view = project_durable_runs(&[run], None);
+        assert_eq!(
+            view.activities
+                .iter()
+                .map(|activity| activity.status.as_str())
+                .collect::<Vec<_>>(),
+            ["completed", "failed", "cancelled", expected],
+            "{state:?}"
+        );
+        assert_eq!(view.activities[3].output, "output-executing");
+    }
+}
+
+#[test]
 fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
     let sessions = RunSessions::new(None);
     let executing = DurableRun {

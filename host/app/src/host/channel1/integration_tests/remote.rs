@@ -114,6 +114,63 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     assert_eq!(projection.activities[0].media[0].mime_type, "image/png");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_ssh_clients_resume_one_submission_and_one_decision() {
+    let temp = tempfile::tempdir().unwrap();
+    let folders = Arc::new(TestFolders {
+        root: crate::platform::paths::canonical_user_path(temp.path()).unwrap(),
+        caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
+        active: Mutex::new(true),
+    });
+    let executor = Arc::new(MockHostExecutor {
+        calls: AtomicUsize::new(0),
+        require_approval: true,
+    });
+    let service = Arc::new(HostAgentSessionService::new(executor.clone()));
+    let (_ha, first) = connect_pair(folders.clone(), Some(service.clone())).await;
+    let (_hb, second) = connect_pair(folders, Some(service)).await;
+    let a = RemoteAgentSessionPort::new(first.agent_session().await.unwrap());
+    let b = RemoteAgentSessionPort::new(second.agent_session().await.unwrap());
+    let turn = SubmitTurn {
+        request_id: "recovery-from-second-window".into(),
+        parts: vec![InputPart::Text {
+            text: "Review".into(),
+        }],
+        ..Default::default()
+    };
+    let waiting = a.submit(turn.clone()).unwrap();
+    let retry = b.submit(turn).unwrap();
+    assert_eq!(waiting.id, retry.id);
+    assert_eq!(executor.calls.load(Ordering::SeqCst), 1);
+    let decide = |allow| SessionControlAction::ResolveApproval {
+        call_id: "call-approval-1".into(),
+        decision_id: format!("client-{allow}"),
+        allow,
+        decision: None,
+    };
+    let results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| a.control(&waiting.id, decide(true)));
+        let second = b.control(&waiting.id, decide(false));
+        [first.join().unwrap(), second]
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().find_map(|r| r.as_ref().err()).unwrap().code,
+        SessionPortErrorCode::Conflict
+    );
+    let winner = results.into_iter().find_map(Result::ok).unwrap();
+    for port in [a, b] {
+        let mut replica = waiting.clone();
+        let events = port.poll_events(&waiting.id, waiting.sequence).unwrap();
+        for event in &events {
+            apply_run_event(&mut replica, event);
+        }
+        assert_eq!(replica.assistant_text, winner.assistant_text);
+        assert_eq!(replica.state, winner.state);
+        assert!(replica.state.is_terminal());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
     let temp = tempfile::tempdir().unwrap();

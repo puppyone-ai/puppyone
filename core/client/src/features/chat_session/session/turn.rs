@@ -4,12 +4,70 @@
 //! through its [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
 //! what it changed shows through the display the client follows.
 use super::client::UnifiedSessionController;
+use super::references::InlineReferences;
 use super::state::UnifiedSessionState;
+use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::{
     InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionPortErrorCode,
     SessionVisibility, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
+
+/// A push can confirm a control before its call returns. Keep transport
+/// feedback scoped to the actual turn and interaction, not to the next card.
+#[derive(Clone, PartialEq, Eq)]
+enum ControlTarget {
+    Stop(String),
+    Approval(String, String),
+    Question(String, String),
+    Takeover(String),
+}
+
+impl ControlTarget {
+    fn current(&self, snapshot: &UnifiedSessionState, display: &AgentProjection) -> bool {
+        let running = |id: &String| {
+            snapshot.running()
+                && display.running_turn().unwrap_or(id) == id
+                && !snapshot.is_teammate_readonly()
+        };
+        match self {
+            Self::Stop(id) => running(id),
+            Self::Approval(id, call) => {
+                running(id) && display.approvals.iter().any(|a| a.request_id == *call)
+            }
+            Self::Question(id, request) => {
+                running(id) && display.questions.iter().any(|q| q.request_id == *request)
+            }
+            Self::Takeover(id) => snapshot.session_id.as_ref() == Some(id),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ControlFeedback {
+    pending: Vec<ControlTarget>,
+    failure: Option<(ControlTarget, SessionPortError)>,
+}
+
+impl ControlFeedback {
+    pub(super) fn apply(&mut self, state: &mut UnifiedSessionState, display: &AgentProjection) {
+        self.pending.retain(|target| target.current(state, display));
+        for target in &self.pending {
+            match target {
+                ControlTarget::Stop(_) => state.stopping = true,
+                ControlTarget::Takeover(_) => state.taking_over = true,
+                _ => state.resolving = true,
+            }
+        }
+        if let Some((target, error)) = &self.failure {
+            if target.current(state, display) {
+                state.error.get_or_insert_with(|| error.clone());
+            } else {
+                self.failure = None;
+            }
+        }
+    }
+}
 
 impl UnifiedSessionController {
     /// Sends the draft with its references: text, then each reference as the
@@ -23,8 +81,9 @@ impl UnifiedSessionController {
                 text: snapshot.draft.clone(),
             });
         }
-        parts.extend(self.take_reference_parts());
-        self.submit(parts)
+        let (references, inline) = self.take_reference_parts();
+        parts.extend(references);
+        self.submit_with_draft(parts, snapshot, inline)
     }
 
     /// Answers the pending question as the dock resolved it.
@@ -43,6 +102,7 @@ impl UnifiedSessionController {
     }
 
     pub fn dismiss_error(&self) {
+        self.core.controls.lock().unwrap().failure = None;
         self.core.patch(|s| {
             s.error = None;
             s.diagnostic = None;
@@ -62,17 +122,25 @@ impl UnifiedSessionController {
     /// Sends `parts` as the next turn, with a fresh request id the machine
     /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
+        self.submit_with_draft(parts, self.snapshot(), None)
+    }
+
+    fn submit_with_draft(
+        &self,
+        parts: Vec<InputPart>,
+        snap: UnifiedSessionState,
+        inline: Option<InlineReferences>,
+    ) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
-        let snap = self.snapshot();
-        let visibility = snap
-            .capabilities
-            .collaboration
-            .team_visibility
-            .then_some(if snap.shared {
-                SessionVisibility::Project
-            } else {
-                SessionVisibility::Private
-            });
+        let visibility =
+            snap.capabilities
+                .collaboration
+                .team_visibility
+                .then_some(if snap.shared {
+                    SessionVisibility::Project
+                } else {
+                    SessionVisibility::Private
+                });
         let turn = SubmitTurn {
             mentions: snap.draft_mentions.clone(),
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -84,7 +152,16 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        turn.validate_for(&snap.capabilities)?;
+        if let Err(error) = turn.validate_for(&snap.capabilities) {
+            if let Some(inline) = inline {
+                self.core
+                    .references
+                    .lock()
+                    .unwrap()
+                    .restore_if_empty(inline);
+            }
+            return Err(error);
+        }
         let request_id = turn.request_id.clone();
         let prompt = turn.prompt_text();
         self.core.patch(|s| {
@@ -107,29 +184,34 @@ impl UnifiedSessionController {
             let sent = port.submit(turn);
             let mut restored = None;
             core.patch(|s| {
+                // A launcher may already be on a different machine or even
+                // awaiting another receipt. Only our request owns these fields.
+                if s.pending_request_id.as_deref() != Some(sent_id.as_str()) {
+                    return;
+                }
                 s.submitting = false;
-                let ours = s.pending_request_id.as_deref() == Some(sent_id.as_str());
                 match sent {
                     Ok(run) => {
                         if s.session_id.is_none() && !run.session_id.is_empty() {
                             s.session_id = Some(run.session_id);
                         }
-                        if ours {
-                            s.pending_run_id = Some(run.id);
-                        }
+                        s.pending_run_id = Some(run.id);
                     }
                     Err(err) => {
-                        if ours {
-                            s.pending_request_id = None;
-                            s.pending_prompt = None;
-                            s.pending_run_id = None;
-                        }
+                        s.pending_request_id = None;
+                        s.pending_prompt = None;
+                        s.pending_run_id = None;
                         // A refused turn comes back to the composer, unless
                         // the person already wrote something new. When it may
                         // have reached the machine after all, it does not:
                         // sending it again could run it twice.
                         let maybe_delivered = err.code == SessionPortErrorCode::OutcomeUnknown;
-                        if ours && !maybe_delivered && s.draft.is_empty() {
+                        if !maybe_delivered
+                            && s.draft.is_empty()
+                            && inline.is_none_or(|old| {
+                                core.references.lock().unwrap().restore_if_empty(old)
+                            })
+                        {
                             s.draft = snap.draft.clone();
                             s.draft_mentions = snap.draft_mentions.clone();
                             restored = Some((snap.draft.clone(), snap.draft_mentions.clone()));
@@ -158,44 +240,57 @@ impl UnifiedSessionController {
             .unwrap_or_default()
     }
 
-    /// Sends `action` for `target`; `busy` marks the client while it goes
-    /// out. The display is read again afterwards.
-    fn send_control(
-        &self,
-        target: String,
-        action: SessionControlAction,
-        busy: Option<fn(&mut UnifiedSessionState, bool)>,
-    ) {
-        if let Some(busy) = busy {
-            self.core.patch(|s| busy(s, true));
-        }
-        let port = self.core.current_port();
+    fn send_control(&self, target: String, action: SessionControlAction) {
+        let key = match &action {
+            SessionControlAction::Stop => ControlTarget::Stop(target.clone()),
+            SessionControlAction::ResolveApproval { call_id, .. } => {
+                ControlTarget::Approval(target.clone(), call_id.clone())
+            }
+            SessionControlAction::ResolveQuestion { request_id, .. } => {
+                ControlTarget::Question(target.clone(), request_id.clone())
+            }
+            SessionControlAction::Takeover => ControlTarget::Takeover(target.clone()),
+            _ => unreachable!("not a turn control"),
+        };
         let core = self.core.clone();
+        {
+            let mut controls = core.controls.lock().unwrap();
+            if controls.pending.contains(&key) {
+                return;
+            }
+            if controls
+                .failure
+                .as_ref()
+                .is_some_and(|(failed, _)| failed == &key)
+            {
+                controls.failure = None;
+            }
+            controls.pending.push(key.clone());
+        }
+        core.wake.notify();
+        let port = self.core.current_port();
         self.dispatch(move || {
             let sent = port.control(&target, action);
-            core.patch(|s| {
-                if let Some(busy) = busy {
-                    busy(s, false);
-                }
+            let mut controls = core.controls.lock().unwrap();
+            if let Some(index) = controls.pending.iter().position(|pending| pending == &key) {
+                controls.pending.swap_remove(index);
                 if let Err(err) = sent {
-                    s.error = Some(err);
+                    controls.failure = Some((key, err));
                 }
-            });
+            }
+            drop(controls);
             core.follow();
+            core.wake.notify();
         });
     }
 
     pub fn stop(&self) {
         let snap = self.snapshot();
-        if !snap.running() {
+        if !snap.running() || snap.stopping || snap.is_teammate_readonly() {
             return;
         }
         let target = self.control_target(&snap);
-        self.send_control(
-            target,
-            SessionControlAction::Stop,
-            Some(|s, busy| s.stopping = busy),
-        );
+        self.send_control(target, SessionControlAction::Stop);
     }
 
     /// Answers the pending approval. `decision` names it (`accept`,
@@ -209,7 +304,16 @@ impl UnifiedSessionController {
         decision: Option<String>,
     ) {
         let snap = self.snapshot();
-        if !snap.capabilities.supports_approvals {
+        if !snap.capabilities.supports_approvals
+            || snap.stopping
+            || snap.resolving
+            || snap.is_teammate_readonly()
+            || !self
+                .projection()
+                .approvals
+                .iter()
+                .any(|a| a.request_id == call_id)
+        {
             return;
         }
         let target = self.control_target(&snap);
@@ -221,7 +325,6 @@ impl UnifiedSessionController {
                 allow,
                 decision,
             },
-            Some(|s, busy| s.resolving = busy),
         );
     }
 
@@ -233,7 +336,16 @@ impl UnifiedSessionController {
         rejected: bool,
     ) {
         let snap = self.snapshot();
-        if !snap.capabilities.supports_questions {
+        if !snap.capabilities.supports_questions
+            || snap.stopping
+            || snap.resolving
+            || snap.is_teammate_readonly()
+            || !self
+                .projection()
+                .questions
+                .iter()
+                .any(|q| q.request_id == request_id)
+        {
             return;
         }
         let target = self.control_target(&snap);
@@ -244,7 +356,6 @@ impl UnifiedSessionController {
                 answers,
                 rejected,
             },
-            None,
         );
     }
 
@@ -257,10 +368,6 @@ impl UnifiedSessionController {
         else {
             return;
         };
-        self.send_control(
-            session_id,
-            SessionControlAction::Takeover,
-            Some(|s, busy| s.taking_over = busy),
-        );
+        self.send_control(session_id, SessionControlAction::Takeover);
     }
 }

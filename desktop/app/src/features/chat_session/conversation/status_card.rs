@@ -8,9 +8,6 @@ use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
-use std::rc::Rc;
-
-type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Semantic emphasis tone for a [`StatusCard`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,11 +25,14 @@ pub enum StatusTone {
 
 /// Optional collapsible diagnostics list embedded inside a [`StatusCard`].
 pub struct DiagnosticsBlock {
-    pub id: SharedString,
-    pub selector: Option<SharedString>,
-    pub open: bool,
-    pub lines: Vec<String>,
-    pub on_toggle: Handler,
+    selector: &'static str,
+    lines: Vec<String>,
+}
+
+impl DiagnosticsBlock {
+    pub(super) fn new(selector: &'static str, lines: Vec<String>) -> Self {
+        Self { selector, lines }
+    }
 }
 
 /// Unified chat status / error card rendered inside [`super::ChatSessionShell`].
@@ -81,7 +81,7 @@ impl StatusCard {
 }
 
 impl RenderOnce for StatusCard {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
@@ -113,10 +113,15 @@ impl RenderOnce for StatusCard {
         });
 
         let diagnostics_el = self.diagnostics.map(|diag| {
-            let toggle = diag.on_toggle;
-            let open = diag.open;
-            let mut trigger = h_flex()
-                .id(ElementId::Name(diag.id))
+            // Keep disclosure local to this mounted card, not the conversation.
+            // Replacing its diagnostics in place must also start collapsed.
+            let key = SharedString::from(format!("{}-expanded", diag.selector));
+            let expanded = window.use_keyed_state(key, cx, |_, _| None::<Vec<String>>);
+            let open = expanded.read(cx).as_ref() == Some(&diag.lines);
+            let lines = diag.lines.clone();
+            let trigger = h_flex()
+                .id(diag.selector)
+                .debug_selector(move || diag.selector.into())
                 .gap(px(4.))
                 .text_size(px(m.right.caption))
                 .text_color(a.text_subtle)
@@ -131,25 +136,24 @@ impl RenderOnce for StatusCard {
                     .color(a.text_subtle),
                 )
                 .child(t("agent.header.diagnostics"))
-                .on_click(move |_, window, cx| toggle(window, cx));
-            if let Some(sel) = diag.selector {
-                trigger = trigger.debug_selector(move || sel.to_string());
-            }
-            v_flex()
-                .mt(px(4.))
-                .child(trigger)
-                .when(open, |d| {
-                    d.children(diag.lines.into_iter().map(|line| {
-                        let selector = format!("agent-diagnostic:{line}");
-                        div()
-                            .debug_selector(move || selector)
-                            .mt(px(2.))
-                            .text_size(px(m.right.caption))
-                            .text_color(a.text_subtle)
-                            .whitespace_normal()
-                            .child(line)
-                    }))
-                })
+                .on_click(move |_, _, cx| {
+                    expanded.update(cx, |shown, cx| {
+                        *shown = (!open).then(|| lines.clone());
+                        cx.notify();
+                    });
+                });
+            v_flex().mt(px(4.)).child(trigger).when(open, |d| {
+                d.children(diag.lines.into_iter().map(|line| {
+                    let selector = format!("agent-diagnostic:{line}");
+                    div()
+                        .debug_selector(move || selector)
+                        .mt(px(2.))
+                        .text_size(px(m.right.caption))
+                        .text_color(a.text_subtle)
+                        .whitespace_normal()
+                        .child(line)
+                }))
+            })
         });
 
         let body = v_flex()

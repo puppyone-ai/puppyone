@@ -1219,6 +1219,57 @@ mod unit_tests {
     }
 
     #[test]
+    fn every_stream_prefix_keeps_codepoints_and_source_bytes_intact() {
+        for source in [
+            "👩‍💻 e\u{301}。\n\n中文 **链接 [a](src/文件.md) **\n",
+            "```未知\nlet s = \"~~~\";\n```\n\n尾部\n",
+            "|a|b|\n|---|---|\n|中|`a\\|b`|\n\nend\n",
+            "> 1. 单\n> 2. 双\n\n~~~ts\n未完成🌍",
+            "# Title\r\n\r\n- [x] 完成\r\n- [ ] 👋🏽\r\n",
+        ] {
+            let mut gate = ParagraphGate::default();
+            let mut visible = 0;
+            for (offset, ch) in source.char_indices() {
+                let text = &source[..offset + ch.len_utf8()];
+                let now = offset as u64 * 17;
+                let shown = gate.advance(text, now);
+                assert!(shown >= visible && text.is_char_boundary(shown), "{text:?}");
+                visible = shown;
+                let (stable, tail) = split_streaming_blocks(text);
+                assert_eq!(format!("{stable}{tail}"), text);
+                let _ = heal_streaming_markdown_tail(tail);
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_burst_drains_without_skipping_a_line_or_leaving_a_timer() {
+        let text = "聊天流 🌱\n".repeat(10_000);
+        let mut gate = ParagraphGate::default();
+        gate.observe(&text, 10);
+        assert_eq!(frame(&mut gate, &text, 10_000), text);
+        assert!(!gate.is_pending(&text));
+    }
+
+    #[test]
+    fn reveal_spans_after_a_stream_rewrite_are_always_valid_utf8_ranges() {
+        let mut track = BlockRevealTrack::default();
+        for (index, text) in ["abc", "abc💡", "a中", "a中文", "", "🎵🎶", "🎷", "终"]
+            .iter()
+            .enumerate()
+        {
+            let now = index as u64 * 31;
+            track.sync(text, now);
+            for (range, alpha) in track.active_alpha_segments(text.len(), now) {
+                assert!(text.get(range.clone()).is_some(), "{text:?}: {range:?}");
+                assert!((0.0..=1.0).contains(&alpha));
+            }
+        }
+        track.prune(1_000);
+        assert!(!track.has_active(1_000));
+    }
+
+    #[test]
     fn a_paragraph_shows_only_once_it_is_finished() {
         let mut gate = ParagraphGate::default();
         assert_eq!(frame(&mut gate, "第一段还没写完", 0), "");

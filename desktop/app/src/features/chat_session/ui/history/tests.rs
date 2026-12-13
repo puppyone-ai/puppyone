@@ -309,6 +309,48 @@ fn capability_limits_expand_as_neutral_details_and_clear_after_recovery(cx: &mut
     assert!(cx.debug_bounds("history-message:No chat history").is_some());
 }
 
+#[gpui::test]
+fn a_new_history_warning_starts_collapsed_even_when_the_last_was_open(cx: &mut TestAppContext) {
+    let source = source();
+    source.state.borrow_mut().sources[0].1.coverage = Some("unknown".into());
+    let (view, _, cx) = setup(cx, source.clone(), true);
+    click(cx, "history-source-summary");
+    assert!(view.read_with(cx, |v, _| v.details_open));
+    for coverage in ["complete", "unknown"] {
+        source.state.borrow_mut().sources[0].1.coverage = Some(coverage.into());
+        view.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("history-source-summary").is_some(),
+            coverage == "unknown"
+        );
+    }
+    assert!(!view.read_with(cx, |v, _| v.details_open));
+}
+
+#[gpui::test]
+fn a_page_arriving_mid_search_preserves_the_filter_and_opens_the_matching_session(
+    cx: &mut TestAppContext,
+) {
+    let source = source();
+    source.state.borrow_mut().sessions = vec![saved()];
+    let (view, events, cx) = setup(cx, source.clone(), true);
+    click(cx, "history-search-open");
+    cx.simulate_input("笔记");
+    draw(cx);
+    assert!(cx.debug_bounds("history-option:saved").is_none());
+    let mut next = saved();
+    next.id = "next".into();
+    next.title = "我的笔记".into();
+    source.state.borrow_mut().sessions.push(next);
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(cx.debug_bounds("history-option:saved").is_none());
+    click(cx, "history-option:next");
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0]["sessionId"], "next");
+}
+
 struct HistoryPair {
     first: Entity<HistoryBrowser>,
     second: Entity<HistoryBrowser>,

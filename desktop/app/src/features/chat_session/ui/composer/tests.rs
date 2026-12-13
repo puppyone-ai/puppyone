@@ -4,6 +4,9 @@ use gpui::{TestAppContext, VisualTestContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[path = "editor_tests.rs"]
+mod editor;
+
 type Log = Rc<RefCell<Vec<String>>>;
 
 /// A composer as its container sees it: what it asks for, as text.

@@ -129,15 +129,12 @@ impl UnifiedChatConversation {
                 matches!(*decision, "accept" | "acceptForSession"),
                 Some(decision.to_string()),
             ),
-            DockEvent::Answer(resolution) => {
-                let request_id = self
-                    .session
-                    .projection()
-                    .questions
-                    .first()
-                    .map(|q| q.request_id.clone())
-                    .unwrap_or_default();
-                self.session.resolve_question_with(request_id, resolution);
+            DockEvent::Answer {
+                request_id,
+                resolution,
+            } => {
+                self.session
+                    .resolve_question_with(request_id.clone(), resolution);
             }
         }
         cx.notify();

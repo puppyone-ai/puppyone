@@ -97,6 +97,7 @@ pub struct UnifiedChatItem {
     root: PathBuf,
     preferences: Option<Entity<PreferencesStore>>,
     commit_close: Option<CommitCloseFn>,
+    was_command_target: std::cell::Cell<bool>,
 }
 
 impl UnifiedChatItem {
@@ -106,6 +107,7 @@ impl UnifiedChatItem {
             root,
             preferences: None,
             commit_close: None,
+            was_command_target: std::cell::Cell::new(false),
         }
     }
 
@@ -229,9 +231,13 @@ impl AgentBenchItem for UnifiedChatItem {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Bench notifications also follow every dialog key, sibling update
+        // and status change. Only a new command target should take focus.
+        let active = presented && command_target;
+        let was_active = self.was_command_target.replace(active);
         self.conversation.update(cx, |c, cx| {
             c.set_presentation(presented, command_target, window, cx);
-            if presented && !c.reports_agent_state() {
+            if active && !was_active && !c.reports_agent_state() {
                 c.focus_composer(window, cx);
             }
         });

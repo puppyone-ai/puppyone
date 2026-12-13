@@ -66,6 +66,9 @@ pub fn agent_run_status_code(projection: &AgentProjection, working: bool) -> Opt
         .into_iter()
         .filter(|part| {
             part.turn_id.as_deref() == Some(turn_id)
+                // A durable run reserves an empty streaming reply before the
+                // first token (also after a tool). It is not visible output.
+                && !(part.kind == "assistant" && part.streaming && part.text.trim().is_empty())
                 && !["user", "usage", "permission", "question"].contains(&part.kind.as_str())
         })
         .collect();
@@ -333,6 +336,7 @@ impl TranscriptModel {
                             .child(
                                 div()
                                     .id("agent-run-status-toggle")
+                                    .debug_selector(|| "agent-run-status-toggle".into())
                                     .rounded(px(6.))
                                     .cursor(theme::clickable_cursor())
                                     .hover(move |s| s.bg(a.row_hover))
@@ -349,6 +353,7 @@ impl TranscriptModel {
                             .when(open, |d| {
                                 d.child(
                                     div()
+                                        .debug_selector(|| "agent-reasoning-summary".into())
                                         .mt(px(4.))
                                         .px(px(CONTENT_INSET))
                                         .text_size(px(m.left.meta))

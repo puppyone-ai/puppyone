@@ -1,6 +1,10 @@
 use super::*;
 use core::prelude::v1::test;
 use std::cell::{Cell, RefCell};
+
+#[path = "tests/chat_menus.rs"]
+mod chat_menus;
+
 /// `{ kind: "blocked" }` and "closing never stops": an unconfirmed
 /// submission keeps its tab; a confirmed running one closes unasked.
 #[gpui::test]

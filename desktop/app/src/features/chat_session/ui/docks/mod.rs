@@ -53,14 +53,18 @@ pub enum DockEvent {
         request_id: String,
         decision: &'static str,
     },
-    Answer(QuestionResolution),
+    Answer {
+        request_id: String,
+        resolution: QuestionResolution,
+    },
 }
 impl EventEmitter<DockEvent> for DocksView {}
 
 pub struct DocksView {
     column: f32,
     data: DocksInput,
-    scroll: ScrollHandle,
+    approval_scroll: ScrollHandle,
+    question_scroll: ScrollHandle,
     /// `AgentQuestionDock`'s answers per question index, per request.
     question_answers: HashMap<String, HashMap<usize, Vec<String>>>,
     question_inputs: HashMap<String, Entity<TextInput>>,
@@ -71,7 +75,8 @@ impl Default for DocksView {
         Self {
             column: super::CHAT_COLUMN_MAX,
             data: DocksInput::default(),
-            scroll: ScrollHandle::new(),
+            approval_scroll: ScrollHandle::new(),
+            question_scroll: ScrollHandle::new(),
             question_answers: HashMap::new(),
             question_inputs: HashMap::new(),
         }
@@ -84,20 +89,47 @@ impl DocksView {
         cx.notify();
     }
     pub fn set_input(&mut self, data: DocksInput, cx: &mut Context<Self>) {
+        // New requests must show their own scope from the top. Do not reset
+        // the reader's position on a busy or streaming update of the same one.
+        fn approval_key(a: &Approval) -> (&str, &str) {
+            (&a.turn_id, &a.request_id)
+        }
+        if self.data.approval.as_ref().map(approval_key) != data.approval.as_ref().map(approval_key)
+        {
+            self.approval_scroll = ScrollHandle::new();
+        }
+        // A busy/retrying interaction keeps its draft. A replacement must not
+        // inherit answers or keep native editors from finished turns alive.
+        let same_request = self
+            .data
+            .question
+            .as_ref()
+            .zip(data.question.as_ref())
+            .is_some_and(|(old, new)| {
+                old.request_id == new.request_id
+                    && old.turn_id == new.turn_id
+                    && old.questions == new.questions
+            });
+        if !same_request && (self.data.question.is_some() || data.question.is_some()) {
+            self.question_scroll = ScrollHandle::new();
+            self.question_answers.clear();
+            self.question_inputs.clear();
+        }
         self.data = data;
         cx.notify();
     }
-    pub(super) fn dock_card(&self, a: &AgentTheme) -> Stateful<Div> {
+    fn dock_card(&self, a: &AgentTheme, id: &'static str, scroll: &ScrollHandle) -> Stateful<Div> {
         let m = theme::ty();
         v_flex()
-            .id("agent-interaction-dock")
+            .id(id)
+            .debug_selector(move || id.into())
             .relative()
             .w_full()
             .max_w(px(self.column))
             .mx_auto()
             .max_h(px(360.))
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .track_scroll(scroll)
             .flex_shrink_0()
             .px(px(14.))
             .py(px(12.))
