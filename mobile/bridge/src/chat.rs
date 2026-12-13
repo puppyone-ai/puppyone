@@ -20,6 +20,7 @@ use po_client::features::chat_session::domain::activity_presentation::{
 use po_client::features::chat_session::domain::agent_tool_steps::{
     AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
 };
+use po_client::features::chat_session::domain::error_presentation::present_turn_ending;
 use po_client::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
 use po_client::features::chat_session::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
@@ -131,6 +132,8 @@ pub struct ChatInfo {
     pub submitting: bool,
     pub stopping: bool,
     pub approval: Option<ApprovalInfo>,
+    /// Why the chat stopped: the message could not go, or the last turn
+    /// ended badly (with the reason the computer gave).
     pub error: Option<String>,
     /// Owned by someone else in a shared Project: read-only here.
     pub teammate: bool,
@@ -251,6 +254,10 @@ impl LiveChat {
         };
         let turns = turns(&projection);
         let (sent, sent_error) = self.pending(&state, &turns);
+        // How the last turn ended, once nothing new is on its way.
+        let ending = (sent.is_none() && !state.submitting && !state.is_running)
+            .then(|| turn_ending(&state))
+            .flatten();
         ChatInfo {
             session_id: state.session_id.clone(),
             title: state.title_hint.clone().filter(|t| !t.trim().is_empty()),
@@ -262,7 +269,12 @@ impl LiveChat {
             submitting: state.submitting,
             stopping: state.stopping,
             approval,
-            error: state.error.as_ref().map(|e| e.message.clone()).or(sent_error),
+            error: state
+                .error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .or(sent_error)
+                .or(ending),
             teammate,
         }
     }
@@ -323,6 +335,19 @@ impl LiveChat {
             turns,
         )
     }
+}
+
+/// The chat's line for a last turn that ended badly (failed, in conflict, or
+/// with its outcome unknown): core's words, as desktop's card says them, the
+/// reason after the heading.
+fn turn_ending(state: &UnifiedSessionState) -> Option<String> {
+    let ending = state.exceptional_state.as_deref()?;
+    let words = present_turn_ending(
+        ending,
+        state.exceptional_message.as_deref(),
+        state.exceptional_code.as_deref(),
+    );
+    Some(words.line())
 }
 
 /// What `slot`'s message shows as now: the message (and why it failed) until
@@ -623,6 +648,30 @@ mod unit_tests {
             started_at_ms: None,
             duration_ms: None,
         }
+    }
+
+    /// A failed turn tells the phone why, in the same words desktop uses;
+    /// a turn that ended well says nothing.
+    #[test]
+    fn a_failed_turn_tells_the_phone_why() {
+        po_platform::localization::set_current("en");
+        let mut state = UnifiedSessionState {
+            exceptional_state: Some("failed".into()),
+            exceptional_code: Some("Unavailable".into()),
+            exceptional_message: Some("Codex is disconnected.".into()),
+            ..UnifiedSessionState::default()
+        };
+        assert_eq!(
+            turn_ending(&state).as_deref(),
+            Some("This reply couldn't finish. Codex is disconnected.")
+        );
+        state.exceptional_message = None;
+        assert_eq!(
+            turn_ending(&state).as_deref(),
+            Some("This reply couldn't finish. No reason was given.")
+        );
+        state.exceptional_state = None;
+        assert_eq!(turn_ending(&state), None);
     }
 
     fn sent(text: &str, after: usize) -> Option<Sent> {

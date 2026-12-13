@@ -927,41 +927,6 @@ fn unified_conversation_handles_approvals_team_visibility_takeover_and_dynamic_m
     assert!(vcx2.debug_bounds("hosted-readonly-dock").is_none());
 }
 
-/// A failed turn's card says so in words true on any computer (it used to
-/// call every failure "the Cloud task"), gives the reason, and keeps the
-/// code behind the diagnostics toggle.
-#[test]
-fn a_failed_turn_card_gives_its_reason_on_any_computer() {
-    use super::conversation::{ExceptionalWords, exceptional_words};
-    crate::localization::set_current("en");
-    assert_eq!(
-        exceptional_words("failed", Some("Codex is disconnected."), Some("Unavailable")),
-        ExceptionalWords {
-            heading: "This reply couldn't finish.".into(),
-            description: Some("Codex is disconnected.".into()),
-            diagnostics: vec!["Diagnostics: Unavailable".into()],
-        }
-    );
-    let silent = exceptional_words("failed", Some("  "), None);
-    assert_eq!(silent.description.as_deref(), Some("No reason was given."));
-    assert!(silent.diagnostics.is_empty());
-    let unconfirmed = exceptional_words("outcome_unknown", None, Some("outcome_unknown"));
-    assert!(unconfirmed.heading.starts_with("The result needs confirmation"));
-    assert_eq!(
-        unconfirmed.description.as_deref(),
-        Some("Diagnostics: outcome_unknown")
-    );
-    crate::localization::set_current("zh-Hans");
-    let zh = exceptional_words("failed", Some("Codex 已断开。"), Some("Unavailable"));
-    assert_eq!(zh.heading, "这次回复没能完成。");
-    assert_eq!(zh.description.as_deref(), Some("Codex 已断开。"));
-    assert_eq!(
-        exceptional_words("failed", None, None).description.as_deref(),
-        Some("没有给出原因。")
-    );
-    crate::localization::set_current("en");
-}
-
 /// A turn that fails shows its card with the reason the machine gave, the
 /// code behind the diagnostics toggle.
 #[gpui::test]

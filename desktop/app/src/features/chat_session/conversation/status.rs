@@ -11,6 +11,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::chat_session::{
     AgentTheme, ButtonTone, agent_button, present_agent_error, present_runtime_readiness,
+    present_turn_ending,
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::ui::appearance::ActiveAppearance;
@@ -298,16 +299,15 @@ impl UnifiedChatConversation {
         items
     }
 
-    /// The expandable diagnostics under a status card.
     /// The card for a last turn that ended `exceptional`
-    /// ([`exceptional_words`]).
+    /// ([`present_turn_ending`]).
     fn exceptional_card(
         &self,
         exceptional: &str,
         snapshot: &crate::features::chat_session::UnifiedSessionState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let words = exceptional_words(
+        let words = present_turn_ending(
             exceptional,
             snapshot.exceptional_message.as_deref(),
             snapshot.exceptional_code.as_deref(),
@@ -326,6 +326,7 @@ impl UnifiedChatConversation {
         card.into_any_element()
     }
 
+    /// The expandable diagnostics under a status card.
     fn diagnostics_block(
         &self,
         selector: &'static str,
@@ -345,43 +346,5 @@ impl UnifiedChatConversation {
                 });
             }),
         }
-    }
-}
-
-/// What the card for a last turn that ended `exceptional` says.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::features::chat_session) struct ExceptionalWords {
-    pub heading: String,
-    pub description: Option<String>,
-    /// Lines behind the diagnostics toggle.
-    pub diagnostics: Vec<String>,
-}
-
-/// A failed turn says so in words true on any computer and gives its
-/// `reason` (the Agent's own sentence, or the Host's when the turn never
-/// reached the Agent); its `code` stays behind the diagnostics toggle, for
-/// whoever looks into it. Other endings keep their own sentence and code.
-pub(in crate::features::chat_session) fn exceptional_words(
-    exceptional: &str,
-    reason: Option<&str>,
-    code: Option<&str>,
-) -> ExceptionalWords {
-    let code_line = code.map(|code| format!("{}: {code}", t("agent.header.diagnostics")));
-    if exceptional != "failed" {
-        return ExceptionalWords {
-            heading: t(&format!("cloud.agent.{exceptional}")).to_owned(),
-            description: code_line,
-            diagnostics: Vec::new(),
-        };
-    }
-    let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
-    ExceptionalWords {
-        heading: t("agent.turn.failed").to_owned(),
-        description: Some(
-            reason
-                .map(str::to_owned)
-                .unwrap_or_else(|| t("agent.turn.failedNoReason").to_owned()),
-        ),
-        diagnostics: code_line.into_iter().collect(),
     }
 }

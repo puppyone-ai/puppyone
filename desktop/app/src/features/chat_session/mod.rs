@@ -87,7 +87,7 @@ pub use domain::chat_policy::{
     AgentRouting, ChatPolicy, ComputeView, chat_view_model,
     derive_compute, pending_preferences,
 };
-pub use domain::error_presentation::present_agent_error;
+pub use domain::error_presentation::{present_agent_error, present_turn_ending};
 pub use domain::history_source::ConversationHistorySource;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use domain::history_source::ConversationHistoryState;
