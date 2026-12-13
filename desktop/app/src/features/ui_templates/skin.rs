@@ -176,7 +176,77 @@ pub(crate) fn background(root: &Node, image: Option<&Arc<Artwork>>) -> Option<An
             .into_any_element(),
     )
 }
+/// An installed package as Settings › Appearance offers it: a whole look
+/// (`themed`), sidebar views, or both. Packages with only panels are not
+/// styles.
+#[derive(Clone)]
+pub struct Style {
+    pub id: String,
+    pub themed: bool,
+    pub views: Vec<String>,
+    /// The package's first picture in the current appearance, for its card.
+    pub picture: Option<Arc<gpui::RenderImage>>,
+    /// Without a picture, its own page colour (RGBA) paints the card.
+    pub tint: Option<u32>,
+}
 impl TemplateStore {
+    pub fn styles(&self) -> Vec<Style> {
+        let ids: std::collections::BTreeSet<&String> = self
+            .catalog
+            .bundles
+            .keys()
+            .chain(self.catalog.packages.keys())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                let bundle = self.catalog.bundles.get(id);
+                let themed = bundle.is_some_and(|b| b.themed);
+                let views = self.views(id);
+                let names: Vec<String> = views.map(|v| v.keys().cloned().collect()).unwrap_or_default();
+                if !themed && names.is_empty() {
+                    return None;
+                }
+                let picture = bundle
+                    .and_then(|b| b.appearance(self.dark).art.values().next())
+                    .map(|a| a.image.clone())
+                    .or_else(|| {
+                        views?
+                            .values()
+                            .find_map(|v| v.artwork.as_ref().map(|a| a.image.clone()))
+                    });
+                // The first page the package paints, in the reading order of
+                // the window: workbench, panes, then the drawer's pages.
+                let tint = bundle.and_then(|b| {
+                    let skin = b.appearance(self.dark);
+                    [
+                        Region::Workbench,
+                        Region::Pane,
+                        Region::Launcher,
+                        Region::Layout,
+                        Region::Drawer,
+                        Region::Files,
+                        Region::FileMarkdown,
+                        Region::Markdown,
+                    ]
+                    .into_iter()
+                    .find_map(|r| skin.layouts.get(&r)?.root.paint.background)
+                });
+                Some(Style {
+                    id: id.clone(),
+                    themed,
+                    views: names,
+                    picture,
+                    tint,
+                })
+            })
+            .collect()
+    }
+    /// A package sidebar view's own picture, for its card.
+    pub fn view_picture(&self, package: &str, view: &str) -> Option<Arc<gpui::RenderImage>> {
+        let view = self.views(package)?.get(view)?;
+        view.artwork.as_ref().map(|a| a.image.clone())
+    }
+    #[cfg(test)]
     pub fn workbenches(&self) -> Vec<String> {
         self.catalog
             .bundles

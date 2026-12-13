@@ -1,4 +1,6 @@
-//! The source folder is distinct from the data-only community package folder.
+//! Live preview of the template being written. Starting one (a copy of
+//! Official) and opening the packages folder live in the Style's "New
+//! style" menu; the source folder is distinct from the packages folder.
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::{
     features::ui_templates::{self, AuthorStatus as Status},
@@ -32,7 +34,6 @@ impl SettingsWorkspaceSurface {
         } else {
             "start"
         };
-        let source = templates.clone();
         let start = templates.clone();
         let apply = templates.clone();
         let prefs = self.preferences.clone();
@@ -74,23 +75,8 @@ impl SettingsWorkspaceSurface {
                 .take(640)
                 .collect::<String>()
         });
-        let dest = templates.clone();
         SettingsSubsection::new()
             .title(tr("settings.templates.title"))
-            .child(
-                SettingRow::new(tr("settings.templates.source")).control(
-                    h_flex()
-                        .gap(px(6.))
-                        .child(
-                            button("open").on_click(move |_, _, cx| {
-                                source.update(cx, |s, cx| s.open_source(cx))
-                            }),
-                        )
-                        .child(button("packages").on_click(move |_, _, cx| {
-                            dest.update(cx, |s, cx| s.open_directory(cx))
-                        })),
-                ),
-            )
             .child(SettingRow::new(tr("settings.templates.preview")).control(controls))
             .child(
                 div()

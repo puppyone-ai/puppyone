@@ -1,22 +1,20 @@
-//! Appearance's view rows (`settings-ade-first/v1.2.html`): the workspace
-//! view (IDE or ADE) as a picture choice heading the page, then the ADE
-//! sidebar's options and the IDE window's. Both groups always show: choosing
-//! a view changes the window, never Settings.
+//! Appearance's view rows (`appearance-redesign/v1.1.html`): the workspace
+//! view as a picture choice, the ADE View first, then the ADE sidebar's
+//! options and the IDE window's. Both groups always show: choosing a view
+//! changes the window, never Settings. The sidebar itself is chosen with the
+//! Style (`style_settings_view`).
 use super::super::{
     preference_types::{
         HomeSpaceLayout, LeftSidebarCardMark, LeftSidebarLayout, Preferences, WorkspaceView,
     },
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
-use super::choice_card::{choice_card, picture_frame};
+use super::choice_card::{Caption, choice_card, picture_frame};
 use crate::{
     localization::t as tr,
     theme::{self, Theme},
     ui::appearance::ActiveAppearance as _,
-    ui::components::{
-        Icon, IconButton, Segment, SegmentedControl, Select, SelectOption, SettingRow,
-        SettingsSubsection, Switch,
-    },
+    ui::components::{Icon, Segment, SegmentedControl, SettingRow, SettingsSubsection, Switch},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -24,16 +22,22 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// The workspace views, each named and pictured.
+/// The workspace views, each named and pictured; the ADE View leads.
 const VIEWS: [(WorkspaceView, &str, &str); 2] = [
-    (WorkspaceView::Files, "puppytwo.view.ide", "folder"),
     (WorkspaceView::Agent, "puppytwo.view.ade", "bot"),
+    (WorkspaceView::Files, "puppytwo.view.ide", "folder"),
 ];
 
 /// A view's picture: a miniature window in the active palette. IDE: the
 /// Header over a file tree and a document. ADE: a sidebar of chats beside
-/// a conversation over its composer.
-fn view_picture(view: WorkspaceView, pack: &str, dark: bool, t: Theme) -> Div {
+/// a conversation over its composer. `height` tall.
+pub(super) fn view_picture(
+    view: WorkspaceView,
+    pack: &str,
+    dark: bool,
+    height: f32,
+    t: Theme,
+) -> Div {
     let p = theme::pack_theme(pack, dark).with_agent_stage(view == WorkspaceView::Agent);
     let bar = |width: f32, ink: Rgba| div().w(relative(width)).h(px(3.)).rounded_full().bg(ink);
     let line = theme::alpha(p.muted, 0.28);
@@ -123,7 +127,7 @@ fn view_picture(view: WorkspaceView, pack: &str, dark: bool, t: Theme) -> Div {
             .border_b_1()
             .border_color(p.divider)
     });
-    picture_frame(64., t).child(
+    picture_frame(height, t).child(
         v_flex()
             .size_full()
             .bg(p.canvas)
@@ -140,16 +144,20 @@ impl SettingsWorkspaceSurface {
             crate::features::sub_theme_catalog::effective(state.sub_theme_ids.get(dark), dark, cx);
         let cards = VIEWS.into_iter().map(|(view, label, icon)| {
             let prefs = self.preferences.clone();
+            // The view a new install opens on says so.
+            let tag = (view == WorkspaceView::default())
+                .then(|| tr("settings.appearance.interfaceStyle.default").into());
             choice_card(
                 format!("workspace-view-{view:?}"),
-                tr(label).into(),
-                icon,
+                Caption::new(tr(label)).icon(icon).tag(tag),
                 state.workspace_view == view,
                 148.,
-                view_picture(view, &pack, dark, t),
+                view_picture(view, &pack, dark, 64., t),
                 t,
-                move |_, _, cx| prefs.update(cx, |p, cx| p.change(|p| p.workspace_view = view, cx)),
             )
+            .on_click(move |_, _, cx| {
+                prefs.update(cx, |p, cx| p.change(|p| p.workspace_view = view, cx))
+            })
         });
         SettingRow::new(tr("puppytwo.experimental.view.title"))
             .control(h_flex().gap(px(6.)).justify_end().children(cards))
@@ -157,61 +165,13 @@ impl SettingsWorkspaceSurface {
             .py(px(7.))
     }
 
-    /// The ADE View's left sidebar: its layout, the options each layout
-    /// brings, and how a card of several chats is marked.
+    /// The ADE View's left sidebar: the options its current layout brings
+    /// and how a card of several chats is marked. Which sidebar is chosen
+    /// with the Style.
     pub(super) fn ade_sidebar(&self, state: &Preferences, cx: &mut App) -> SettingsSubsection {
         let templates = crate::features::ui_templates::global(cx);
         let current_layout = templates.read(cx).settings_layout(state);
-        let selected = state.experimental.left_sidebar_template.clone();
-        let layout_segments = [
-            (
-                LeftSidebarLayout::ComputerGrid,
-                "computerGrid",
-                "computer-grid",
-            ),
-            (LeftSidebarLayout::Tree, "tree", "tree"),
-            (
-                LeftSidebarLayout::ComputerRail,
-                "computerRail",
-                "computer-rail",
-            ),
-            (
-                LeftSidebarLayout::MachineSections,
-                "machineSections",
-                "machine-sections",
-            ),
-            (LeftSidebarLayout::TwoLine, "twoLine", "two-line"),
-        ]
-        .into_iter()
-        .map(|(choice, key, slug)| {
-            let prefs = self.preferences.clone();
-            Segment::new(tr(&format!(
-                "settings.experimental.leftSidebarLayout.{key}"
-            )))
-            .selector(format!("experimental-left-sidebar-layout-{slug}"))
-            .selected(selected.is_none() && current_layout == choice)
-            .on_select(move |_, cx| {
-                prefs.update(cx, |p, cx| {
-                    p.change(
-                        |p| {
-                            p.experimental.left_sidebar_layout = choice;
-                            p.experimental.left_sidebar_template = None;
-                        },
-                        cx,
-                    )
-                })
-            })
-        });
-        let layout_control = SegmentedControl::new("leftSidebarLayout")
-            .segments(layout_segments)
-            .into_any_element();
-
-        let mut section = SettingsSubsection::new()
-            .title(tr("settings.appearance.adeSidebar"))
-            .child(
-                SettingRow::new(tr("settings.experimental.leftSidebarLayout.title"))
-                    .control(layout_control),
-            );
+        let mut section = SettingsSubsection::new().title(tr("settings.appearance.adeSidebar"));
 
         // Per-layout experimental sub-options shown contextually beneath the
         // selected sidebar layout.
@@ -362,97 +322,10 @@ impl SettingsWorkspaceSurface {
         let mark_control = SegmentedControl::new("leftSidebarCardMark")
             .segments(mark_segments)
             .into_any_element();
-        let choices = templates.read(cx).choices();
-        let missing = selected.as_ref().is_some_and(|key| !choices.contains(key));
-        let error = templates
-            .read(cx)
-            .diagnostic()
-            .map(str::to_string)
-            .or_else(|| {
-                missing.then(|| tr("settings.appearance.sidebarTemplate.missing").to_string())
-            });
-        let label = |choice: &Option<(String, String)>| match choice {
-            None => tr("settings.appearance.sidebarTemplate.official").to_string(),
-            Some((pack, view)) => format!("{pack} / {view}"),
-        };
-        let prefs = self.preferences.clone();
-        let select = Select::new("sidebar-template", label(&selected), move |_| {
-            std::iter::once(None)
-                .chain(choices.iter().cloned().map(Some))
-                .map(|choice| {
-                    let prefs = prefs.clone();
-                    SelectOption::new(label(&choice))
-                        .selected(selected == choice)
-                        .on_select(move |_, cx| {
-                            prefs.update(cx, |p, cx| {
-                                p.change(
-                                    |p| p.experimental.left_sidebar_template = choice.clone(),
-                                    cx,
-                                )
-                            })
-                        })
-                })
-                .collect()
-        })
-        .width_range(144., 238.);
-        let themes = templates.read(cx).workbenches();
-        let current = state.experimental.workbench_template.clone();
-        let error = error.or_else(|| {
-            current
-                .as_ref()
-                .filter(|id| !themes.contains(id))
-                .map(|_| tr("settings.appearance.sidebarTemplate.missing").to_owned())
-        });
-        let prefs = self.preferences.clone();
-        let workbench = Select::new(
-            "workbench-template",
-            current
-                .clone()
-                .unwrap_or_else(|| tr("settings.appearance.sidebarTemplate.official").to_string()),
-            move |_| {
-                std::iter::once(None)
-                    .chain(themes.iter().cloned().map(Some))
-                    .map(|choice| {
-                        let prefs = prefs.clone();
-                        SelectOption::new(choice.clone().unwrap_or_else(|| {
-                            tr("settings.appearance.sidebarTemplate.official").to_string()
-                        }))
-                        .selected(current == choice)
-                        .on_select(move |_, cx| {
-                            prefs.update(cx, |p, cx| {
-                                p.change(|p| p.experimental.workbench_template = choice.clone(), cx)
-                            })
-                        })
-                    })
-                    .collect()
-            },
+        section.child(
+            SettingRow::new(tr("settings.experimental.leftSidebarCardMark.title"))
+                .control(mark_control),
         )
-        .width_range(144., 238.);
-        let open = IconButton::new(
-            "sidebar-template-folder",
-            Icon::product(crate::ui::components::ProductIcon::Folder).small(),
-        )
-        .label(tr("settings.appearance.sidebarTemplate.folder"))
-        .on_click(move |_, _, cx| templates.update(cx, |s, cx| s.open_directory(cx)));
-        section
-            .child(
-                SettingRow::new(tr("settings.experimental.leftSidebarCardMark.title"))
-                    .control(mark_control),
-            )
-            .child(
-                SettingRow::new(tr("settings.appearance.sidebarTemplate.title"))
-                    .control(h_flex().gap(px(4.)).child(select).child(open)),
-            )
-            .child(
-                SettingRow::new(tr("settings.appearance.workbenchTemplate.title"))
-                    .control(workbench),
-            )
-            .children(error.map(|error| {
-                div()
-                    .text_size(px(theme::ty().ui.meta))
-                    .text_color(cx.palette().danger)
-                    .child(error)
-            }))
     }
 
     /// The IDE View's window: its Header and what it carries, how files
@@ -619,8 +492,8 @@ impl SettingsWorkspaceSurface {
 mod unit_tests {
     use core::prelude::v1::test;
 
-    /// The workspace view is no switch: it heads Appearance as a choice of
-    /// two named views, IDE (the default) and ADE.
+    /// The workspace view is no switch: a choice of two named views, the
+    /// ADE View first.
     #[test]
     fn the_workspace_view_is_a_choice_of_two_named_views() {
         crate::localization::set_current("en");
@@ -629,8 +502,8 @@ mod unit_tests {
         assert_eq!(
             super::VIEWS.map(|(view, label, _)| (view, crate::localization::t(label))),
             [
-                (super::WorkspaceView::Files, "IDE View"),
                 (super::WorkspaceView::Agent, "ADE View"),
+                (super::WorkspaceView::Files, "IDE View"),
             ]
         );
         assert_eq!(

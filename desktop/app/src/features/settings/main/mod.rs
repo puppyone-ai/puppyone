@@ -15,6 +15,7 @@ mod other_computers_settings_view;
 mod plan;
 mod privacy_settings_view;
 mod repository_settings_views;
+mod style_settings_view;
 mod template_settings_view;
 mod typography_settings_view;
 mod workspace_view_settings_view;

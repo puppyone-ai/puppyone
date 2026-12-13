@@ -76,8 +76,9 @@ fn hidden_file_icons_keep_the_slot_and_leave_folder_disclosures(cx: &mut TestApp
     );
 }
 
-/// Appearance opens on the workspace view (IDE or ADE) and the themes;
-/// file icons live on Files beside the other file-list choices.
+/// Appearance opens on the Style (Official's colours and sidebars beneath
+/// it, and a New style menu), then the workspace view; file icons live on
+/// Files beside the other file-list choices.
 #[gpui::test]
 fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
@@ -107,34 +108,48 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         };
         assert!(
             has("workspace-view-Files") && has("workspace-view-Agent"),
-            "the workspace view heads Appearance"
+            "the workspace view is on Appearance"
         );
         assert!(!has("show-file-icons"), "file icons are on Files");
-        // `SubThemeSettingsSection`: one row, the variant select before the
-        // Themes Folder and New Theme actions.
-        assert!(has("theme-pack"));
+        // One style is chosen at a time; Official lists its own colours and
+        // its five sidebars beneath it.
+        assert!(has("style-official") && has("style-new"));
+        assert!(has("style-colors-default.neutral"));
+        for slug in [
+            "computer-grid",
+            "tree",
+            "computer-rail",
+            "machine-sections",
+            "two-line",
+        ] {
+            let id: &'static str =
+                Box::leak(format!("experimental-left-sidebar-layout-{slug}").into_boxed_str());
+            assert!(has(id), "{id}");
+        }
+        // The old pickers are gone: no colour select, no template selects.
+        for id in ["theme-pack", "sidebar-template", "workbench-template"] {
+            assert!(!has(id), "{id}");
+        }
+        // Live preview stays; starting a template and the packages folder
+        // moved into the New style menu.
+        assert!(has("template-studio-start"));
         for id in [
             "template-studio-open",
             "template-studio-packages",
-            "template-studio-start",
+            "template-studio-apply",
+            "template-studio-stop",
         ] {
-            assert!(has(id), "{id}");
+            assert!(!has(id), "{id}");
         }
-        assert!(!has("template-studio-apply") && !has("template-studio-stop"));
-        for (id, label) in [
-            (
-                "theme-pack-folder-open",
-                "settings.appearance.themes.openFolder",
-            ),
-            ("theme-pack-plus", "settings.appearance.themes.add"),
-        ] {
-            let action = snapshots
-                .iter()
-                .find(|s| s.path().contains(&ElementId::from(id)))
-                .unwrap_or_else(|| panic!("{id}"));
-            assert_eq!(action.role(), Some(Role::Button), "{id}");
-            assert_eq!(action.label(), Some(crate::localization::t(label)), "{id}");
-        }
+        let new_style = snapshots
+            .iter()
+            .find(|s| s.path().contains(&ElementId::from("style-new")))
+            .expect("style-new");
+        assert_eq!(new_style.role(), Some(Role::Button));
+        assert_eq!(
+            new_style.label(),
+            Some(crate::localization::t("settings.appearance.style.new"))
+        );
     });
 }
 

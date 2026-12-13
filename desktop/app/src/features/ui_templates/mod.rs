@@ -18,7 +18,7 @@ mod load;
 mod parts;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
-pub(crate) use skin::{Skin, background, official};
+pub(crate) use skin::{Skin, Style, background, official};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
 mod watch;
@@ -193,6 +193,7 @@ impl TemplateStore {
             Source::MachineSections => LeftSidebarLayout::MachineSections,
         }
     }
+    #[cfg(test)]
     pub fn choices(&self) -> Vec<(String, String)> {
         self.catalog
             .packages
