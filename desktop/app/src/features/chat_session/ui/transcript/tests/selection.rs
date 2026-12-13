@@ -72,6 +72,7 @@ fn drag_selection_inside_cached_host_repaints_focuses_and_copies_across_messages
         .collect::<Vec<_>>()
         .join("\n\n");
     md_blocks.push_str("\n\n```rust\nlet answer = 42;\n```");
+    md_blocks.push_str("\n\n$$F(n)=F(n-1)+F(n-2)$$\n\n其中 $F(0)=0$，$F(1)=1$。");
 
     let projection = projected(vec![
         json!({"type": "user.message", "turnId": "t1", "itemId": "u1", "payload": {"text": "User prompt text"}}),
@@ -155,6 +156,10 @@ fn drag_selection_inside_cached_host_repaints_focuses_and_copies_across_messages
     assert!(
         copied.contains("let answer = 42;"),
         "fenced code block body must be selectable and copied: {copied:?}"
+    );
+    assert!(
+        copied.contains("$$F(n)=F(n-1)+F(n-2)$$\n其中 $F(0)=0$，$F(1)=1$。"),
+        "math must copy as TeX across a template reflow, not fallback glyphs or spacers: {copied:?}"
     );
     assert!(
         copied.contains("Final assistant reply"),

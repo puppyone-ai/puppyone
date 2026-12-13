@@ -2,6 +2,7 @@
 //! inline anchored reference chips (icon, live hover wash/border/underline,
 //! pointing-hand cursor, native tooltip anchor, and custom click routing).
 use super::geometry::{project_run_range, selection_fragments, span_fragments};
+use super::objects::{InlineReplacement, RunText};
 use super::selection::DocumentSelection;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{
@@ -183,7 +184,8 @@ pub struct RichText {
     row_index: usize,
     host: Option<DocumentSelection>,
     join_before: &'static str,
-    text: SharedString,
+    text: RunText,
+    objects: Vec<InlineReplacement>,
     runs: Arc<Vec<TextRun>>,
     runs_fingerprint: Option<u64>,
     cache_width: Option<f32>,
@@ -199,7 +201,7 @@ pub struct RichText {
 
 struct StandaloneRichTextState {
     handle: TextSelectionHandle,
-    layout: Rc<RefCell<Option<(SharedString, TextLayout)>>>,
+    layout: Rc<RefCell<Option<(RunText, TextLayout)>>>,
     _refresh: Subscription,
 }
 
@@ -238,7 +240,8 @@ impl RichText {
             cache_width: None,
             skip_layout_cache: false,
             styled: None,
-            text,
+            text: text.into(),
+            objects: vec![],
             style,
             links: vec![],
             chips: vec![],
@@ -269,7 +272,8 @@ impl RichText {
             cache_width: None,
             skip_layout_cache: false,
             styled: None,
-            text,
+            text: text.into(),
+            objects: vec![],
             style,
             links: vec![],
             chips: vec![],
@@ -363,6 +367,36 @@ impl RichText {
         self
     }
 
+    /// Replace source ranges after attaching runs and decorations. An image can
+    /// arrive after the text, so the original layout fingerprint no longer applies.
+    pub fn inline_replacements(mut self, mut objects: Vec<InlineReplacement>) -> Self {
+        if objects.is_empty() {
+            return self;
+        }
+        let text = RunText::replace(self.text.display, &mut objects);
+        let mut offset = 0;
+        let runs = Arc::make_mut(&mut self.runs);
+        runs.retain_mut(|run| {
+            let start = text.display_offset(offset);
+            offset += run.len;
+            run.len = text.display_offset(offset) - start;
+            run.len > 0
+        });
+        for range in self
+            .links
+            .iter_mut()
+            .map(|(range, _)| range)
+            .chain(self.chips.iter_mut().map(|chip| &mut chip.range))
+            .chain(self.pills.iter_mut().map(|pill| &mut pill.range))
+        {
+            *range = text.display_offset(range.start)..text.display_offset(range.end);
+        }
+        self.text = text;
+        self.objects = objects;
+        self.runs_fingerprint = None;
+        self
+    }
+
     pub fn on_link_click(mut self, handler: LinkClickHandler) -> Self {
         self.on_link_click = Some(handler);
         self
@@ -413,7 +447,7 @@ impl Element for RichText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let text = self.text.clone();
+        let text = self.text.display.clone();
         let hosted = self.host.is_some();
         let req_state = window.with_element_state(
             global_id.expect("RichText has a stable id"),
@@ -421,7 +455,7 @@ impl Element for RichText {
                 let state = retained.unwrap_or_else(|| {
                     let standalone = (!hosted).then(|| {
                         let handle = TextSelectionHandle::new(text.to_string(), cx);
-                        let layout_slot: Rc<RefCell<Option<(SharedString, TextLayout)>>> =
+                        let layout_slot: Rc<RefCell<Option<(RunText, TextLayout)>>> =
                             Rc::new(RefCell::new(None));
                         let handle_for_copy = handle.clone();
                         let slot_for_copy = layout_slot.clone();
@@ -437,7 +471,7 @@ impl Element for RichText {
                                     return String::new();
                                 };
                                 project_run_range(text, layout, points.anchor(), points.cursor())
-                                    .map(|r| super::strip_inline_spacers(&text[r]))
+                                    .map(|r| super::strip_inline_spacers(text.copy(r)))
                                     .unwrap_or_default()
                             },
                             cx,
@@ -462,7 +496,7 @@ impl Element for RichText {
             },
         );
         let mut styled = if self.skip_layout_cache {
-            StyledText::new(self.text.clone()).with_runs((*self.runs).clone())
+            StyledText::new(self.text.display.clone()).with_runs((*self.runs).clone())
         } else {
             let width_px = self
                 .cache_width
@@ -480,9 +514,10 @@ impl Element for RichText {
             let cache_key = (self.id.clone(), key_hash);
             let cached = TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| cache.get(&cache_key));
             if let Some(layout) = cached {
-                StyledText::new(self.text.clone()).with_layout(layout)
+                StyledText::new(self.text.display.clone()).with_layout(layout)
             } else {
-                let styled = StyledText::new(self.text.clone()).with_runs((*self.runs).clone());
+                let styled =
+                    StyledText::new(self.text.display.clone()).with_runs((*self.runs).clone());
                 TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| {
                     cache.insert(cache_key, styled.layout().clone());
                 });
@@ -536,8 +571,10 @@ impl Element for RichText {
             (None, Some(standalone)) => {
                 *standalone.layout.borrow_mut() = Some((self.text.clone(), layout.clone()));
                 standalone.handle.set_hit_test_runs(
-                    &[TextSelectionRun::new(self.text.clone(), layout.clone(), visible)
-                        .with_document_order(self.order)],
+                    &[
+                        TextSelectionRun::new(self.text.display.clone(), layout.clone(), visible)
+                            .with_document_order(self.order),
+                    ],
                     cx,
                 );
                 let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
@@ -560,16 +597,17 @@ impl Element for RichText {
         let inset_y = ((line - font_size * PILL_HEIGHT_EM) / 2.).max(px(1.5));
         let mut chip_pills = Vec::with_capacity(self.chips.len());
         for chip in &mut self.chips {
-            let rects: Vec<Bounds<Pixels>> = span_fragments(&self.text, &layout, chip.range.clone())
-                .into_iter()
-                .filter(|(left, _, right)| *right > *left)
-                .map(|(left, top, right)| {
-                    Bounds::from_corners(
-                        point(left - px(3.), top + inset_y),
-                        point(right + px(3.), top + line - inset_y),
-                    )
-                })
-                .collect();
+            let rects: Vec<Bounds<Pixels>> =
+                span_fragments(&self.text, &layout, chip.range.clone())
+                    .into_iter()
+                    .filter(|(left, _, right)| *right > *left)
+                    .map(|(left, top, right)| {
+                        Bounds::from_corners(
+                            point(left - px(3.), top + inset_y),
+                            point(right + px(3.), top + line - inset_y),
+                        )
+                    })
+                    .collect();
             if let Some(first) = rects.first().copied() {
                 if let Some(icon) = chip.icon.as_mut() {
                     let measured = icon.layout_as_root(
@@ -591,18 +629,22 @@ impl Element for RichText {
             chip_pills.push(rects);
         }
 
+        for object in &mut self.objects {
+            object.prepaint(&layout, window, cx);
+        }
         let mut inline_pills = Vec::with_capacity(self.pills.len());
         for pill in &self.pills {
-            let rects: Vec<Bounds<Pixels>> = span_fragments(&self.text, &layout, pill.range.clone())
-                .into_iter()
-                .filter(|(left, _, right)| *right > *left)
-                .map(|(left, top, right)| {
-                    Bounds::from_corners(
-                        point(left - px(2.), top + inset_y),
-                        point(right + px(2.), top + line - inset_y),
-                    )
-                })
-                .collect();
+            let rects: Vec<Bounds<Pixels>> =
+                span_fragments(&self.text, &layout, pill.range.clone())
+                    .into_iter()
+                    .filter(|(left, _, right)| *right > *left)
+                    .map(|(left, top, right)| {
+                        Bounds::from_corners(
+                            point(left - px(2.), top + inset_y),
+                            point(right + px(2.), top + line - inset_y),
+                        )
+                    })
+                    .collect();
             inline_pills.push(rects);
         }
 
@@ -705,6 +747,11 @@ impl Element for RichText {
             }
         }
 
+        for object in &mut self.objects {
+            if let Some(element) = &mut object.element {
+                element.paint(window, cx);
+            }
+        }
         let range = match (&self.host, prepaint.run_key, &state.standalone) {
             (Some(host), Some(run_key), _) => host.projected_range(run_key),
             (None, _, Some(standalone)) => standalone
@@ -729,18 +776,15 @@ impl Element for RichText {
             }
         }
         window.with_text_style(Some(self.style.clone()), |window| {
-            self.styled
-                .as_mut()
-                .expect("RichText styled layout")
-                .paint(
-                    global_id,
-                    inspector_id,
-                    bounds,
-                    &mut (),
-                    &mut (),
-                    window,
-                    cx,
-                );
+            self.styled.as_mut().expect("RichText styled layout").paint(
+                global_id,
+                inspector_id,
+                bounds,
+                &mut (),
+                &mut (),
+                window,
+                cx,
+            );
         });
 
         // Paint leading icons and native tooltip anchors for inline chips.

@@ -204,6 +204,32 @@ fn table_columns_keep_their_authored_alignment() {
     assert!(plain(&rows[1][2]).contains("Activate"));
 }
 
+#[path = "math_tests.rs"]
+mod math_tests;
+
+const FIBONACCI: &str =
+    "用数学公式表达就是：\n\n$$F(n)=F(n-1)+F(n-2)$$\n\n其中 $F(0)=0$，$F(1)=1$。";
+
+#[gpui::test]
+fn a_fibonacci_reply_has_a_display_equation_and_inline_initial_values(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Answer(FIBONACCI));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let display = cx.debug_bounds("agent-math-display").expect("display math");
+    let inline = cx.debug_bounds("agent-math-inline").expect("inline math");
+    assert!(display.bottom() <= inline.top());
+    assert!(
+        inline.size.height < px(40.),
+        "the sentence should stay on one line"
+    );
+    assert_eq!(
+        super::plain_text(FIBONACCI),
+        FIBONACCI.replace("\n\n", "\n")
+    );
+}
+
 struct Answer(&'static str);
 impl Render for Answer {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {

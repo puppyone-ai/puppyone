@@ -1,15 +1,23 @@
 //! `pulldown-cmark` GFM parser producing [`super::ast::Block`] trees.
 use super::ast::{Align, Block, Inline, Item, plain};
 use super::autolink::autolink;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
+
+mod math;
 
 pub fn parse(text: &str) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES;
-    let mut parser = Parser::new_ext(text, options).peekable();
-    let mut blocks = blocks(&mut parser, None, 0);
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_MATH;
+    let parser = Parser::new_ext(text, options);
+    let mut blocks = if text.contains(r"\(") || text.contains(r"\[") {
+        let events = math::with_brackets(text, parser);
+        blocks(&mut events.into_iter().peekable(), None, 0)
+    } else {
+        blocks(&mut parser.map(math::delimited).peekable(), None, 0)
+    };
     // Footnote definitions leave the flow; the referenced ones follow it,
     // numbered by their first reference (`remark-gfm`).
     let mut definitions = vec![];
@@ -93,7 +101,7 @@ fn finish_inlines(inlines: Vec<Inline>, order: &mut Vec<String>, link: bool) -> 
 }
 
 fn blocks<'a>(
-    events: &mut std::iter::Peekable<Parser<'a>>,
+    events: &mut std::iter::Peekable<impl Iterator<Item = Event<'a>>>,
     until: Option<TagEnd>,
     depth: usize,
 ) -> Vec<Block> {
@@ -229,6 +237,8 @@ fn blocks<'a>(
             }
             Event::Text(t) => loose.push(Inline::Text(t.to_string())),
             Event::Code(c) => loose.push(Inline::Code(c.to_string())),
+            Event::InlineMath(t) => push_math(&mut loose, t, false, events.peek()),
+            Event::DisplayMath(t) => push_math(&mut loose, t, true, events.peek()),
             Event::SoftBreak => loose.push(Inline::SoftBreak),
             Event::HardBreak => loose.push(Inline::HardBreak),
             Event::Start(
@@ -247,7 +257,27 @@ fn blocks<'a>(
     out
 }
 
-fn inline_container<'a>(events: &mut std::iter::Peekable<Parser<'a>>, tag: Tag<'a>) -> Inline {
+/// The CommonMark math extension handles escapes, braces and code spans.
+/// Its single-dollar rules also pair the two prices in `$5-$10`, or the
+/// last two dollars in a streaming `$$x$`. Neither is a complete formula.
+fn push_math(out: &mut Vec<Inline>, raw: CowStr<'_>, display: bool, next: Option<&Event<'_>>) {
+    let raw = raw.into_string();
+    let single_dollar = !display && raw.starts_with('$');
+    let tex = super::ast::math_body(&raw, display);
+    let price = tex.starts_with(|c: char| c.is_ascii_digit())
+        && matches!(next, Some(Event::Text(t)) if t.starts_with(|c: char| c.is_ascii_digit()));
+    let partial = matches!(out.last(), Some(Inline::Text(t)) if t.ends_with('$'));
+    if tex.trim().is_empty() || (single_dollar && (price || partial || tex.contains('\n'))) {
+        out.push(Inline::Text(raw));
+    } else {
+        out.push(Inline::Math { raw, display });
+    }
+}
+
+fn inline_container<'a>(
+    events: &mut std::iter::Peekable<impl Iterator<Item = Event<'a>>>,
+    tag: Tag<'a>,
+) -> Inline {
     match tag {
         Tag::Strong => Inline::Strong(inlines(events, TagEnd::Strong)),
         Tag::Emphasis => Inline::Emphasis(inlines(events, TagEnd::Emphasis)),
@@ -266,13 +296,18 @@ fn inline_container<'a>(events: &mut std::iter::Peekable<Parser<'a>>, tag: Tag<'
     }
 }
 
-fn inlines<'a>(events: &mut std::iter::Peekable<Parser<'a>>, end: TagEnd) -> Vec<Inline> {
+fn inlines<'a>(
+    events: &mut std::iter::Peekable<impl Iterator<Item = Event<'a>>>,
+    end: TagEnd,
+) -> Vec<Inline> {
     let mut out = vec![];
     while let Some(event) = events.next() {
         match event {
             Event::End(e) if e == end => break,
             Event::Text(t) => out.push(Inline::Text(t.to_string())),
             Event::Code(c) => out.push(Inline::Code(c.to_string())),
+            Event::InlineMath(t) => push_math(&mut out, t, false, events.peek()),
+            Event::DisplayMath(t) => push_math(&mut out, t, true, events.peek()),
             Event::Html(h) | Event::InlineHtml(h) => out.push(Inline::Text(h.to_string())),
             Event::SoftBreak => out.push(Inline::SoftBreak),
             Event::HardBreak => out.push(Inline::HardBreak),

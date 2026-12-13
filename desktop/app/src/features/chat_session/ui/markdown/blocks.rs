@@ -275,6 +275,33 @@ pub(super) fn rich(
     cx: &mut Context<'_>,
     path: &str,
 ) -> AnyElement {
+    // A display equation can be surrounded by prose without blank lines.
+    // Keep the neighboring text in normal, selectable Markdown paragraphs.
+    let display = |i: &Inline| matches!(i, Inline::Math { display: true, .. });
+    if inlines.len() > 1 && inlines.iter().any(display) {
+        let mut column = div().flex().flex_col().w_full().min_w_0().gap(px(6.));
+        let chunks = inlines.chunk_by(|a, b| !display(a) && !display(b));
+        for (index, mut chunk) in chunks.enumerate() {
+            if matches!(chunk.first(), Some(Inline::SoftBreak | Inline::HardBreak)) {
+                chunk = &chunk[1..];
+            }
+            if matches!(chunk.last(), Some(Inline::SoftBreak | Inline::HardBreak)) {
+                chunk = &chunk[..chunk.len() - 1];
+            }
+            if !chunk.is_empty() {
+                column = column.child(rich(
+                    chunk,
+                    preserve,
+                    weight,
+                    size,
+                    line_height,
+                    cx,
+                    &format!("{path}:math:{index}"),
+                ));
+            }
+        }
+        return column.into_any_element();
+    }
     let a = super::super::theme::AgentTheme::new(&cx.t);
     // An answer is the conversation's main text: the primary ink a step
     // softer, as T3 Code's chat does (`text-foreground/90`, #2f2f31 on
@@ -303,6 +330,8 @@ pub(super) fn rich(
     if prepared.text.is_empty() {
         return div().h(px(line_height)).into_any_element();
     }
+    let mut line_height = line_height;
+    let replacements = super::math::resolve(&prepared, size, &mut line_height, base_ink, cx, path);
     let fade_segments = match cx.reveal.as_deref_mut() {
         Some(reveal) => reveal.sync_block(path, prepared.text.as_ref(), cx.reveal_now_ms, true),
         None => Vec::new(),
@@ -382,6 +411,7 @@ pub(super) fn rich(
     .links(prepared.links.clone())
     .chips(chips)
     .pills(pills)
+    .inline_replacements(replacements)
     .selection_color(cx.t.selection.into());
     if has_links {
         rich = rich.on_link_click(Rc::new(move |target, window, app| {
@@ -402,6 +432,23 @@ pub(super) fn rich(
     }
     if let Some(selection) = cx.selection.clone() {
         rich = rich.with_host(selection, cx.row_index);
+    }
+    if inlines.len() == 1 && display(&inlines[0]) {
+        return div()
+            .debug_selector(|| "agent-math-display".into())
+            .w_full()
+            .min_w_0()
+            .flex()
+            .justify_center()
+            .child(div().min_w_0().child(rich))
+            .into_any_element();
+    }
+    if !prepared.math.is_empty() {
+        return div()
+            .debug_selector(|| "agent-math-inline".into())
+            .min_w_0()
+            .child(rich)
+            .into_any_element();
     }
     rich.into_any_element()
 }
@@ -533,6 +580,15 @@ fn native_block(
             items,
             depth,
         } => render_list(*start, items, *depth, size, line, cx, path),
+        Block::Code { language, text }
+            if language == "math" && !(is_trailing_root && cx.streaming_open_fence) =>
+        {
+            let formula = Inline::Math {
+                raw: text.clone(),
+                display: true,
+            };
+            rich(&[formula], true, FontWeight::NORMAL, size, line, cx, path)
+        }
         // `agentMarkdownBlockRegistry`: `mermaid` fences are diagrams once closed.
         // While streaming an unclosed mermaid fence, render as a code block so we
         // do not invoke the render service on incomplete syntax.

@@ -14,6 +14,7 @@ mod inline_images;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+mod math;
 pub(crate) mod media;
 mod mermaid;
 mod table;

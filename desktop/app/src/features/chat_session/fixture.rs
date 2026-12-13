@@ -145,6 +145,44 @@ fn lab_conversation(scenario: &str) -> Vec<Value> {
         return events;
     }
     let one = Some("turn-1");
+    if scenario == "chat-math" {
+        let answer = r"用数学公式表达就是：
+
+$$F(n)=F(n-1)+F(n-2)$$
+
+其中 $F(0)=0$，$F(1)=1$。
+
+**它和黄金比例有什么关系？**
+
+令 $\varphi=\frac{1+\sqrt{5}}{2}$，则通项公式是：
+
+$$F_n = \frac{\varphi^n - (1 - \varphi)^n}{\sqrt{5}}$$";
+        push(
+            &mut events,
+            t0,
+            "turn.started",
+            json!({"prompt":"请解释斐波那契数列。"}),
+            one,
+            None,
+        );
+        push(
+            &mut events,
+            t0 + 2_000,
+            "assistant.completed",
+            json!({"text":answer}),
+            one,
+            Some("assistant-1"),
+        );
+        push(
+            &mut events,
+            t0 + 2_400,
+            "turn.completed",
+            json!({"status":"completed"}),
+            one,
+            None,
+        );
+        return events;
+    }
     push(
         &mut events,
         t0,

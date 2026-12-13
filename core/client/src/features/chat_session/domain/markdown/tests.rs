@@ -5,6 +5,116 @@ use super::autolink::autolink;
 use super::parse::parse;
 use super::reference::*;
 
+#[test]
+fn chinese_math_keeps_the_tex_and_the_two_kinds_of_delimiter() {
+    let text = "$$F(n)=F(n-1)+F(n-2)$$\n\n其中 $F(0)=0$，$F(1)=1$。";
+    let blocks = parse(text);
+    let Block::Paragraph { inlines, .. } = &blocks[0] else {
+        panic!()
+    };
+    assert!(
+        matches!(inlines.as_slice(), [Inline::Math { raw, display: true }] if raw == "$$F(n)=F(n-1)+F(n-2)$$")
+    );
+    let Block::Paragraph { inlines, .. } = &blocks[1] else {
+        panic!()
+    };
+    assert_eq!(
+        inlines
+            .iter()
+            .filter(|i| matches!(i, Inline::Math { display: false, .. }))
+            .count(),
+        2
+    );
+    assert_eq!(plain_blocks(&blocks), text.replace("\n\n", "\n"));
+}
+
+#[test]
+fn math_is_opaque_to_markdown_including_tight_lists_and_multiline_tex() {
+    let formula = r"$x_i^2 + \frac{a*b}{c*d}$";
+    let blocks = parse(&format!("- {formula}\n- **$y$**"));
+    let Block::List { items, .. } = &blocks[0] else {
+        panic!()
+    };
+    let Block::Paragraph { inlines, .. } = &items[0].blocks[0] else {
+        panic!()
+    };
+    assert!(matches!(inlines.as_slice(), [Inline::Math { raw, display: false }] if raw == formula));
+    let display = "$$\n\\begin{aligned}\nx &= 1 \\\\\ny &= 2\n\\end{aligned}\n$$";
+    let blocks = parse(display);
+    let Block::Paragraph { inlines, .. } = &blocks[0] else {
+        panic!()
+    };
+    assert!(matches!(inlines.as_slice(), [Inline::Math { raw, display: true }] if raw == display));
+}
+
+#[test]
+fn tex_brackets_keep_their_source_without_reinterpreting_code_or_literal_backslashes() {
+    let text = r"令 \(x_i^2 + \alpha\) 和 $y$ 满足：
+\[
+\frac{a}{b} = 2
+\]";
+    let blocks = parse(text);
+    let Block::Paragraph { inlines, .. } = &blocks[0] else {
+        panic!()
+    };
+    let formulas: Vec<_> = inlines
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Math { raw, display } => Some((raw.as_str(), *display)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        formulas,
+        [
+            (r"\(x_i^2 + \alpha\)", false),
+            ("$y$", false),
+            ("\\[\n\\frac{a}{b} = 2\n\\]", true)
+        ]
+    );
+    assert_eq!(plain_blocks(&blocks), text);
+    for literal in [r"`\(x\)`", r"\\(x\\)", r"\(unclosed", r"\(x `code` \)"] {
+        let blocks = parse(literal);
+        let Block::Paragraph { inlines, .. } = &blocks[0] else {
+            panic!()
+        };
+        assert!(
+            !inlines.iter().any(|s| matches!(s, Inline::Math { .. })),
+            "{literal}"
+        );
+    }
+    assert!(
+        matches!(parse("```txt\n\\[x\\]\n```").as_slice(), [Block::Code { text, .. }] if text == r"\[x\]")
+    );
+}
+
+#[test]
+fn price_ranges_code_escaped_dollars_and_partial_streams_are_not_math() {
+    for text in [
+        "$5-$10",
+        "$5 and $10",
+        "$5，$10",
+        r"\$x\$",
+        "`$x$`",
+        "$$x$",
+        "$$x",
+        "$x",
+    ] {
+        let blocks = parse(text);
+        let Block::Paragraph { inlines, .. } = &blocks[0] else {
+            panic!()
+        };
+        assert!(
+            !inlines.iter().any(|i| matches!(i, Inline::Math { .. })),
+            "{text}"
+        );
+        assert_eq!(plain(inlines), text.replace(['\\', '`'], ""));
+    }
+    assert!(
+        matches!(parse("```rust\n$x$\n```").as_slice(), [Block::Code { text, .. }] if text == "$x$")
+    );
+}
+
 /// `supports task lists, nested lists, strikethrough, autolinks, rules,
 /// and footnotes`: a bare URL is a link to its normalized address, and
 /// a referenced footnote is numbered where it is used and listed after

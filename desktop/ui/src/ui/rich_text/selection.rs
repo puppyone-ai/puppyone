@@ -1,6 +1,7 @@
 //! Single-handle virtualized document text-selection coordinator.
 use super::boundary::{CapturedBoundary, PaintedRun, RowTextProvider, copy_selected_text};
 use super::host::{DocumentSelectionHost, RowAnchor};
+use super::objects::RunText;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRun};
 use std::{
@@ -23,7 +24,7 @@ pub struct DocumentSelection {
 }
 
 struct CachedRunEntry {
-    text: SharedString,
+    text: RunText,
     layout: TextLayout,
     /// Unclipped vertical bounds (horizontally clipped to inner scroll masks)
     /// in current window coordinates.
@@ -98,7 +99,7 @@ impl SelectionFrame {
     pub(super) fn push_run_entry(
         &mut self,
         row_index: usize,
-        text: SharedString,
+        text: RunText,
         layout: TextLayout,
         raw_bounds: Bounds<Pixels>,
         join_before: &'static str,
@@ -215,9 +216,13 @@ impl SelectionFrame {
                 if visible_non_empty {
                     self.text_bounds.push(visible);
                     self.hit_runs.push(
-                        TextSelectionRun::new(entry.text.clone(), entry.layout.clone(), visible)
-                            .with_document_order(doc_order)
-                            .with_visual_offset(point(px(0.), row.visual_offset_y)),
+                        TextSelectionRun::new(
+                            entry.text.display.clone(),
+                            entry.layout.clone(),
+                            visible,
+                        )
+                        .with_document_order(doc_order)
+                        .with_visual_offset(point(px(0.), row.visual_offset_y)),
                     );
                 }
             }
@@ -259,7 +264,8 @@ impl SelectionFrame {
                 offset = 0;
                 row = Some(ix);
             }
-            if offset != 0 && !run.text.is_empty() {
+            let source = run.text.source();
+            if offset != 0 && !source.is_empty() {
                 offset += run.join_before.len();
             }
             let lo = if ix == start.row_index {
@@ -268,14 +274,17 @@ impl SelectionFrame {
                 0
             };
             let hi = if ix == end.row_index {
-                end.prefix_end.saturating_sub(offset).min(run.text.len())
+                end.prefix_end.saturating_sub(offset).min(source.len())
             } else {
-                run.text.len()
+                source.len()
             };
-            if lo < hi && run.text.get(lo..hi).is_some() {
-                ranges.insert((ix, run.local_index), lo..hi);
+            if lo < hi && source.get(lo..hi).is_some() {
+                ranges.insert(
+                    (ix, run.local_index),
+                    run.text.display_offset(lo)..run.text.display_offset(hi),
+                );
             }
-            offset += run.text.len();
+            offset += source.len();
         }
         Some(ranges)
     }
@@ -509,7 +518,7 @@ impl DocumentSelection {
     pub(super) fn push_run(
         &self,
         row_index: usize,
-        text: SharedString,
+        text: RunText,
         layout: TextLayout,
         raw_bounds: Bounds<Pixels>,
         join_before: &'static str,

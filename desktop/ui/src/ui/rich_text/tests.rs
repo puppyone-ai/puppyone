@@ -36,6 +36,44 @@ fn chinese_punctuation_stays_off_line_edges(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn inline_objects_map_display_bytes_back_to_whole_source_spans() {
+    use super::objects::{InlineReplacement, RunText};
+    let source = "中文 $x^2$ 中 $β$ tail";
+    let object = |s: &str, display: &str| {
+        let start = source.find(s).unwrap();
+        InlineReplacement {
+            range: start..start + s.len(),
+            text: display.into(),
+            element: None,
+            center_offset: px(0.),
+        }
+    };
+    let mut objects = [object("$x^2$", "x²"), object("$β$", "\u{2009}\u{a0}\u{a0}")];
+    let text = RunText::replace(source.into(), &mut objects);
+    let [first, second] = objects.map(|o| o.range);
+    assert_eq!(text.copy(first.start + 1..first.start + 1), "");
+    assert_eq!(text.copy(first.start + 1..first.end), "$x^2$");
+    assert_eq!(
+        text.source_end(first.start + 1),
+        text.source_offset(first.end)
+    );
+    assert_eq!(text.copy(first.end..second.start), " 中 ");
+    assert_eq!(text.copy(second.start..second.start + 3), "$β$");
+    assert_eq!(text.copy(second.end..text.len()), " tail");
+    assert_eq!(text.copy(0..text.len()), source);
+    for i in [
+        0,
+        first.start,
+        first.end,
+        second.start,
+        second.end,
+        text.len(),
+    ] {
+        assert_eq!(text.display_offset(text.source_offset(i)), i);
+    }
+}
+
+#[test]
 fn offscreen_span_stitching_handles_same_row_and_multi_row_ranges() {
     let start_same = CapturedBoundary {
         endpoint: None,

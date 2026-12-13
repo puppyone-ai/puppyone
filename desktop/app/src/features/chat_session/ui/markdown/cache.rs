@@ -106,6 +106,7 @@ pub(super) struct PreparedInline {
     pub(super) links: Vec<(Range<usize>, SharedString)>,
     pub(super) chips: Vec<FlattenedChip>,
     pub(super) code_pills: Vec<Range<usize>>,
+    pub(super) math: Vec<(Range<usize>, bool)>,
 }
 
 thread_local! {
@@ -184,6 +185,11 @@ fn hash_inlines(hasher: &mut blake3::Hasher, inlines: &[Inline]) {
                 hasher.update(&(src.len() as u64).to_le_bytes());
                 hasher.update(src.as_bytes());
             }
+            Inline::Math { raw, display } => {
+                hasher.update(&[11, u8::from(*display)]);
+                hasher.update(&(raw.len() as u64).to_le_bytes());
+                hasher.update(raw.as_bytes());
+            }
             Inline::FootnoteRef(label) => {
                 hasher.update(&[10]);
                 hasher.update(&(label.len() as u64).to_le_bytes());
@@ -248,6 +254,7 @@ pub(super) fn cached_prepared_inline(
         links: out.links,
         chips: out.chips,
         code_pills: out.code_pills,
+        math: out.math,
     });
     if ephemeral {
         STREAMING_INLINE_SCRATCH.with_borrow_mut(|cache| cache.insert(key, prepared.clone()));

@@ -1,8 +1,9 @@
 //! Virtualized boundary capture and live copy-text assembly across visible
 //! and scrolled-offscreen rows.
 use super::geometry::{closest_index_for_position, project_run_range, text_rows_extent};
+use super::objects::RunText;
 use super::selection::SelectionFrame;
-use gpui::{App, Pixels, Point, SharedString, TextLayout};
+use gpui::{App, Pixels, Point, TextLayout};
 use gpui_kit::base::{TextSelectionEndpoint, TextSelectionHandle};
 use std::{ops::Range, rc::Rc};
 
@@ -11,7 +12,7 @@ pub(super) type RowTextProvider = Rc<dyn Fn(usize) -> Option<String>>;
 pub(super) struct PaintedRun {
     pub(super) row_index: usize,
     pub(super) local_index: usize,
-    pub(super) text: SharedString,
+    pub(super) text: RunText,
     pub(super) layout: TextLayout,
     pub(super) join_before: &'static str,
     /// Accumulated window-space Y translation applied by `gpui-fast` scroll
@@ -75,17 +76,22 @@ pub(super) fn capture_boundary(
         let (top, bottom) = text_rows_extent(&run.layout);
         let local_point = to_layout_space(window_point, run.visual_offset_y);
         let prev_end = row_text.len();
-        if !row_text.is_empty() && !run.join_before.is_empty() && !run.text.is_empty() {
+        if !row_text.is_empty() && !run.join_before.is_empty() && !run.text.source().is_empty() {
             row_text.push_str(run.join_before);
         }
         let run_start = row_text.len();
-        row_text.push_str(&run.text);
+        row_text.push_str(run.text.source());
         if split.is_none() {
             if local_point.y < top {
                 split = Some((prev_end, run_start));
             } else if local_point.y < bottom {
-                let rel = closest_index_for_position(&run.text, &run.layout, local_point);
-                split = Some((run_start + rel, run_start + rel));
+                let ix = closest_index_for_position(&run.text.display, &run.layout, local_point);
+                // A selection touching an atom copies its whole source, even
+                // when this boundary later scrolls out of the viewport.
+                split = Some((
+                    run_start + run.text.source_end(ix),
+                    run_start + run.text.source_offset(ix),
+                ));
             }
         }
     }
@@ -182,7 +188,7 @@ pub(super) fn copy_selected_text(
         let range = match &preserved {
             Some(ranges) => ranges.get(&(run.row_index, run.local_index)).cloned(),
             None => project_run_range(
-                &run.text,
+                &run.text.display,
                 &run.layout,
                 to_layout_space(anchor_pt, run.visual_offset_y),
                 to_layout_space(cursor_pt, run.visual_offset_y),
@@ -191,7 +197,7 @@ pub(super) fn copy_selected_text(
         let Some(range) = range else {
             continue;
         };
-        let slice = &run.text[range];
+        let slice = run.text.copy(range);
         if slice.is_empty() {
             continue;
         }
@@ -266,9 +272,9 @@ fn collect_visible_all(runs: &[PaintedRun]) -> String {
         if let Some((last_row, buf)) = rows.last_mut()
             && *last_row == run.row_index
         {
-            append_run_text(buf, &run.text, run.join_before);
+            append_run_text(buf, run.text.source(), run.join_before);
         } else {
-            rows.push((run.row_index, run.text.to_string()));
+            rows.push((run.row_index, run.text.source().to_owned()));
         }
     }
     rows.into_iter()

@@ -28,6 +28,7 @@ pub(super) struct Flattened {
     pub(super) links: Vec<(Range<usize>, SharedString)>,
     pub(super) chips: Vec<FlattenedChip>,
     pub(super) code_pills: Vec<Range<usize>>,
+    pub(super) math: Vec<(Range<usize>, bool)>,
 }
 
 /// Flattens inlines into text, runs, link targets, and inline chip metadata.
@@ -171,6 +172,11 @@ pub(super) fn flatten(
                     push(out, "\u{2009}", pad, color, None);
                     out.code_pills.push(start..out.text.len());
                 }
+            }
+            Inline::Math { raw, display } => {
+                let start = out.text.len();
+                push(out, raw, font(body, weight), color, None);
+                out.math.push((start..out.text.len(), *display));
             }
             Inline::Image { alt, .. } => push(out, alt, font(body, weight), color, None),
             // `<sup>`: the footnote's number, raised.
