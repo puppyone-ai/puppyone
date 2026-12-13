@@ -1,4 +1,4 @@
-//! Data-only desktop templates. Source modules are linked into the author tool only.
+//! Static snapshots and isolated Wasm views. Author source is never linked into the desktop.
 pub mod areas;
 mod author;
 pub mod bundle;
@@ -35,3 +35,7 @@ pub fn for_appearance<T>(dark: bool, render: impl FnOnce() -> T) -> T {
     let _restore = Restore(DARK.replace(dark));
     render()
 }
+
+pub use puppyone_ui as ui;
+pub mod live;
+pub mod source;

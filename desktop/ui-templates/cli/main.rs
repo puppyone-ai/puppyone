@@ -1,4 +1,4 @@
-//! Author tool for trusted local source only. The installation directory contains data only.
+//! Trusted static exporter and isolated worker entry point for portable views.
 use po_ui_templates::{
     package::{self, Manifest, decode},
     sidebar::Sidebar,
@@ -22,6 +22,9 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if po_ui_templates::live::worker_requested() {
+        po_ui_templates::live::worker_main()
+    }
     let dir = env::args_os()
         .nth(1)
         .map(std::path::PathBuf::from)

@@ -242,6 +242,11 @@ pub use controls::{ButtonColors, CursorShape, TerminalOptions};
 pub struct Metrics {
     pub width: Option<u16>,
     pub gutter: Option<u8>,
+    /// Zero means the available width. None follows the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer_width: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_left: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalOptions>,
 }
@@ -328,6 +333,12 @@ impl Layout {
                 .metrics
                 .width
                 .is_some_and(|w| !(400..=1440).contains(&w))
+            || (region != Region::Layout
+                && (self.metrics.composer_width.is_some() || self.metrics.user_left.is_some()))
+            || self
+                .metrics
+                .composer_width
+                .is_some_and(|w| w != 0 && !(200..=4096).contains(&w))
             || match region {
                 Region::Layout => self.metrics.gutter.is_some_and(|g| g > 40),
                 // Leave room for the block drag handle and editable table controls.
@@ -728,6 +739,23 @@ slots! {
 impl Widget {
     pub fn child(mut self, child: Self) -> Self {
         self.children.push(child);
+        self
+    }
+    pub fn composer_width(mut self, w: Pixels) -> Self {
+        let v = f32::from(w);
+        self.metrics.composer_width = Some(if v.fract() == 0. && v > 0. {
+            v as u16
+        } else {
+            u16::MAX
+        });
+        self
+    }
+    pub fn composer_full_width(mut self) -> Self {
+        self.metrics.composer_width = Some(0);
+        self
+    }
+    pub fn user_messages_left(mut self) -> Self {
+        self.metrics.user_left = Some(true);
         self
     }
     pub fn column_width(mut self, w: Pixels) -> Self {

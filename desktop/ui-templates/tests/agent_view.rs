@@ -104,7 +104,7 @@ fn wasm_worker_fails_closed_without_imports_or_unbounded_resources() {
     ] {
         let bytes = wat::parse_str(wat).unwrap();
         let start = std::time::Instant::now();
-        assert!(live::evaluate(worker, &bytes, &input()).is_err());
+        assert!(live::evaluate(std::process::Command::new(worker), &bytes, &input()).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }
@@ -149,4 +149,78 @@ fn all_bundled_compositions_pass_with_no_sessions_and_with_multiple_states() {
             }
         }
     }
+}
+
+#[test]
+fn static_composer_has_its_own_width_and_is_rejected_on_other_regions() {
+    use po_ui_templates::surface::*;
+    let page = chat_page()
+        .column_width(gpui_kit::px(640.))
+        .composer_width(gpui_kit::px(920.))
+        .child(task_bar())
+        .child(status_region())
+        .child(transcript_region())
+        .child(dock());
+    let page = page.export(Region::Layout).unwrap();
+    assert_eq!(page.metrics.width, Some(640));
+    assert_eq!(page.metrics.composer_width, Some(920));
+    assert!(
+        workbench()
+            .composer_full_width()
+            .child(pane_tree())
+            .export(Region::Workbench)
+            .is_err()
+    );
+}
+
+#[test]
+fn drawing_and_local_state_stay_inside_the_view_budget() {
+    let data = input();
+    let mut frame = Scene::render(
+        &data,
+        Overrides {
+            root: |cx| {
+                column()
+                    .scroll_y()
+                    .child(polyline([[0., 0.], [1., 1.]], 3., cx.theme().accent).h(px(20.)))
+                    .child(text("Filter").on_click(cx.actions().toggle(1)))
+                    .when(cx.toggled(1), |v| v.child(text("on")))
+            },
+            ..Default::default()
+        },
+    );
+    frame.validate(&data).unwrap();
+    frame.root = polyline([[0., 0.], [1., f32::NAN]], 2., rgb(0xffffff));
+    assert!(frame.validate(&data).is_err());
+    frame.root = polyline([[0., 0.]; 800], 2., rgb(0xffffff));
+    assert!(frame.validate(&data).is_err());
+    frame.root = div().on_click(Action::Toggle(65));
+    assert!(frame.validate(&data).is_err());
+}
+
+#[test]
+fn ambiguous_rust_entries_are_classified_outside_the_desktop() {
+    let worker = || {
+        Ok(std::process::Command::new(env!(
+            "CARGO_BIN_EXE_puppyone-template"
+        )))
+    };
+    let theme = std::path::Path::new("theme.rs");
+    let mut registry = po_ui_templates::source::Registry::default();
+    assert!(
+        !registry
+            .add_isolated(theme, b"pub fn theme(t:&mut Theme) {}", worker)
+            .unwrap()
+    );
+    assert!(
+        registry
+            .add_isolated(
+                theme,
+                b"pub fn theme(cx:&Appearance)->Theme { todo!() }",
+                worker
+            )
+            .unwrap()
+    );
+    assert!(registry.add_isolated(theme, b"broken", worker).is_err());
+    assert!(registry.finish().unwrap().contains("entry_theme::theme"));
 }
