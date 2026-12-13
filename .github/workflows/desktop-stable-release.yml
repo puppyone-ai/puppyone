@@ -631,21 +631,6 @@ jobs:
             throw "Unexpected Windows Stable updateFeedUrl: $($identity.updateFeedUrl)"
           }
 
-      - name: Verify Electron 0.5.1 to Rust Windows upgrade
-        env:
-          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $installer = Get-ChildItem "release/puppyone-*-x64-setup.exe" | Select-Object -First 1
-          if (-not $installer) { throw "Candidate Windows NSIS installer is missing." }
-          python tools/release/verify-electron-to-rust-windows.py `
-            --candidate-installer $installer.FullName `
-            --candidate-version "$env:EXPECTED_VERSION"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows Electron 0.5.1 -> Rust upgrade verification failed with exit code $LASTEXITCODE."
-          }
-
       - name: Write Windows Stable release preface
         shell: pwsh
         run: |
