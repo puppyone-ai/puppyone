@@ -13,7 +13,7 @@ use std::{
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
-pub(crate) use integration_tests::{afterglow_skin, install_afterglow, studio_skin};
+pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod load;
 mod parts;
 mod presets;

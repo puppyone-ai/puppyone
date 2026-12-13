@@ -8,6 +8,8 @@ pub struct ButtonColors {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_text: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hover: Option<u32>,
     pub running: Option<u32>,
     pub busy: Option<u32>,
@@ -36,6 +38,11 @@ fn packed(value: Rgba) -> u32 {
     u32::from_be_bytes([value.r, value.g, value.b, value.a].map(|x| (x * 255.).round() as u8))
 }
 impl Widget {
+    /// Override the title colour when a chat card is selected.
+    pub fn selected_text_color(mut self, c: Rgba) -> Self {
+        self.states.selected_text = Some(packed(c));
+        self
+    }
     pub fn selected_bg(mut self, c: Rgba) -> Self {
         self.states.selected = Some(packed(c));
         self

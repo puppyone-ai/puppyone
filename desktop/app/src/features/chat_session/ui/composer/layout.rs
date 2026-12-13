@@ -21,10 +21,16 @@ impl ComposerSlots {
         let mut picker = self.picker;
         let mut primary = Some(self.primary);
         let mut visual = self.visual;
+        // Preserve the real editor, model picker, file attachments and stop/send
+        // controls when a template places them on one line.
+        let inline = skin.compact_composer() && root.children.iter().any(|n| n.slot == Slot::Row);
         for node in &root.children {
             match node.slot {
                 Slot::Attachments => frame = frame.children(visual.take()),
-                Slot::Editor => frame = frame.children(editor.take()),
+                Slot::Editor if !inline && skin.fill_composer() => {
+                    frame = frame.child(div().flex_1().min_h_0().children(editor.take()));
+                }
+                Slot::Editor if !inline => frame = frame.children(editor.take()),
                 Slot::Row => {
                     let mut row = composer_toolbar().min_w_0();
                     if node.paint != Default::default() {
@@ -33,7 +39,13 @@ impl ComposerSlots {
                     if node.gap > 0 {
                         row = row.gap(px(node.gap as f32));
                     }
-                    let mut present = false;
+                    if inline {
+                        row = row
+                            .px(px(0.))
+                            .flex_wrap()
+                            .child(div().flex_1().min_w(px(110.)).children(editor.take()));
+                    }
+                    let mut present = inline;
                     for part in &node.children {
                         if part.slot != Slot::Spacer {
                             present |= match part.slot {
@@ -80,7 +92,7 @@ impl ComposerSlots {
                             Slot::Sync => row.children(sync.take().map(|e| decorate(part, e))),
                             Slot::Picker => row.children(picker.take().map(|e| decorate(part, e))),
                             Slot::Primary => row.children(primary.take()),
-                            Slot::Spacer => row.child(div().flex_1()),
+                            Slot::Spacer if !inline => row.child(div().flex_1()),
                             _ => row,
                         };
                     }

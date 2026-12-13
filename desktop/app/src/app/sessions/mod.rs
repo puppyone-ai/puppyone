@@ -2003,6 +2003,46 @@ impl Sessions {
 
 #[cfg(feature = "dev-capture")]
 impl Sessions {
+    /// Reference data for the preset design sheet, separate from the split-pane fixture.
+    pub(in crate::app) fn lab_preset(&mut self, cx: &mut Context<Self>) {
+        let existing: std::collections::HashSet<_> =
+            self.library.cards.iter().map(|c| c.id.clone()).collect();
+        self.lab_fixture(cx);
+        let now = crate::clock::now_ms();
+        for c in self
+            .library
+            .cards
+            .iter_mut()
+            .filter(|c| !existing.contains(&c.id))
+        {
+            let Some(first) = c.sessions.first_mut() else {
+                continue;
+            };
+            let age = match first.title.as_str() {
+                "Compare with Rex sessions" => {
+                    first.title = "Compare sidebar layouts".into();
+                    12
+                }
+                "Sidebar rewrite" => {
+                    c.name = None;
+                    0
+                }
+                "Spaces data model" => 4,
+                "Connect a PuppyOne project" => {
+                    self.lab.insert(first.id.clone(), Mark::Waiting);
+                    60
+                }
+                "Weekly report" => 180,
+                "zsh ~" => 120,
+                "Explain error E0502" => 2880,
+                "Rename invoices in Downloads" => 1440,
+                _ => continue,
+            };
+            first.updated_at_ms = Some(now - age * 60_000);
+            c.sessions.truncate(1);
+        }
+        cx.notify();
+    }
     /// Dev captures (`sidebar-fixture`): two Spaces and loose cards on
     /// several Agents, one card of three sessions side by side, some
     /// running, waiting or finished unseen. The saved sessions sleep;

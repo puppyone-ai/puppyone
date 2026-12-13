@@ -128,7 +128,9 @@ impl ChatSessionShell {
 
         let dynamic = self.skin.chat_layout();
         let dock = self.show_dock.then(|| {
+            let fill = self.skin.fill_composer();
             let mut column = v_flex()
+                .when(fill, |d| d.flex_1().min_h_0())
                 .w_full()
                 .min_w_0()
                 .max_w(px(self.skin.composer_width()))
@@ -140,6 +142,7 @@ impl ChatSessionShell {
             }
             v_flex()
                 .debug_selector(|| "agent-dock".into())
+                .when(fill, |d| d.h_full().min_h_0())
                 .w_full()
                 .flex_shrink_0()
                 .pt(px(DOCK_TOP_PADDING))

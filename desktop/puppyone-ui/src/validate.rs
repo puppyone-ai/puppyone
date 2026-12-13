@@ -58,6 +58,19 @@ fn check(
                 || !(-128.0..=128.).contains(&y)
                 || !(0.0..=96.).contains(&b)
         })
+        || s.lines.is_some_and(|n| !(1..=8).contains(&n))
+        || s.padding
+            .is_some_and(|e| e.iter().any(|v| !(0.0..=512.).contains(v)))
+        || s.outline.is_some_and(|(w, _)| !(0.0..=16.).contains(&w))
+        || s.line.is_some_and(|v| !(6.0..=192.).contains(&v))
+        || s.weight.is_some_and(|w| !(100..=900).contains(&w))
+        || s.family
+            .as_ref()
+            .is_some_and(|f| f.is_empty() || f.len() > 96 || f.chars().any(char::is_control))
+        || (s.backdrop == Some(true)
+            && (!matches!(node.kind, Polyline { .. }) || node.action.is_some() || depth == 0))
+        || (s.compact == Some(true)
+            && !matches!(node.kind, Workbench | Composer | Stream | Activity | User))
         || (s.gradient.is_some() && s.bg.is_none())
         || (s.resizable && !matches!(node.kind, Sidebar | Drawer))
     {
@@ -86,6 +99,9 @@ fn check(
     }
     match &node.kind {
         Column | Row => {}
+        ComputerName if area == Area::Root => {}
+        SessionIcon(id) | SessionAge(id) | SessionAgent(id)
+            if area == Area::Root && data.sessions.iter().any(|s| s.id == *id) => {}
         Polyline { points, stroke, .. } => {
             if !(2..=256).contains(&points.len())
                 || !(0.5..=16.).contains(stroke)

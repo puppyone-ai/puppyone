@@ -10,6 +10,12 @@ pub enum Kind {
         stroke: f32,
         color: u32,
     },
+    /// Resolved by the host from the visible session. No icon paths, device names
+    /// or time information are returned to the program.
+    SessionIcon(SessionId),
+    SessionAge(SessionId),
+    SessionAgent(SessionId),
+    ComputerName,
     Sidebar,
     Workbench,
     Drawer,
@@ -61,6 +67,30 @@ pub struct Style {
     pub hover: Option<u32>,
     pub shadow: Option<Shadow>,
     pub resizable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<[f32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<(f32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<Alignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub justify: Option<Alignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center_text: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +99,12 @@ pub struct View {
     pub style: Style,
     pub children: Vec<View>,
     pub action: Option<Action>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Alignment {
+    Start,
+    Center,
+    End,
 }
 pub fn column() -> View {
     Kind::Column.view()
@@ -111,6 +147,70 @@ macro_rules! prop {
 impl View {
     prop!(w:f32=>w,h:f32=>h,max_w:f32=>max_w,column_width:f32=>max_w,gutter:f32=>gutter,
        text_size:f32=>font,bg:u32=>bg,text_color:u32=>ink,hover_bg:u32=>hover,shadow:Shadow=>shadow);
+    /// Clockwise edge padding in logical pixels (top, right, bottom, left).
+    pub fn padding(mut self, edges: [f32; 4]) -> Self {
+        self.style.padding = Some(edges);
+        self
+    }
+    pub fn border(mut self, width: f32, color: u32) -> Self {
+        self.style.outline = Some((width, color));
+        self
+    }
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
+        self.style.family = Some(family.into());
+        self
+    }
+    pub fn font_weight(mut self, weight: u16) -> Self {
+        self.style.weight = Some(weight);
+        self
+    }
+    pub fn line_height(mut self, height: f32) -> Self {
+        self.style.line = Some(height);
+        self
+    }
+    pub fn items_center(mut self) -> Self {
+        self.style.align = Some(Alignment::Center);
+        self
+    }
+    pub fn items_end(mut self) -> Self {
+        self.style.align = Some(Alignment::End);
+        self
+    }
+    pub fn items_start(mut self) -> Self {
+        self.style.align = Some(Alignment::Start);
+        self
+    }
+    pub fn justify_center(mut self) -> Self {
+        self.style.justify = Some(Alignment::Center);
+        self
+    }
+    pub fn justify_end(mut self) -> Self {
+        self.style.justify = Some(Alignment::End);
+        self
+    }
+    pub fn overflow_hidden(mut self) -> Self {
+        self.style.clip = Some(true);
+        self
+    }
+    /// Paint a decorative path behind the other children of a container.
+    pub fn backdrop(mut self) -> Self {
+        self.style.backdrop = Some(true);
+        self
+    }
+    /// Request a compact native presentation. Supported on the workbench header,
+    /// chat stream, composer, user prompt and activity list. Events stay in the host.
+    pub fn compact(mut self) -> Self {
+        self.style.compact = Some(true);
+        self
+    }
+    pub fn line_clamp(mut self, n: u8) -> Self {
+        self.style.lines = Some(n);
+        self
+    }
+    pub fn text_center(mut self) -> Self {
+        self.style.center_text = Some(true);
+        self
+    }
     pub fn scroll_y(mut self) -> Self {
         self.style.scroll = true;
         self
@@ -120,6 +220,7 @@ impl View {
         self
     }
     pub fn p(mut self, v: f32) -> Self {
+        self.style.padding = None;
         self.style.pad = v;
         self
     }

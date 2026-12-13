@@ -319,6 +319,11 @@ impl AgentSidebar {
         let mut row = if let Some(root) = self.card_template() {
             use crate::features::ui_templates as parts;
             use po_ui_templates::surface::Slot;
+            let selected_ink = root
+                .states
+                .selected_text
+                .filter(|_| lit)
+                .map(theme::template_color);
             let mut title = Some(title_el);
             let children = parts::children(root, |node| {
                 let edge = node.paint.width_px().map(f32::from).unwrap_or(16.);
@@ -337,7 +342,10 @@ impl AgentSidebar {
                             .children(title.take())
                             .children(Self::chat_origin_element(&id, info, ghost, t))
                             .children(Self::teammate_owner_element(&id, info, ghost));
-                        node.paint.apply(main, true).into_any_element()
+                        node.paint
+                            .apply(main, true)
+                            .when_some(selected_ink, |title, ink| title.text_color(ink))
+                            .into_any_element()
                     }
                     Slot::Subtitle => {
                         parts::label(node, info.remote_badge.as_ref().or(subtitle)?.clone())
@@ -388,6 +396,18 @@ impl AgentSidebar {
             } else {
                 hover_bg
             };
+            let selected = root
+                .states
+                .selected
+                .filter(|_| lit)
+                .map(theme::template_color);
+            let rest_bg = selected.unwrap_or(rest_bg);
+            let hover_bg = root
+                .states
+                .hover
+                .map(theme::template_color)
+                .or(selected)
+                .unwrap_or(hover_bg);
             parts::group(root)
                 .id(row_id)
                 .group(row_group.clone())

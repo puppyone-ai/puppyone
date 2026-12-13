@@ -15,7 +15,7 @@ fn worker_path() -> Result<std::path::PathBuf, String> {
 }
 
 use gpui::{prelude::*, *};
-use po_ui_templates::ui::{Action, Kind, Shadow, View as ElementView};
+use po_ui_templates::ui::{Action, Alignment, Kind, Shadow, View as ElementView};
 use std::rc::Rc;
 pub(crate) type ActionHandler = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 
@@ -30,6 +30,7 @@ pub(crate) fn draw(
         v: &ElementView,
         index: &mut usize,
         open: Option<(&ActionHandler, Rgba)>,
+        scroll_parent: bool,
         native: &mut impl FnMut(&Kind) -> Option<AnyElement>,
     ) -> Option<AnyElement> {
         *index += 1;
@@ -46,6 +47,48 @@ pub(crate) fn draw(
             .rounded_tr(px(s.corners[1]))
             .rounded_br(px(s.corners[2]))
             .rounded_bl(px(s.corners[3]));
+        // A vertical scrollport measures its children at natural height. flex:1
+        // descendants may grow, but a long list must never squeeze its hit areas.
+        if scroll_parent || (!s.flex && (s.w.is_some() || s.h.is_some())) {
+            d = d.flex_shrink_0();
+        }
+        if let Some([top, right, bottom, left]) = s.padding {
+            d = d.pt(px(top)).pr(px(right)).pb(px(bottom)).pl(px(left));
+        }
+        if let Some((width, ink)) = s.outline {
+            d = d
+                .border(px(width))
+                .border_color(crate::theme::template_color(ink));
+        }
+        if let Some(family) = &s.family {
+            d = d.font_family(SharedString::from(family.clone()));
+        }
+        if let Some(weight) = s.weight {
+            d = d.font_weight(FontWeight(f32::from(weight)));
+        }
+        if let Some(line) = s.line {
+            d = d.line_height(px(line));
+        }
+        if let Some(align) = s.align {
+            d = match align {
+                Alignment::Start => d.items_start(),
+                Alignment::End => d.items_end(),
+                Alignment::Center => d.items_center(),
+            };
+        }
+        if let Some(align) = s.justify {
+            d = match align {
+                Alignment::Start => d.justify_start(),
+                Alignment::End => d.justify_end(),
+                Alignment::Center => d.justify_center(),
+            };
+        }
+        if s.clip == Some(true) {
+            d = d.overflow_hidden();
+        }
+        if s.backdrop == Some(true) {
+            d = d.absolute().inset_0();
+        }
         if s.flex {
             d = d.flex_1();
         }
@@ -103,7 +146,7 @@ pub(crate) fn draw(
                     d = d.flex_col();
                 }
                 for child in &v.children {
-                    if let Some(elem) = node(child, index, open, native) {
+                    if let Some(elem) = node(child, index, open, s.scroll, native) {
                         d = d.child(elem);
                     }
                 }
@@ -140,7 +183,22 @@ pub(crate) fn draw(
                     .size_full(),
                 );
             }
-            Kind::Text(text) => d = d.truncate().child(text.clone()),
+            Kind::Text(text) => {
+                if s.center_text == Some(true) {
+                    d = d.text_center().justify_center();
+                }
+                d = match s.lines {
+                    Some(n) if n > 1 => d.flex_col().whitespace_normal().line_clamp(usize::from(n)),
+                    _ => d.flex_col().truncate(),
+                }
+                .child(text.clone());
+            }
+            Kind::ComputerName
+            | Kind::SessionAgent(_)
+            | Kind::SessionAge(_)
+            | Kind::SessionIcon(_) => {
+                d = d.truncate().items_center().child(native(&v.kind)?);
+            }
             k => {
                 d = d.flex_col().overflow_hidden().child(native(k)?);
             }
@@ -181,11 +239,12 @@ pub(crate) fn draw(
         if id == 1 && open.is_some() {
             return Some(
                 d.id("agent-view-template-root")
+                    .debug_selector(|| "agent-view-template-root".into())
                     .tab_group()
                     .into_any_element(),
             );
         }
         Some(d.into_any_element())
     }
-    node(root, &mut 0, open, &mut native).unwrap_or_else(|| div().into_any_element())
+    node(root, &mut 0, open, false, &mut native).unwrap_or_else(|| div().into_any_element())
 }

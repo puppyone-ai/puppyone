@@ -1060,6 +1060,16 @@ impl UnifiedChatConversation {
     ) -> Self {
         let events = conversation();
         let models = models();
+        #[cfg(feature = "dev-capture")]
+        let models = {
+            let mut models = models;
+            if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
+                .is_ok_and(|s| s.split(';').any(|step| step == "preset-fixture"))
+            {
+                models[0]["displayName"] = json!("GPT-5.5");
+            }
+            models
+        };
         Self::fixture(
             FixtureConfig {
                 root: "/visual-reference-only".into(),

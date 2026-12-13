@@ -284,3 +284,33 @@ fn every_composition_handles_160_different_projects_in_a_narrow_window() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
+
+#[test]
+fn selected_ink_and_separate_steps_belong_to_their_own_surfaces() {
+    use po_ui_templates::surface::*;
+    let card = chat_card()
+        .selected_bg(gpui_kit::rgb(0xffd83a))
+        .selected_text_color(gpui_kit::rgb(0x111111))
+        .child(agent_icon())
+        .child(chat_title())
+        .child(running_indicator())
+        .child(unread_indicator())
+        .export(Region::ChatCard)
+        .unwrap();
+    assert!(card.root.states.selected_text.is_some());
+    let mut steps = activity()
+        .show_steps()
+        .child(activity_body())
+        .export(Region::Activity)
+        .unwrap();
+    assert!(steps.metrics.show_steps);
+    steps.root.states = card.root.states;
+    assert!(steps.validate(Region::Activity).is_err());
+    assert!(
+        chat_card()
+            .show_steps()
+            .child(card_body())
+            .export(Region::ChatCard)
+            .is_err()
+    );
+}

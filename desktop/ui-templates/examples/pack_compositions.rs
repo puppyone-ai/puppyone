@@ -9,6 +9,43 @@ use po_ui_templates::{
 };
 use std::{fs, path::Path, process::Command};
 
+// Embed only the public author files from the checked-in, trusted examples.
+// User-installed packages are always loaded as data by the client.
+macro_rules! native_presets {
+    ($($preset:ident),+) => {
+        $(mod $preset {
+            pub mod colors {
+                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/theme.rs"));
+            }
+            pub mod activity {
+                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/activity.rs"));
+            }
+            pub mod markdown {
+                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/markdown.rs"));
+            }
+            pub mod composer {
+                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/composer.rs"));
+            }
+        })+
+        fn native_parts(id: &str, dark: bool) -> Result<Bundle, String> {
+            po_ui_templates::for_appearance(dark, || {
+                let mut b = Bundle {schema_version:2, id:id.into(), ..Default::default()};
+                match id {
+                    $(stringify!($preset) => {
+                        b.theme = Some(po_ui_templates::theme::Snapshot::capture($preset::colors::theme)?);
+                        b.templates.insert(Region::Activity, $preset::activity::view().export(Region::Activity)?);
+                        b.templates.insert(Region::Markdown, $preset::markdown::view().export(Region::Markdown)?);
+                        b.templates.insert(Region::Composer, $preset::composer::view().export(Region::Composer)?);
+                    })+
+                    _ => return Err(format!("missing native parts for {id}")),
+                }
+                Ok(b)
+            })
+        }
+    }
+}
+native_presets!(headline, receipt, board, wall, metro);
+
 fn collect(
     root: &Path,
     source: &Path,
@@ -100,21 +137,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("failed to compile {id}").into());
         }
         let module = fs::read(dir.join("view.wasm"))?;
-        let base = || -> Result<Bundle, String> {
-            let mut b = Bundle::parse(
-                include_bytes!("../../../assets/ui-templates/official/workbench.json"),
-                "official",
-            )?;
-            b.id = id.into();
-            b.templates.retain(|k, _| *k == Region::Workbench);
-            b.sidebar.clear();
-            Ok(b)
-        };
         let bytes = serde_json::to_vec(&Adaptive {
             schema_version: 3,
             id: id.into(),
-            light: base()?,
-            dark: base()?,
+            light: native_parts(id, false)?,
+            dark: native_parts(id, true)?,
         })?;
         let manifest = Package::wrap(&bytes, id, &module)?;
         let pack = Package::parse(&manifest, id)?;

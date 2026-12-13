@@ -238,6 +238,10 @@ fn a_panel_and_partial_chat_skin_install_together_and_recover_as_one() {
 }
 
 // Compile only the checked-in Rust examples here. Installed packages are always data.
+pub(crate) fn soda_skin() -> Arc<Skin> {
+    presets::catalog().unwrap().bundles["soda"].skin.clone()
+}
+
 pub(crate) fn studio_skin() -> Arc<Skin> {
     use po_ui_templates::surface::Region;
     let mut layouts = official().layouts.clone();
@@ -453,7 +457,7 @@ fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
     let mut store = TemplateStore::default();
     presets::add_missing(&mut store.catalog, &shipped);
     assert_eq!(store.styles().len(), 11);
-    assert_eq!(store.styles().iter().filter(|s| s.colors).count(), 6);
+    assert_eq!(store.styles().iter().filter(|s| s.colors).count(), 11);
     for id in ["wall", "board", "receipt", "headline", "metro"] {
         assert!(shipped.bundles[id].skin.program.is_some(), "{id}");
     }

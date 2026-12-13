@@ -6536,7 +6536,9 @@ fn template_scrolling_rows_and_workbench_keep_their_bounds_when_files_opens(
 ) {
     use po_ui_templates::ui::prelude::*;
     let (shell, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     shell.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(false, cx));
         s.agent.live.override_for_test(Some(|ui| {
             row()
                 .size_full()
@@ -6556,7 +6558,10 @@ fn template_scrolling_rows_and_workbench_keep_their_bounds_when_files_opens(
         before.size.height >= gpui::px(29.),
         "scroll rows collapsed to {before:?}"
     );
-    command(&shell, cx, Command::ToggleFiles);
+    // The stored drawer preference may already be open. Exercise both states explicitly.
+    shell.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(true, cx))
+    });
     cx.run_until_parked();
     draw(cx);
     let drawer = cx

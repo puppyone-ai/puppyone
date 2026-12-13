@@ -4,6 +4,7 @@ use po_ui_templates::surface::*;
 
 pub fn view() -> Widget {
     activity()
+        .show_steps()
         .rounded(px(5.))
         .border_1()
         .border_color(rgb(if po_ui_templates::is_dark() {

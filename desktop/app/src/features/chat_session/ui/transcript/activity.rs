@@ -425,6 +425,33 @@ impl TranscriptModel {
         {
             self.group_selected.remove(row_id);
         }
+        // Keep the normal expandable detail and navigation of each host step.
+        let compact = self
+            .skin
+            .turn_style(po_ui_templates::ui::Kind::Activity)
+            .is_some_and(|s| s.compact == Some(true));
+        if compact
+            || self
+                .skin
+                .layout(po_ui_templates::surface::Region::Activity)
+                .metrics
+                .show_steps
+        {
+            let mut rows = v_flex()
+                .min_w_0()
+                .when(compact, |d| d.border_t_1().border_color(a.border_subtle));
+            for part in parts {
+                rows = rows.child(
+                    div()
+                        .min_w_0()
+                        .when(compact, |d| d.border_b_1().border_color(a.border_subtle))
+                        .child(self.render_activity(
+                            row_index, row_id, part, true, false, weak, window, cx,
+                        )),
+                );
+            }
+            return rows.into_any_element();
+        }
         let segments = agent_tool_step_segments(parts);
         // The space under a group is its row's gap (`row_gap`), which knows
         // whether answer text follows it.

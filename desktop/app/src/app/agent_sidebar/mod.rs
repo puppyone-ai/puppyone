@@ -60,6 +60,7 @@ mod motion;
 mod rail;
 mod renderer;
 mod strategies;
+mod template_labels;
 
 /// Which computer resource surface to open when inspecting a computer from the left sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

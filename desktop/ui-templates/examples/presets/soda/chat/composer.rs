@@ -27,7 +27,7 @@ pub fn view() -> Widget {
                         .text_color(rgb(0xffffff))
                         .running_bg(c(0xff8a3d, 0xff9f5a))
                         .busy_bg(c(0xb9a8ff, 0x5a4a9e))
-                        .disabled_bg(c(0xe6e0ff, 0x3b3360)),
+                        .disabled_bg(c(0x7b5cff, 0x8f74ff)),
                 ),
         )
 }

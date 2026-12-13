@@ -613,18 +613,47 @@ fn afterglow_split_controls_preserve_editor_and_submit_once(cx: &mut TestAppCont
     check_editor_switch(cx, crate::features::ui_templates::afterglow_skin());
 }
 
+#[gpui::test]
+fn template_inline_editor_keeps_the_draft_and_restores_normal_metrics(cx: &mut TestAppContext) {
+    use po_ui_templates::ui::{Scene, Overrides};
+    let mut skin = (*crate::features::ui_templates::official()).clone();
+    let scene = Scene::render(
+        &Default::default(),
+        Overrides {
+            chat: |ui, id| {
+                po_ui_templates::ui::column()
+                    .child(ui.task_bar(id))
+                    .child(ui.status_region(id))
+                    .child(ui.chat_stream(id).flex_1())
+                    .child(ui.composer(id).compact().text_size(24.).line_height(32.))
+            },
+            ..Default::default()
+        },
+    );
+    scene.validate(&Default::default()).unwrap();
+    skin.scene = Some(std::sync::Arc::new(scene));
+    check_editor_switch(cx, std::sync::Arc::new(skin));
+}
+
 fn check_editor_switch(
     cx: &mut TestAppContext,
     skin: std::sync::Arc<crate::features::ui_templates::Skin>,
 ) {
     let (composer, log, cx) = setup(cx);
     cx.simulate_resize(size(px(920.), px(480.)));
+    let metrics =
+        |cx: &mut VisualTestContext| composer.read_with(cx, |c, cx| c.input.read(cx).prompt_text);
+    let normal = metrics(cx);
+    let compact = skin.compact_composer();
     cx.simulate_input("你好");
     let before = composer.read_with(cx, |s, _| s.input.entity_id());
     composer.update(cx, |s, cx| s.set_skin(skin, cx));
     draw(cx);
     let input = cx.debug_bounds("agent-composer-input").unwrap();
     let send = cx.debug_bounds("agent-composer-action").unwrap();
+    if compact {
+        assert_eq!(metrics(cx), Some((24., 32.)));
+    }
     assert!(
         input.right() <= send.left(),
         "editor {input:?} should sit beside send {send:?}"
@@ -638,6 +667,7 @@ fn check_editor_switch(
     draw(cx);
     assert_eq!(text(&composer, cx), "你好\n世界");
     assert_eq!(composer.read_with(cx, |s, _| s.input.entity_id()), before);
+    assert_eq!(metrics(cx), normal);
     cx.simulate_keystrokes("enter");
     assert_eq!(log.borrow().iter().filter(|l| *l == "submit").count(), 1);
 }

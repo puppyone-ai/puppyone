@@ -11,7 +11,7 @@ pub fn view() -> Widget {
         .child(
             code_block()
                 .rounded(px(0.))
-                .bg(c(0xffffff, 0x000000))
+                .bg(rgb(0x000000))
                 .border_2()
                 .border_color(c(0x0a0a0a, 0xf4f1e8)),
         )

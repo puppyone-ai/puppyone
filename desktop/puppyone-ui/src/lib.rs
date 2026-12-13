@@ -180,6 +180,18 @@ impl Ui<'_> {
     pub fn drawer_open(&self) -> bool {
         self.input.drawer
     }
+    pub fn session_icon(&self, id: SessionId) -> View {
+        Kind::SessionIcon(id).view()
+    }
+    pub fn session_agent(&self, id: SessionId) -> View {
+        Kind::SessionAgent(id).view()
+    }
+    pub fn session_age(&self, id: SessionId) -> View {
+        Kind::SessionAge(id).view()
+    }
+    pub fn computer_name(&self) -> View {
+        Kind::ComputerName.view()
+    }
     pub fn sidebar(&self) -> View {
         Kind::Sidebar.view()
     }

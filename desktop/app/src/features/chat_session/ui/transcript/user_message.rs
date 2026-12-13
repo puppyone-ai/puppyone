@@ -77,16 +77,28 @@ impl TranscriptModel {
             .find(po_ui_templates::surface::Slot::Body)
             .map(|n| n.paint.clone())
             .unwrap_or_default();
-        let ink = face.ink().map(gpui::rgba).unwrap_or(a.text);
-        let face_key =
-            face.family().unwrap_or_default().to_owned() + if face.italic() { "/i" } else { "" };
+        let authored = self.skin.turn_style(po_ui_templates::ui::Kind::User);
+        let plain = authored.is_some_and(|s| s.compact == Some(true));
+        let ink = authored
+            .and_then(|s| s.ink)
+            .or_else(|| face.ink())
+            .map(gpui::rgba)
+            .unwrap_or(a.text);
+        let face_key = authored
+            .and_then(|s| s.family.as_deref())
+            .or_else(|| face.family())
+            .unwrap_or_default()
+            .to_owned()
+            + if face.italic() { "/i" } else { "" };
         let font = Font {
-            weight: face
-                .weight()
+            weight: authored
+                .and_then(|s| s.weight)
+                .or_else(|| face.weight())
                 .map(|w| FontWeight(f32::from(w)))
                 .unwrap_or(FontWeight::NORMAL),
-            family: face
-                .family()
+            family: authored
+                .and_then(|s| s.family.as_deref())
+                .or_else(|| face.family())
                 .map(|f| SharedString::from(f.to_owned()))
                 .unwrap_or_else(|| crate::theme::sans().into()),
             style: if face.italic() {
@@ -100,8 +112,14 @@ impl TranscriptModel {
             )),
             ..Font::default()
         };
-        let content_size = face.font_px().map(f32::from).unwrap_or(m.left.content);
-        let line_height = face.line_px().map(f32::from).unwrap_or(content_size * 1.65);
+        let content_size = authored
+            .and_then(|s| s.font)
+            .or_else(|| face.font_px().map(f32::from))
+            .unwrap_or(m.left.content);
+        let line_height = authored
+            .and_then(|s| s.line)
+            .or_else(|| face.line_px().map(f32::from))
+            .unwrap_or(content_size * 1.65);
         let face_key = format!("{face_key}:{content_size}:{line_height}:{}", font.weight.0);
         let body: AnyElement = if !has_mentions {
             // Plain text lives in a single bounded selectable block so GPUI's
@@ -216,6 +234,13 @@ impl TranscriptModel {
             })
             .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
             .when(!is_teammate, |d| face.frame().apply(d, false))
+            .when(plain && !is_teammate, |d| {
+                d.max_w_full()
+                    .px_0()
+                    .py_0()
+                    .rounded_none()
+                    .bg(gpui::transparent_black())
+            })
             .when(!media.is_empty(), |d| {
                 d.child(
                     h_flex()
