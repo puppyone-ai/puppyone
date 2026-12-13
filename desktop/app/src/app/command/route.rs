@@ -417,6 +417,22 @@ impl Shell {
                     }
                 }
             }
+            Command::RestoreOfficialTemplate => {
+                if self.is_agent_view(cx) {
+                    crate::features::ui_templates::global(cx)
+                        .update(cx, |s, cx| s.stop_preview(cx));
+                    self.prefs.store.update(cx, |p, cx| {
+                        p.change(
+                            |p| {
+                                p.experimental.workbench_template = None;
+                                p.experimental.left_sidebar_template = None;
+                            },
+                            cx,
+                        )
+                    });
+                    cx.notify();
+                }
+            }
             Command::PasteTemplateLink => {
                 if !self.modal(cx) && !self.file_mode() {
                     let text = cx

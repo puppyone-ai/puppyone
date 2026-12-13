@@ -20,12 +20,22 @@ pub(super) fn catalog() -> Result<Catalog, String> {
         }
         let dir = path.parent().ok_or("missing preset directory")?;
         let id = dir.to_str().ok_or("invalid preset directory")?;
-        let (views, bundle) = load::load_bundle(id, bytes, 3, &result, |area, name| {
-            files
-                .get(&dir.join(area).join(name))
-                .cloned()
-                .ok_or_else(|| format!("missing image for {id}"))
-        })?;
+        // Shipped modules were preflighted by the packer. Spawn no workers
+        // while merely enumerating the appearance menu.
+        #[derive(serde::Deserialize)]
+        struct Header {
+            schema_version: u8,
+        }
+        let version = serde_json::from_slice::<Header>(bytes)
+            .map_err(|e| e.to_string())?
+            .schema_version;
+        let (views, bundle) =
+            load::load_bundle(id, bytes, version, &result, false, |area, name| {
+                files
+                    .get(&dir.join(area).join(name))
+                    .cloned()
+                    .ok_or_else(|| format!("missing image for {id}"))
+            })?;
         if let Some(bundle) = bundle {
             result.bundles.insert(id.into(), bundle);
         }

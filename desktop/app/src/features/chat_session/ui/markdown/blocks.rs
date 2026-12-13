@@ -449,6 +449,7 @@ fn render_block(
     cx.face = face;
     style
         .apply(div().w_full().min_w_0(), false)
+        .when(slot == Slot::CodeBlock, |d| d.overflow_hidden())
         .child(body)
         .into_any_element()
 }

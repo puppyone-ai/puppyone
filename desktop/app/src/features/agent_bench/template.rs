@@ -56,7 +56,12 @@ impl AgentBench {
         })
         .detach();
     }
-    fn use_skin(&mut self, next: Arc<Skin>, cx: &mut Context<Self>) {
+    pub(crate) fn use_skin(&mut self, next: Arc<Skin>, cx: &mut Context<Self>) {
+        // A catalog notification precedes the first successful live frame.
+        // Keep the previous editor and decorations together until it arrives.
+        if next.program.is_some() && next.scene.is_none() && self.skin.scene.is_some() {
+            return;
+        }
         self.pending_skin = (!Arc::ptr_eq(&next, &self.skin)).then_some(next);
         if self.pending_skin.is_some() {
             cx.notify();

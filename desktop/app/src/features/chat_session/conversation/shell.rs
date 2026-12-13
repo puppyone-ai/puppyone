@@ -126,11 +126,12 @@ impl ChatSessionShell {
             .child(self.transcript)
             .children(self.empty_state);
 
+        let dynamic = self.skin.chat_layout();
         let dock = self.show_dock.then(|| {
             let mut column = v_flex()
                 .w_full()
                 .min_w_0()
-                .max_w(px(self.skin.width()))
+                .max_w(px(self.skin.composer_width()))
                 .mx_auto()
                 .gap(px(8.))
                 .children(self.dock_banners);
@@ -143,7 +144,11 @@ impl ChatSessionShell {
                 .flex_shrink_0()
                 .pt(px(DOCK_TOP_PADDING))
                 .px(px(self.skin.gutter()))
-                .pb(px(DOCK_BOTTOM_PADDING))
+                .pb(px(if dynamic.is_some() {
+                    0.
+                } else {
+                    DOCK_BOTTOM_PADDING
+                }))
                 .child(column)
         });
 
@@ -153,23 +158,38 @@ impl ChatSessionShell {
         let mut status = status_region.map(IntoElement::into_any_element);
         let mut transcript = Some(conversation.min_w_0().into_any_element());
         let mut dock = dock.map(IntoElement::into_any_element);
-        let children = crate::features::ui_templates::children(layout, |n| match n.slot {
-            Slot::TaskBar if beside => header.take().map(|h| {
-                div()
-                    .w(px(244.))
-                    .max_w(relative(0.45))
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(h)
-                    .into_any_element()
-            }),
-            Slot::TaskBar => header.take(),
-            Slot::StatusRegion => status.take(),
-            Slot::Transcript => transcript.take(),
-            Slot::Dock => dock.take(),
-            // Empty state shares the native transcript viewport.
-            _ => None,
-        });
+        let children = if let Some(scene) = dynamic {
+            use po_ui_templates::ui::Kind;
+            vec![crate::features::ui_templates::draw_scene(
+                scene,
+                None,
+                |kind| match kind {
+                    Kind::TaskBar => header.take(),
+                    Kind::Status => status.take(),
+                    Kind::Stream => transcript.take(),
+                    Kind::Composer => dock.take(),
+                    _ => None,
+                },
+            )]
+        } else {
+            crate::features::ui_templates::children(layout, |n| match n.slot {
+                Slot::TaskBar if beside => header.take().map(|h| {
+                    div()
+                        .w(px(244.))
+                        .max_w(relative(0.45))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(h)
+                        .into_any_element()
+                }),
+                Slot::TaskBar => header.take(),
+                Slot::StatusRegion => status.take(),
+                Slot::Transcript => transcript.take(),
+                Slot::Dock => dock.take(),
+                // Empty state shares the native transcript viewport.
+                _ => None,
+            })
+        };
         layout
             .paint
             .without_background()

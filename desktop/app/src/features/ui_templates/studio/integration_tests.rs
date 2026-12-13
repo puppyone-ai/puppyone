@@ -227,8 +227,13 @@ fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
         .unwrap();
     assert!(built > std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400));
     let first = w.signature().unwrap();
-    assert!(src.join("chat/layout.rs").is_file());
-    assert!(file.is_file());
+    assert!(
+        src.parent()
+            .unwrap()
+            .join("official/chat/layout.rs")
+            .is_file()
+    );
+    assert!(!file.exists());
     let example = src.parent().unwrap().join("presets/paper/theme.rs");
     let paper = fs::read(&example).unwrap();
     fs::write(example, "// reference only").unwrap();
@@ -304,7 +309,10 @@ fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
     assert_eq!(w.signature().unwrap(), root);
     fs::remove_file(src.join("main.rs")).unwrap();
     assert_eq!(w.signature().unwrap(), empty);
-    assert!(w.theme_source().unwrap().is_file());
+    assert_eq!(
+        fs::read(w.theme_source().unwrap()).unwrap(),
+        fs::read(reference.join("theme.rs")).unwrap()
+    );
     let initial = w.signature().unwrap();
     fs::write(src.join("theme.rs"), "// manual theme").unwrap();
     w.prepare().unwrap();
@@ -346,6 +354,24 @@ fn embedded_kit_round_trips_sparse_live_and_broken_drafts() {
     let manifest = w.output().join("manifest.json");
     export().unwrap().unwrap();
     let empty = fs::read(&manifest).unwrap();
+    // The leanest draft can replace just the dock without defining a root.
+    let dock = src.join("chat/composer.rs");
+    fs::write(&dock, "use puppyone_ui::prelude::*; pub fn view(cx:&Ui, id:SessionId)->View {div().p(px(7.)).child(official::composer(cx,id))}").unwrap();
+    export().unwrap().unwrap();
+    let catalog = scan(w.output().parent().unwrap(), &Catalog::default());
+    let program = catalog.bundles[ID].skin.program.as_ref().unwrap();
+    let input = po_ui_templates::ui::Input::default();
+    let scene = po_ui_templates::live::evaluate(
+        super::super::scene::worker().unwrap(),
+        &program.module,
+        &input,
+    )
+    .unwrap();
+    let official = po_ui_templates::ui::Scene::render(&input, Default::default());
+    assert_eq!(scene.root, official.root);
+    assert_ne!(scene.chat, official.chat);
+    assert_eq!(scene.turn, official.turn);
+    fs::remove_file(dock).unwrap();
     let receipt = src.parent().unwrap().join("presets/receipt/main.rs");
     fs::copy(receipt, src.join("main.rs")).unwrap();
     export().unwrap().unwrap();

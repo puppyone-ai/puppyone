@@ -452,11 +452,19 @@ fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
     let shipped = presets::catalog().unwrap();
     let mut store = TemplateStore::default();
     presets::add_missing(&mut store.catalog, &shipped);
-    assert_eq!(store.styles().len(), 6);
+    assert_eq!(store.styles().len(), 11);
+    assert_eq!(store.styles().iter().filter(|s| s.colors).count(), 6);
+    for id in ["wall", "board", "receipt", "headline", "metro"] {
+        assert!(shipped.bundles[id].skin.program.is_some(), "{id}");
+    }
     for style in store.styles() {
-        assert!(style.colors && style.themed);
+        assert!(style.themed);
         let bundle = &store.catalog.bundles[&style.id];
         assert!(bundle.dark.is_some());
+        if bundle.skin.program.is_some() {
+            assert!(bundle.dark.as_ref().unwrap().1.program.is_some());
+            continue;
+        }
         let palette = bundle.family.as_ref().unwrap();
         assert_eq!(palette.themes.len(), 2);
         assert_ne!(palette.themes[0].style, palette.themes[1].style);

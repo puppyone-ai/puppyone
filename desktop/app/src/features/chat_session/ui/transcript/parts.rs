@@ -95,7 +95,80 @@ impl TranscriptModel {
 }
 
 impl TranscriptModel {
+    /// Keep the list and selection indices native. A composed turn has one
+    /// measured owner. Its constituent rows retain their stable keys.
+    pub(super) fn turn_start(&self, index: usize) -> usize {
+        if self.skin.turn_layout().is_none() {
+            return index;
+        }
+        let Some(row) = self.rows.get(index) else {
+            return index;
+        };
+        let mut start = index;
+        while start > 0 && index - start < 64 && same_turn(row, &self.rows[start - 1]) {
+            start -= 1;
+        }
+        start
+    }
+    /// Large turns keep native row virtualization. Bound lookups in both
+    /// directions, including for a stream with thousands of tool updates.
+    pub(super) fn composed_range(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        let row = self.rows.get(index)?;
+        let start = self.turn_start(index);
+        let mut end = index + 1;
+        while end - start <= 64 && end < self.rows.len() && same_turn(row, &self.rows[end]) {
+            end += 1;
+        }
+        (end - start <= 64).then_some(start..end)
+    }
     pub(super) fn render_row(
+        &mut self,
+        index: usize,
+        weak: &WeakEntity<TranscriptView>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        use po_ui_templates::ui::Kind;
+        let Some(layout) = self.skin.turn_layout().cloned() else {
+            return self.native_row(index, weak, window, cx);
+        };
+        let Some(range) = self.composed_range(index) else {
+            return self.native_row(index, weak, window, cx);
+        };
+        if range.start != index {
+            return div().h(px(0.)).into_any_element();
+        }
+        let end = range.end;
+        let mut users = vec![];
+        let mut steps = vec![];
+        let mut replies = vec![];
+        for i in index..end {
+            let element = self.native_row(i, weak, window, cx);
+            match self.rows[i].row.kind.as_str() {
+                "user" => users.push(element),
+                "assistant" => replies.push(element),
+                _ => steps.push(element),
+            }
+        }
+        crate::features::ui_templates::draw_scene(&layout, None, |k| {
+            let items = match k {
+                Kind::User => &mut users,
+                Kind::Assistant => &mut replies,
+                Kind::Activity => &mut steps,
+                _ => return None,
+            };
+            (!items.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .w_full()
+                    .children(std::mem::take(items))
+                    .into_any_element()
+            })
+        })
+    }
+    fn native_row(
         &mut self,
         index: usize,
         weak: &WeakEntity<TranscriptView>,

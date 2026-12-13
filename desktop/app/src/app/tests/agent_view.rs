@@ -6393,6 +6393,7 @@ fn afterglow_plus_creates_a_sibling_without_replacing_the_active_terminal(cx: &m
 fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppContext) {
     use po_ui_templates::ui::prelude::*;
     let (shell, cx) = setup_agent_view(cx);
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
     let (sessions, bench) =
         shell.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
     let card = sessions.update(cx, |s, cx| {
@@ -6421,7 +6422,7 @@ fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+    assert!(cx.debug_bounds("agent-sidebar").is_none());
     let button = cx
         .debug_bounds("template-open-chat")
         .expect("real card from Sessions");
@@ -6438,7 +6439,7 @@ fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
     assert_eq!(
         shell.read_with(cx, |s, _| s.agent.bench.entity_id()),
         bench.entity_id()
@@ -6446,5 +6447,85 @@ fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppCon
     assert_eq!(
         sessions.read_with(cx, |s, _| s.shown_for_test()),
         Some(card)
+    );
+}
+
+#[gpui::test]
+fn native_template_recovery_does_not_require_a_template_button(cx: &mut TestAppContext) {
+    let (shell, cx) = setup_agent_view(cx);
+    let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
+    shell.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.workbench_template = Some("broken-view".into());
+                    p.experimental.left_sidebar_template =
+                        Some(("broken-view".into(), "grid".into()));
+                },
+                cx,
+            )
+        });
+    });
+    command(&shell, cx, Command::RestoreOfficialTemplate);
+    cx.run_until_parked();
+    draw(cx);
+    shell.read_with(cx, |s, cx| {
+        let exp = &s.prefs.store.read(cx).state.experimental;
+        assert!(exp.workbench_template.is_none() && exp.left_sidebar_template.is_none());
+        assert_eq!(sessions.entity_id(), s.agent.sessions.entity_id());
+    });
+}
+
+#[gpui::test]
+fn template_keeps_selected_card_beyond_cap_and_accepts_keyboard_events(cx: &mut TestAppContext) {
+    use po_ui_templates::ui::prelude::*;
+    let (shell, cx) = setup_agent_view(cx);
+    let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
+    let first = sessions.update(cx, |s, cx| {
+        let first = s.add_saved_session_for_test("Pinned selection", None);
+        for i in 0..168 {
+            s.add_saved_session_for_test(&format!("Other {i}"), None);
+        }
+        cx.notify();
+        first
+    });
+    cx.update(|window, cx| {
+        sessions.update(cx, |s, cx| s.show_card(&first, None, window, cx));
+    });
+    shell.update(cx, |s, cx| {
+        s.agent.live.override_for_test(Some(|cx| {
+            let active = cx
+                .sessions()
+                .find(|card| Some(card.id()) == cx.active_chat_id());
+            if cx.sessions().count() != 160
+                || active.map(|card| card.title()) != Some("Pinned selection")
+            {
+                return text("Missing active card");
+            }
+            let button = text("Toggle").w(px(180.)).h(px(70.));
+            if cx.toggled(3) {
+                button.on_click(cx.actions().open_chat(cx.active_chat_id().unwrap()))
+            } else {
+                button.on_click(cx.actions().toggle(3))
+            }
+        }));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let button = cx
+        .debug_bounds("template-toggle")
+        .expect("active card in capped projection");
+    cx.update(|w, cx| w.focus_next(cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("template-open-chat").is_some(),
+        "Enter activates a focused card at {button:?}"
+    );
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(first)
     );
 }

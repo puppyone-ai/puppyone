@@ -373,7 +373,8 @@ impl TranscriptView {
     ) {
         use po_ui_templates::surface::Region::*;
         let mut m = self.model.borrow_mut();
-        let remeasure = m.skin.width() != skin.width()
+        let remeasure = m.skin.turn_layout() != skin.turn_layout()
+            || m.skin.width() != skin.width()
             || m.skin.gutter() != skin.gutter()
             || [UserMessage, AssistantMessage, Activity, Markdown]
                 .iter()

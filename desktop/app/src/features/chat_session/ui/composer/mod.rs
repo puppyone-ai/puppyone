@@ -574,7 +574,7 @@ impl ComposerView {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(self.skin.width()))
+                    .max_w(px(self.skin.composer_width()))
                     .mx_auto()
                     .children(commands.map(|c| div().mb(px(6.)).child(c)))
                     .child(

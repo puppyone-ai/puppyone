@@ -66,12 +66,11 @@ impl TranscriptModel {
         let frame = root
             .paint
             .apply(
-                v_flex()
-                    .group(group)
-                    .relative()
-                    .min_w_0()
-                    .w_full()
-                    .when(region == Region::UserMessage, |d| d.items_end()),
+                v_flex().group(group).relative().min_w_0().w_full().when(
+                    region == Region::UserMessage
+                        && self.skin.layout(Region::Layout).metrics.user_left != Some(true),
+                    |d| d.items_end(),
+                ),
                 false,
             )
             .gap(px(root.gap as f32))

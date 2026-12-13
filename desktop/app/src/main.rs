@@ -74,6 +74,9 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
+    if po_ui_templates::live::worker_requested() {
+        po_ui_templates::live::worker_main()
+    }
     // Whoever started this process (a GCD worker thread in another App,
     // a launcher that blocks signals) may have handed it a mask that hides
     // SIGCHLD and SIGTERM; clear it before any thread starts so the App, a
