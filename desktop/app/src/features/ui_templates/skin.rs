@@ -65,7 +65,7 @@ pub(crate) fn background(root: &Node, image: Option<&Arc<Artwork>>) -> Option<An
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .when_some(root.paint.background, |d, c| d.bg(gpui::rgba(c)))
+            .when_some(root.paint.background.map(gpui::rgba), |d, c| d.bg(c))
             .children(image.map(|a| {
                 img(a.image.clone())
                     .size_full()

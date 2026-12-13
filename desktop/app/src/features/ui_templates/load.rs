@@ -106,7 +106,7 @@ fn load_package(
             let previous = old.bundles.get(id).and_then(|b| b.skin.art.get(&area));
             let asset = artwork(&folder, previous, Some(&digest))?;
             total += asset.bytes.len();
-            if total > 2 * package::MAX_WALLPAPER_BYTES as usize {
+            if total > po_ui_templates::bundle::IMAGE_LIMIT {
                 return Err("package artwork exceeds 2 MiB".into());
             }
             skin.art.insert(area, asset);

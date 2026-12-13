@@ -7,6 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub const LIMIT: usize = 256 * 1024;
+pub const IMAGE_LIMIT: usize = 2 * crate::package::MAX_WALLPAPER_BYTES;
 
 #[derive(Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -94,6 +94,7 @@ fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::err
         }
     }
     let mut files = Vec::new();
+    let mut total = 0;
     for area in bundle.image_areas() {
         let path = std::path::PathBuf::from(env!("SIDEBAR_AUTHOR_DIR"))
             .join(area)
@@ -107,6 +108,10 @@ fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::err
         bundle
             .images
             .insert(area.into(), blake3::hash(&bytes).to_hex().to_string());
+        total += bytes.len();
+        if total > po_ui_templates::bundle::IMAGE_LIMIT {
+            return Err("package artwork exceeds 2 MiB".into());
+        }
         files.push((area, bytes));
     }
     let mut bytes = serde_json::to_vec_pretty(&bundle)?;

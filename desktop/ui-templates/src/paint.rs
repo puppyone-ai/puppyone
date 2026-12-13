@@ -93,6 +93,12 @@ impl Paint {
     pub fn ink(&self) -> Option<u32> {
         self.color
     }
+    pub fn weight(&self) -> Option<u16> {
+        self.weight
+    }
+    pub fn line_px(&self) -> Option<u8> {
+        self.line
+    }
     pub fn font_px(&self) -> Option<u8> {
         self.font
     }
@@ -218,7 +224,11 @@ impl Paint {
     /// Replay validated, concrete values with the same GPUI Styled trait.
     pub fn apply<T: Styled>(&self, mut e: T, text: bool) -> T {
         let [top, right, bottom, left] = self.padding.map(|v| px(v as f32));
-        e = e.pt(top).pr(right).pb(bottom).pl(left);
+        // Preserve the native padding of an existing control when the author
+        // supplied only ink, background or alignment.
+        if self.padding != [0; 4] {
+            e = e.pt(top).pr(right).pb(bottom).pl(left);
+        }
         if let Some(bg) = self.background.map(rgba) {
             e = e.bg(bg);
         }

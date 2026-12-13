@@ -1,4 +1,5 @@
-
 use po_ui_templates::surface::*;
 
-pub fn view()->Widget{launcher().child(launcher_body())}
+pub fn view() -> Widget {
+    launcher().child(launcher_body())
+}

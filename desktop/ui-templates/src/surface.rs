@@ -90,6 +90,7 @@ pub enum Slot {
     Table,
     Quote,
     Heading,
+    Paragraph,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -218,9 +219,9 @@ impl Layout {
             Region::Activity => slots == [ActivityBody],
             Region::Markdown => {
                 !slots.is_empty()
-                    && slots
-                        .iter()
-                        .all(|s| matches!(s, CodeBlock | Table | Heading | Quote) && once(*s))
+                    && slots.iter().all(|s| {
+                        matches!(s, CodeBlock | Table | Heading | Paragraph | Quote) && once(*s)
+                    })
             }
         };
         if !valid {
@@ -244,7 +245,11 @@ impl Node {
         let panel = r == Region::Panel;
         let group = matches!(self.slot, Column | Row | Details);
         let label = matches!(self.slot, Text | Clock | RunningCount | WaitingCount);
-        let ink = label || matches!(self.slot, Heading | Quote | Indicator | Identity);
+        let ink = label
+            || matches!(
+                self.slot,
+                Heading | Paragraph | Quote | Indicator | Identity
+            );
         let bound = match r {
             Region::Panel => 7,
             Region::Composer => 2,
@@ -279,7 +284,13 @@ impl Node {
         self.paint.height(ink, 0)?;
         if !panel {
             let root = d == 0;
-            if root && (self.paint.has_size() || self.paint.has_alignment())
+            if root && r == Region::Markdown && self.paint != Paint::default()
+                || self.slot == Quote
+                    && (self.paint.font_px().is_some()
+                        || self.paint.line_px().is_some()
+                        || self.paint.weight().is_some())
+                || (r == Region::Activity && self.gap != 0)
+                || root && (self.paint.has_size() || self.paint.has_alignment())
                 || root
                     && matches!(
                         r,
@@ -387,7 +398,7 @@ slots! {
     launcher_body=>LauncherBody,task_bar=>TaskBar,status_region=>StatusRegion,transcript_region=>Transcript,dock=>Dock,empty_state=>EmptyState,
     text_editor=>Editor,attachments=>Attachments,leading_actions=>Leading,model_picker=>Picker,primary_action=>Primary,spacer=>Spacer,
     agent_identity=>Identity,message_body=>Body,streaming_indicator=>Indicator,message_actions=>Actions,
-    activity_body=>ActivityBody,code_block=>CodeBlock,table=>Table,quote=>Quote,heading=>Heading,
+    activity_body=>ActivityBody,code_block=>CodeBlock,table=>Table,quote=>Quote,heading=>Heading,paragraph=>Paragraph,
 }
 impl Widget {
     pub fn child(mut self, child: Self) -> Self {
@@ -469,6 +480,7 @@ impl Widget {
                         | Indicator
                         | Quote
                         | Heading
+                        | Paragraph
                 ),
             )?;
         }

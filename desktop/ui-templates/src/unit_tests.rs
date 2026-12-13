@@ -322,3 +322,41 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         crate::bundle::Bundle::parse(&serde_json::to_vec(&invalid).unwrap(), "official").is_err()
     );
 }
+
+#[test]
+fn official_workbench_templates_match_the_checked_in_gpui_builders() {
+    use crate::{bundle::Bundle, surface::Region};
+    let embedded = Bundle::parse(
+        include_bytes!("../../../assets/ui-templates/official/workbench.json"),
+        "official",
+    )
+    .unwrap();
+    macro_rules! compare {
+        ($area:literal,$source:ident,$region:ident) => {
+            mod $source {
+                include!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/examples/official/",
+                    $area,
+                    "/",
+                    stringify!($source),
+                    ".rs"
+                ));
+            }
+            assert_eq!(
+                embedded.templates[&Region::$region],
+                $source::view().export(Region::$region).unwrap()
+            );
+        };
+    }
+    compare!("agent_bench", workbench, Workbench);
+    compare!("agent_bench", pane, Pane);
+    compare!("agent_bench", pane_header, PaneHeader);
+    compare!("agent_bench", launcher, Launcher);
+    compare!("chat", layout, Layout);
+    compare!("chat", composer, Composer);
+    compare!("chat", user_message, UserMessage);
+    compare!("chat", assistant_message, AssistantMessage);
+    compare!("chat", activity, Activity);
+    compare!("chat", markdown, Markdown);
+}
