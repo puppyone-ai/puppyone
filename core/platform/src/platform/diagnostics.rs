@@ -7,9 +7,22 @@ use std::path::PathBuf;
 /// The log rolls over to `main.old.log` past this size.
 const MAX_BYTES: u64 = 1024 * 1024;
 
-/// `<data dir>/logs/main.log`.
+/// Where this process keeps its log when not under the data directory.
+static LOGS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps this process's log in `dir` (a Host started with its own
+/// `--data-dir` keeps it beside its other state). The first call wins.
+pub fn keep_logs_in(dir: PathBuf) {
+    let _ = LOGS_DIR.set(dir);
+}
+
+/// `<data dir>/logs/main.log`, or `main.log` in [`keep_logs_in`]'s folder.
 pub fn path() -> PathBuf {
-    super::data_dir().join("logs/main.log")
+    LOGS_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| super::data_dir().join("logs"))
+        .join("main.log")
 }
 
 /// Appends `event` with `fields` and the time it happened.
