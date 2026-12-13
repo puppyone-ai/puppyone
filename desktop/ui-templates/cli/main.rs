@@ -15,7 +15,7 @@ include!(concat!(env!("OUT_DIR"), "/views.rs"));
 fn publish(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing parent")?)?;
     file.write_all(bytes)?;
-    if path.extension().is_some_and(|ext| ext == "json") {
+    if path.extension().is_some_and(|ext| ext == "json") && !bytes.ends_with(b"\n") {
         file.write_all(b"\n")?;
     }
     file.persist(path)?;
@@ -72,7 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::error::Error>> {
+type ExportError = Box<dyn std::error::Error>;
+type Assets = std::collections::BTreeMap<(&'static str, String), Vec<u8>>;
+
+fn render_bundle(
+    id: &str,
+    files: &mut Assets,
+) -> Result<po_ui_templates::bundle::Bundle, ExportError> {
     use po_ui_templates::{bundle::Bundle, surface::Region};
     let mut bundle = Bundle {
         schema_version: 2,
@@ -96,41 +102,75 @@ fn export_bundle(dir: &std::path::Path, id: &str) -> Result<(), Box<dyn std::err
             .into());
         }
     }
-    let mut files = Vec::new();
-    let mut total = 0;
     for area in bundle.image_areas() {
-        let path = std::path::PathBuf::from(env!("SIDEBAR_AUTHOR_DIR"))
-            .join(area)
-            .join(package::WALLPAPER);
+        let folder = Path::new(env!("SIDEBAR_AUTHOR_DIR")).join(area);
+        let variant = folder.join(if po_ui_templates::is_dark() {
+            "wallpaper.dark.jpg"
+        } else {
+            "wallpaper.light.jpg"
+        });
+        let path = if variant.try_exists()? {
+            variant
+        } else {
+            folder.join(package::WALLPAPER)
+        };
         let meta = path.symlink_metadata()?;
         if !meta.is_file() || meta.len() > package::MAX_WALLPAPER_BYTES as u64 {
             return Err("expected a bounded regular JPEG".into());
         }
         let bytes = fs::read(&path)?;
         package::decode_wallpaper(&bytes)?;
-        bundle
-            .images
-            .insert(area.into(), blake3::hash(&bytes).to_hex().to_string());
-        total += bytes.len();
-        if total > po_ui_templates::bundle::IMAGE_LIMIT {
+        let digest = blake3::hash(&bytes).to_hex().to_string();
+        bundle.images.insert(area.into(), digest.clone());
+        files.entry((area, digest)).or_insert(bytes);
+        if files.values().map(Vec::len).sum::<usize>() > po_ui_templates::bundle::IMAGE_LIMIT {
             return Err("package artwork exceeds 2 MiB".into());
         }
-        files.push((area, bytes));
     }
-    let mut bytes = serde_json::to_vec_pretty(&bundle)?;
-    bytes.push(b'\n');
-    Bundle::parse(&bytes, id)?;
+    Ok(bundle)
+}
+
+fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
+    use po_ui_templates::{
+        bundle::{Adaptive, Bundle, asset_name},
+        for_appearance,
+    };
+    let mut files = Assets::new();
+    let light = for_appearance(false, || render_bundle(id, &mut files))?;
+    let dark = for_appearance(true, || render_bundle(id, &mut files))?;
+    let (layouts, panels) = (light.templates.len(), light.panels.len());
+    let adaptive = light != dark || env::args_os().skip(2).any(|a| a == "--adaptive");
+    let bytes = if adaptive {
+        let pair = Adaptive {
+            schema_version: 3,
+            id: id.into(),
+            light,
+            dark,
+        };
+        let mut data = serde_json::to_vec(&pair)?;
+        data.push(b'\n');
+        Adaptive::parse(&data, id)?;
+        data
+    } else {
+        let mut data = serde_json::to_vec_pretty(&light)?;
+        data.push(b'\n');
+        Bundle::parse(&data, id)?;
+        data
+    };
     fs::create_dir_all(dir)?;
-    for (area, data) in files {
+    for ((area, digest), data) in files {
         let parent = dir.join(area);
         fs::create_dir_all(&parent)?;
-        publish(&parent.join(package::WALLPAPER), &data)?;
+        let name = if adaptive {
+            asset_name(&digest)?
+        } else {
+            package::WALLPAPER.to_string()
+        };
+        publish(&parent.join(name), &data)?;
     }
-    publish(&dir.join("manifest.json"), &bytes[..bytes.len() - 1])?;
+    publish(&dir.join("manifest.json"), &bytes)?;
     println!(
-        "Exported {} layouts and {} panels to {}",
-        bundle.templates.len(),
-        bundle.panels.len(),
+        "Exported {layouts} layouts and {panels} panels to {}",
         dir.display()
     );
     Ok(())

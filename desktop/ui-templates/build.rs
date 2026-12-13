@@ -1,4 +1,6 @@
 //! Build a source registry for the trusted author CLI only.
+#[path = "src/areas.rs"]
+mod areas;
 use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-env-changed=PUPPYONE_TEMPLATE_SOURCE");
@@ -9,25 +11,12 @@ fn main() {
         .expect("author source directory");
     println!("cargo:rerun-if-changed={}", dir.display());
     println!("cargo:rustc-env=SIDEBAR_AUTHOR_DIR={}", dir.display());
-    let areas = [
-        "agent_sidebar",
-        "agent_bench",
-        "chat",
-        "panels",
-        "terminal",
-        "context_drawer",
-        "context_drawer/files",
-        "context_drawer/screen",
-        "context_drawer/browser",
-        "context_drawer/history",
-        "context_drawer/settings",
-        "context_drawer/host_tools",
-        "agent_sidebar/components",
-    ];
+    println!("cargo:rerun-if-changed=src/areas.rs");
+    let areas = areas::AREAS;
     let multi = areas.iter().any(|area| dir.join(area).is_dir());
     let mut code = format!("const MULTI:bool={multi};\n");
     let (mut entries, mut surfaces) = (String::new(), String::new());
-    for area in areas {
+    for &area in areas {
         if !multi && area != "agent_sidebar" {
             continue;
         }

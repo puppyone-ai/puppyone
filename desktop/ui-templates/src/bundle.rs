@@ -1,4 +1,5 @@
-//! v2 stores the complete node snapshot in one manifest. JPEGs are bound by digest.
+//! v2 stores one snapshot. v3 binds two validated snapshots and their artwork
+//! to one selection, so the application can switch appearance without executing Rust.
 use crate::{
     package::{MAX_VIEWS, valid_id},
     sidebar::View,
@@ -44,6 +45,12 @@ impl Bundle {
             return Err("bundle exceeds 256 KiB".into());
         }
         let b: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        b.validate(id)?;
+        Ok(b)
+    }
+
+    fn validate(&self, id: &str) -> Result<(), String> {
+        let b = self;
         if b.schema_version != 2
             || b.id != id
             || !valid_id(id)
@@ -76,6 +83,52 @@ impl Bundle {
         {
             return Err("wallpaper manifest mismatch".into());
         }
-        Ok(b)
+        Ok(())
     }
+}
+
+/// Allow the two v2 payloads plus their envelope. Each mode retains v2 limits.
+pub const PAIR_LIMIT: usize = 2 * LIMIT + 1024;
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Adaptive {
+    pub schema_version: u8,
+    pub id: String,
+    pub light: Bundle,
+    pub dark: Bundle,
+}
+
+impl Adaptive {
+    pub fn parse(bytes: &[u8], id: &str) -> Result<Self, String> {
+        if bytes.len() > PAIR_LIMIT {
+            return Err("oversized appearance bundle".into());
+        }
+        let pair: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if pair.schema_version != 3 || pair.id != id {
+            return Err("invalid appearance bundle id or version".into());
+        }
+        for b in [&pair.light, &pair.dark] {
+            b.validate(id)?;
+            if serde_json::to_vec(b).map_err(|e| e.to_string())?.len() > LIMIT {
+                return Err("appearance payload exceeds 256 KiB".into());
+            }
+        }
+        if pair.light.templates.keys().ne(pair.dark.templates.keys())
+            || pair.light.panels.keys().ne(pair.dark.panels.keys())
+            || pair.light.sidebar.keys().ne(pair.dark.sidebar.keys())
+        {
+            return Err(
+                "both appearances must provide the same regions, panels and sidebar views".into(),
+            );
+        }
+        Ok(pair)
+    }
+}
+
+/// V3 assets are immutable and published before the manifest. Digest spelling
+/// comes only from a validated digest, never from a file name in a package.
+pub fn asset_name(digest: &str) -> Result<String, String> {
+    let hash = blake3::Hash::from_hex(digest).map_err(|_| "invalid wallpaper digest")?;
+    Ok(format!("{}.jpg", hash.to_hex()))
 }

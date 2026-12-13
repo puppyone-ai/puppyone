@@ -11,7 +11,8 @@ path = "cli/main.rs"
 
 [dependencies]
 blake3 = "1.8"
-gpui-kit = "=0.8.0"
+# Keep Styled and gpui_kit::base::StyledExt, without UI components and bundled assets.
+gpui-kit = { version = "=0.8.0", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

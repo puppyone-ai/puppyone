@@ -835,3 +835,67 @@ fn drawer_markdown_only_styles_existing_document_elements() {
     data.root.children[0].slot = Slot::EditorViewport;
     assert!(data.validate(region).is_err());
 }
+
+#[test]
+fn template_studio_validates_both_modes_as_a_single_contract() {
+    use crate::{
+        bundle::{Adaptive, Bundle},
+        for_appearance, is_dark,
+    };
+    let make = || {
+        let mut b = Bundle {
+            schema_version: 2,
+            id: "ink".into(),
+            ..Default::default()
+        };
+        let mut v = grid();
+        v.machine_header.as_mut().unwrap().height_px = if is_dark() { 38 } else { 32 };
+        b.sidebar.insert("grid".into(), v);
+        b
+    };
+    let mut pair = Adaptive {
+        schema_version: 3,
+        id: "ink".into(),
+        light: for_appearance(false, make),
+        dark: for_appearance(true, make),
+    };
+    assert!(!is_dark());
+    assert_ne!(pair.light, pair.dark);
+    let check = |p: &Adaptive| Adaptive::parse(&serde_json::to_vec(p).unwrap(), "ink");
+    assert!(check(&pair).is_ok());
+    pair.dark.id = "other".into();
+    assert!(check(&pair).is_err());
+    pair.dark.id = "ink".into();
+    pair.dark.sidebar.insert("other".into(), grid());
+    assert!(check(&pair).is_err());
+    pair.dark.sidebar.remove("other");
+    pair.dark
+        .sidebar
+        .get_mut("grid")
+        .unwrap()
+        .machine_header
+        .as_mut()
+        .unwrap()
+        .height_px = 1;
+    assert!(check(&pair).is_err());
+    assert!(crate::bundle::asset_name("../bad").is_err());
+}
+
+#[test]
+fn template_studio_examples_follow_the_export_mode() {
+    use crate::surface::Region;
+    mod files {
+        include!("../examples/ink/context_drawer/files/layout.rs");
+    }
+    mod reading {
+        include!("../examples/ink/context_drawer/files/markdown.rs");
+    }
+    for (key, view) in [
+        (Region::Files, files::view as fn() -> crate::surface::Widget),
+        (Region::FileMarkdown, reading::view),
+    ] {
+        let light = crate::for_appearance(false, view).export(key).unwrap();
+        let dark = crate::for_appearance(true, view).export(key).unwrap();
+        assert_ne!(light.root.paint.background, dark.root.paint.background);
+    }
+}
