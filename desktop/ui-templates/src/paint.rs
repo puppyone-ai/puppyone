@@ -102,6 +102,24 @@ impl Paint {
     pub(crate) fn text_only(&self) -> bool {
         self.frame_only() && self.radius == 0 && self.background.is_none() && self.stroke.is_none()
     }
+
+    pub(crate) fn paragraph_only(&self) -> bool {
+        self == &Self {
+            color: self.color,
+            font: self.font,
+            line: self.line,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn colors_only(&self) -> bool {
+        self == &Self {
+            color: self.color,
+            background: self.background,
+            ..Self::default()
+        }
+    }
+
     pub fn ink(&self) -> Option<u32> {
         self.color
     }
