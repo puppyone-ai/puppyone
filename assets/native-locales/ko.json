@@ -90,6 +90,8 @@
   "agent.toolStep.ranCommands": "명령 {value}개 실행됨",
   "agent.toolStep.showAllLines": "전체 {value}줄 보기",
   "agent.toolStep.showLess": "간략히 보기",
+  "agent.turn.failed": "이 답변을 완료하지 못했습니다.",
+  "agent.turn.failedNoReason": "이유가 제공되지 않았습니다.",
   "agent.turn.working": "작업 중…",
   "agent.turn.workingFor": "{duration} 동안 작업 중",
   "agent.wait.hook": "{step} 아직 실행 중입니다. 훅은 Agent 자체 설정에서 옵니다.",

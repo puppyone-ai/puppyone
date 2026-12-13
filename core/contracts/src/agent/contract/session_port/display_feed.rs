@@ -434,6 +434,9 @@ impl RunSessions {
             exceptional_code: last
                 .filter(|r| !r.state.is_active() || r.awaiting_confirmation())
                 .and_then(|r| r.error_code.clone()),
+            exceptional_message: last
+                .filter(|r| r.state == DurableRunState::Failed)
+                .and_then(|r| r.error_message.clone()),
             team: TeamSessionMeta {
                 visibility: if runs
                     .iter()

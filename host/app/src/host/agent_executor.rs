@@ -29,7 +29,7 @@ use crate::agent::contract::session_port::{
     DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
     IncrementalRunProjector, IncrementalStep, InputPart, ModelConnectionsRead,
     ProviderAccountStatus, ProviderCapability, ProviderModelInfo, RunEventKind, SessionPortError,
-    SessionPortErrorCode, SessionSummary, StageReferenceInput, SubmitTurn,
+    SessionPortErrorCode, SessionSummary, StageReferenceInput, SubmitTurn, turn_failure_reason,
 };
 use crate::agent::model_connections::ModelConnectionService;
 use crate::host::channel1::{

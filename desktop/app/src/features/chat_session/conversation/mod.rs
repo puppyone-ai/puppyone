@@ -26,6 +26,8 @@ pub use composer_slots::{
 pub use readonly_dock::ReadOnlyTaskDock;
 pub use shell::ChatSessionShell;
 pub use status_card::{DiagnosticsBlock, StatusCard, StatusTone, reconnecting_notice};
+#[cfg(test)]
+pub(in crate::features::chat_session) use status::{ExceptionalWords, exceptional_words};
 pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 
 use super::SubmitPrompt;

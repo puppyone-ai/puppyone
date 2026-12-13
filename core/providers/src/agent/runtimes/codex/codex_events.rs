@@ -182,15 +182,17 @@ pub fn normalize_codex_notification(message: &Value) -> Vec<Value> {
                 .opt("message", (!message.is_empty()).then(|| message.clone()))
                 .build();
             let terminal = event(kind, &thread_id, &turn_id, payload);
+            // The reason comes before the end, as from every other Agent:
+            // whoever reads the turn as it ends finds why it failed.
             if status == Some("failed") && !message.is_empty() {
                 vec![
-                    terminal,
                     event(
                         "provider.error",
                         &thread_id,
                         &turn_id,
                         json!({ "message": message, "recoverable": true }),
                     ),
+                    terminal,
                 ]
             } else {
                 vec![terminal]

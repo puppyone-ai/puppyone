@@ -247,10 +247,19 @@ impl SessionFrameDispatcher {
                             step.events.push(RunEventKind::StateChanged {
                                 state: DurableRunState::Running,
                                 error_code: None,
+                                error_message: None,
                             });
                         }
                     }
-                    Some(Delivery::Rejected) => step.terminal = Some(DurableRunState::Failed),
+                    Some(Delivery::Rejected) => {
+                        step.terminal = Some(DurableRunState::Failed);
+                        // The engine's own words for refusing the turn.
+                        step.terminal_reason = state
+                            .control
+                            .command(&run.command_id)
+                            .and_then(|c| c.error.clone())
+                            .filter(|e| !e.trim().is_empty());
+                    }
                     Some(Delivery::Cancelled) => step.terminal = Some(DurableRunState::Stopped),
                     Some(delivery) => {
                         let queued = delivery == Delivery::Queued;
@@ -264,6 +273,7 @@ impl SessionFrameDispatcher {
                             step.events.push(RunEventKind::StateChanged {
                                 state: status,
                                 error_code: code,
+                                error_message: None,
                             });
                             run.reported = Some(delivery.clone());
                         }
@@ -286,6 +296,10 @@ impl SessionFrameDispatcher {
                 // Display patches may be partial, late, or from an earlier
                 // turn. Only the Core's matching terminal fact can end a run.
                 step.terminal = confirmed_outcome(&state.control, &turn);
+                if step.terminal == Some(DurableRunState::Failed) {
+                    step.terminal_reason =
+                        turn_failure_reason(&state.projection, &|id| id == Some(turn.as_str()));
+                }
                 let execution = &state.control.execution;
                 if step.terminal.is_none()
                     && execution.interrupt_unconfirmed == Some(true)
@@ -303,6 +317,7 @@ impl SessionFrameDispatcher {
                         step.events.push(RunEventKind::StateChanged {
                             state: DurableRunState::Running,
                             error_code: Some("interrupt_outcome_unknown".into()),
+                            error_message: None,
                         });
                     }
                     run.interrupt_warned = true;
@@ -314,6 +329,7 @@ impl SessionFrameDispatcher {
                     step.events.push(RunEventKind::StateChanged {
                         state: DurableRunState::Running,
                         error_code: Some("outcome_unknown".into()),
+                        error_message: None,
                     });
                 }
             }
@@ -561,7 +577,7 @@ fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
     if let Some(final_state) = step.terminal {
         let err_code =
             (final_state == DurableRunState::Failed).then(|| "host_runtime_failed".into());
-        sink.finish(final_state, err_code);
+        sink.finish_with_reason(final_state, err_code, step.terminal_reason);
     }
 }
 

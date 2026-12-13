@@ -448,13 +448,13 @@ mod integration_tests {
             "params": { "threadId": "thread-1", "turn": { "id": "turn-1", "status": "failed", "error": { "message": "Actionable failure" } } },
         }));
         assert_eq!(failed.len(), 2);
-        assert_eq!(failed[0]["type"], "turn.failed");
-        assert_eq!(failed[0]["payload"]["message"], "Actionable failure");
-        assert_eq!(failed[1]["type"], "provider.error");
+        assert_eq!(failed[0]["type"], "provider.error");
         assert_eq!(
-            failed[1]["payload"],
+            failed[0]["payload"],
             json!({ "message": "Actionable failure", "recoverable": true })
         );
+        assert_eq!(failed[1]["type"], "turn.failed");
+        assert_eq!(failed[1]["payload"]["message"], "Actionable failure");
         assert_match(
             &first(json!({
                 "method": "item/fileChange/patchUpdated",

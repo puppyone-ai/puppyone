@@ -144,10 +144,14 @@ impl HostRunSink {
     pub fn emit(&self, kind: RunEventKind) -> bool {
         match kind {
             RunEventKind::Terminal { run } => {
-                return self.finish(run.state, run.error_code);
+                return self.finish_with_reason(run.state, run.error_code, run.error_message);
             }
-            RunEventKind::StateChanged { state, error_code } if state.is_terminal() => {
-                return self.finish(state, error_code);
+            RunEventKind::StateChanged {
+                state,
+                error_code,
+                error_message,
+            } if state.is_terminal() => {
+                return self.finish_with_reason(state, error_code, error_message);
             }
             RunEventKind::Reset { .. } => return false,
             _ => {}
@@ -183,9 +187,14 @@ impl HostRunSink {
                 RunEventKind::ArtifactPublished { artifact } => {
                     upsert_durable_artifact(&mut run.artifacts, artifact.clone());
                 }
-                RunEventKind::StateChanged { state, error_code } => {
+                RunEventKind::StateChanged {
+                    state,
+                    error_code,
+                    error_message,
+                } => {
                     run.state = *state;
                     run.error_code = error_code.clone();
+                    run.error_message = error_message.clone();
                 }
                 RunEventKind::Reset { .. } | RunEventKind::Terminal { .. } => unreachable!(),
             }
@@ -203,8 +212,27 @@ impl HostRunSink {
     /// Transitions the run to a terminal state, appends a `Terminal` event,
     /// and wakes waiting long-pollers. Returns `false` if already terminal.
     pub fn finish(&self, state: DurableRunState, error_code: Option<String>) -> bool {
+        self.finish_with_reason(state, error_code, None)
+    }
+
+    /// [`finish`](Self::finish) with why the run failed, in words
+    /// ([`DurableRun::error_message`]). A failed run is also noted in this
+    /// computer's log, so its reason outlives the chat.
+    pub fn finish_with_reason(
+        &self,
+        state: DurableRunState,
+        error_code: Option<String>,
+        error_message: Option<String>,
+    ) -> bool {
+        let error_message = error_message
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty());
         if !state.is_terminal() {
-            return self.emit(RunEventKind::StateChanged { state, error_code });
+            return self.emit(RunEventKind::StateChanged {
+                state,
+                error_code,
+                error_message,
+            });
         }
         // Perform any Turn FS-Diff workspace scan OFF-LOCK so long-pollers and
         // other folders never stall on filesystem traversal.
@@ -240,6 +268,7 @@ impl HostRunSink {
             .unwrap_or_default();
 
         let now = now_rfc3339();
+        let mut failed_run = None;
         let finished = {
             let mut folders = self.folders.lock().unwrap();
             let Some(store) = folders.get_mut(&self.folder_id) else {
@@ -269,7 +298,11 @@ impl HostRunSink {
             };
             run.state = state;
             run.error_code = error_code;
+            run.error_message = error_message;
             run.updated_at = now;
+            if state == DurableRunState::Failed {
+                failed_run = Some(run.clone());
+            }
             let mut snapshot = run.clone();
             snapshot.sequence += 1;
             let (event, session_id) = store.append_event(
@@ -281,15 +314,24 @@ impl HostRunSink {
             publish_event_to_subscribers(&self.subscribers, &self.folder_id, &session_id, &event);
             true
         };
+        // Written after the lock: a slow disk never holds up readers.
+        if let Some(run) = failed_run {
+            note_failed_run(&run);
+        }
         if finished {
             notify_signal(&self.signal);
         }
         finished
     }
 
-    /// Marks the run as `Failed` with the structured error code and wakes waiters.
+    /// Marks the run as `Failed` with the error's code and its words, and
+    /// wakes waiters.
     pub fn fail(&self, err: SessionPortError) -> bool {
-        self.finish(DurableRunState::Failed, Some(format!("{:?}", err.code)))
+        self.finish_with_reason(
+            DurableRunState::Failed,
+            Some(format!("{:?}", err.code)),
+            Some(err.message),
+        )
     }
 
     /// Applies a complete synchronous [`HostExecutionOutput`] (or error) atomically
@@ -335,15 +377,24 @@ impl HostRunSink {
             })
             .unwrap_or_default();
 
-        let updated = {
+        let (updated, failed_run) = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(self.folder_id.clone()).or_default();
             let published = apply_outcome_to_store(store, &self.run_id, outcome, discovered);
             for (session_id, event) in &published {
                 publish_event_to_subscribers(&self.subscribers, &self.folder_id, session_id, event);
             }
-            !published.is_empty()
+            let failed_run = published.iter().find_map(|(_, event)| match &event.kind {
+                RunEventKind::Terminal { run } if run.state == DurableRunState::Failed => {
+                    Some(run.clone())
+                }
+                _ => None,
+            });
+            (!published.is_empty(), failed_run)
         };
+        if let Some(run) = failed_run {
+            note_failed_run(&run);
+        }
         if updated {
             notify_signal(&self.signal);
         }
@@ -835,6 +886,21 @@ fn notify_signal(signal: &(Mutex<u64>, Condvar)) {
     cvar.notify_all();
 }
 
+/// Notes a failed run in this computer's log: the chat shows its reason, and
+/// the log keeps it for whoever looks into it later.
+fn note_failed_run(run: &DurableRun) {
+    crate::platform::diagnostics::warn(
+        "[host] run failed",
+        serde_json::json!({
+            "run": run.id,
+            "session": run.session_id,
+            "agent": run.provider_id,
+            "code": run.error_code,
+            "reason": run.error_message,
+        }),
+    );
+}
+
 fn upsert_durable_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
     if let Some(existing) = tools.iter_mut().find(|t| t.call_id == next.call_id) {
         *existing = next;
@@ -938,6 +1004,7 @@ fn apply_outcome_to_store(
                     RunEventKind::StateChanged {
                         state: out.state,
                         error_code: out.error_code,
+                        error_message: None,
                     },
                 );
                 published.push((session_id, event));
@@ -947,6 +1014,7 @@ fn apply_outcome_to_store(
             if let Some(run) = store.runs_by_id.get_mut(run_id) {
                 run.state = DurableRunState::Failed;
                 run.error_code = Some(format!("{:?}", err.code));
+                run.error_message = Some(err.message.clone()).filter(|m| !m.trim().is_empty());
                 run.updated_at = now;
             }
             let mut snapshot = store
@@ -2276,6 +2344,7 @@ impl HostAgentSessionService {
                             RunEventKind::StateChanged {
                                 state: DurableRunState::Running,
                                 error_code: None,
+                                error_message: None,
                             },
                         );
                         publish_event_to_subscribers(

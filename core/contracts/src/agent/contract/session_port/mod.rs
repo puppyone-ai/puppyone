@@ -61,6 +61,7 @@ pub use session_state::{
 };
 pub use stream::{
     IncrementalRunProjector, IncrementalStep, MESSAGE_GAP, text_offset_before, turn_assistant_text,
+    turn_failure_reason,
 };
 pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,

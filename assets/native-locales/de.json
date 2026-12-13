@@ -90,6 +90,8 @@
   "agent.toolStep.ranCommands": "{value} Befehle ausgeführt",
   "agent.toolStep.showAllLines": "Alle {value} Zeilen anzeigen",
   "agent.toolStep.showLess": "Weniger anzeigen",
+  "agent.turn.failed": "Diese Antwort konnte nicht abgeschlossen werden.",
+  "agent.turn.failedNoReason": "Es wurde kein Grund angegeben.",
   "agent.turn.working": "Arbeitet…",
   "agent.turn.workingFor": "Arbeitet seit {duration}",
   "agent.wait.hook": "{step} läuft noch. Hooks stammen aus den eigenen Einstellungen des Agents.",

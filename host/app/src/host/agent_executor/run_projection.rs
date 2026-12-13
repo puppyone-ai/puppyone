@@ -1,6 +1,8 @@
 //! Projection of stored native history into the Channel 1 wire format.
 use super::*;
-use crate::agent::contract::session_port::{text_offset_before, turn_assistant_text};
+use crate::agent::contract::session_port::{
+    text_offset_before, turn_assistant_text, turn_failure_reason,
+};
 
 /// Projects a full `po-agent` [`AgentProjection`] snapshot (including turns
 /// initiated locally on Machine A) into chronological Channel 1 [`DurableRun`]s.
@@ -119,6 +121,9 @@ pub fn project_projection_to_durable_runs(
             assistant_text,
             tools,
             questions,
+            error_message: (state == DurableRunState::Failed)
+                .then(|| turn_failure_reason(projection, &in_turn))
+                .flatten(),
             created_at,
             updated_at,
             ..DurableRun::default()

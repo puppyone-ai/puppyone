@@ -90,6 +90,8 @@
   "agent.toolStep.ranCommands": "{value} 件のコマンドを実行",
   "agent.toolStep.showAllLines": "全 {value} 行を表示",
   "agent.toolStep.showLess": "折りたたむ",
+  "agent.turn.failed": "この返信は完了できませんでした。",
+  "agent.turn.failedNoReason": "理由は示されませんでした。",
   "agent.turn.working": "作業中…",
   "agent.turn.workingFor": "{duration} 作業中",
   "agent.wait.hook": "{step} はまだ実行中です。フックは Agent 自身の設定から来ています。",

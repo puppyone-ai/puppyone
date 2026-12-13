@@ -60,6 +60,8 @@ pub struct UnifiedSessionState {
     pub diagnostic: Option<SessionDiagnostic>,
     pub exceptional_state: Option<String>,
     pub exceptional_code: Option<String>,
+    /// Why the last turn ended that way, in words.
+    pub exceptional_message: Option<String>,
     pub error: Option<SessionPortError>,
     /// The machine's Agent state, when it reports one (see
     /// [`SessionStatus::agent`]); its draft is this client's and its display

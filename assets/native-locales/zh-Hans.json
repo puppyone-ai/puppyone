@@ -90,6 +90,8 @@
   "agent.toolStep.ranCommands": "运行了 {value} 条命令",
   "agent.toolStep.showAllLines": "显示全部 {value} 行",
   "agent.toolStep.showLess": "收起",
+  "agent.turn.failed": "这次回复没能完成。",
+  "agent.turn.failedNoReason": "没有给出原因。",
   "agent.turn.working": "正在处理…",
   "agent.turn.workingFor": "正在处理 {duration}",
   "agent.wait.hook": "{step} 仍在运行。钩子来自 Agent 自己的设置。",
