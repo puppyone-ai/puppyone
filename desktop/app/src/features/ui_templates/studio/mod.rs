@@ -63,6 +63,18 @@ impl TemplateStore {
         )
     }
 
+    /// Preview the same combination that Apply persists. A previous root
+    /// can hide a sidebar-only draft. Standalone panels own neither selector.
+    pub(super) fn previewing_layout(&self) -> bool {
+        self.studio.previewing()
+            && (self.catalog.bundles.get(ID).is_some_and(|b| b.themed)
+                || self.views(ID).is_some_and(|views| !views.is_empty()))
+    }
+
+    pub(super) fn workbench_choice<'a>(&self, selected: Option<&'a str>) -> Option<&'a str> {
+        if self.previewing_layout() { Some(ID) } else { selected }
+    }
+
     pub(super) fn draft_sidebar(
         &self,
         prefs: &Preferences,
@@ -125,10 +137,8 @@ impl TemplateStore {
         prefs.update(cx, |p, cx| {
             p.change(
                 |p| {
-                    if workbench {
-                        p.experimental.workbench_template = Some(ID.into());
-                    }
-                    if sidebar.is_some() {
+                    if workbench || sidebar.is_some() {
+                        p.experimental.workbench_template = workbench.then(|| ID.into());
                         p.experimental.left_sidebar_template = sidebar;
                     }
                 },

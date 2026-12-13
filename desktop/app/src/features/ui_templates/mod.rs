@@ -134,17 +134,7 @@ pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
         return None;
     }
     let store = cx.try_global::<Handle>()?.0.read(cx);
-    let id = if store.studio.previewing()
-        && store
-            .catalog
-            .bundles
-            .get(studio::ID)
-            .is_some_and(|b| b.themed)
-    {
-        studio::ID
-    } else {
-        prefs.experimental.workbench_template.as_deref()?
-    };
+    let id = store.workbench_choice(prefs.experimental.workbench_template.as_deref())?;
     store
         .catalog
         .bundles
@@ -208,13 +198,13 @@ impl TemplateStore {
         self.catalog.packages.get(id)
     }
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
-        if self.studio.previewing()
-            && let Some((_, view)) = self.draft_sidebar(prefs)
-        {
-            return view.clone();
-        }
         let exp = &prefs.experimental;
-        let official = if let Some((package, id)) = &exp.left_sidebar_template {
+        let official = if self.previewing_layout() {
+            if let Some((_, view)) = self.draft_sidebar(prefs) {
+                return view.clone();
+            }
+            official_id(exp.left_sidebar_layout)
+        } else if let Some((package, id)) = &exp.left_sidebar_template {
             if let Some(view) = self.views(package).and_then(|views| views.get(id)) {
                 return view.clone();
             }

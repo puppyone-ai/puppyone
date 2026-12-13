@@ -309,12 +309,8 @@ impl TemplateStore {
             .collect()
     }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
-        self.studio
-            .previewing()
-            .then(|| self.catalog.bundles.get(super::studio::ID))
-            .flatten()
-            .filter(|b| b.themed)
-            .or_else(|| choice.and_then(|id| self.catalog.bundles.get(id)))
+        self.workbench_choice(choice)
+            .and_then(|id| self.catalog.bundles.get(id))
             .filter(|b| b.themed)
             .map(|b| b.appearance(self.dark).clone())
             .unwrap_or_else(official)

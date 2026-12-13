@@ -342,3 +342,46 @@ fn sparse_draft_rejects_build_hooks_and_linked_modules() {
         assert!(w.signature().is_err());
     }
 }
+
+#[test]
+fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
+    use super::super::{official, presets};
+    let mut store = TemplateStore::default();
+    store.catalog = presets::catalog().unwrap();
+    let mut prefs = Preferences::default();
+    prefs.experimental.left_sidebar_template = Some(("soda".into(), "soda".into()));
+    prefs.experimental.workbench_template = Some("board".into());
+    let selected = prefs.experimental.workbench_template.as_deref();
+    let previous = store.resolve(&prefs);
+    assert_ne!(previous, *builtin("computer_grid").unwrap());
+    assert!(store.skin(selected).program.is_some());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = folder(tmp.path());
+    workspace.prepare().unwrap();
+    workspace
+        .build(workspace.signature().unwrap(), &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let draft = scan(workspace.output().parent().unwrap(), &Catalog::default());
+    store.catalog.bundles.extend(draft.bundles);
+    store.studio.preview = true;
+    assert_eq!(store.resolve(&prefs), *builtin("computer_grid").unwrap());
+    assert_eq!(store.skin(selected), official());
+
+    // A sidebar-only draft must remain visible even if the previous
+    // root omitted the sidebar. A panel-only package changes neither.
+    store.catalog.bundles.remove(ID);
+    store
+        .catalog
+        .packages
+        .insert(ID.into(), [("soda".into(), previous.clone())].into());
+    assert_eq!(store.resolve(&prefs), previous);
+    assert_eq!(store.skin(selected), official());
+    store.catalog.packages.remove(ID);
+    assert!(store.skin(selected).program.is_some());
+
+    store.studio.preview = false;
+    assert_eq!(store.resolve(&prefs), previous);
+    assert!(store.skin(selected).program.is_some());
+}
