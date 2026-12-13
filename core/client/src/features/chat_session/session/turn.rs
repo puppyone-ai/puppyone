@@ -107,29 +107,29 @@ impl UnifiedSessionController {
             let sent = port.submit(turn);
             let mut restored = None;
             core.patch(|s| {
+                // A switched machine or a later send owns the composer now.
+                // Even a successful old receipt must not bind its session here.
+                if s.pending_request_id.as_deref() != Some(sent_id.as_str()) {
+                    return;
+                }
                 s.submitting = false;
-                let ours = s.pending_request_id.as_deref() == Some(sent_id.as_str());
                 match sent {
                     Ok(run) => {
                         if s.session_id.is_none() && !run.session_id.is_empty() {
                             s.session_id = Some(run.session_id);
                         }
-                        if ours {
-                            s.pending_run_id = Some(run.id);
-                        }
+                        s.pending_run_id = Some(run.id);
                     }
                     Err(err) => {
-                        if ours {
-                            s.pending_request_id = None;
-                            s.pending_prompt = None;
-                            s.pending_run_id = None;
-                        }
+                        s.pending_request_id = None;
+                        s.pending_prompt = None;
+                        s.pending_run_id = None;
                         // A refused turn comes back to the composer, unless
                         // the person already wrote something new. When it may
                         // have reached the machine after all, it does not:
                         // sending it again could run it twice.
                         let maybe_delivered = err.code == SessionPortErrorCode::OutcomeUnknown;
-                        if ours && !maybe_delivered && s.draft.is_empty() {
+                        if !maybe_delivered && s.draft.is_empty() {
                             s.draft = snap.draft.clone();
                             s.draft_mentions = snap.draft_mentions.clone();
                             restored = Some((snap.draft.clone(), snap.draft_mentions.clone()));

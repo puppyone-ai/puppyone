@@ -360,7 +360,18 @@ impl AgentChats {
         refresh: bool,
         cx: &mut App,
     ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
-        let client = self.project_agents(root, cx)?.client.clone();
+        if !self.is_authorized_root(root) {
+            return Err("This project is closing.".into());
+        }
+        // HostLink has already connected. Avoid a second synchronous socket
+        // probe on the UI thread just to populate a model menu.
+        let client = if let Some(project) = self.projects.get(root) {
+            project.client.clone()
+        } else if crate::features::hosts::read_link(cx).is_some_and(|host| host.status.is_some()) {
+            WindowLink::Host(LocalHostEndpoint::expected()).client_for_root(root)
+        } else {
+            self.project_agents(root, cx)?.client.clone()
+        };
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::workspace::hosts::remote::runtime().spawn_blocking(move || {

@@ -1024,6 +1024,37 @@ mod integration_tests {
     }
 
     #[test]
+    fn hooks_from_another_thread_or_a_finished_turn_cannot_reopen_a_step() {
+        run_local(async {
+            let connection = FakeConnection::new();
+            let (events, record) = recorder();
+            let adapter = adapter_with_events(&connection, record);
+            adapter.connect().await.unwrap();
+            adapter.set_thread_id(Some("mine"));
+            adapter.set_active_turn_id(Some("A"));
+            let hook = |thread: &str, turn: &str| {
+                connection.emit(notification(json!({"method":"hook/started","params":{
+                    "threadId": thread, "turnId": turn,
+                    "run":{"id":"h","scope":"turn","eventName":"preToolUse","status":"running"}
+                }})));
+            };
+            hook("other", "A");
+            hook("mine", "unrelated");
+            hook("mine", "A");
+            connection.emit(notification(json!({"method":"turn/completed",
+                "params":{"threadId":"mine","turn":{"id":"A","status":"completed"}}
+            })));
+            hook("mine", "A");
+            let steps: Vec<_> = events.borrow().iter()
+                .filter(|event| event["type"] == "tool.started")
+                .map(|event| (event["providerSessionId"].clone(), event["turnId"].clone()))
+                .collect();
+            assert_eq!(steps, vec![(json!("mine"), json!("A"))]);
+            adapter.dispose().await.unwrap();
+        });
+    }
+
+    #[test]
     fn malformed_terminal_status_cannot_report_success() {
         for status in [json!(null), json!("inProgress"), json!("unknown")] {
             let events = normalize_codex_notification(&json!({

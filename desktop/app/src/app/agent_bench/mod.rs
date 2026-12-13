@@ -197,7 +197,7 @@ pub(crate) struct AgentBenchLauncher {
     payments: bool,
     /// What each local Agent last offered (models, efforts, modes) and
     /// whether it needs a sign-in, shared by every window and kept on disk.
-    /// The launcher reads it at once and checks an Agent only when asked.
+    /// The launcher reads it at once and warms just the selected local Agent.
     book: Entity<ModelBook>,
     /// Agents whose own sign-in the launcher opened in a terminal tab while
     /// they still need it: their card then only checks again.
@@ -214,6 +214,13 @@ pub(crate) struct AgentBenchLauncher {
     /// Test-only: runtimes whose models the launcher asked the host for.
     #[cfg(test)]
     pub(super) model_checks: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelCheck {
+    Startup,
+    Menu,
+    Refresh,
 }
 
 impl AgentBenchLauncher {
@@ -251,6 +258,8 @@ impl AgentBenchLauncher {
             },
         )
         .detach();
+        let local_host = crate::features::hosts::host_link(cx);
+        cx.observe(&local_host, |s, _, cx| s.prewarm_active_models(cx)).detach();
         let book = agent_model_book(cx);
         cx.observe(&book, |s, book, cx| {
             let book = book.read(cx);
@@ -337,6 +346,7 @@ impl AgentBenchLauncher {
         let found = discovery.inventory();
         self.installations = found.installations;
         self.observations = found.observations;
+        self.prewarm_active_models(cx);
         self.sync_placeholders(cx);
         cx.notify();
     }
@@ -356,13 +366,13 @@ impl AgentBenchLauncher {
         cx.observe(&store, |s, store, cx| {
             s.sync_selection_from_store(&store, cx);
             s.sync_history(cx);
-            s.ensure_recent_watch(cx);
+            s.sync_launcher_context(cx);
             s.sync_placeholders(cx);
         })
         .detach();
         self.preferences = Some(store);
         self.setup = None;
-        self.ensure_recent_watch(cx);
+        self.sync_launcher_context(cx);
         self.sync_placeholders(cx);
     }
 
@@ -1059,7 +1069,7 @@ impl AgentBenchLauncher {
             if was_cloud || was_isolated {
                 self.sync_placeholders(cx);
             }
-            self.ensure_recent_watch(cx);
+            self.sync_launcher_context(cx);
             cx.notify();
             return;
         }
@@ -1077,7 +1087,7 @@ impl AgentBenchLauncher {
                 self.sync_placeholders(cx);
                 cx.notify();
             }
-            self.ensure_recent_watch(cx);
+            self.sync_launcher_context(cx);
             return;
         }
         self.show_with_mode(root, false, cx);
@@ -1272,7 +1282,7 @@ impl AgentBenchLauncher {
         if !is_global {
             self.close_all_pickers(cx);
         }
-        self.ensure_recent_watch(cx);
+        self.sync_launcher_context(cx);
         self.sync_placeholders(cx);
         cx.notify();
     }
@@ -1317,7 +1327,7 @@ impl AgentBenchLauncher {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
             // The person asked to see the models: the one moment they are read.
-            self.check_active_models(false, cx);
+            self.check_active_models(ModelCheck::Menu, cx);
             let tab_root = match slot {
                 LauncherSlot::Tab(tab_id) => self
                     .workbench
@@ -1382,7 +1392,7 @@ impl AgentBenchLauncher {
             );
         }
         self.sync_placeholders(cx);
-        self.check_active_models(false, cx);
+        self.check_active_models(ModelCheck::Menu, cx);
         cx.notify();
     }
 
@@ -1508,6 +1518,11 @@ impl AgentBenchLauncher {
     }
 
     // --------------------------------------------------------- recent history
+
+    fn sync_launcher_context(&mut self, cx: &mut Context<Self>) {
+        self.prewarm_active_models(cx);
+        self.ensure_recent_watch(cx);
+    }
 
     /// Starts passively watching local conversation history for the shown
     /// project, ONLY if the user has already granted history discovery
@@ -1680,19 +1695,36 @@ impl AgentBenchLauncher {
         }
         self.set_picker_open(slot, false, cx);
         self.sync_placeholders(cx);
-        self.check_active_models(false, cx);
+        self.check_active_models(ModelCheck::Menu, cx);
         self.focus_page(slot, group, tab, window, cx);
         cx.notify();
     }
 
     // ------------------------------------------- provider parameter controls
 
-    /// Reads the active local Agent's models and sign-in, only because the
-    /// person just asked for them: opened the session menu, chose an Agent in
-    /// it, or scanned again (`force`, which also rereads a fresh list).
-    /// Opening the app or showing the launcher starts no Agent, and a check
-    /// never starts a sign-in (the host reports one as needed instead).
-    fn check_active_models(&mut self, force: bool, cx: &mut Context<Self>) {
+    /// Preferences, the local Host, installation discovery and the first
+    /// folder can arrive in any order. No polling or speculative cloud wake.
+    fn prewarm_active_models(&mut self, cx: &mut Context<Self>) {
+        if self.scanning || !self.chat_mode || self.is_cloud_target()
+            || !self.preferences.as_ref().is_some_and(|store| store.read(cx).loaded)
+            || !self.shown.root.as_ref().is_some_and(|root| self.shown.roots.contains(root))
+        {
+            return;
+        }
+        #[cfg(test)]
+        if !self.discovery_override {
+            return;
+        }
+        #[cfg(not(test))]
+        if crate::features::hosts::read_link(cx).is_none_or(|host| host.status.is_none()) {
+            return;
+        }
+        self.check_active_models(ModelCheck::Startup, cx);
+    }
+
+    fn check_active_models(&mut self, reason: ModelCheck, cx: &mut Context<Self>) {
+        let startup = reason == ModelCheck::Startup;
+        let force = reason == ModelCheck::Refresh;
         let Some(runtime_id) = self.active_runtime_id() else {
             return;
         };
@@ -1710,7 +1742,13 @@ impl AgentBenchLauncher {
                 book.access(&runtime_id) == Some(AgentAccess::Ready),
             )
         };
-        if !wanted && !force {
+        if startup {
+            if !self.shown.root.as_ref().is_some_and(|root| root.is_dir())
+                || !self.book.update(cx, |book, _| book.claim_startup(&runtime_id))
+            {
+                return;
+            }
+        } else if !wanted && !force {
             return;
         }
         #[cfg(test)]
@@ -1727,12 +1765,12 @@ impl AgentBenchLauncher {
         // sign-in probe, so a sign-in finished in the meantime shows at once.
         let Ok(call) = self
             .chats
-            .inspect_runtime(&root, &runtime_id, force || !ready, cx)
+            .inspect_runtime(&root, &runtime_id, force || (!startup && !ready), cx)
         else {
             return;
         };
         self.book
-            .update(cx, |book, cx| book.check(runtime_id, call, cx));
+            .update(cx, |book, cx| book.check(runtime_id, call, startup, cx));
     }
 
     /// Whether the active Agent's own sign-in already opened in a terminal tab.
@@ -1786,13 +1824,13 @@ impl AgentBenchLauncher {
                 }
             }
         }
-        self.check_active_models(true, cx);
+        self.check_active_models(ModelCheck::Refresh, cx);
         cx.notify();
     }
 
     /// The person writes in the launcher of `tab`: the chat it would start is
     /// prepared in that tab's folder (see [`Self::keep_chat_ready`]). Showing
-    /// the launcher starts nothing.
+    /// the launcher alone never prepares a chat.
     fn prepare_chat_while_writing(
         &mut self,
         tab: Option<Id>,
@@ -2735,7 +2773,7 @@ impl AgentBenchLauncher {
         self.discovery.update(cx, |s, cx| s.refresh(cx));
         self.sync_inventory(cx);
         self.book.update(cx, |book, cx| book.mark_stale(cx));
-        self.check_active_models(true, cx);
+        self.check_active_models(ModelCheck::Refresh, cx);
     }
 
     /// Opens a built-in PuppyOne Agent chat on `project_id`'s cloud computer
@@ -3134,7 +3172,7 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
             l.shown.open_chats = view.open_chats;
             l.sync_history(cx);
             if root_changed {
-                l.ensure_recent_watch(cx);
+                l.sync_launcher_context(cx);
             }
         });
     }

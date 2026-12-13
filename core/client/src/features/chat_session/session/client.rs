@@ -240,6 +240,8 @@ impl UnifiedSessionController {
             s.pending_request_id = None;
             s.pending_prompt = None;
             s.pending_run_id = None;
+            s.submitting = false;
+            s.last_progress_at = None;
         });
     }
 

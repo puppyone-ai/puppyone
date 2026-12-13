@@ -301,3 +301,25 @@ fn the_quiet_clock_moves_only_when_the_session_does() {
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(client.snapshot().last_progress_at, Some(settled));
 }
+
+#[test]
+fn switching_machines_retires_the_pending_send_and_its_late_receipt() {
+    let (client, answer) = held_chat();
+    client.set_draft("On machine one".into());
+    client.submit_draft().unwrap();
+    let next = Arc::new(MemorySessionPort::new(
+        MachineCapabilities::local(vec![provider("other", "Other")], true, false),
+        Arc::new(Answers),
+    ));
+    let old = Arc::downgrade(&client.core.current_port());
+    client.switch_port(next);
+    let state = client.snapshot();
+    assert!(!state.submitting && state.pending_prompt.is_none());
+    assert!(state.last_progress_at.is_none());
+    client.set_draft("On machine two".into());
+    answer.send(None).unwrap();
+    wait_for("first port released", || old.upgrade().is_none());
+    let state = client.snapshot();
+    assert!(state.session_id.is_none() && state.error.is_none());
+    assert_eq!(state.draft, "On machine two");
+}
