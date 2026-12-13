@@ -193,7 +193,7 @@ fn render_minimap_mark(
                 .h(px(MINIMAP_H))
                 .rounded(px(3.))
                 .border_1()
-                .border_color(t.muted)
+                .border_color(t.ink_secondary())
                 .p(px(MINIMAP_PAD))
                 .when(!ghost, |d| {
                     d.debug_selector(move || map_selector.clone())
@@ -255,11 +255,18 @@ pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div
 /// every provider is recognised at a glance.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     let glyph = match key {
-        Some(key) => tile_glyph_at(LauncherIdentity::brand(key), size, t.dark, t.muted),
+        // A one-colour glyph takes the row title's ink, so mark and title
+        // read as one name.
+        Some(key) => tile_glyph_at(
+            LauncherIdentity::brand(key),
+            size,
+            t.dark,
+            t.ink_secondary(),
+        ),
         None => Icon::new("message-square")
             .with_size(px(size))
             .stroke(1.7)
-            .color(t.muted)
+            .color(t.ink_secondary())
             .into_any_element(),
     };
     div()

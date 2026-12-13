@@ -904,11 +904,11 @@ impl AgentBenchLauncher {
         let muted = livery_tone
             .map(|(_, fg)| fg.muted)
             .or_else(|| banner_surface.map(|s| s.muted))
-            .unwrap_or(t.muted);
+            .unwrap_or(t.ink_secondary());
         let slash = livery_tone
             .map(|(_, fg)| fg.muted)
             .or_else(|| banner_surface.map(|s| s.muted))
-            .unwrap_or(a.text_subtle);
+            .unwrap_or(a.text_meta);
         let hover_bg = livery_tone
             .map(|(_, fg)| fg.hover_bg)
             .or_else(|| banner_surface.map(|s| s.hover_bg))

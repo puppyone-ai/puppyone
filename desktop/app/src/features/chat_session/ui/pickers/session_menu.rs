@@ -257,7 +257,11 @@ pub fn marked_session_trigger(
             b.child(
                 div()
                     .flex_shrink_0()
-                    .text_color(if open { t.muted } else { t.subtle })
+                    .text_color(if open {
+                        t.ink_secondary()
+                    } else {
+                        t.ink_tertiary()
+                    })
                     .child(effort),
             )
         })
