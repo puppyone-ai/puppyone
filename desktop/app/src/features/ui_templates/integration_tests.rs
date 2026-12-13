@@ -297,6 +297,17 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
     mount!("terminal/layout", Terminal);
     mount!("terminal/theme", TerminalTheme);
     mount!("agent_sidebar/components/chat_card", ChatCard);
+    mount!("context_drawer/files/tree", FileTree);
+    mount!("context_drawer/files/state", FileState);
+    mount!("context_drawer/files/preview", Preview);
+    mount!("context_drawer/screen/layout", Screen);
+    mount!("context_drawer/screen/activation", ScreenActivation);
+    mount!("context_drawer/browser/layout", Browser);
+    mount!("context_drawer/history/git", Git);
+    mount!("context_drawer/history/layout", History);
+    mount!("context_drawer/history/record", Record);
+    mount!("context_drawer/settings/layout", ComputerSettings);
+    mount!("context_drawer/host_tools/layout", HostTools);
     mount!("context_drawer/layout", Drawer);
     mount!("context_drawer/files/layout", Files);
     mount!("context_drawer/files/card", FileCard);
@@ -339,4 +350,57 @@ pub(crate) fn install_afterglow(cx: &mut App) {
         store.read(cx).skin(Some("afterglow")).layouts,
         bundle.templates
     );
+}
+
+#[test]
+fn nested_drawer_art_reloads_atomically_without_replacing_other_regions() {
+    use po_ui_templates::{bundle::Bundle, surface::Region};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("part");
+    let area = "context_drawer/screen";
+    let wallpaper = dir.join(area).join("wallpaper.jpg");
+    let image = include_bytes!(
+        "../../../../ui-templates/examples/afterglow/context_drawer/screen/wallpaper.jpg"
+    );
+    fs::create_dir_all(wallpaper.parent().unwrap()).unwrap();
+    fs::write(&wallpaper, image).unwrap();
+    let mut b = Bundle {
+        id: "part".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    b.templates.insert(
+        Region::Screen,
+        afterglow_skin().layout(Region::Screen).clone(),
+    );
+    b.images
+        .insert(area.into(), blake3::hash(image).to_hex().to_string());
+    let manifest = dir.join("manifest.json");
+    fs::write(&manifest, serde_json::to_vec(&b).unwrap()).unwrap();
+    let mut rev = watch::Revision::default();
+    let reload =
+        |rev: &mut watch::Revision, c: &Catalog| rev.refresh(root.path(), c).unwrap().unwrap();
+    let good = reload(&mut rev, &Catalog::default());
+    let skin = good.bundles["part"].skin.clone();
+    for (&r, l) in &official().layouts {
+        if r != Region::Screen {
+            assert_eq!(skin.layout(r), l);
+        }
+    }
+    assert!(rev.refresh(root.path(), &good).unwrap().is_none());
+    fs::write(&wallpaper, b"broken").unwrap();
+    let bad = reload(&mut rev, &good);
+    assert!(bad.errors.contains_key("part"));
+    assert!(Arc::ptr_eq(&bad.bundles["part"].skin, &skin));
+    fs::write(&wallpaper, image).unwrap();
+    let repaired = reload(&mut rev, &bad);
+    assert!(repaired.errors.is_empty());
+    #[cfg(unix)]
+    {
+        let orig = dir.join("context_drawer");
+        let moved = dir.join("other");
+        fs::rename(&orig, &moved).unwrap();
+        std::os::unix::fs::symlink("other", &orig).unwrap();
+        assert!(reload(&mut rev, &repaired).errors.contains_key("part"));
+    }
 }
