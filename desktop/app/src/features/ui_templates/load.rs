@@ -3,13 +3,14 @@
 use super::{Artwork, Catalog, SidebarView, Views, builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle, IMAGE_LIMIT, asset_name},
+    bundle::{Adaptive, Bundle, IMAGE_LIMIT, asset_limit, image_name, PORTRAIT_AREA},
     live::{self, Package},
     package::{self, MAX_BYTES, Manifest},
 };
 use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
 
-const MAX_PACKAGES: usize = 32;
+// Preserve room for the previous 32 local installations after seeding.
+const MAX_PACKAGES: usize = 48;
 
 pub(super) fn root_dir(path: &Path) -> Result<Dir, String> {
     std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
@@ -52,10 +53,18 @@ fn artwork(
     let bytes = read(dir, package::WALLPAPER, package::MAX_WALLPAPER_BYTES)?;
     decode_art(bytes, previous, hash)
 }
-fn decode_art(
+pub(super) fn decode_art(
     bytes: Vec<u8>,
     previous: Option<&Arc<Artwork>>,
     hash: Option<&str>,
+) -> Result<Arc<Artwork>, String> {
+    decode_image(bytes, previous, hash, false)
+}
+fn decode_image(
+    bytes: Vec<u8>,
+    previous: Option<&Arc<Artwork>>,
+    hash: Option<&str>,
+    portrait: bool,
 ) -> Result<Arc<Artwork>, String> {
     if hash.is_some_and(|h| blake3::hash(&bytes).to_hex().as_str() != h) {
         return Err("wallpaper checksum mismatch".into());
@@ -65,8 +74,11 @@ fn decode_art(
     {
         return Ok(old.clone());
     }
-    let mut pixels =
-        package::decode_wallpaper(&bytes).map_err(|e| format!("wallpaper.jpg: {e}"))?;
+    let mut pixels = if portrait {
+        package::decode_portrait(&bytes)?
+    } else {
+        package::decode_wallpaper(&bytes).map_err(|e| format!("wallpaper.jpg: {e}"))?
+    };
     // GPUI uses BGRA. This conversion and all JPEG work run on the loader thread.
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
@@ -115,7 +127,7 @@ fn load_package(
                 if area.is_empty() {
                     live::MAX_MODULE
                 } else {
-                    package::MAX_WALLPAPER_BYTES
+                    asset_limit(area)
                 },
             )
         });
@@ -193,7 +205,7 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
     Ok(catalog)
 }
 
-/// All packages, including the six shipped examples, use the same validation,
+/// All packages, including the shipped examples, use the same validation,
 /// image digest checks, size budgets and last-good snapshot.
 pub(super) fn load_bundle(
     id: &str,
@@ -216,7 +228,7 @@ pub(super) fn load_bundle(
         program = Some(if let Some(previous) = previous {
             previous.clone()
         } else {
-            if preflight {
+            if preflight && !super::presets::preflighted(&p.digest) {
                 for dark in [false, true] {
                     let input = po_ui_templates::ui::Input {
                         dark,
@@ -257,7 +269,10 @@ pub(super) fn load_bundle(
     let mut total = 0;
     let mut assets = BTreeMap::new();
     let mut resolve =
-        |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
+        |manifest: Bundle,
+         preview_name: &str,
+         previous: Option<&Arc<super::Skin>>|
+         -> Result<_, String> {
             let mut skin = super::Skin {
                 program: program.clone(),
                 activity: manifest.activity.map(Arc::new),
@@ -273,7 +288,7 @@ pub(super) fn load_bundle(
                     continue;
                 }
                 let name = if version >= 3 {
-                    asset_name(&digest)?
+                    image_name(&area, &digest)?
                 } else {
                     package::WALLPAPER.to_string()
                 };
@@ -282,14 +297,21 @@ pub(super) fn load_bundle(
                 if total > IMAGE_LIMIT {
                     return Err("package artwork exceeds 2 MiB".into());
                 }
-                let asset = decode_art(
+                let asset = decode_image(
                     bytes,
                     previous.and_then(|s| s.art.get(&area)),
                     Some(&digest),
+                    area == PORTRAIT_AREA,
                 )?;
                 assets.insert(key, asset.clone());
                 skin.art.insert(area, asset);
             }
+            skin.preview = asset("", preview_name)
+                .ok()
+                .or_else(|| asset("", "preview.jpg").ok())
+                .and_then(|bytes| {
+                    decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
+                });
             let views = manifest
                 .sidebar
                 .into_iter()
@@ -304,9 +326,15 @@ pub(super) fn load_bundle(
                 .collect::<Views>();
             Ok((views, Arc::new(skin)))
         };
-    let (views, skin) = resolve(light, old.map(|b| &b.skin))?;
+    let (views, skin) = resolve(light, "preview-light.jpg", old.map(|b| &b.skin))?;
     let dark = dark
-        .map(|b| resolve(b, old.and_then(|p| p.dark.as_ref().map(|(_, s)| s))))
+        .map(|b| {
+            resolve(
+                b,
+                "preview-dark.jpg",
+                old.and_then(|p| p.dark.as_ref().map(|(_, s)| s)),
+            )
+        })
         .transpose()?;
     return Ok((
         views,

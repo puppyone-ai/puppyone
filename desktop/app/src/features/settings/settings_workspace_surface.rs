@@ -21,6 +21,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 #[derive(Clone)]
 pub enum SettingsEvent {
+    DesignStyle(PathBuf, String),
     Close,
     ModelConfigurationChanged,
     /// Remove the project from the open history (`onUnlinkWorkspace`).
@@ -87,6 +88,8 @@ pub struct SettingsWorkspaceSurface {
     /// Screenshot-only page request, applied once the page becomes available
     /// (project pages wait for the asynchronously opened folder).
     capture_page: Option<Page>,
+    /// Whether Settings › Appearance shows all installed styles or only the curated first row.
+    pub(super) styles_expanded: bool,
 }
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
 impl SettingsWorkspaceSurface {
@@ -400,6 +403,7 @@ impl SettingsWorkspaceSurface {
             content_overflows: false,
             compute_timer: None,
             capture_page: None,
+            styles_expanded: false,
         };
         s.sync_patterns(cx);
         // Screenshot-only hook for visual review of a specific page.

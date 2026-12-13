@@ -1415,6 +1415,52 @@ impl Sessions {
         cx.notify();
     }
 
+    /// Prepare a local, unsent prompt. Never replace a typed draft, attachments,
+    /// a history view, or a prompt that is already being submitted.
+    pub(in crate::app) fn design_style(
+        &mut self,
+        root: PathBuf,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !root.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !root
+                .parent()
+                .is_some_and(|d| d.symlink_metadata().is_ok_and(|m| m.is_dir()))
+        {
+            return false;
+        }
+        let blank = |this: &Self, cx: &App| {
+            let card = this.unsent()?;
+            let session = this.library.card(&card)?.sessions.first()?;
+            let tab = this.live.get(&session.id)?.tab;
+            let group = this.workbench.read(cx).group_of(tab)?;
+            this.launcher
+                .read(cx)
+                .can_seed_prompt(group, tab, cx)
+                .then_some((group, tab))
+        };
+        if self.unsent().is_some() && blank(self, cx).is_none() {
+            return false;
+        }
+        self.new_session(None, window, cx);
+        let Some((group, tab)) = blank(self, cx) else {
+            return false;
+        };
+        let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
+        self.launcher.update(cx, |l, cx| {
+            l.set_draft_folder(slot, group, tab, root.clone(), window, cx);
+        });
+        if self.workbench.read(cx).tab_root(tab) != Some(&root) {
+            return false;
+        }
+        self.launcher.update(cx, |l, cx| {
+            l.seed_draft_prompt(slot, group, Some(tab), prompt, window, cx);
+        });
+        true
+    }
+
     /// A new conversation on `This Mac`, as a card of its own in `space`.
     pub fn new_session(
         &mut self,

@@ -648,6 +648,16 @@ impl Shell {
     ) {
         match event {
             DialogEvent::Command(command) => return self.command(*command, window, cx),
+            DialogEvent::DesignStyle(path, prompt) => {
+                if !self.agent.sessions.update(cx, |s, cx| {
+                    s.design_style(path.clone(), prompt.clone(), window, cx)
+                }) {
+                    self.show_error(
+                        crate::localization::t("settings.templates.draftBusy").to_string(),
+                        cx,
+                    );
+                }
+            }
             DialogEvent::OpenImport => {
                 self.home.update(cx, |h, cx| h.begin_import(window, cx));
             }

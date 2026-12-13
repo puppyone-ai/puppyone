@@ -8,6 +8,7 @@ use std::{fs, path::Path};
 
 pub(super) fn folder(path: &Path) -> Workspace {
     Workspace {
+        id: ID.to_owned(),
         config: path.join("config space"),
         cache: path.join("cache"),
     }
@@ -70,12 +71,14 @@ pub(super) fn scan(path: &Path, old: &Catalog) -> Catalog {
 fn template_studio_workspace_keeps_user_sources_and_tracks_only_author_inputs() {
     let root = tempfile::tempdir().unwrap();
     let w = folder(root.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     assert!(src.join("AGENTS.md").exists());
     assert!(
         src.parent()
             .unwrap()
-            .join("official/chat/markdown.rs")
+            .join("default/chat/markdown.rs")
             .is_file()
     );
     let file = src.join("context_drawer/files/layout.rs");
@@ -133,6 +136,7 @@ fn template_studio_publication_validates_both_modes_and_never_runs_installed_sou
             .height_px,
         38
     );
+    store.author = Some(ID.into());
     store.studio.preview = true;
     assert!(store.skin(None).reading_style().paper.is_some());
     store.studio = Studio::default();
@@ -213,6 +217,8 @@ fn template_studio_replaces_wallpaper_only_after_both_appearances_validate() {
 fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let w = folder(tmp.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     let file = src.join("theme.rs");
     let sdk = fs::read_dir(&w.cache)
@@ -230,11 +236,11 @@ fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
     assert!(
         src.parent()
             .unwrap()
-            .join("official/chat/layout.rs")
+            .join("default/chat/layout.rs")
             .is_file()
     );
     assert!(!file.exists());
-    let example = src.parent().unwrap().join("presets/paper/theme.rs");
+    let example = src.parent().unwrap().join("paper/theme.rs");
     let paper = fs::read(&example).unwrap();
     fs::write(example, "// reference only").unwrap();
     assert_eq!(first, w.signature().unwrap());
@@ -285,10 +291,12 @@ fn invalid_package_theme_keeps_the_entire_previous_style() {
 fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
     let tmp = tempfile::tempdir().unwrap();
     let w = folder(tmp.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     assert!(!src.join("theme.rs").exists());
     assert!(!src.join("chat/composer.rs").exists());
-    let reference = src.parent().unwrap().join("official");
+    let reference = src.parent().unwrap().join("default");
     for name in [
         "main.rs",
         "chat/turn.rs",
@@ -326,6 +334,8 @@ fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
 fn sparse_draft_rejects_build_hooks_and_linked_modules() {
     let tmp = tempfile::tempdir().unwrap();
     let w = folder(tmp.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     for name in ["build.rs", "Cargo.toml", ".cargo"] {
         fs::write(src.join(name), "untrusted").unwrap();
@@ -335,7 +345,7 @@ fn sparse_draft_rejects_build_hooks_and_linked_modules() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(
-            src.parent().unwrap().join("official"),
+            src.parent().unwrap().join("default"),
             src.join("elsewhere"),
         )
         .unwrap();
@@ -358,6 +368,7 @@ fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
 
     let tmp = tempfile::tempdir().unwrap();
     let workspace = folder(tmp.path());
+    workspace.create().unwrap();
     workspace.prepare().unwrap();
     workspace
         .build(workspace.signature().unwrap(), &AtomicBool::new(false))
@@ -365,6 +376,7 @@ fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
         .unwrap();
     let draft = scan(workspace.output().parent().unwrap(), &Catalog::default());
     store.catalog.bundles.extend(draft.bundles);
+    store.author = Some(ID.into());
     store.studio.preview = true;
     assert_eq!(store.resolve(&prefs), *builtin("computer_grid").unwrap());
     assert_eq!(store.skin(selected), official());
@@ -384,4 +396,35 @@ fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
     store.studio.preview = false;
     assert_eq!(store.resolve(&prefs), previous);
     assert!(store.skin(selected).program.is_some());
+}
+
+#[test]
+fn authoring_two_styles_keeps_trial_output_private_until_apply() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut w = folder(temp.path());
+    let cancel = AtomicBool::new(false);
+    for id in ["a-style", "b-style"] {
+        w.id = id.into();
+        w.create().unwrap();
+        assert!(w.create().is_err());
+        w.prepare().unwrap();
+        let trial = w.preview(w.signature().unwrap(), &cancel).unwrap().unwrap();
+        assert!(!w.output().exists());
+        assert!(trial.catalog.bundles.contains_key(id));
+        fs::write(w.source().join("theme.rs"), "changed").unwrap();
+        assert!(w.apply(&trial, &cancel).is_err());
+        assert!(!w.output().exists());
+        fs::remove_file(w.source().join("theme.rs")).unwrap();
+        w.apply(&trial, &cancel).unwrap();
+        assert!(w.output().join("manifest.json").is_file());
+    }
+    assert_eq!(
+        scan(w.output().parent().unwrap(), &Catalog::default())
+            .bundles
+            .len(),
+        2
+    );
+    w.id = "../bad".into();
+    assert!(w.create().is_err());
+    assert!(w.prepare().is_err());
 }

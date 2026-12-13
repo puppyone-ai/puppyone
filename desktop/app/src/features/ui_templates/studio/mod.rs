@@ -4,8 +4,8 @@
 mod e2e_native_tests;
 #[cfg(test)]
 mod integration_tests;
-mod workspace;
-use super::{Preferences, SidebarView, TemplateStore, official_id};
+pub(super) mod workspace;
+use super::{Catalog, distribution, Preferences, SidebarView, TemplateStore, official_id};
 use crate::{
     features::settings::PreferencesStore,
     platform::{desktop, template_tools},
@@ -18,6 +18,7 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(test)]
 pub(crate) use workspace::ID;
 use workspace::Workspace;
 
@@ -36,6 +37,8 @@ pub(crate) enum Status {
 pub(super) struct Studio {
     status: Status,
     preview: bool,
+    base: Option<Catalog>,
+    trial: Option<workspace::Trial>,
     error: Option<String>,
     session: Option<Session>,
 }
@@ -63,23 +66,146 @@ impl TemplateStore {
         )
     }
 
+    pub(crate) fn author_id<'a>(&'a self, prefs: &'a Preferences) -> &'a str {
+        self.author
+            .as_deref()
+            .or_else(|| {
+                prefs
+                    .experimental
+                    .workbench_template
+                    .as_deref()
+                    .or_else(|| {
+                        prefs
+                            .experimental
+                            .left_sidebar_template
+                            .as_ref()
+                            .map(|p| p.0.as_str())
+                    })
+                    .filter(|id| self.sources.contains(*id))
+            })
+            .unwrap_or("default")
+    }
+    fn target(&self) -> &str {
+        self.author.as_deref().unwrap_or("default")
+    }
+    pub(crate) fn bundled_ids() -> impl Iterator<Item = &'static str> {
+        env!("PUPPYONE_BUNDLED_STYLES").split(',')
+    }
+    pub(crate) fn author_path(id: &str) -> std::path::PathBuf {
+        Workspace::current(id).source()
+    }
+    pub(crate) fn source_ids(&self) -> impl Iterator<Item = &String> {
+        self.sources.iter()
+    }
+    pub(crate) fn select_author(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if id.as_ref().is_some_and(|s| !distribution::valid(s)) {
+            return;
+        }
+        self.stop_preview(cx);
+        self.author = id;
+        cx.notify();
+    }
+
+    pub(crate) fn new_style(&mut self, cx: &mut Context<Self>) {
+        self.stop_preview(cx);
+        let task = cx.background_spawn(async move {
+            for n in 1..=1000 {
+                let id = if n == 1 {
+                    "my-style".into()
+                } else {
+                    format!("my-style-{n}")
+                };
+                let w = Workspace::current(&id);
+                if w.source().symlink_metadata().is_err() && w.output().symlink_metadata().is_err()
+                {
+                    w.create()?;
+                    return Ok(id);
+                }
+            }
+            Err("Too many styles".to_string())
+        });
+        self.studio.status = Status::Preparing;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |store, cx| {
+                match result {
+                    Ok(id) => {
+                        store.sources.insert(id.clone());
+                        store.select_author(Some(id), cx);
+                    }
+                    Err(error) => {
+                        store.studio.error = Some(error);
+                        store.studio.status = Status::Failed;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn restore_style(&mut self, id: String, cx: &mut Context<Self>) {
+        self.select_author(Some(id.clone()), cx);
+        let task = cx
+            .background_spawn(async move { distribution::restore(&super::appearance_dir(), &id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |store, cx| {
+                store.studio.error = result.err().map(|e| e.to_string());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn installed(&self) -> &Catalog {
+        self.studio.base.as_ref().unwrap_or(&self.catalog)
+    }
+
+    pub(super) fn replace_installed(&mut self, mut next: Catalog) {
+        if let Some(trial) = &self.studio.trial {
+            self.studio.base = Some(next.clone());
+            let id = self.target();
+            next.packages.remove(id);
+            next.errors.remove(id);
+            next.bundles.extend(trial.catalog.bundles.clone());
+            next.packages.extend(trial.catalog.packages.clone());
+        }
+        self.catalog = next;
+        self.register_themes();
+    }
+
     /// Preview the same combination that Apply persists. A previous root
     /// can hide a sidebar-only draft. Standalone panels own neither selector.
     pub(super) fn previewing_layout(&self) -> bool {
         self.studio.previewing()
-            && (self.catalog.bundles.get(ID).is_some_and(|b| b.themed)
-                || self.views(ID).is_some_and(|views| !views.is_empty()))
+            && (self
+                .catalog
+                .bundles
+                .get(self.target())
+                .is_some_and(|b| b.themed)
+                || self
+                    .views(self.target())
+                    .is_some_and(|views| !views.is_empty()))
     }
 
-    pub(super) fn workbench_choice<'a>(&self, selected: Option<&'a str>) -> Option<&'a str> {
-        if self.previewing_layout() { Some(ID) } else { selected }
+    pub(super) fn workbench_choice<'a>(&'a self, selected: Option<&'a str>) -> Option<&'a str> {
+        if self.previewing_layout() {
+            return Some(self.target());
+        }
+        match selected {
+            Some("official") => None,
+            None if self.catalog.bundles.contains_key("default") => Some("default"),
+            other => other,
+        }
     }
 
     pub(super) fn draft_sidebar(
         &self,
         prefs: &Preferences,
     ) -> Option<(&String, &Arc<SidebarView>)> {
-        let views = self.views(ID)?;
+        let views = self.views(self.target())?;
         let exp = &prefs.experimental;
         let id = exp
             .left_sidebar_template
@@ -89,15 +215,14 @@ impl TemplateStore {
         views.get_key_value(id).or_else(|| views.first_key_value())
     }
 
-    pub(crate) fn open_source(&mut self, cx: &mut Context<Self>) {
-        self.show_source(false, cx);
+    pub(crate) fn open_style(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.show_source(Workspace::current(id), false, cx);
     }
-    pub(crate) fn open_theme(&mut self, cx: &mut Context<Self>) {
-        self.show_source(true, cx);
+    pub(crate) fn open_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.show_source(Workspace::current(id), true, cx);
     }
-    fn show_source(&mut self, theme: bool, cx: &mut Context<Self>) {
+    fn show_source(&mut self, workspace: Workspace, theme: bool, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async move {
-            let workspace = Workspace::current();
             if theme {
                 desktop::reveal(&workspace.theme_source()?).map_err(|e| e.to_string())
             } else {
@@ -115,6 +240,10 @@ impl TemplateStore {
     }
 
     pub(crate) fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(base) = self.studio.base.take() {
+            self.catalog = base;
+            self.register_themes();
+        }
         self.studio = Studio::default();
         cx.notify();
     }
@@ -127,25 +256,55 @@ impl TemplateStore {
         if self.studio.status != Status::Live {
             return;
         }
-        let workbench = self.catalog.bundles.get(ID).is_some_and(|b| b.themed);
+        let Some(trial) = self.studio.trial.take() else {
+            return;
+        };
+        let id = self.target().to_string();
+        let workbench = self.catalog.bundles.get(&id).is_some_and(|b| b.themed);
         let sidebar = self
             .draft_sidebar(&prefs.read(cx).state)
-            .map(|(name, _)| (ID.to_owned(), name.clone()));
-        if !workbench && sidebar.is_none() && !self.catalog.bundles.contains_key(ID) {
-            return;
-        }
-        prefs.update(cx, |p, cx| {
-            p.change(
-                |p| {
-                    if workbench || sidebar.is_some() {
-                        p.experimental.workbench_template = workbench.then(|| ID.into());
-                        p.experimental.left_sidebar_template = sidebar;
-                    }
-                },
-                cx,
-            )
+            .map(|(name, _)| (id.clone(), name.clone()));
+        let prefs = prefs.clone();
+        self.studio.session.take();
+        let folder = Workspace::current(&id);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        self.studio.status = Status::Building;
+        let job = cx.spawn(async move |this, cx| {
+            let (result, trial) = cx
+                .background_spawn(async move { (folder.apply(&trial, &flag), trial) })
+                .await;
+            let _ = this.update(cx, |store, cx| {
+                store.studio.session = None;
+                if let Err(error) = result {
+                    store.stop_preview(cx);
+                    store.studio.error = Some(error);
+                    store.studio.status = Status::Failed;
+                    return;
+                }
+                let mut next = store.installed().clone();
+                next.packages.remove(&id);
+                next.errors.remove(&id);
+                next.bundles.extend(trial.catalog.bundles);
+                next.packages.extend(trial.catalog.packages);
+                store.studio = Studio::default();
+                store.replace_installed(next);
+                prefs.update(cx, |p, cx| {
+                    p.change(
+                        |p| {
+                            if workbench || sidebar.is_some() {
+                                p.experimental.workbench_template = workbench.then(|| id.clone());
+                                p.experimental.left_sidebar_template = sidebar;
+                            }
+                        },
+                        cx,
+                    )
+                });
+                cx.notify();
+            });
         });
-        self.stop_preview(cx);
+        self.studio.session = Some(Session { cancel, _job: job });
+        cx.notify();
     }
 
     pub(crate) fn install_tools(&mut self, cx: &mut Context<Self>) {
@@ -157,7 +316,7 @@ impl TemplateStore {
         let job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    template_tools::install(&Workspace::current().cache, &flag)
+                    template_tools::install(&Workspace::current("default").cache, &flag)
                 })
                 .await;
             let _ = this.update(cx, |store, cx| {
@@ -180,7 +339,7 @@ impl TemplateStore {
     }
 
     pub(crate) fn start_preview(&mut self, cx: &mut Context<Self>) {
-        self.start_in(Workspace::current(), cx);
+        self.start_in(Workspace::current(self.target()), cx);
     }
 
     fn start_in(&mut self, folder: Workspace, cx: &mut Context<Self>) {
@@ -221,7 +380,7 @@ impl TemplateStore {
                     pending = Some(result);
                 } else if previous.as_ref() != Some(&result) {
                     previous = Some(result.clone());
-                    let mut outcome = match result {
+                    let outcome = match result {
                         Err(e) => Err(e),
                         Ok(digest) => {
                             if this
@@ -235,7 +394,7 @@ impl TemplateStore {
                                 break;
                             }
                             let (src, token) = (folder.clone(), flag.clone());
-                            cx.background_spawn(async move { src.build(digest, &token) })
+                            cx.background_spawn(async move { src.preview(digest, &token) })
                                 .await
                         }
                     };
@@ -246,31 +405,23 @@ impl TemplateStore {
                         previous = None;
                         continue;
                     }
-                    // A successful export can precede the catalog watcher by a frame
-                    // or more. Enable Apply only for the just-published snapshot.
-                    if let Ok(Some(manifest)) = outcome {
-                        for attempt in 0..=20 {
-                            let Ok(loaded) = this.update(cx, |s, _| {
-                                !s.catalog.errors.contains_key(ID)
-                                    && s.catalog.bundles.get(ID).is_some_and(|b| b.manifest == manifest)
-                            }) else { return; };
-                            if loaded { break; }
-                            if attempt == 20 {
-                                outcome = Err("The exported template did not load. Check the package directory.".into());
-                                break;
-                            }
-                            cx.background_executor().timer(Duration::from_millis(250)).await;
-                        }
-                    }
                     if this
-                        .update(cx, |s, cx| {
-                            if outcome.is_ok() {
-                                s.studio.preview = true;
-                                s.studio.status = Status::Live;
-                            } else {
-                                s.studio.status = Status::Failed;
+                        .update(cx, |store, cx| {
+                            match outcome {
+                                Ok(Some(trial)) => {
+                                    let base = store.installed().clone();
+                                    store.studio.trial = Some(trial);
+                                    store.studio.preview = true;
+                                    store.studio.status = Status::Live;
+                                    store.studio.error = None;
+                                    store.replace_installed(base);
+                                }
+                                Err(error) => {
+                                    store.studio.status = Status::Failed;
+                                    store.studio.error = Some(error);
+                                }
+                                Ok(None) => {}
                             }
-                            s.studio.error = outcome.err();
                             cx.notify();
                         })
                         .is_err()

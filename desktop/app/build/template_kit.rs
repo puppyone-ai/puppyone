@@ -10,6 +10,18 @@ pub fn pack() -> io::Result<()> {
     // own presets. The editable sources travel separately in the author kit.
     let presets = root.join("assets/ui-templates/presets");
     println!("cargo:rerun-if-changed={}", presets.display());
+    let mut names = vec!["default".to_owned()];
+    for entry in fs::read_dir(&presets)? {
+        let path = entry?.path();
+        if path.join("manifest.json").is_file() {
+            names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    println!(
+        "cargo:rustc-env=PUPPYONE_BUNDLED_STYLES={}",
+        names.join(",")
+    );
     let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("style-presets.tar.gz");
     let mut packages = Builder::new(GzEncoder::new(fs::File::create(out)?, Compression::fast()));
     collect(&mut packages, &presets, Path::new(""))?;
@@ -45,12 +57,10 @@ pub fn pack() -> io::Result<()> {
         "core/theme/Cargo.toml",
         "core/theme/src",
         "desktop/puppyone-ui",
-        "desktop/ui-templates/examples/presets",
         "desktop/ui-templates/Cargo.toml",
         "desktop/ui-templates/build.rs",
         "desktop/ui-templates/src",
         "desktop/ui-templates/cli",
-        "desktop/ui-templates/examples/official",
         "desktop/ui-templates/examples/ink",
         "desktop/ui-templates/examples/midnight/agent_sidebar",
         "vendor/gpui-base",
@@ -59,6 +69,13 @@ pub fn pack() -> io::Result<()> {
     ] {
         println!("cargo:rerun-if-changed=../../{name}");
         collect(&mut archive, &root, Path::new(name))?;
+    }
+    // Only ship sources with a distribution package. Local drafts and
+    // unrelated files in the checkout must not enter the SDK archive.
+    for name in &names {
+        let source = Path::new("styles").join(name);
+        println!("cargo:rerun-if-changed=../../{}", source.display());
+        collect(&mut archive, &root, &source)?;
     }
     archive.into_inner()?.finish()?;
     Ok(())

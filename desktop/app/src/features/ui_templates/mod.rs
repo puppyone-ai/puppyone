@@ -14,6 +14,7 @@ use std::{
 mod integration_tests;
 #[cfg(test)]
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
+mod distribution;
 mod load;
 mod parts;
 mod presets;
@@ -22,7 +23,7 @@ mod skin;
 pub(crate) use skin::Program;
 mod scene;
 pub(crate) use scene::{ActionHandler, draw as draw_scene, worker as template_worker};
-pub(crate) use skin::{Skin, Style, background, official};
+pub(crate) use skin::{Skin, Style, background, official, official_preview};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
 mod watch;
@@ -101,6 +102,8 @@ struct Catalog {
 #[derive(Default)]
 pub struct TemplateStore {
     catalog: Catalog,
+    sources: std::collections::BTreeSet<String>,
+    author: Option<String>,
     dark: bool,
     studio: studio::Studio,
     error: Option<String>,
@@ -174,8 +177,10 @@ pub(crate) fn sync_appearance(cx: &mut App) {
     }
 }
 
+use crate::platform::paths::appearance_dir;
+
 fn directory() -> PathBuf {
-    crate::platform::paths::config_dir().join("ui-templates")
+    appearance_dir().join("ui-templates")
 }
 
 impl TemplateStore {
@@ -212,6 +217,13 @@ impl TemplateStore {
         } else {
             official_id(exp.left_sidebar_layout)
         };
+        if !self.previewing_layout()
+            && exp.left_sidebar_template.is_none()
+            && matches!(exp.workbench_template.as_deref(), None | Some("default"))
+            && let Some(view) = self.views("default").and_then(|views| views.get(official))
+        {
+            return view.clone();
+        }
         builtin(official)
             .or_else(|| builtin("computer_grid"))
             .expect("embedded grid")
@@ -254,8 +266,13 @@ impl TemplateStore {
         })
     }
     pub fn open_directory(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_spawn(async {
-            let path = directory();
+        self.open_folder(appearance_dir().join("styles"), cx);
+    }
+    pub fn open_packages(&mut self, cx: &mut Context<Self>) {
+        self.open_folder(directory(), cx);
+    }
+    fn open_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move {
             load::root_dir(&path)?;
             crate::platform::desktop::open_directory(&path).map_err(|e| e.to_string())
         });
@@ -274,42 +291,69 @@ impl TemplateStore {
         self._monitor = Some(cx.spawn(async move |this, cx| {
             let mut revision = watch::Revision::default();
             let mut previous = Catalog::default();
-            let shipped = cx.background_spawn(async { presets::catalog() }).await;
+            let root = path.parent().unwrap().to_owned();
+            let init = root.clone();
+            let installation_error = cx
+                .background_spawn(async move {
+                    let legacy = crate::platform::paths::config_dir();
+                    let migrate = std::env::var_os("PUPPYONE_APPEARANCE_DIR").is_none();
+                    distribution::install(&init, migrate.then_some(legacy.as_path()))
+                        .err()
+                        .map(|e| e.to_string())
+                })
+                .await;
+            let mut sources = std::collections::BTreeSet::new();
             loop {
-                let (next_revision, last, result) = cx
+                let (next_revision, last, next_sources, result) = cx
                     .background_spawn({
                         let path = path.clone();
+                        let root = root.clone();
                         async move {
-                            let result = revision.refresh(&path, &previous);
-                            (revision, previous, result)
+                            let listed = distribution::names(&root.join("styles"));
+                            if listed != sources {
+                                revision = watch::Revision::default();
+                            }
+                            let result = revision.refresh(&path, &previous).map(|catalog| {
+                                catalog.map(|mut c| {
+                                    // Removing a source folder hides its managed output. Standalone
+                                    // data-only installs do not require source code.
+                                    let keep = |id: &String| {
+                                        listed.contains(id)
+                                            || !path.join(id).join(".puppyone-local").is_file()
+                                    };
+                                    c.bundles.retain(|id, _| keep(id));
+                                    c.packages.retain(|id, _| keep(id));
+                                    c
+                                })
+                            });
+                            (revision, previous, listed, result)
                         }
                     })
                     .await;
                 revision = next_revision;
                 previous = last;
+                sources = next_sources;
                 if let Some(update) = result.transpose() {
                     let error = match update {
                         Ok(next) => {
                             previous = next;
-                            if let Ok(defaults) = &shipped {
-                                presets::add_missing(&mut previous, defaults);
-                            }
-                            shipped.as_ref().err().cloned()
+                            installation_error.clone()
                         }
                         Err(message) => {
                             revision = watch::Revision::default();
-                            if let Ok(defaults) = &shipped {
-                                presets::add_missing(&mut previous, defaults);
-                            }
                             Some(message)
                         }
                     };
                     if this
                         .update(cx, |s, cx| {
-                            if !s.scanned || s.catalog != previous || s.error != error {
+                            if !s.scanned
+                                || s.installed() != &previous
+                                || s.error != error
+                                || s.sources != sources
+                            {
                                 s.scanned = true;
-                                s.catalog = previous.clone();
-                                s.register_themes();
+                                s.sources = sources.clone();
+                                s.replace_installed(previous.clone());
                                 s.error = error;
                                 cx.notify();
                             }

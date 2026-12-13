@@ -124,6 +124,7 @@ pub(super) enum Modal {
 
 /// What the layer asks of the shell.
 pub(super) enum DialogEvent {
+    DesignStyle(PathBuf, String),
     /// A dialog's button: the shell runs the command.
     Command(Command),
     /// Settings › Other app imports: the import dialog.
@@ -201,6 +202,10 @@ impl DialogLayer {
         cx.subscribe(&settings, |s, _, event, cx| {
             use crate::features::settings::SettingsEvent;
             match event {
+                SettingsEvent::DesignStyle(path, prompt) => {
+                    s.close_tasks(cx);
+                    cx.emit(DialogEvent::DesignStyle(path.clone(), prompt.clone()));
+                }
                 SettingsEvent::Close => s.close_tasks(cx),
                 SettingsEvent::ModelConfigurationChanged => {
                     cx.emit(DialogEvent::ModelConfigurationChanged)

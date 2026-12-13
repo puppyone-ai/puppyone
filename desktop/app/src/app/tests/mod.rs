@@ -64,11 +64,12 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
     let view = content.unwrap();
     // Pin test shells to deterministic English regardless of the developer's
     // host OS language (tests verifying non-English copy switch explicitly).
-    // The ADE sidebar tests were written against the tree layout; the
-    // computer grid the app opens on has its own tests.
+    // Legacy workspace tests assume the Files shell and Tree sidebar; the ADE
+    // default and computer grid the app opens on have their own tests.
     view.update_in(cx, |s, w, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.locale = "en".into();
+            p.state.workspace_view = crate::features::settings::WorkspaceView::Files;
             p.state.experimental.left_sidebar_layout =
                 crate::features::settings::LeftSidebarLayout::Tree;
         });

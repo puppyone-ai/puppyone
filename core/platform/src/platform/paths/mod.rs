@@ -61,6 +61,38 @@ pub fn config_dir() -> PathBuf {
     imp::config_dir()
 }
 
+/// User-editable appearance projects live alongside the main profile. Never
+/// rename the account, conversation or preference directories on upgrade.
+pub fn appearance_dir() -> PathBuf {
+    if let Some(root) = std::env::var_os("PUPPYONE_APPEARANCE_DIR").filter(|s| !s.is_empty()) {
+        return root.into();
+    }
+    if std::env::var_os("PUPPYONE_RUST_DATA_DIR").is_some_and(|s| !s.is_empty()) {
+        return config_dir();
+    }
+    config_dir().with_file_name(appearance_name())
+}
+
+fn appearance_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "puppyone-appearance"
+    } else {
+        "PuppyOne Appearance"
+    }
+}
+
+/// Keep build products separate from shareable sources and installed packages.
+pub fn appearance_cache_dir() -> PathBuf {
+    if std::env::var_os("PUPPYONE_RUST_DATA_DIR").is_some_and(|s| !s.is_empty()) {
+        return cache_dir();
+    }
+    if cfg!(target_os = "windows") {
+        data_dir().with_file_name(appearance_name()).join("Cache")
+    } else {
+        cache_dir().with_file_name(appearance_name())
+    }
+}
+
 /// Per-user cache directory (update downloads, staging, transient caches).
 pub fn cache_dir() -> PathBuf {
     if let Some(override_dir) = std::env::var_os("PUPPYONE_RUST_DATA_DIR").filter(|v| !v.is_empty())

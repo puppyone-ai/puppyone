@@ -1,7 +1,6 @@
-//! Appearance's view rows (`appearance-redesign/v1.1.html`): the workspace
-//! view as a picture choice, the ADE View first, then the ADE sidebar's
-//! options and the IDE window's. Both groups always show: choosing a view
-//! changes the window, never Settings. The sidebar itself is chosen with the
+//! Appearance's view rows: the workspace view (ADE default, IDE optional) at
+//! the top, followed by mode-scoped options — ADE sidebar when in ADE View, or
+//! IDE window when in IDE View. The sidebar layout itself is chosen with the
 //! Style (`style_settings_view`).
 use super::super::{
     preference_types::{
@@ -150,8 +149,8 @@ impl SettingsWorkspaceSurface {
                 format!("workspace-view-{view:?}"),
                 Caption::new(tr(label)).icon(icon).tag(tag),
                 state.workspace_view == view,
-                148.,
-                view_picture(view, &pack, dark, 64., t),
+                Some(158.),
+                view_picture(view, &pack, dark, 68., t),
                 t,
             )
             .on_click(move |_, _, cx| {
@@ -159,7 +158,7 @@ impl SettingsWorkspaceSurface {
             })
         });
         SettingRow::new(tr("puppytwo.experimental.view.title"))
-            .control(h_flex().gap(px(6.)).justify_end().children(cards))
+            .control(h_flex().gap(px(8.)).justify_end().children(cards))
             .items_start()
             .py(px(7.))
     }
@@ -497,7 +496,7 @@ mod unit_tests {
     fn the_workspace_view_is_a_choice_of_two_named_views() {
         crate::localization::set_current("en");
         let prefs = super::Preferences::default();
-        assert_eq!(prefs.workspace_view, super::WorkspaceView::Files);
+        assert_eq!(prefs.workspace_view, super::WorkspaceView::Agent);
         assert_eq!(
             super::VIEWS.map(|(view, label, _)| (view, crate::localization::t(label))),
             [

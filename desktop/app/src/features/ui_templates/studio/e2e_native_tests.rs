@@ -11,6 +11,8 @@ use std::{fs, sync::atomic::AtomicBool};
 fn embedded_kit_round_trips_sparse_live_and_broken_drafts() {
     let tmp = tempfile::tempdir().unwrap();
     let w = folder(tmp.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     let cancel = AtomicBool::new(false);
     let export = || w.build(w.signature().unwrap(), &cancel);
@@ -68,7 +70,7 @@ pub fn view(cx: &Activity) -> View {
     assert_ne!(scene.chat, official.chat);
     assert_eq!(scene.turn, official.turn);
     fs::remove_file(dock).unwrap();
-    let receipt = src.parent().unwrap().join("presets/receipt/main.rs");
+    let receipt = src.parent().unwrap().join("receipt/main.rs");
     fs::copy(receipt, src.join("main.rs")).unwrap();
     export().unwrap().unwrap();
     let last = fs::read(&manifest).unwrap();
@@ -89,4 +91,44 @@ pub fn view(cx: &Activity) -> View {
     fs::remove_file(src.join("main.rs")).unwrap();
     export().unwrap().unwrap();
     assert_eq!(empty, fs::read(&manifest).unwrap());
+
+    // A transparent portrait is transported through the public exporter,
+    // including the nested assets directory and both appearance snapshots.
+    fs::create_dir_all(src.join("assets/images")).unwrap();
+    let picture = src.join("assets/images/face.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([100, 80, 60, 127]))
+        .save(&picture)
+        .unwrap();
+    fs::write(
+        src.join("agent_bench/launcher.rs"),
+        r#"
+        use po_ui_templates::surface::*;
+        pub fn view() -> Widget {
+            launcher().child(portrait("assets/images/face.png"))
+                .child(speech_bubble("Welcome")).child(launcher_body())
+        }
+    "#,
+    )
+    .unwrap();
+    let candidate = w.preview(w.signature().unwrap(), &cancel).unwrap().unwrap();
+    assert_eq!(empty, fs::read(&manifest).unwrap());
+    w.apply(&candidate, &cancel).unwrap();
+    let now = scan(w.output().parent().unwrap(), &Catalog::default());
+    assert!(now.errors.is_empty(), "{:?}", now.errors);
+    let installed = &now.bundles[ID];
+    for skin in [&installed.skin, &installed.dark.as_ref().unwrap().1] {
+        assert_eq!(skin.art["assets/images"].bytes, fs::read(&picture).unwrap());
+    }
+    // Rebuild the same default source shipped to a user, including both
+    // native regions and the portable root. No repo paths enter the SDK.
+    let mut base = w.clone();
+    base.id = "default".into();
+    base.prepare().unwrap();
+    let draft = base
+        .preview(base.signature().unwrap(), &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(draft.catalog.packages["default"].len(), 5);
+    assert!(draft.catalog.bundles["default"].skin.program.is_some());
+    base.apply(&draft, &cancel).unwrap();
 }

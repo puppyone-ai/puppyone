@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+STYLES = ROOT / "styles"
 EXAMPLES = ROOT / "desktop/ui-templates/examples"
 BUILTINS = ROOT / "assets/ui-templates"
 
@@ -31,7 +32,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         out = Path(temp)
-        export(EXAMPLES / "official", out / "official", False)
+        export(STYLES / "default", out / "official", False)
         official = (out / "official/manifest.json").read_bytes()
         checked = BUILTINS / "official/workbench.json"
         if args.write:
@@ -39,23 +40,23 @@ def main():
         if checked.read_bytes() != official:
             raise SystemExit("Official's exported workbench is stale")
         presets = BUILTINS / "presets"
-        for source in sorted((EXAMPLES / "presets").iterdir()):
-            if source.is_dir():
+        for source in sorted(STYLES.iterdir()):
+            if source.is_dir() and not (source / "main.rs").exists():
                 export(source, out / "presets" / source.name)
         # Wasm compositions are built and verified by pack_compositions.
-        compositions = {d.name for d in (ROOT / "desktop/puppyone-ui/compositions").iterdir()
-                        if (d / "main.rs").is_file()}
+        compositions = {d.name for d in STYLES.iterdir()
+                        if d.name != "default" and (d / "main.rs").is_file()}
 
         for name in compositions:
             package = presets / name
             manifest = json.loads((package / "manifest.json").read_bytes())
             module = f"{manifest['digest']}.wasm"
-            if set(files(package)) != {Path("manifest.json"), Path(module)}:
+            if not (package / module).is_file() or not (package / "manifest.json").is_file():
                 raise SystemExit(f"Check module for {name} with pack_compositions")
 
         def native_packages():
             return {path: data for path, data in files(presets).items()
-                    if path.parts[0] not in compositions}
+                    if path.parts[0] not in compositions and path.name not in {"preview-light.jpg", "preview-dark.jpg"}}
 
         expected, actual = files(out / "presets"), native_packages()
         if args.write:

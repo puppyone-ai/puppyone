@@ -424,7 +424,7 @@ impl Shell {
                     self.prefs.store.update(cx, |p, cx| {
                         p.change(
                             |p| {
-                                p.experimental.workbench_template = None;
+                                p.experimental.workbench_template = Some("official".into());
                                 p.experimental.left_sidebar_template = None;
                             },
                             cx,

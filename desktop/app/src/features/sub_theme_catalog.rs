@@ -33,7 +33,7 @@ pub fn worn(prefs: &Preferences, dark: bool, cx: &App) -> String {
         .unwrap_or_else(|| effective(prefs.sub_theme_ids.get(dark)))
 }
 pub fn open_directory(cx: &mut App) {
-    ui_templates::global(cx).update(cx, |t, cx| t.open_source(cx));
+    ui_templates::global(cx).update(cx, |t, cx| t.open_directory(cx));
 }
 pub fn sync_menu(prefs: &Preferences, dark: bool, cx: &App) -> bool {
     let state = (

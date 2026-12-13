@@ -3,9 +3,7 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::chat_session::{
-    AgentTheme, create_agent_chat_history_target, format_history_date,
-};
+use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
 use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -21,6 +19,126 @@ pub(crate) const HERO_COLUMN_MAX: f32 = crate::features::chat_session::CHAT_COLU
 
 /// Discovery feedback appears only after 200ms (`useDelayedDiscoveryFeedback`).
 const FEEDBACK_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Place the PNG on the composer's centre line. The speech overlay must never
+/// participate in the width calculation or displace either the picture or input.
+fn portrait_greeting(
+    image: Arc<RenderImage>,
+    label: &po_ui_templates::surface::Node,
+    width: f32,
+    height: f32,
+    focus: &FocusHandle,
+    key: u64,
+) -> AnyElement {
+    let side = (height * 0.46)
+        .clamp(170., 420.)
+        .min((width * 0.66).max(100.))
+        .floor();
+    let offset = (side * 0.209).ceil() + 30.;
+    let room = (width * 0.5 - offset).floor();
+    let stacked = room < 157. || label.value.chars().count() as f32 * 15. + 34. > room;
+    let max_font = f32::from(label.paint.font_px().unwrap_or(24)).clamp(15., 32.);
+    let font = if stacked {
+        18.
+    } else {
+        ((room - 34.) / (label.value.chars().count().max(1) as f32))
+            .floor()
+            .clamp(15., max_font)
+    };
+    let color = label.paint.background.map(gpui::rgba);
+    let bubble = label
+        .paint
+        .apply(div(), true)
+        .text_size(px(font))
+        .when(stacked || label.paint.line_px().is_none(), |b| {
+            b.line_height(px(font + 10.))
+        })
+        .when(stacked, |b| {
+            b.py(px(9.)).pl(px(14.)).pr(px(10.)).rounded(px(19.))
+        })
+        .when(!stacked && !label.paint.has_padding(), |b| {
+            b.py(px(14.)).pl(px(19.)).pr(px(12.))
+        })
+        .when(!stacked && label.paint.radius_px().is_none(), |b| {
+            b.rounded(px(23.))
+        })
+        .child(label.value.clone());
+    let speech = div()
+        .relative()
+        .max_w_full()
+        .text_center()
+        .child(bubble)
+        .when_some(color, |s, bg| {
+            s.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let at = |x: f32, y: f32| {
+                            point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+                        };
+                        let mut path = PathBuilder::fill();
+                        if stacked {
+                            path.move_to(at(0., 0.));
+                            path.cubic_bezier_to(at(15., 16.), at(9., 3.), at(14., 12.));
+                            path.cubic_bezier_to(at(24., 0.), at(15., 9.), at(17., 3.));
+                        } else {
+                            path.move_to(at(26., 0.));
+                            path.cubic_bezier_to(at(0., 23.), at(22., 12.), at(12., 19.));
+                            path.cubic_bezier_to(at(38., 14.), at(14., 24.), at(27., 21.));
+                            path.line_to(at(38., 0.));
+                        }
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, bg);
+                        }
+                    },
+                )
+                .absolute()
+                .when(stacked, |c| {
+                    c.left(relative(0.45))
+                        .bottom(px(-12.))
+                        .w(px(24.))
+                        .h(px(16.))
+                })
+                .when(!stacked, |c| {
+                    c.left(px(-20.)).bottom(px(9.)).w(px(38.)).h(px(24.))
+                }),
+            )
+        });
+    let position = div()
+        .absolute()
+        .when(stacked, |s| {
+            s.top_0().left_0().right_0().flex().justify_center()
+        })
+        .when(!stacked, |s| {
+            s.left(relative(0.5))
+                .ml(px(offset))
+                .bottom(px(side * 0.5 - 10.))
+        })
+        .child(speech);
+    div()
+        .id(("launcher-heading", key))
+        .debug_selector(|| "launcher-heading".into())
+        .test_support()
+        .track_focus(focus)
+        .role(Role::Heading)
+        .aria_label(label.value.clone())
+        .relative()
+        .w_full()
+        .h(px(side + if stacked { 69. } else { 0. }))
+        .flex_shrink_0()
+        .flex()
+        .items_end()
+        .justify_center()
+        .child(
+            img(image)
+                .size(px(side))
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Contain),
+        )
+        .child(position)
+        .into_any_element()
+}
 
 impl AgentBenchLauncher {
     /// `availabilityMessage` while discovery runs: nothing for the first
@@ -615,22 +733,50 @@ impl AgentBenchLauncher {
         } else {
             tr("puppytwo.launcher.titleLocal")
         };
-        let heading = div()
-            .id(("launcher-heading", key_id))
-            .debug_selector(|| "launcher-heading".into())
-            .test_support()
-            .track_focus(&heading_focus)
-            .role(Role::Heading)
-            .aria_label(heading_text)
-            .w_full()
-            .truncate()
-            .text_center()
-            .text_size(px(heading_size))
-            .line_height(px(heading_line))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(a.text)
-            .mb(px(if place_mode { 56. } else { 24. }))
-            .child(heading_text);
+        let skin = &context.skin;
+        let style = skin.root(Region::Launcher);
+        let portrait = (context.global || context.ade_view)
+            .then(|| {
+                skin.art
+                    .get(po_ui_templates::bundle::PORTRAIT_AREA)
+                    .zip(style.find(Slot::Greeting))
+            })
+            .flatten()
+            .filter(|(_, node)| !node.value.trim().is_empty());
+        let greeting = style.find(Slot::Greeting);
+        let heading_text = greeting
+            .map(|node| node.value.as_str())
+            .unwrap_or(heading_text)
+            .to_owned();
+        let heading = if let Some((avatar, label)) = portrait {
+            portrait_greeting(
+                avatar.image.clone(),
+                label,
+                stage_width,
+                f32::from(window.viewport_size().height),
+                &heading_focus,
+                key_id,
+            )
+        } else {
+            div()
+                .id(("launcher-heading", key_id))
+                .debug_selector(|| "launcher-heading".into())
+                .test_support()
+                .track_focus(&heading_focus)
+                .role(Role::Heading)
+                .aria_label(heading_text.clone())
+                .w_full()
+                .truncate()
+                .text_center()
+                .text_size(px(heading_size))
+                .line_height(px(heading_line))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(a.text)
+                .mb(px(if place_mode { 56. } else { 24. }))
+                .when_some(greeting, |div, node| node.paint.apply(div, true))
+                .child(heading_text)
+                .into_any_element()
+        };
         // The tucked banner tray above the initial composer: carries each
         // computer's configured banner (per-computer Livery, solid Color, or
         // Neutral gray) in one unified borderless geometry (`48px` total with
@@ -757,8 +903,6 @@ impl AgentBenchLauncher {
         });
         let scroll = self.page_scroll(slot, cx);
         use po_ui_templates::surface::{Region, Slot};
-        let skin = &context.skin;
-        let style = skin.root(Region::Launcher);
         let mut hero = Some(hero_card);
         let card = style
             .paint

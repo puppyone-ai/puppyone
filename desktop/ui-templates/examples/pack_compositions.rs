@@ -1,50 +1,11 @@
 //! Regenerate the built-in v4 packages after editing the public Rust examples.
 //! Run cargo run --locked -p po-ui-templates --example pack_compositions
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle},
     live::{self, Package},
     source::Registry,
-    surface::Region,
     ui::{Input, Session, SessionId, State},
 };
 use std::{fs, path::Path, process::Command};
-
-// Embed only the public author files from the checked-in, trusted examples.
-// User-installed packages are always loaded as data by the client.
-macro_rules! native_presets {
-    ($($preset:ident),+) => {
-        $(mod $preset {
-            pub mod colors {
-                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/theme.rs"));
-            }
-            pub mod activity {
-                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/activity.rs"));
-            }
-            pub mod markdown {
-                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/markdown.rs"));
-            }
-            pub mod composer {
-                include!(concat!("../../puppyone-ui/compositions/", stringify!($preset), "/chat/composer.rs"));
-            }
-        })+
-        fn native_parts(id: &str, dark: bool) -> Result<Bundle, String> {
-            po_ui_templates::for_appearance(dark, || {
-                let mut b = Bundle {schema_version:2, id:id.into(), ..Default::default()};
-                match id {
-                    $(stringify!($preset) => {
-                        b.theme = Some(po_ui_templates::theme::Snapshot::capture($preset::colors::theme)?);
-                        po_ui_templates::bundle::install_activity(&mut b, $preset::activity::view)?;
-                        b.templates.insert(Region::Markdown, $preset::markdown::view().export(Region::Markdown)?);
-                        b.templates.insert(Region::Composer, $preset::composer::view().export(Region::Composer)?);
-                    })+
-                    _ => return Err(format!("missing native parts for {id}")),
-                }
-                Ok(b)
-            })
-        }
-    }
-}
-native_presets!(headline, receipt, board, wall, metro);
 
 fn collect(
     root: &Path,
@@ -58,10 +19,18 @@ fn collect(
         let path = entry.path();
         if path.is_dir() {
             collect(root, &path, output, registry)?;
+        } else if path.extension().is_some_and(|e| e == "jpg" || e == "png") {
+            let dest = output.join("static").join(path.strip_prefix(root)?);
+            fs::create_dir_all(dest.parent().unwrap())?;
+            fs::copy(&path, dest)?;
         } else if path.extension().is_some_and(|e| e == "rs") {
             let name = path.strip_prefix(root)?;
             let bytes = fs::read(&path)?;
-            registry.add(name, &bytes)?;
+            if !registry.add(name, &bytes)? {
+                let native = output.join("static").join(name);
+                fs::create_dir_all(native.parent().unwrap())?;
+                fs::write(native, &bytes)?;
+            }
             let dest = output.join("source").join(name);
             fs::create_dir_all(dest.parent().unwrap())?;
             fs::write(dest, bytes)?;
@@ -97,9 +66,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("portable SDK build failed".into());
     }
     let lib = target.join(triple).join("release");
-    for entry in fs::read_dir(root.join("desktop/puppyone-ui/compositions"))? {
+    for entry in fs::read_dir(root.join("styles"))? {
         let source = entry?.path();
-        if !source.is_dir() {
+        if !source.join("main.rs").is_file() || source.ends_with("default") {
             continue;
         }
         let id = source.file_name().unwrap().to_str().unwrap();
@@ -137,12 +106,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("failed to compile {id}").into());
         }
         let module = fs::read(dir.join("view.wasm"))?;
-        let bytes = serde_json::to_vec(&Adaptive {
-            schema_version: 3,
-            id: id.into(),
-            light: native_parts(id, false)?,
-            dark: native_parts(id, true)?,
-        })?;
+        let native = dir.join("static");
+        let output = dir.join("published").join(id);
+        if !native.exists() {
+            fs::create_dir_all(&native)?;
+            fs::copy(root.join("styles/default/agent_bench/workbench.rs"), {
+                fs::create_dir_all(native.join("agent_bench"))?;
+                native.join("agent_bench/workbench.rs")
+            })?;
+        }
+        if !Command::new("cargo")
+            .current_dir(&root)
+            .env("PUPPYONE_TEMPLATE_SOURCE", &native)
+            .args([
+                "run",
+                "--locked",
+                "-q",
+                "-p",
+                "po-ui-templates",
+                "--bin",
+                "puppyone-template",
+                "--",
+            ])
+            .arg(&output)
+            .arg("--adaptive")
+            .status()?
+            .success()
+        {
+            return Err(format!("failed to export {id}").into());
+        }
+        let bytes = fs::read(output.join("manifest.json"))?;
         let manifest = Package::wrap(&bytes, id, &module)?;
         let pack = Package::parse(&manifest, id)?;
         for dark in [false, true] {
@@ -171,6 +164,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let old = fs::read(dest.join("manifest.json"))
             .ok()
             .and_then(|bytes| Package::parse(&bytes, id).ok());
+        for (area, digest) in pack.base.light.images.iter().chain(&pack.base.dark.images) {
+            let name = po_ui_templates::bundle::image_name(area, digest)?;
+            fs::create_dir_all(dest.join(area))?;
+            fs::copy(output.join(area).join(&name), dest.join(area).join(name))?;
+        }
         fs::write(dest.join(pack.module_name()), module)?;
         fs::write(dest.join("manifest.json"), manifest)?;
         if let Some(p) = old.filter(|o| o.digest != pack.digest) {

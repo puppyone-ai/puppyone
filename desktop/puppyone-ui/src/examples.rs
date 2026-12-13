@@ -1,13 +1,13 @@
 use crate::Root;
-#[path = "../compositions/board/main.rs"]
+#[path = "../../../styles/board/main.rs"]
 mod board;
-#[path = "../compositions/headline/main.rs"]
+#[path = "../../../styles/headline/main.rs"]
 mod headline;
-#[path = "../compositions/metro/main.rs"]
+#[path = "../../../styles/metro/main.rs"]
 mod metro;
-#[path = "../compositions/receipt/main.rs"]
+#[path = "../../../styles/receipt/main.rs"]
 mod receipt;
-#[path = "../compositions/wall/main.rs"]
+#[path = "../../../styles/wall/main.rs"]
 mod wall;
 pub fn roots() -> Vec<(&'static str, Root)> {
     vec![

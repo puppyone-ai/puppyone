@@ -23,6 +23,29 @@ pub struct Skin {
     pub(crate) layouts: BTreeMap<Region, Layout>,
     pub(crate) panels: BTreeMap<String, Layout>,
     pub(crate) art: BTreeMap<String, Arc<Artwork>>,
+    pub(crate) preview: Option<Arc<Artwork>>,
+}
+/// Rendered preview thumbnail for the built-in Official ADE workspace.
+pub fn official_preview(dark: bool) -> Option<Arc<gpui::RenderImage>> {
+    static DARK: LazyLock<Option<Arc<gpui::RenderImage>>> = LazyLock::new(|| {
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/ui-templates/official/preview-dark.jpg"
+        ));
+        super::load::decode_art(bytes.to_vec(), None, None)
+            .ok()
+            .map(|a| a.image.clone())
+    });
+    static LIGHT: LazyLock<Option<Arc<gpui::RenderImage>>> = LazyLock::new(|| {
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/ui-templates/official/preview-light.jpg"
+        ));
+        super::load::decode_art(bytes.to_vec(), None, None)
+            .ok()
+            .map(|a| a.image.clone())
+    });
+    if dark { DARK.clone() } else { LIGHT.clone() }
 }
 pub fn official() -> Arc<Skin> {
     static DEFAULT: LazyLock<Arc<Skin>> = LazyLock::new(|| {
@@ -261,9 +284,11 @@ pub struct Style {
     pub views: Vec<String>,
     /// It carries its own colours (exported from `theme.rs`).
     pub colors: bool,
-    /// The package's first picture in the current appearance, for its card.
+    /// Rendered window preview thumbnail for the current appearance (`preview-{light,dark}.jpg`).
+    pub preview: Option<Arc<gpui::RenderImage>>,
+    /// The package's first wallpaper artwork in the current appearance, as a fallback.
     pub picture: Option<Arc<gpui::RenderImage>>,
-    /// Without a picture, its own page colour paints the card.
+    /// Without a preview or wallpaper, its own page colour paints the card.
     pub tint: Option<gpui::Rgba>,
 }
 impl TemplateStore {
@@ -285,6 +310,9 @@ impl TemplateStore {
                 if !themed && names.is_empty() {
                     return None;
                 }
+                let preview = bundle
+                    .and_then(|b| b.appearance(self.dark).preview.as_ref())
+                    .map(|a| a.image.clone());
                 let picture = bundle
                     .and_then(|b| b.appearance(self.dark).art.values().next())
                     .map(|a| a.image.clone())
@@ -316,6 +344,7 @@ impl TemplateStore {
                     themed,
                     views: names,
                     colors: bundle.is_some_and(|b| b.family.is_some()),
+                    preview,
                     picture,
                     tint,
                 })

@@ -6451,6 +6451,30 @@ fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn design_style_prefills_a_local_launcher_and_never_overwrites_an_unsent_draft(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    draw(cx);
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    view.update_in(cx, |s, w, cx| {
+        let started = s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.design_style(root.path().to_owned(), "customize this".into(), w, cx)
+        });
+        assert!(started);
+        let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
+        let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
+        assert_eq!(input.read(cx).text(), "customize this");
+        assert!(!s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.design_style(other.path().to_owned(), "do not overwrite".into(), w, cx)
+        }));
+        assert_eq!(s.agent.bench.read(cx).tab_root(tab).unwrap(), root.path());
+        assert_eq!(input.read(cx).text(), "customize this");
+    });
+}
+
+#[gpui::test]
 fn native_template_recovery_does_not_require_a_template_button(cx: &mut TestAppContext) {
     let (shell, cx) = setup_agent_view(cx);
     let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
@@ -6471,7 +6495,8 @@ fn native_template_recovery_does_not_require_a_template_button(cx: &mut TestAppC
     draw(cx);
     shell.read_with(cx, |s, cx| {
         let exp = &s.prefs.store.read(cx).state.experimental;
-        assert!(exp.workbench_template.is_none() && exp.left_sidebar_template.is_none());
+        assert_eq!(exp.workbench_template.as_deref(), Some("official"));
+        assert!(exp.left_sidebar_template.is_none());
         assert_eq!(sessions.entity_id(), s.agent.sessions.entity_id());
     });
 }

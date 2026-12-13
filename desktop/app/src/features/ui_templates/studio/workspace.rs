@@ -3,7 +3,7 @@ use super::super::{Catalog, load, watch};
 use crate::platform::{paths, template_tools};
 use po_ui_templates::{
     areas::AREAS,
-    bundle::{Adaptive, PAIR_LIMIT, asset_name},
+    bundle::{Adaptive, PAIR_LIMIT, image_name, asset_limit, PORTRAIT_AREA},
     live::{self, Package},
 };
 use std::collections::BTreeSet;
@@ -15,28 +15,42 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-kit.tar.gz"));
+pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-kit.tar.gz"));
+#[cfg(test)]
 pub(crate) const ID: &str = "my-template";
 const OWNER: &str = ".puppyone-local";
 const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 
+pub(super) struct Trial {
+    stage: tempfile::TempDir,
+    pub catalog: Catalog,
+    signature: blake3::Hash,
+}
+impl Trial {
+    fn packages(&self) -> PathBuf {
+        self.stage.path().join("packages")
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Workspace {
+    pub id: String,
     pub config: PathBuf,
     pub cache: PathBuf,
 }
 impl Workspace {
-    pub fn current() -> Self {
+    pub fn current(id: &str) -> Self {
         Self {
-            config: paths::config_dir(),
-            cache: paths::cache_dir().join("template-builder"),
+            id: id.to_owned(),
+            config: super::super::appearance_dir(),
+            cache: paths::appearance_cache_dir().join("template-builder"),
         }
     }
     pub fn source(&self) -> PathBuf {
-        self.config.join("templates").join(ID)
+        self.config.join("styles").join(&self.id)
     }
     pub fn output(&self) -> PathBuf {
-        self.config.join("ui-templates").join(ID)
+        self.config.join("ui-templates").join(&self.id)
     }
     fn sdk(&self) -> PathBuf {
         static KEY: std::sync::LazyLock<String> =
@@ -62,48 +76,45 @@ impl Workspace {
                 .map_err(err)?;
         }
         regular_dir(&sdk)?;
-        let root = self.config.join("templates");
-        regular_dir(&root)?;
-        let examples = sdk.join("desktop/ui-templates/examples");
-        let official = examples.join("official");
-        let portable = sdk.join("desktop/puppyone-ui");
-        let reference = subdir(&root, "official")?;
-        copy_sources(&portable.join("src/official"), &reference)?;
-        copy_sources(&official, &reference)?;
-        let legacy = subdir(&root, "static-examples")?;
-        copy_sources(&official, &legacy)?;
-        let presets = subdir(&root, "presets")?;
-        let layouts = portable.join("compositions");
-        if layouts.is_dir() {
-            for entry in fs::read_dir(layouts).map_err(err)? {
-                let path = entry.map_err(err)?.path();
-                if path.is_dir() {
-                    copy_sources(&path, &presets.join(path.file_name().unwrap()))?;
-                }
-            }
-        }
-        for entry in fs::read_dir(examples.join("presets")).map_err(err)? {
-            let entry = entry.map_err(err)?;
-            if entry.file_type().map_err(err)?.is_dir() {
-                copy_sources(&entry.path(), &presets.join(entry.file_name()))?;
-            }
-        }
         let source = self.source();
-        if !source.exists() {
-            let seed = tempfile::tempdir_in(&root).map_err(err)?;
-            for area in AREAS {
-                subdir(seed.path(), area)?;
-            }
-            fs::rename(seed.path(), &source).map_err(err)?;
+        if !super::super::distribution::valid(&self.id)
+            || !self
+                .config
+                .join("styles")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+            || !source.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            return Err("Missing local style directory".into());
         }
-        regular_dir(&source)?;
-        create_once(&source.join("AGENTS.md"), include_bytes!("author-guide.md"))?;
+        Ok(source)
+    }
+
+    pub fn create(&self) -> Result<PathBuf, String> {
+        if !super::super::distribution::valid(&self.id) {
+            return Err("Invalid style id".into());
+        }
+        let root = self.config.join("styles");
+        regular_dir(&root)?;
+        let seed = tempfile::tempdir_in(&root).map_err(err)?;
+        for area in AREAS {
+            subdir(seed.path(), area)?;
+        }
+        create_once(
+            &seed.path().join("AGENTS.md"),
+            include_bytes!("author-guide.md"),
+        )?;
+        let source = self.source();
+        if source.symlink_metadata().is_ok() || self.output().symlink_metadata().is_ok() {
+            return Err("Style already exists".into());
+        }
+        fs::rename(seed.path(), &source).map_err(err)?;
         Ok(source)
     }
 
     pub fn theme_source(&self) -> Result<PathBuf, String> {
         let file = self.prepare()?.join("theme.rs");
-        let sample = self.sdk().join("desktop/puppyone-ui/src/official/theme.rs");
+        let sample = self.sdk().join("styles/default/theme.rs");
         create_once(&file, &fs::read(sample).map_err(err)?)?;
         if !file.symlink_metadata().map_err(err)?.is_file() {
             return Err("Expected a local theme.rs".into());
@@ -127,18 +138,59 @@ impl Workspace {
         Ok(hash.finalize())
     }
 
+    #[cfg(test)]
     pub fn build(
         &self,
         before: blake3::Hash,
         cancel: &AtomicBool,
     ) -> Result<Option<blake3::Hash>, String> {
+        self.preview(before, cancel)?
+            .map(|trial| self.publish(&trial.packages(), cancel))
+            .transpose()
+    }
+
+    pub fn preview(
+        &self,
+        before: blake3::Hash,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Trial>, String> {
         let stage = tempfile::tempdir_in(&self.cache).map_err(err)?;
-        let out = stage.path().join(ID);
+        let root = stage.path().join("packages");
+        regular_dir(&root)?;
+        let out = root.join(&self.id);
         self.export(stage.path(), &out, cancel)?;
         if cancel.load(Ordering::Acquire) || self.signature()? != before {
             return Ok(None);
         }
-        self.publish(stage.path(), cancel).map(Some)
+        let catalog = self.validate(&root)?;
+        Ok(Some(Trial {
+            stage,
+            catalog,
+            signature: before,
+        }))
+    }
+
+    fn validate(&self, stage: &Path) -> Result<Catalog, String> {
+        let id = self.id.as_str();
+        let catalog = load::scan(
+            &load::root_dir(stage)?,
+            &Catalog::default(),
+            &mut watch::Revision::default(),
+        )?;
+        if let Some(e) = catalog.errors.get(id) {
+            return Err(e.clone());
+        }
+        if !catalog.bundles.contains_key(id) {
+            return Err("Missing compiled template".into());
+        }
+        Ok(catalog)
+    }
+
+    pub fn apply(&self, trial: &Trial, cancel: &AtomicBool) -> Result<(), String> {
+        if self.signature()? != trial.signature {
+            return Err("Source changed. Restart preview to apply the new version.".into());
+        }
+        self.publish(&trial.packages(), cancel).map(|_| ())
     }
 
     /// Read only bounded, revalidated data. Write the manifest last, after
@@ -148,23 +200,14 @@ impl Workspace {
         stage: &Path,
         cancel: &AtomicBool,
     ) -> Result<blake3::Hash, String> {
-        let staged = stage.join(ID);
-        let catalog = load::scan(
-            &load::root_dir(stage)?,
-            &Catalog::default(),
-            &mut watch::Revision::default(),
-        )?;
-        if let Some(e) = catalog.errors.get(ID) {
-            return Err(e.clone());
-        }
-        if !catalog.bundles.contains_key(ID) {
-            return Err("Missing compiled template".into());
-        }
+        let id = self.id.as_str();
+        let staged = stage.join(id);
+        self.validate(stage)?;
         let bytes = bounded_read(&staged.join("manifest.json"), live::MAX_MANIFEST as u64)?;
-        let dynamic = live_package(&bytes)?;
+        let dynamic = live_package(&bytes, id)?;
         let pair = match &dynamic {
             Some(p) => &p.base,
-            None => &Adaptive::parse(&bytes, ID)?,
+            None => &Adaptive::parse(&bytes, id)?,
         };
         let dest = self.output();
         regular_dir(&self.config.join("ui-templates"))?;
@@ -185,8 +228,8 @@ impl Workspace {
         let previous = bounded_read(&dest.join("manifest.json"), live::MAX_MANIFEST as u64).ok();
         let old_live = previous
             .as_ref()
-            .and_then(|b| live_package(b).ok().flatten());
-        let old = previous.as_ref().and_then(|b| Adaptive::parse(b, ID).ok());
+            .and_then(|b| live_package(b, id).ok().flatten());
+        let old = previous.as_ref().and_then(|b| Adaptive::parse(b, id).ok());
         if let Some(p) = &dynamic {
             let name = p.module_name();
             let module = bounded_read(&staged.join(&name), live::MAX_MODULE as u64)?;
@@ -195,14 +238,14 @@ impl Workspace {
         }
         let mut paths = BTreeSet::new();
         for (area, digest) in pair.light.images.iter().chain(&pair.dark.images) {
-            let name = asset_name(digest)?;
+            let name = image_name(area, digest)?;
             if !paths.insert((area, name.clone())) {
                 continue;
             }
             let dir = subdir(&dest, area)?;
             let art = bounded_read(
                 &staged.join(area).join(&name),
-                po_ui_templates::package::MAX_WALLPAPER_BYTES as u64,
+                asset_limit(area) as u64,
             )?;
             if blake3::hash(&art).to_hex().as_str() != digest {
                 return Err("Wallpaper changed during export".into());
@@ -225,7 +268,7 @@ impl Workspace {
         if let Some(old) = old.as_ref().or_else(|| old_live.as_ref().map(|p| &p.base)) {
             for (area, digest) in old.light.images.iter().chain(&old.dark.images) {
                 // Do not touch files which were modified by hand or directory links.
-                let Ok(name) = asset_name(digest) else {
+                let Ok(name) = image_name(area, digest) else {
                     continue;
                 };
                 if paths.contains(&(area, name.clone())) {
@@ -239,7 +282,7 @@ impl Workspace {
                     continue;
                 }
                 let path = dir.join(&name);
-                let limit = po_ui_templates::package::MAX_WALLPAPER_BYTES as u64;
+                let limit = asset_limit(area) as u64;
                 if bounded_read(&path, limit)
                     .is_ok_and(|data| blake3::hash(&data).to_hex().as_str() == digest)
                 {
@@ -250,37 +293,6 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
-/// Copy only source files from the embedded kit. Never import code from
-/// another editable directory into the trusted, automatically built draft.
-fn copy_sources(from: &Path, to: &Path) -> Result<(), String> {
-    regular_dir(to)?;
-    let main = from.join("main.rs");
-    if main.is_file() {
-        create_once(&to.join("main.rs"), &fs::read(main).map_err(err)?)?;
-    }
-    let theme = from.join("theme.rs");
-    if theme.is_file() {
-        create_once(&to.join("theme.rs"), &fs::read(theme).map_err(err)?)?;
-    }
-    for area in AREAS {
-        let source = from.join(area);
-        if !source.is_dir() {
-            continue;
-        }
-        let dest = subdir(to, area)?;
-        for file in fs::read_dir(source).map_err(err)? {
-            let file = file.map_err(err)?;
-            if file.file_type().map_err(err)?.is_file() {
-                create_once(
-                    &dest.join(file.file_name()),
-                    &fs::read(file.path()).map_err(err)?,
-                )?;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if !path.symlink_metadata().map_err(err)?.is_file() {
         return Err("Expected a regular file".into());
@@ -367,7 +379,7 @@ fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
             }
             if !matches!(
                 path.extension().and_then(|e| e.to_str()),
-                Some("rs" | "jpg")
+                Some("rs" | "jpg" | "png")
             ) {
                 continue;
             }
@@ -381,19 +393,20 @@ fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     files.sort();
     Ok(files)
 }
-fn live_package(bytes: &[u8]) -> Result<Option<Package>, String> {
+fn live_package(bytes: &[u8], id: &str) -> Result<Option<Package>, String> {
     #[derive(serde::Deserialize)]
     struct Version {
         schema_version: u8,
     }
     let version: Version = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     (version.schema_version == 4)
-        .then(|| Package::parse(bytes, ID))
+        .then(|| Package::parse(bytes, id))
         .transpose()
 }
 
 impl Workspace {
     fn export(&self, stage: &Path, out: &Path, cancel: &AtomicBool) -> Result<(), String> {
+        let id = self.id.as_str();
         let src = self.source();
         let native = stage.join("static");
         let guest = stage.join("source");
@@ -416,7 +429,10 @@ impl Workspace {
                     .and_then(Path::to_str)
                     .unwrap_or_default()
                     .replace('\\', "/");
-                if name == Path::new("theme.rs") || AREAS.contains(&area.as_str()) {
+                if name == Path::new("theme.rs")
+                    || area == PORTRAIT_AREA
+                    || AREAS.contains(&area.as_str())
+                {
                     has_static |= name.extension().is_some_and(|e| e == "rs");
                     copy(&native)?;
                 }
@@ -427,14 +443,14 @@ impl Workspace {
             template_tools::build(&self.cache, &self.sdk(), &native, out, cancel)?;
         } else {
             regular_dir(out)?;
-            atomic_write(out, "manifest.json", &default_snapshot()?)?;
+            atomic_write(out, "manifest.json", &default_snapshot(id)?)?;
         }
         if let Some(modules) = registry.finish() {
             fs::write(stage.join("guest.rs"), modules).map_err(err)?;
             template_tools::build_view(&self.cache, &self.sdk(), stage, cancel)?;
             let module = bounded_read(&stage.join("view.wasm"), live::MAX_MODULE as u64)?;
-            let bytes = Package::wrap(&bounded_read(&manifest, PAIR_LIMIT as u64)?, ID, &module)?;
-            let p = Package::parse(&bytes, ID)?;
+            let bytes = Package::wrap(&bounded_read(&manifest, PAIR_LIMIT as u64)?, id, &module)?;
+            let p = Package::parse(&bytes, id)?;
             atomic_write(out, &p.module_name(), &module)?;
             atomic_write(out, "manifest.json", &bytes)?;
         }
@@ -442,12 +458,12 @@ impl Workspace {
     }
 }
 
-fn default_snapshot() -> Result<Vec<u8>, String> {
+fn default_snapshot(id: &str) -> Result<Vec<u8>, String> {
     use po_ui_templates::{bundle::Bundle, surface::Region};
     let base = || {
         let mut b = Bundle {
             schema_version: 2,
-            id: ID.into(),
+            id: id.into(),
             ..Default::default()
         };
         b.templates.insert(
@@ -458,7 +474,7 @@ fn default_snapshot() -> Result<Vec<u8>, String> {
     };
     serde_json::to_vec(&Adaptive {
         schema_version: 3,
-        id: ID.into(),
+        id: id.into(),
         light: base(),
         dark: base(),
     })

@@ -137,7 +137,7 @@ fn each_bundled_json_matches_the_public_official_source() {
             mod $name {
                 include!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/examples/official/agent_sidebar/",
+                    "/../../styles/default/agent_sidebar/",
                     stringify!($name),
                     ".rs"
                 ));
@@ -336,7 +336,7 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
             mod $source {
                 include!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/examples/official/",
+                    "/../../styles/default/",
                     $area,
                     "/",
                     stringify!($source),
@@ -1074,4 +1074,55 @@ fn author_and_installed_data_enforce_the_same_ink_limits() {
             "{field}"
         );
     }
+}
+
+#[test]
+fn launcher_portrait_is_explicit_and_cannot_displace_the_composer() {
+    use crate::surface::*;
+    let make = |path: &str| {
+        launcher()
+            .child(portrait(path))
+            .child(speech_bubble("Ready?").text_size(px(23.)))
+            .child(launcher_body())
+            .export(Region::Launcher)
+    };
+    let layout = make("assets/images/sample.png").unwrap();
+    assert!(layout.root.find(Slot::Portrait).is_some());
+    assert!(make("../sample.png").is_err());
+    assert!(make("assets/images/../../file.png").is_err());
+    assert!(make("assets/images/sample.jpg").is_err());
+    assert!(
+        launcher()
+            .child(speech_bubble(""))
+            .child(launcher_body())
+            .export(Region::Launcher)
+            .is_err()
+    );
+    assert!(
+        launcher()
+            .child(portrait("assets/images/sample.png"))
+            .child(launcher_body())
+            .export(Region::Launcher)
+            .is_err()
+    );
+    assert!(
+        launcher()
+            .child(speech_bubble("Go"))
+            .export(Region::Launcher)
+            .is_err()
+    );
+    assert!(
+        launcher()
+            .child(speech_bubble("Go"))
+            .child(launcher_body())
+            .export(Region::Launcher)
+            .is_ok()
+    );
+    assert!(
+        chat_page()
+            .child(portrait("assets/images/sample.png"))
+            .export(Region::Layout)
+            .is_err()
+    );
+    assert!(crate::package::decode_portrait(b"invalid").is_err());
 }
