@@ -641,13 +641,9 @@ impl AgentSidebar {
 
         let header_group: SharedString =
             format!("agent-sidebar-rail-header-group-{}", m.key).into();
-        // The heading's secondary actions appear when the pointer is on it;
-        // at rest it reads as just the computer's name and count.
         let search_btn = || {
             div()
                 .flex_shrink_0()
-                .invisible()
-                .group_hover(header_group.clone(), |s| s.visible())
                 .debug_selector(|| "agent-sidebar-rail-search-wrap".into())
                 .child(
                     RowActionButton::new(
@@ -705,8 +701,6 @@ impl AgentSidebar {
         let more_sel = format!("agent-sidebar-rail-more-wrap-{}", m.key);
         let more_btn = div()
             .flex_shrink_0()
-            .invisible()
-            .group_hover(header_group.clone(), |s| s.visible())
             .debug_selector(move || more_sel.clone())
             .child(
                 RowActionButton::more(SharedString::from(format!(
