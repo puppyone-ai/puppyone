@@ -58,6 +58,7 @@ pub mod stdio_guard;
 pub mod svg;
 pub mod tasks;
 pub mod telemetry;
+pub mod template_tools;
 pub mod templates;
 pub mod terminal;
 pub mod text_rendering;
