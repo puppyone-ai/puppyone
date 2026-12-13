@@ -8,12 +8,12 @@ use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
 fn the_empty_stream_placeholder_does_not_hide_thinking_before_first_text(cx: &mut TestAppContext) {
     let (chat, cx) = setup(cx, Some(running()));
     assert!(
-        cx.debug_bounds(LIVE).is_some(),
+        cx.debug_bounds(INITIAL_TURN_HEADER).is_some(),
         "no feedback before first output"
     );
     chat.machine.push(|run| run.assistant_text = "  \n".into());
     draw(cx);
-    assert!(cx.debug_bounds(LIVE).is_some());
+    assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_some());
     chat.machine
         .push(|run| run.assistant_text = "开始\n\n".into());
     draw(cx);
@@ -23,6 +23,7 @@ fn the_empty_stream_placeholder_does_not_hide_thinking_before_first_text(cx: &mu
         .push(|run| run.state = DurableRunState::Succeeded);
     draw(cx);
     assert!(cx.debug_bounds(LIVE).is_none());
+    assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_none());
     assert!(!chat.ctrl.snapshot().running());
 }
 

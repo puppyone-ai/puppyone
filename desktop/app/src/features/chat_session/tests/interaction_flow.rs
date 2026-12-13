@@ -27,6 +27,10 @@ const OTHER: &str = "agent-question:input:0";
 const IMAGE: &str = "agent-attachment-remove:pasted-image-1.png";
 const ERROR: &str = "agent-status:Not accepted";
 const LIVE: &str = "agent-row:live-tail";
+// The running status belongs to its turn. The separate tail can disappear
+// when a header already shows progress.
+const INITIAL_TURN_HEADER: &str = "agent-row:row:turn-live:run-1";
+const SENT_TURN_HEADER: &str = "agent-row:row:turn-live:sent-1";
 
 fn running() -> DurableRun {
     DurableRun {
@@ -323,7 +327,7 @@ fn enter_only_sends_the_finished_multiline_prompt_once(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("enter enter");
     draw(cx);
     assert_eq!(chat.text(cx), "");
-    assert!(cx.debug_bounds(LIVE).is_some());
+    assert!(cx.debug_bounds(SENT_TURN_HEADER).is_some());
     assert!(cx.debug_bounds("agent-empty-state").is_none());
     let turns = chat.machine.turns.lock().unwrap();
     assert_eq!(turns.len(), 1);
@@ -482,6 +486,7 @@ fn stop_during_a_question_restores_send_without_losing_partial_output(cx: &mut T
     chat.until(cx, |_| {
         !chat.ctrl.snapshot().running() && !chat.ctrl.snapshot().stopping
     });
+    assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_none());
     assert!(cx.debug_bounds(LIVE).is_none() && cx.debug_bounds(SKIP).is_none());
     assert_eq!(shown_turns(&chat.ctrl)[0].answer, "retained answer");
     assert_eq!(chat.text(cx), "follow up");
@@ -494,7 +499,7 @@ fn stop_during_a_question_restores_send_without_losing_partial_output(cx: &mut T
         chat.machine.turns.lock().unwrap()[0].prompt_text(),
         "follow up"
     );
-    assert!(cx.debug_bounds(LIVE).is_some());
+    assert!(cx.debug_bounds(SENT_TURN_HEADER).is_some());
 }
 
 #[gpui::test]
