@@ -1,9 +1,6 @@
-//! Golden sample of the Markdown and CSV viewers' tokens under every
-//! built-in theme, mode and text size, under the names the CSS pipeline
-//! gave them. The JSON themes reproduced that pipeline's values except 99
-//! it had left at Neutral's (selection and editable-table colours its
-//! cascade could not parse); since the CSS pipeline is gone, the sample is
-//! the JSON themes' own and guards against drift.
+//! Golden values of the Markdown and table viewers for each built-in Rust
+//! palette, appearance and reading scale. Keep the original field names to
+//! compare native rendering across versions.
 //!
 //! `PUPPYONE_UPDATE_THEME_GOLDEN=1` rewrites
 //! `fixtures/themes/golden/documents/<theme id>.json` after an intended

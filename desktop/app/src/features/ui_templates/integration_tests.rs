@@ -446,3 +446,39 @@ fn nested_drawer_document_only_pack_leaves_chat_and_preview_controls_alone() {
     assert!(bad.errors.contains_key("reader"));
     assert!(Arc::ptr_eq(&bad.bundles["reader"].skin, skin));
 }
+
+#[test]
+fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
+    let shipped = presets::catalog().unwrap();
+    let mut store = TemplateStore::default();
+    presets::add_missing(&mut store.catalog, &shipped);
+    assert_eq!(store.styles().len(), 6);
+    for style in store.styles() {
+        assert!(style.colors && style.themed);
+        let bundle = &store.catalog.bundles[&style.id];
+        assert!(bundle.dark.is_some());
+        let palette = bundle.family.as_ref().unwrap();
+        assert_eq!(palette.themes.len(), 2);
+        assert_ne!(palette.themes[0].style, palette.themes[1].style);
+        assert_eq!(bundle.skin.layouts.len(), official().layouts.len());
+    }
+    let poster = shipped.bundles["poster"].family.clone().unwrap();
+    let registry = po_theme::Registry::with_installed(vec![poster]);
+    assert_eq!(
+        registry
+            .resolve("style:poster", po_theme::Appearance::Light)
+            .0
+            .style
+            .agent_sidebar
+            .packed(),
+        0xffda39ff
+    );
+    assert!(shipped.bundles["paper"].skin.art.contains_key("chat"));
+    assert!(shipped.packages.contains_key("soda"));
+    let mut user = Catalog::default();
+    user.bundles
+        .insert("soda".into(), shipped.bundles["studio"].clone());
+    presets::add_missing(&mut user, &shipped);
+    assert!(!user.packages.contains_key("soda"));
+    assert!(user.bundles["soda"] == shipped.bundles["studio"]);
+}

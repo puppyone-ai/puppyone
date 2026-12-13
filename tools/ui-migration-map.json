@@ -95,7 +95,7 @@
         "src/features/themes/builtin/default-warm/theme.css"
       ],
       "targets": [
-        "assets/themes/builtin",
+        "src/themes/builtin/neutral.rs",
         "src/themes/registry.rs",
         "src/themes/resolve.rs",
         "src/themes/tokens.rs",
@@ -108,7 +108,7 @@
         "test:every_built_in_theme_gives_every_key_a_colour",
         "test:the_web_fallback_is_neutral"
       ],
-      "remaining": "The five built-in themes are po-theme JSON families (assets/themes/builtin/*.json, one token table in src/themes); the tokens.css semantic layer is projected into Theme. web-ui/styles/fallback-theme.generated.css is generated from Neutral (export::fallback_css). Forced-colours mode does not occur on macOS (Chromium only enters it under Windows high contrast)."
+      "remaining": "Five typed Rust palettes drive native UI and the one-way fallback for embedded web pages. Forced colours depend on operating system support."
     },
     {
       "name": "Installed Sub Themes",
@@ -119,21 +119,17 @@
       ],
       "targets": [
         "src/features/sub_theme_catalog.rs",
-        "src/platform/themes/mod.rs",
-        "src/platform/themes/folder.rs",
-        "src/platform/themes/legacy/mod.rs",
-        "src/platform/themes/legacy/reader.rs",
-        "src/themes/file.rs",
-        "assets/themes/README.md",
-        "assets/themes/schema/v1.json",
-        "fixtures/themes/oracle.json"
+        "src/features/ui_templates/load.rs",
+        "src/features/ui_templates/studio/workspace.rs",
+        "src/template_theme.rs",
+        "src/themes/author.rs"
       ],
       "evidence": [
-        "test:new_themes_are_numbered_and_read_without_a_problem",
-        "test:installed_themes_resolve_per_mode_and_paint",
+        "test:invalid_package_theme_keeps_the_entire_previous_style",
+        "test:shipped_rust_presets_use_the_regular_loader_and_can_be_overridden",
         "test:the_theme_menu_lists_the_mode_and_checks_the_effective_theme"
       ],
-      "remaining": "Installed themes are JSON files in the Themes Folder (po-theme format, theme.schema.json kept current, problems listed in Settings › Appearance); + writes custom-theme[-n].json. CSS Sub Themes of earlier versions are converted once (platform::themes::legacy, the product's reader and its oracle over fixtures/themes/folder) and their CSS moved to css-backup/; the conversion is removed one release later."
+      "remaining": "The author supplies theme.rs and GPUI Styled modules. The client accepts compiled data and images. Legacy theme folders are left intact and are no longer scanned."
     },
     {
       "name": "Typography scale and roles",

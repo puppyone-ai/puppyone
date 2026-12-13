@@ -133,7 +133,7 @@ v0.4.4 收尾（`f677bd014`）：
   - 引用附件（G-6）：工作区内是活引用，每次发送重新校验并读取；工作区外的文件复制成私有快照（SHA-256，归属单个对话，去重，30 分钟过期，移除或关闭对话即撤销，清理已退出进程的暂存目录）；上限 32 个，单个和总计各 25 MB。
   - 编辑器外框像素（E-5 部分）：新增 `md-menu`、`csv-menu`、`md-source`、`md-find` 四个用例；删掉了产品里没有的“拆分编辑器”菜单项。
   - Header 功能引导（S-5 部分）：移植 `useHeaderCoachmarks`。Agent 入口每次进入项目时引导；Changes 在第一次出现本地改动时引导，排在 Agent 之后。打开对应面板即算确认，确认结果持久保存，并从 Electron 的 `puppyone.desktop.headerCoachmarks.v1` 导入。缺 Esc 关闭和像素对比。
-  - 子主题（S-14）：`platform::themes` 移植产品的主题服务（Themes 文件夹、单文件 / `theme.css` 目录 / `theme.json` 包、全部契约与编译检查）。用产品自己的服务跑 `fixtures/themes/folder` 生成 oracle，原生结果的主题和诊断与之完全一致。安装主题的 Application 目标叠在 Neutral 上投影为原生调色板；内置主题的投影与 `assets/themes.json` 逐字节相同。浅色和深色分别记住所选主题；缺失或不兼容时画 Neutral。外观页：已安装主题、缺失主题项、打开 Themes 文件夹、添加主题（生成 `custom-theme` 并选中）、内容字体覆盖提示、目录错误与加载问题。菜单栏 Theme 菜单（单选项、打开 Themes 文件夹）。只有 Application 目标原生绘制：Markdown/CSV 目标仍按 Neutral 显示（属于附录 B 的原生编辑器）；`@media`/`@supports` 只校验不求值。产品的“调色板”是界面风格（Windows XP）的属性，随界面风格放在 P3（D-6）；强制颜色模式只在 Windows 高对比度下出现，macOS 不适用。2026-12-12 起主题改为 po-theme 的 JSON 文件（`assets/themes/builtin/*.json`、Themes 文件夹里的 `.json`），旧 CSS 主题由 `platform::themes::legacy` 转换一次；上面描述的是迁移前的 CSS 主题服务。
+  - 子主题（S-14）已并入 Rust 风格。官方配色在 `core/theme/src/themes/builtin/`，自定义配色在模板根目录的 `theme.rs`，布局使用 GPUI Styled。预览工具导出亮暗两套数据，桌面只载入成品。旧主题文件保留在磁盘上，应用不再读取。
 （第一轮记录）仍未完成：HTML/Office/音视频/数据库/Context Map/App 预览查看器；代码编辑器装饰与冲突横幅；Cloud 全部界面；各处像素对比流程；右侧栏、设置与账户付费的剩余项。完整清单与状态见桌面迁移清单第 2 版。
 
 ### 0.6 2026-11-04 对齐批次（基准 qubits@671143f2a）
@@ -205,7 +205,7 @@ v0.4.4 收尾（`f677bd014`）：
 
 ## 1. 基础设施
 
-- [x] S1 样式 token：`theme.rs` 从 5 个内置主题包（`assets/themes/builtin/*.json`，po-theme）+ `tokens.css` 语义层公式构建；控件几何、UI 字号角色随三档尺度变化。证据：`semantic_tokens_follow_the_web_formulas`、`medium_literals_follow_the_product_role_table`
+- [x] S1 样式 token：`theme.rs` 从 5 个内置 Rust 配色（`core/theme/src/themes/builtin/*.rs`，po-theme）和语义层公式构建；控件几何、UI 字号角色随三档尺度变化。证据：`semantic_tokens_follow_the_web_formulas`、`medium_literals_follow_the_product_role_table`
 - [x] S2 样式原语：组件库 `src/ui/components/`（SidebarRow/SidebarGroup、Settings 行/开关/分段/下拉/按钮、IconButton + tooltip、Menu/PopoverMenu、Dialog）与 `src/ui/loading/`（rounded / dither mark、placeholder）
 - [x] S3 本地化：加入 `source-control` 命名空间；ICU 子集覆盖目录实际用到的 `{arg}`、`number`、`plural`（含 `=N`、`#`），`select` 后来在 S-17 补上；全局当前语言 + `localization::spawn` 让工作线程继承语言。证据：`icu_subset_matches_product_catalog_usage`、`workers_inherit_the_spawning_locale`
 - [x] S4 图标：七种产品语义从真实 `PRODUCT_ICONS` 注册表导入；`Icon::product(ProductIcon)` 是视图入口，兼容名称仅在素材层归并；通用 Lucide 保留。证据：`product_registry_is_exhaustive_and_preserves_geometry`、`referenced_icons_exist` 与 UI 边界审计

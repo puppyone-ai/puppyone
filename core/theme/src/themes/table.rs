@@ -9,7 +9,7 @@ use crate::file::Appearance;
 
 section! {
     /// Everything the table viewer reads, for one theme and appearance.
-    Table {
+    Table, TableOverrides {
         surface_background: Color = "surface.background",
         surface_color: Color = "surface.color",
         selection_bg: Color = "selection.bg",

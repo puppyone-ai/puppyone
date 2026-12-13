@@ -69,16 +69,40 @@ impl TranscriptModel {
             .iter()
             .any(|segment| matches!(segment, PromptPart::Mention { .. }));
         let lang = markdown::language(&text);
+        // The template's message body styles the bubble itself: its frame,
+        // ink and typeface. Unset values keep the native bubble.
+        let face = self
+            .skin
+            .root(po_ui_templates::surface::Region::UserMessage)
+            .find(po_ui_templates::surface::Slot::Body)
+            .map(|n| n.paint.clone())
+            .unwrap_or_default();
+        let ink = face.ink().map(gpui::rgba).unwrap_or(a.text);
+        let face_key =
+            face.family().unwrap_or_default().to_owned() + if face.italic() { "/i" } else { "" };
         let font = Font {
-            family: crate::theme::sans().into(),
+            weight: face
+                .weight()
+                .map(|w| FontWeight(f32::from(w)))
+                .unwrap_or(FontWeight::NORMAL),
+            family: face
+                .family()
+                .map(|f| SharedString::from(f.to_owned()))
+                .unwrap_or_else(|| crate::theme::sans().into()),
+            style: if face.italic() {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
             fallbacks: Some(crate::ui::fonts::fallbacks_for(
                 crate::typography::fonts::Category::Sans,
                 Some(lang.as_ref()),
             )),
             ..Font::default()
         };
-        let content_size = m.left.content;
-        let line_height = content_size * 1.65;
+        let content_size = face.font_px().map(f32::from).unwrap_or(m.left.content);
+        let line_height = face.line_px().map(f32::from).unwrap_or(content_size * 1.65);
+        let face_key = format!("{face_key}:{content_size}:{line_height}:{}", font.weight.0);
         let body: AnyElement = if !has_mentions {
             // Plain text lives in a single bounded selectable block so GPUI's
             // line wrapper wraps long paths, spaces, CJK, and explicit newlines
@@ -87,12 +111,12 @@ impl TranscriptModel {
                 div().into_any_element()
             } else {
                 RichText::plain(
-                    SharedString::from(format!("user-msg:{}", part.id)),
+                    SharedString::from(format!("user-msg:{}{face_key}", part.id)),
                     text.clone(),
                     font,
                     content_size,
                     line_height,
-                    a.text,
+                    ink,
                     WhiteSpace::Normal,
                 )
                 .cache_width(cache_width)
@@ -118,12 +142,15 @@ impl TranscriptModel {
                     PromptPart::Text(piece) if !piece.is_empty() => row.child(
                         div().min_w_0().max_w_full().whitespace_normal().child(
                             RichText::plain(
-                                SharedString::from(format!("user-msg:{}:{seg_idx}", part.id)),
+                                SharedString::from(format!(
+                                    "user-msg:{}:{seg_idx}{face_key}",
+                                    part.id
+                                )),
                                 piece,
                                 font.clone(),
                                 content_size,
                                 line_height,
-                                a.text,
+                                ink,
                                 WhiteSpace::Normal,
                             )
                             .cache_width(cache_width)
@@ -183,6 +210,7 @@ impl TranscriptModel {
                 a.user_message_surface
             })
             .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
+            .when(!is_teammate, |d| face.frame().apply(d, false))
             .when(!media.is_empty(), |d| {
                 d.child(
                     h_flex()

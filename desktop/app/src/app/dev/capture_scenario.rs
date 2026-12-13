@@ -100,6 +100,8 @@ enum Step {
     SidebarLayout(crate::features::settings::LeftSidebarLayout),
     /// Select an installed, validated data pack. Captures never compile source.
     WorkbenchTemplate(String),
+    /// `sidebar-template:<package>/<view>`: an installed sidebar view.
+    SidebarTemplate(String, String),
     /// `hidden-header`: the window without the Header (experimental).
     HiddenHeader,
     /// The pointer moved to a window point.
@@ -263,6 +265,10 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "pack" => Step::Pack(arg.trim().to_owned()),
                 "mode" => Step::Mode(arg.trim() == "dark"),
                 "workbench-template" => Step::WorkbenchTemplate(arg.trim().to_owned()),
+                "sidebar-template" => {
+                    let (package, view) = arg.trim().split_once('/')?;
+                    Step::SidebarTemplate(package.to_owned(), view.to_owned())
+                }
                 // `sidebar-layout:<default|computer_rail|computer_grid|machine_sections|two_line>`.
                 "sidebar-layout" => Step::SidebarLayout(
                     serde_json::from_value(serde_json::Value::String(arg.trim().to_owned()))
@@ -833,6 +839,14 @@ impl Shell {
             Step::WorkbenchTemplate(name) => self.prefs.store.update(cx, |p, cx| {
                 p.change(
                     |p| p.experimental.workbench_template = Some(name.clone()),
+                    cx,
+                )
+            }),
+            Step::SidebarTemplate(package, view) => self.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_template = Some((package.clone(), view.clone()))
+                    },
                     cx,
                 )
             }),

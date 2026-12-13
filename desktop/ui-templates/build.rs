@@ -13,8 +13,22 @@ fn main() {
     println!("cargo:rustc-env=SIDEBAR_AUTHOR_DIR={}", dir.display());
     println!("cargo:rerun-if-changed=src/areas.rs");
     let areas = areas::AREAS;
-    let multi = areas.iter().any(|area| dir.join(area).is_dir());
+    let theme = dir.join("theme.rs");
+    let multi = theme.is_file() || areas.iter().any(|area| dir.join(area).is_dir());
     let mut code = format!("const MULTI:bool={multi};\n");
+    let theme_fn = if theme.exists() {
+        assert!(
+            theme.is_file() && !theme.is_symlink(),
+            "theme.rs must be a local file"
+        );
+        code.push_str(&format!("#[path={theme:?}] mod author_theme;\n"));
+        "Some(author_theme::theme)"
+    } else {
+        "None"
+    };
+    code.push_str(&format!(
+        "const THEME:Option<fn(&mut po_ui_templates::theme::Theme)>={theme_fn};\n"
+    ));
     let (mut entries, mut surfaces) = (String::new(), String::new());
     for &area in areas {
         if !multi && area != "agent_sidebar" {

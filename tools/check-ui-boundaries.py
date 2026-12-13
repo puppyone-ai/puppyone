@@ -386,10 +386,7 @@ for path in (root / 'src').rglob('*.rs'):
             errors.append(f"{path.relative_to(root)}: names the retired {token} (v0.4.4)")
 # Style system: `theme.rs` is the only colour source (the active theme as
 # po-theme resolved it) and `file_bench/tokens.rs` the document viewers';
-# `themes` (po-theme, core/theme) reads and resolves the JSON themes;
-# `platform/themes` writes starter themes and converts CSS themes of earlier
-# versions; everything else reads `Theme` or token fields. Test fixtures may
-# spell out the colours they assert.
+# Native colours and document defaults are defined by the Rust theme crate.
 colour_literal = re.compile(r"\b(?:rgb|rgba|hsla|hsl)\s*\(|\b(?:Rgba|Hsla)\s*\{\s*[rh]\s*:|\"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\"")
 colour_sources = {root / 'src/theme.rs', root / 'src/file_bench/tokens.rs'}
 for path in (root / 'src').rglob('*.rs'):
@@ -401,11 +398,12 @@ for path in (root / 'src').rglob('*.rs'):
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if colour_literal.search(line) and not line.lstrip().startswith('//'):
             errors.append(f'{path.relative_to(root)}:{number}: colour literal outside theme.rs')
-# Themes are po-theme JSON (`assets/themes/builtin/*.json`): no CSS theme
-# ships, and desktop code reads typed fields, never a `--po-*` name (web
-# content gets its variables from `po_theme::export`). Tests may name them.
-for css_file in sorted((real_root / 'assets/themes').rglob('*.css')):
-    errors.append(f'{css_file.relative_to(real_root).as_posix()}: a CSS theme file (themes are JSON)')
+# Rust is the single authoring surface. JSON is only generated package data.
+for folder in ['assets/themes','core/theme/src/themes/builtin','desktop/ui-templates/examples']:
+    for path in sorted((real_root / folder).rglob('*')):
+        if path.is_file() and path.suffix in {'.css', '.json'}:
+            errors.append(f'{path.relative_to(real_root).as_posix()}: native style sources must use Rust')
+
 for path in sorted((real_root / 'desktop').rglob('*.rs')):
     relative = path.relative_to(real_root)
     if path.name == 'tests.rs' or path.name.endswith('_tests.rs') or 'tests' in relative.parts:

@@ -341,10 +341,8 @@ impl Shell {
         .detach();
         cx.observe_window_appearance(window, |s, w, cx| s.apply_appearance(w, cx))
             .detach();
-        if let Some(catalog) = crate::features::sub_theme_catalog::global(cx) {
-            cx.observe_in(&catalog, window, |s, _, w, cx| s.apply_appearance(w, cx))
-                .detach();
-        }
+        let styles = crate::features::ui_templates::global(cx);
+        cx.observe_in(&styles, window, |s, _, w, cx| s.apply_appearance(w, cx)).detach();
         cx.observe_window_bounds(window, Self::window_bounds_changed)
             .detach();
         cx.observe_window_activation(window, Self::window_activated)

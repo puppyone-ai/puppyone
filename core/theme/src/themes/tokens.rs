@@ -17,6 +17,19 @@ macro_rules! style_tokens {
         /// Theme-file keys of [`Style`], in table order.
         pub const STYLE_KEYS: &[&str] = &[$($key,)*];
 
+        impl<C> Default for Style<Option<C>> {
+            fn default() -> Self {
+                Self { $($field: None,)* }
+            }
+        }
+
+        impl<C> Style<Option<C>> {
+            pub(crate) fn overrides(self, color: &impl Fn(C) -> Color) -> Vec<(usize, Color)> {
+                [$(self.$field,)*].into_iter().enumerate()
+                    .filter_map(|(i, v)| v.map(|v| (i, color(v)))).collect()
+            }
+        }
+
         impl Style {
             /// From one colour per key, in table order.
             pub(crate) fn from_slots(slots: &[Color; STYLE_KEYS.len()]) -> Self {
@@ -65,6 +78,8 @@ style_tokens! {
     inset: "inset",
     header: "header",
     sidebar: "sidebar",
+    agent_sidebar: "agent.sidebar",
+    user_bubble: "user.bubble",
     control: "control",
     control_hover: "control.hover",
     text: "text",
@@ -193,7 +208,11 @@ mod unit_tests {
             let web = css_var(key);
             let back = web.trim_start_matches("--po-").replace('-', ".");
             assert_eq!(&back, key);
-            assert!(key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.'), "{key}");
+            assert!(
+                key.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.'),
+                "{key}"
+            );
         }
     }
 }

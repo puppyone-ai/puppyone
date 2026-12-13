@@ -16,6 +16,7 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, studio_skin};
 mod load;
 mod parts;
+mod presets;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
 pub(crate) use skin::{Skin, Style, background, official};
@@ -101,6 +102,7 @@ pub struct TemplateStore {
     studio: studio::Studio,
     error: Option<String>,
     _monitor: Option<gpui::Task<()>>,
+    scanned: bool,
 }
 struct Handle(Entity<TemplateStore>);
 impl Global for Handle {}
@@ -112,9 +114,42 @@ pub(crate) fn install_for_test(cx: &mut App, root: &std::path::Path) {
             .refresh(root, &s.catalog)
             .unwrap()
             .unwrap();
+        s.register_themes();
         cx.notify();
     });
 }
+
+#[cfg(feature = "dev-capture")]
+pub(crate) fn settled(cx: &App) -> bool {
+    cx.try_global::<Handle>()
+        .is_none_or(|h| h.0.read(cx).scanned)
+}
+/// Files keeps its own appearance when an Agent style is selected.
+pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
+    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
+        return None;
+    }
+    let store = cx.try_global::<Handle>()?.0.read(cx);
+    let id = if store.studio.previewing()
+        && store
+            .catalog
+            .bundles
+            .get(studio::ID)
+            .is_some_and(|b| b.themed)
+    {
+        studio::ID
+    } else {
+        prefs.experimental.workbench_template.as_deref()?
+    };
+    store
+        .catalog
+        .bundles
+        .get(id)?
+        .family
+        .as_ref()
+        .map(|f| f.id.clone())
+}
+
 pub fn global(cx: &mut App) -> Entity<TemplateStore> {
     if let Some(handle) = cx.try_global::<Handle>() {
         return handle.0.clone();
@@ -150,6 +185,16 @@ fn directory() -> PathBuf {
 }
 
 impl TemplateStore {
+    fn register_themes(&self) {
+        let families = self
+            .catalog
+            .bundles
+            .values()
+            .filter_map(|b| b.family.clone())
+            .collect();
+        crate::theme::set_installed(families);
+    }
+
     fn views(&self, id: &str) -> Option<&Views> {
         if self.dark
             && let Some((views, _)) = self.catalog.bundles.get(id).and_then(|b| b.dark.as_ref())
@@ -227,6 +272,7 @@ impl TemplateStore {
         self._monitor = Some(cx.spawn(async move |this, cx| {
             let mut revision = watch::Revision::default();
             let mut previous = Catalog::default();
+            let shipped = cx.background_spawn(async { presets::catalog() }).await;
             loop {
                 let (next_revision, last, result) = cx
                     .background_spawn({
@@ -243,17 +289,25 @@ impl TemplateStore {
                     let error = match update {
                         Ok(next) => {
                             previous = next;
-                            None
+                            if let Ok(defaults) = &shipped {
+                                presets::add_missing(&mut previous, defaults);
+                            }
+                            shipped.as_ref().err().cloned()
                         }
                         Err(message) => {
                             revision = watch::Revision::default();
+                            if let Ok(defaults) = &shipped {
+                                presets::add_missing(&mut previous, defaults);
+                            }
                             Some(message)
                         }
                     };
                     if this
                         .update(cx, |s, cx| {
-                            if s.catalog != previous || s.error != error {
+                            if !s.scanned || s.catalog != previous || s.error != error {
+                                s.scanned = true;
                                 s.catalog = previous.clone();
+                                s.register_themes();
                                 s.error = error;
                                 cx.notify();
                             }

@@ -1,6 +1,4 @@
-//! Agent Chat theme contract (`desktop-agent/ui/styles/theme.css`): semantic
-//! roles derived from the product theme. Chat lives in the right sidebar, so
-//! `--agent-canvas` is `--po-surface-auxiliary`.
+//! Native Agent chat colours, including the current style’s user bubble.
 use crate::theme::{Theme, alpha, mix};
 use gpui::{Rgba, rgb};
 
@@ -117,7 +115,7 @@ impl AgentTheme {
             // Distinct neutral pill for the person's own sent messages so
             // self-authored turns stand out immediately from assistant prose
             // and quieter code/tool blocks across light and dark themes.
-            user_message_surface: Self::user_bubble_surface(t, canvas, text),
+            user_message_surface: Self::user_bubble_surface(t, canvas),
             inline_code_surface: Self::chat_tint(t, canvas, text),
             row_hover: alpha(t.hover, 0.86),
             // Tool steps are quiet process logs beneath the conversation:
@@ -165,12 +163,14 @@ impl AgentTheme {
         }
     }
 
-    /// Clearly legible neutral pill fill for the person's own sent messages
-    /// (~-17–18/255 in light, ~+19–23/255 in dark), derived directly from the
-    /// active theme's `text`/`canvas` hue family so user turns never wash out
-    /// into the background.
-    fn user_bubble_surface(t: &Theme, canvas: Rgba, text: Rgba) -> Rgba {
-        mix(text, canvas, if t.dark { 0.10 } else { 0.085 })
+    /// The person's own sent messages: the theme's user bubble tint over the
+    /// chat surface. The official theme washes its text colour over it
+    /// (~-17–18/255 in light, ~+19–23/255 in dark), so user turns never wash
+    /// out into the background.
+    fn user_bubble_surface(t: &Theme, canvas: Rgba) -> Rgba {
+        // user bubble tint laid over the surface hosting the chat.
+        let bubble = t.user_bubble;
+        mix(Rgba { a: 1., ..bubble }, canvas, bubble.a)
     }
 
     /// Whisper-quiet neutral tint in the sidebar's exact hue family so code

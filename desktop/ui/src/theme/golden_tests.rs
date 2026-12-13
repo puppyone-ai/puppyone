@@ -1,8 +1,7 @@
 //! Golden sample of every built-in theme's native palette. Each theme and
 //! mode records the `Theme` the app paints with (plain, and adapted for the
 //! ADE View) and the `--po-*` values handed to web content. It was taken
-//! from the CSS pipeline, and the JSON themes reproduced it exactly; that
-//! pipeline is gone, so the sample now guards against drift.
+//! before the Rust migration. Additional roles are recorded alongside it.
 //!
 //! `PUPPYONE_UPDATE_THEME_GOLDEN=1` rewrites `fixtures/themes/golden/palette.json`
 //! after an intended change.
@@ -31,6 +30,8 @@ fn fields(t: &Theme) -> Map<String, Value> {
         agent_stage: _,
         header,
         sidebar,
+        agent_sidebar,
+        user_bubble,
         canvas,
         panel,
         panel_raised,
@@ -103,9 +104,11 @@ fn fields(t: &Theme) -> Map<String, Value> {
         presentation,
     } = file;
     let mut out = Map::new();
-    let named: [(&str, Rgba); 69] = [
+    let named: [(&str, Rgba); 71] = [
         ("header", header),
         ("sidebar", sidebar),
+        ("agent_sidebar", agent_sidebar),
+        ("user_bubble", user_bubble),
         ("canvas", canvas),
         ("panel", panel),
         ("panel_raised", panel_raised),
@@ -269,6 +272,9 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
             for section in ["palette", "ade"] {
                 let want_s = objects(&sections[section]);
                 let got_s = got_modes.get(&mode).map(|m| objects(&m[section])).unwrap_or_default();
+                for name in got_s.keys().filter(|key| !want_s.contains_key(*key)) {
+                    out.push(format!("{id} {mode} {section}.{name}: missing from sample"));
+                }
                 for (name, color) in &want_s {
                     match got_s.get(name) {
                         Some(g) if close(color, g) => {}
@@ -279,6 +285,9 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
             }
             let want_w = objects(&sections["webview"]);
             let got_w = got_modes.get(&mode).map(|m| objects(&m["webview"])).unwrap_or_default();
+            for name in got_w.keys().filter(|key| !want_w.contains_key(*key)) {
+                out.push(format!("{id} {mode} webview.{name}: missing from sample"));
+            }
             for (name, value) in &want_w {
                 let as_color = |v: &Value| css_channels(v.as_str().unwrap_or_default());
                 match got_w.get(name) {

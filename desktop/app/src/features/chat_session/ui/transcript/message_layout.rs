@@ -20,6 +20,9 @@ impl TranscriptModel {
         let mut body = Some(body);
         let children = parts::children(root, |n| {
             Some(match n.slot {
+                // A user message's body paint is the bubble's own (see
+                // `render_user_message`), never a second frame around it.
+                Slot::Body if region == Region::UserMessage => body.take()?,
                 Slot::Body => parts::decorate(n, body.take()?),
                 Slot::Actions => actions.bar.take()?,
                 Slot::Timestamp => actions.timestamp.take()?,

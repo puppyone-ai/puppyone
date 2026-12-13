@@ -6,6 +6,14 @@ use tar::{Builder, Header};
 
 pub fn pack() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // These are exporter outputs. The app only decodes data, even for our
+    // own presets. The editable sources travel separately in the author kit.
+    let presets = root.join("assets/ui-templates/presets");
+    println!("cargo:rerun-if-changed={}", presets.display());
+    let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("style-presets.tar.gz");
+    let mut packages = Builder::new(GzEncoder::new(fs::File::create(out)?, Compression::fast()));
+    collect(&mut packages, &presets, Path::new(""))?;
+    packages.into_inner()?.finish()?;
     let file =
         fs::File::create(Path::new(&env::var_os("OUT_DIR").unwrap()).join("template-kit.tar.gz"))?;
     let mut archive = Builder::new(GzEncoder::new(file, Compression::fast()));
@@ -20,7 +28,7 @@ pub fn pack() -> io::Result<()> {
         .next()
         .unwrap();
     let mut toml = format!(
-        "[workspace]\nmembers = [\"desktop/ui-templates\"]\nresolver = \"3\"\n[workspace.package]{versions}\n[profile.dev]\ndebug = 0\n\n[patch.crates-io]\n"
+        "[workspace]\nmembers = [\"desktop/ui-templates\", \"core/theme\"]\nresolver = \"3\"\n[workspace.package]{versions}\n[profile.dev]\ndebug = 0\n\n[patch.crates-io]\n"
     );
     for line in workspace
         .lines()
@@ -34,6 +42,9 @@ pub fn pack() -> io::Result<()> {
         "Cargo.lock",
         "LICENSE",
         "assets/ui-templates/official",
+        "core/theme/Cargo.toml",
+        "core/theme/src",
+        "desktop/ui-templates/examples/presets",
         "desktop/ui-templates/Cargo.toml",
         "desktop/ui-templates/build.rs",
         "desktop/ui-templates/src",

@@ -1,7 +1,7 @@
 //! Colours: sRGB with straight (not premultiplied) alpha, channels 0–1.
 
 /// One sRGB colour.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Color {
     pub r: f32,
     pub g: f32,
@@ -10,7 +10,21 @@ pub struct Color {
 }
 
 impl Color {
-    pub const TRANSPARENT: Self = Self { r: 0., g: 0., b: 0., a: 0. };
+    /// Straight-alpha sRGB in 0xRRGGBBAA order.
+    pub fn from_packed(value: u32) -> Self {
+        let [r, g, b, a] = value.to_be_bytes().map(|c| c as f32 / 255.);
+        Self { r, g, b, a }
+    }
+    pub fn packed(self) -> u32 {
+        u32::from_be_bytes(self.bytes())
+    }
+
+    pub const TRANSPARENT: Self = Self {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.,
+    };
 
     /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
     pub fn parse_hex(text: &str) -> Option<Self> {

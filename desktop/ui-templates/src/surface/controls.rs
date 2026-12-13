@@ -489,7 +489,7 @@ impl Node {
         let group = matches!(self.slot, Column | Row);
         let surface = self.slot.fills_page() || matches!(self.slot, Body | ActivityBody);
         let root = d == 0;
-        let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator);
+        let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator | Body);
         let p = &self.paint;
         p.height(ink, 0)?;
         if d > 4

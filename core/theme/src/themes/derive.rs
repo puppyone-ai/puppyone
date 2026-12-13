@@ -26,12 +26,20 @@ const SHARED: &[(&str, Rule)] = &[
     ("shell.divider", Mix("text", 0.10, None, 0.90)),
     ("sidebar.divider", Mix("text", 0.075, None, 0.925)),
     ("header.divider", Same("shell.divider")),
-    ("text.selection.inactive.bg", Mix("text.selection.bg", 0.55, None, 0.45)),
+    (
+        "text.selection.inactive.bg",
+        Mix("text.selection.bg", 0.55, None, 0.45),
+    ),
     ("terminal.selection", Same("text.selection.bg")),
-    ("terminal.selection.inactive", Same("text.selection.inactive.bg")),
+    (
+        "terminal.selection.inactive",
+        Same("text.selection.inactive.bg"),
+    ),
 ];
 
 const LIGHT: &[(&str, Rule)] = &[
+    ("agent.sidebar", Mix("sidebar", 0.4, Some("canvas"), 0.6)),
+    ("user.bubble", Mix("text", 0.085, None, 0.915)),
     ("project.card.tab", Mix("inset", 0.52, Some("panel"), 0.48)),
     ("project.card.hover.bg", Same("overlay")),
     ("text.selection.bg", Mix("accent", 0.22, None, 0.78)),
@@ -39,10 +47,18 @@ const LIGHT: &[(&str, Rule)] = &[
 ];
 
 const DARK: &[(&str, Rule)] = &[
+    ("agent.sidebar", Same("sidebar")),
+    ("user.bubble", Mix("text", 0.10, None, 0.9)),
     ("header", Same("surface.chrome")),
     ("sidebar", Same("surface.chrome")),
-    ("project.card.tab", Mix("panel.raised", 0.84, Some("canvas"), 0.16)),
-    ("project.card.hover.bg", Mix("panel", 0.94, Some("text"), 0.06)),
+    (
+        "project.card.tab",
+        Mix("panel.raised", 0.84, Some("canvas"), 0.16),
+    ),
+    (
+        "project.card.hover.bg",
+        Mix("panel", 0.94, Some("text"), 0.06),
+    ),
     ("text.selection.bg", Mix("accent", 0.28, None, 0.72)),
     ("tree.guide", Mix("sidebar", 0.90, Some("text"), 0.10)),
 ];
@@ -61,13 +77,17 @@ pub fn rule(key: &str, appearance: Appearance) -> Option<Rule> {
 
 /// Every key some rule reads or writes, for the table's self-check.
 pub fn keys() -> impl Iterator<Item = &'static str> {
-    SHARED.iter().chain(LIGHT).chain(DARK).flat_map(|(key, rule)| {
-        let read: [Option<&'static str>; 2] = match rule {
-            Same(k) => [Some(k), None],
-            Mix(a, _, b, _) => [Some(a), *b],
-        };
-        std::iter::once(*key).chain(read.into_iter().flatten())
-    })
+    SHARED
+        .iter()
+        .chain(LIGHT)
+        .chain(DARK)
+        .flat_map(|(key, rule)| {
+            let read: [Option<&'static str>; 2] = match rule {
+                Same(k) => [Some(k), None],
+                Mix(a, _, b, _) => [Some(a), *b],
+            };
+            std::iter::once(*key).chain(read.into_iter().flatten())
+        })
 }
 
 /// Evaluate `rule` with `get` reading other colours.

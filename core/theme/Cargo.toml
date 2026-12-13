@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Themes: one token table, JSON theme files, resolution for every platform (no GPUI)"
+description = "Themes: one token table, typed Rust overrides, resolution for every platform (no GPUI)"
 
 [lib]
 doctest = false
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
+serde = {version="1",features=["derive"]}

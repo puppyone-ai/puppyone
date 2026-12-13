@@ -1,6 +1,6 @@
 //! What the document viewers paint with: the active theme's colours and its
 //! `markdown` and `table` sections at the reading text scale (po-theme;
-//! `assets/themes/builtin/*.json`), plus what each viewer binds on its
+//! `core/theme/src/themes/builtin/*.rs`), plus what each viewer binds on its
 //! editable tables. Colours are GPUI's; lengths keep their unit
 //! (`po_theme::Length`), so an `em` resolves against the font size of the
 //! element that uses it.

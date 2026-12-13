@@ -461,7 +461,7 @@ fn legacy_surface_theme(value: Option<&str>) -> Option<String> {
         .collect();
     (ids.len() == 3
         && ids.iter().all(|id| *id == ids[0])
-        && ids[0] != crate::platform::themes::folder::LEGACY_CUSTOM_THEME_ID)
+        && ids[0] != crate::platform::LEGACY_CUSTOM_THEME_ID)
         .then(|| ids[0].clone())
 }
 

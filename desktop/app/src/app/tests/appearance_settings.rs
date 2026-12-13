@@ -2,7 +2,7 @@
 //! hiding file icons hides only file glyphs and keeps their slot
 //! (`file-icons.css`), folders keep their disclosure, the File icons choice
 //! exists only once a second icon theme is registered, and the theme row
-//! offers the variants, the Themes Folder and a new theme.
+//! offers Rust styles, variants and local preview.
 use super::*;
 use crate::features::settings::{Page, PreferencesStore};
 use core::prelude::v1::test;
@@ -259,6 +259,17 @@ fn template_studio_switches_existing_views_when_the_window_appearance_changes(
             .export(Region::FileMarkdown)
             .unwrap();
         md.root.paint.background = Some(paper);
+        b.theme = Some(po_ui_templates::for_appearance(paper == 0x141027ff, || {
+            po_ui_templates::theme::Snapshot::capture(|t| {
+                let color = if po_ui_templates::is_dark() {
+                    0x141027ff
+                } else {
+                    0xfffbf4ff
+                };
+                t.style.agent_sidebar = Some(gpui::rgba(color));
+            })
+            .unwrap()
+        }));
         b.templates.insert(Region::FileMarkdown, md);
         b
     };
@@ -286,6 +297,7 @@ fn template_studio_switches_existing_views_when_the_window_appearance_changes(
         prefs.update(cx, |s, cx| {
             s.change(
                 |p| {
+                    p.workspace_view = crate::features::settings::WorkspaceView::Agent;
                     p.theme_mode = mode;
                     p.experimental.workbench_template = Some("ink".into());
                 },
@@ -301,5 +313,19 @@ fn template_studio_switches_existing_views_when_the_window_appearance_changes(
                 .background
         });
         assert_eq!(paper, Some(expected));
+        assert_eq!(crate::theme::pack_id(), "style:ink");
+        let menu = crate::features::sub_theme_catalog::theme_menu(|key| key.to_owned().into());
+        assert!(matches!(&menu.items[0], gpui::MenuItem::Submenu(group) if group.disabled));
+        let palette = cx.update(|_, cx| cx.palette());
+        assert_eq!(palette.sidebar, gpui::rgba(expected));
     }
+    prefs.update(cx, |s, cx| {
+        s.change(
+            |p| p.workspace_view = crate::features::settings::WorkspaceView::Files,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(crate::theme::pack_id(), crate::theme::DEFAULT_PACK);
 }

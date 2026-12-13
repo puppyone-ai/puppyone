@@ -22492,7 +22492,7 @@
     },
     {
       "id": "sub-theme-resolution",
-      "acceptance": "The window resolves its Color Mode first and then reads the Sub Theme remembered for that mode (Light shows the light memory, Dark the dark one). A remembered Sub Theme made for another root theme, one without the effective mode's variant, one only partly declared, or one that is gone falls back to Neutral, while a compatible installed theme paints its own colours per mode; a Sub Theme id conflicting with a built-in is reported. The native theme menu lists the mode and checks the effective Sub Theme. The resolver's internal diagnostic codes are not shown by either product.",
+      "acceptance": "The window resolves light or dark mode and selects the remembered official variant, falling back to Neutral for unavailable variants. In Agent view a selected Rust style can provide both palettes. The built-in variant menu tracks the effective choice and is disabled when the package owns its colours.",
       "typescript": [
         {
           "path": "tests/architecture/appearance/styles/appearanceArchitecture.test.ts",
@@ -22527,20 +22527,20 @@
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "features::sub_theme_catalog::tests::installed_themes_resolve_per_mode_and_paint"
+          "test": "app::integration_tests::appearance_settings::template_studio_switches_existing_views_when_the_window_appearance_changes"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "features::sub_theme_catalog::tests::the_theme_menu_lists_the_mode_and_checks_the_effective_theme"
+          "test": "features::sub_theme_catalog::unit_tests::the_theme_menu_lists_the_mode_and_checks_the_effective_theme"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::the_remembered_sub_theme_follows_the_effective_color_mode"
+          "test": "app::integration_tests::appearance_settings::the_remembered_sub_theme_follows_the_effective_color_mode"
         }
       ],
-      "environment": "an installed Themes Folder catalog in memory; a test window with isolated preferences"
+      "environment": "A GPUI window with isolated preferences and an adaptive style package"
     },
     {
       "id": "dock-icon-canonical",
@@ -22728,7 +22728,7 @@
     },
     {
       "id": "appearance-settings-surface",
-      "acceptance": "Settings → Appearance as the window shows it: Show file icons is always offered, and hiding file icons hides only file glyphs while file names and folder rows keep their place (the slot stays for alignment) and the setting survives a reload; the File icons choice appears only once a second icon theme is registered; the theme row offers the variant select, then the Themes Folder and New Theme actions as named buttons.",
+      "acceptance": "Files settings preserve file icon visibility and alignment across reloads. Appearance offers a unified style picker, official colour variants, sidebar layouts and a trusted local Rust author workspace. Failed updates retain the previous valid package.",
       "typescript": [
         {
           "path": "tests/architecture/appearance/icons/fileIconVisibility.test.ts",
@@ -22759,12 +22759,12 @@
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::hidden_file_icons_keep_the_slot_and_leave_folder_disclosures"
+          "test": "app::integration_tests::appearance_settings::hidden_file_icons_keep_the_slot_and_leave_folder_disclosures"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::the_appearance_page_offers_icon_and_theme_choices_like_the_product"
+          "test": "app::integration_tests::appearance_settings::the_appearance_page_offers_icon_and_theme_choices_like_the_product"
         },
         {
           "package": "po-app",
@@ -22772,13 +22772,14 @@
           "test": "features::settings::preference_types::tests::hidden_file_icons_survive_preference_reload"
         },
         {
-          "package": "po-platform",
-          "test": "platform::themes::folder::integration_tests::new_themes_are_numbered_and_read_without_a_problem"
+          "package": "po-app",
+          "target": "puppy-one-rust",
+          "test": "features::ui_templates::studio::integration_tests::workspace_tracks_theme_source_and_never_compiles_reference_edits"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "features::sub_theme_catalog::component_tests::every_problem_reads_as_a_sentence"
+          "test": "features::ui_templates::studio::integration_tests::invalid_package_theme_keeps_the_entire_previous_style"
         }
       ],
       "environment": "a test window with isolated preferences"
@@ -46609,7 +46610,7 @@
     },
     {
       "id": "appearance-preferences-migration-and-live-runtime",
-      "acceptance": "Appearance preferences normalize retired theme IDs, migrate legacy and canonical appearance documents safely, remember Sub Themes independently per effective color mode, propagate theme/scale/file-icon/pointer-cursor changes live across open and newly opened windows, and project built-in theme palettes and local theme catalogs cleanly.",
+      "acceptance": "Migrate saved preferences, remember official colour variants per appearance, propagate changes to open and new windows and load the current Rust style with its layouts as a unit. Legacy theme sources stay outside the installed package catalog.",
       "typescript": [
         {
           "path": "tests/unit/appearance/themes/themePreferences.test.ts",
@@ -46832,8 +46833,9 @@
       ],
       "rust": [
         {
-          "package": "po-platform",
-          "test": "platform::themes::legacy::reader::integration_tests::parity_tests::the_legacy_custom_css_folder_stays_and_its_id_is_reserved"
+          "package": "po-app",
+          "target": "puppy-one-rust",
+          "test": "features::ui_templates::integration_tests::shipped_rust_presets_use_the_regular_loader_and_can_be_overridden"
         },
         {
           "package": "po-ui",
@@ -46860,22 +46862,22 @@
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::hidden_file_icons_keep_the_slot_and_leave_folder_disclosures"
+          "test": "app::integration_tests::appearance_settings::hidden_file_icons_keep_the_slot_and_leave_folder_disclosures"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::the_appearance_page_offers_icon_and_theme_choices_like_the_product"
+          "test": "app::integration_tests::appearance_settings::the_appearance_page_offers_icon_and_theme_choices_like_the_product"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::the_remembered_sub_theme_follows_the_effective_color_mode"
+          "test": "app::integration_tests::appearance_settings::the_remembered_sub_theme_follows_the_effective_color_mode"
         },
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "app::tests::appearance_settings::appearance_preferences_apply_to_the_open_window"
+          "test": "app::integration_tests::appearance_settings::appearance_preferences_apply_to_the_open_window"
         },
         {
           "package": "po-app",
@@ -46885,7 +46887,7 @@
         {
           "package": "po-app",
           "target": "puppy-one-rust",
-          "test": "features::sub_theme_catalog::component_tests::installed_themes_resolve_per_mode_and_paint"
+          "test": "app::integration_tests::appearance_settings::template_studio_switches_existing_views_when_the_window_appearance_changes"
         }
       ]
     },
@@ -66557,7 +66559,7 @@
     {
       "id": "themes-folder-service-css-retired",
       "kind": "out-of-scope",
-      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "reason": "Native styles use Rust and GPUI Styled. A trusted author tool exports validated data. The retired CSS compiler and legacy theme folder API have no native counterpart.",
       "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
       "typescript": [
         {
@@ -66655,7 +66657,7 @@
     {
       "id": "builtin-sub-theme-packages-css-retired",
       "kind": "out-of-scope",
-      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "reason": "Native styles use Rust and GPUI Styled. A trusted author tool exports validated data. The retired CSS compiler and legacy theme folder API have no native counterpart.",
       "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
       "typescript": [
         {
@@ -66701,7 +66703,7 @@
     {
       "id": "builtin-theme-surfaces-css-retired",
       "kind": "out-of-scope",
-      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "reason": "Native styles use Rust and GPUI Styled. A trusted author tool exports validated data. The retired CSS compiler and legacy theme folder API have no native counterpart.",
       "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
       "typescript": [
         {
@@ -66761,7 +66763,7 @@
     {
       "id": "appearance-theme-compiler-manifest-and-selection-colors-css-retired",
       "kind": "out-of-scope",
-      "reason": "Themes are po-theme JSON files since refactor/theme-json (Zed-style families, one token table, JSON Schema); the CSS Sub Theme packages, built-in theme.css sources and the CSS compiler are retired. Installed CSS themes are converted once to JSON (platform::themes::legacy, one release) and the CSS reader keeps its own safety tests there.",
+      "reason": "Native styles use Rust and GPUI Styled. A trusted author tool exports validated data. The retired CSS compiler and legacy theme folder API have no native counterpart.",
       "owner": "puppy-docs/puppyone/architecture-new/desktop/appearance.md",
       "typescript": [
         {

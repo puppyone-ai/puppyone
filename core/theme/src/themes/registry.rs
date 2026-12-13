@@ -1,7 +1,7 @@
 //! The themes the app knows: the built-in families, in their menu order,
-//! and the ones installed in the user's themes folder.
+//! and the ones in installed style packages.
 use crate::{
-    file::{self, Appearance, Diagnostic, Family, Problem, ThemeEntry},
+    file::{Appearance, Diagnostic, Family, Problem, ThemeEntry},
     resolve::{self, Resolved},
 };
 use std::sync::OnceLock;
@@ -11,14 +11,6 @@ pub const NEUTRAL: &str = "default.neutral";
 
 /// How many `inherits` steps a theme may take.
 const MAX_INHERITS: usize = 4;
-
-const BUILTIN: [&str; 5] = [
-    include_str!("../../../../assets/themes/builtin/default-neutral.json"),
-    include_str!("../../../../assets/themes/builtin/default-warm.json"),
-    include_str!("../../../../assets/themes/builtin/default-graphite.json"),
-    include_str!("../../../../assets/themes/builtin/default-github.json"),
-    include_str!("../../../../assets/themes/builtin/default-newspaper.json"),
-];
 
 /// Built-in and installed theme families.
 #[derive(Clone, Debug)]
@@ -32,10 +24,7 @@ impl Registry {
     pub fn builtin() -> &'static Registry {
         static BUILTINS: OnceLock<Registry> = OnceLock::new();
         BUILTINS.get_or_init(|| {
-            let families: Vec<Family> = BUILTIN
-                .iter()
-                .map(|text| file::parse(text).expect("a built-in theme reads").0)
-                .collect();
+            let families = super::builtin::families();
             Registry {
                 builtin: families.len(),
                 families,
@@ -191,10 +180,6 @@ mod unit_tests {
                 "default.newspaper"
             ]
         );
-        for text in BUILTIN {
-            let (family, diagnostics) = file::parse(text).unwrap();
-            assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", family.id);
-        }
         for family in registry.builtins() {
             for appearance in [Appearance::Light, Appearance::Dark] {
                 let neutral = registry.family(NEUTRAL).unwrap().theme(appearance).unwrap();
@@ -210,19 +195,33 @@ mod unit_tests {
         }
     }
 
-    fn family(json: &str) -> Family {
-        file::parse(json).unwrap().0
+    fn family(
+        id: &str,
+        parent: &str,
+        appearance: Appearance,
+        apply: fn(&mut crate::Overrides<Color>),
+    ) -> Family {
+        let mut o = crate::Overrides::default();
+        apply(&mut o);
+        let mut t = o.into_entry(appearance, std::convert::identity);
+        t.inherits = Some(parent.to_owned());
+        Family {
+            id: id.into(),
+            name: id.into(),
+            author: None,
+            themes: vec![t],
+        }
     }
 
     #[test]
     fn a_theme_builds_on_what_it_inherits_and_derives_the_rest_from_its_own_colours() {
         let registry = Registry::with_installed(vec![
-            family(
-                r##"{"id": "user.base", "name": "Base", "themes": [{"appearance": "dark", "inherits": "default.warm", "style": {"surface.chrome": "#102030"}}]}"##,
-            ),
-            family(
-                r##"{"id": "user.top", "name": "Top", "themes": [{"appearance": "dark", "inherits": "user.base", "style": {"text": "#ffffff"}}]}"##,
-            ),
+            family("user.base", "default.warm", Appearance::Dark, |o| {
+                o.style.surface_chrome = Some(Color::from_packed(0x102030ff));
+            }),
+            family("user.top", "user.base", Appearance::Dark, |o| {
+                o.style.text = Some(Color::from_packed(0xffffffff));
+            }),
         ]);
         let warm = registry.resolve("default.warm", Appearance::Dark).0.style;
         let (top, diagnostics) = registry.resolve("user.top", Appearance::Dark);
@@ -244,16 +243,12 @@ mod unit_tests {
     #[test]
     fn broken_inheritance_is_reported_and_skipped() {
         let registry = Registry::with_installed(vec![
-            family(
-                r##"{"id": "user.a", "name": "A", "themes": [{"appearance": "light", "inherits": "user.b", "style": {"text": "#010101"}}]}"##,
-            ),
-            family(
-                r##"{"id": "user.b", "name": "B", "themes": [{"appearance": "light", "inherits": "user.a"}]}"##,
-            ),
-            family(
-                r##"{"id": "user.c", "name": "C", "themes": [{"appearance": "light", "inherits": "user.nope"}]}"##,
-            ),
-            family(r##"{"id": "default.warm", "name": "Fake", "themes": []}"##),
+            family("user.a", "user.b", Appearance::Light, |o| {
+                o.style.text = Some(Color::from_packed(0x010101ff));
+            }),
+            family("user.b", "user.a", Appearance::Light, |_| {}),
+            family("user.c", "user.nope", Appearance::Light, |_| {}),
+            family("default.warm", "default.neutral", Appearance::Light, |_| {}),
         ]);
         let (a, diagnostics) = registry.resolve("user.a", Appearance::Light);
         assert_eq!(a.style.text, Color::parse_hex("#010101").unwrap());

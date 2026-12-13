@@ -1,7 +1,7 @@
 //! Only ordinary Rust and GPUI Styled on the author side. Export validates the
 //! resulting style, independent of the chain of methods that produced it.
 use crate::paint::Paint;
-use crate::sidebar::{Button, Header, Kind, Node, Rows, Source, View};
+use crate::sidebar::{Button, Controls, Header, Kind, Node, Rows, Source, View};
 use gpui_kit::{DefiniteLength, FlexDirection, Length, Pixels, StyleRefinement, Styled, px};
 
 pub struct Sidebar {
@@ -12,6 +12,7 @@ pub struct Sidebar {
     header: Option<Header>,
     trailing_gap: Option<Pixels>,
     value: Option<String>,
+    controls: Controls,
 }
 
 impl Styled for Sidebar {
@@ -29,6 +30,7 @@ fn node(kind: Kind) -> Sidebar {
         header: None,
         trailing_gap: None,
         value: None,
+        controls: Controls::default(),
     }
 }
 pub fn sidebar() -> Sidebar {
@@ -108,16 +110,26 @@ impl Sidebar {
         self
     }
 
+    /// Native controls sit straight on the sidebar's own colour or picture,
+    /// without the host's light panels behind them. Use with a colour and
+    /// text that already contrast; on the sidebar root only.
+    pub fn plain_controls(mut self) -> Self {
+        self.controls = Controls::Plain;
+        self
+    }
+
     pub fn export(self) -> Result<View, String> {
+        let controls = self.controls;
         let mut list = None;
         let mut machine_header = None;
-        let layout = self.compile(&mut list, &mut machine_header)?;
+        let layout = self.compile(&mut list, &mut machine_header, true)?;
         let (source, rows) = list.ok_or("missing chat list")?;
         let view = View {
             layout,
             source,
             rows,
             machine_header,
+            controls,
         };
         view.validate()?;
         Ok(view)
@@ -127,11 +139,12 @@ impl Sidebar {
         mut self,
         list: &mut Option<(Source, Rows)>,
         header: &mut Option<Header>,
+        root: bool,
     ) -> Result<Node, String> {
         let children = self
             .children
             .into_iter()
-            .map(|child| child.compile(list, header))
+            .map(|child| child.compile(list, header, false))
             .collect::<Result<Vec<_>, _>>()?;
         let mut kind = self.kind;
         let mut allowed = StyleRefinement::default();
@@ -177,6 +190,9 @@ impl Sidebar {
             *header = Some(h);
         } else if self.header.is_some() || self.trailing_gap.is_some() {
             return Err("header controls require a machine header".into());
+        }
+        if self.controls != Controls::default() && !root {
+            return Err("plain_controls belongs on the sidebar root".into());
         }
         let paint = Paint::capture(&mut self.style, decorative, kind == Kind::Text)?;
         if self.style != allowed {

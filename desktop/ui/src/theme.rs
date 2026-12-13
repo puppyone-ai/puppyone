@@ -2,8 +2,7 @@
 //!
 //! Values are traced to the Web product, never chosen locally:
 //! - colour primitives: the built-in po-theme families
-//!   (`assets/themes/builtin/*.json`, Neutral first), first converted from the
-//!   product's `src/features/themes/builtin/*/theme.css`;
+//!   (`core/theme/src/themes/builtin/*.rs`, Neutral first).
 //! - semantic tier (sidebar text, shell/sidebar dividers, tree guide, menu…): `src/styles/tokens.css`;
 //! - control geometry: `src/shared-ui/styles/control-geometry.css` and `tokens.css`;
 //! - type roles per text-size preset: `src/features/typography/fontCatalog.ts`.
@@ -907,6 +906,8 @@ pub struct Theme {
     // Surfaces.
     pub header: Rgba,
     pub sidebar: Rgba,
+    pub agent_sidebar: Rgba,
+    pub user_bubble: Rgba,
     /// Editor/content material (`--po-canvas`).
     pub canvas: Rgba,
     pub panel: Rgba,
@@ -1016,7 +1017,7 @@ impl Pack {
         Self::new(family.id.clone(), family.name.clone(), resolve(false), resolve(true))
     }
 }
-/// The built-in themes (`assets/themes/builtin/*.json`, resolved by
+/// The built-in themes (`core/theme/src/themes/builtin/*.rs`, resolved by
 /// `po_theme`), in menu order.
 fn packs() -> &'static [std::sync::Arc<Pack>] {
     static PACKS: std::sync::OnceLock<Vec<std::sync::Arc<Pack>>> = std::sync::OnceLock::new();
@@ -1037,7 +1038,7 @@ thread_local! {
     static PACK: std::cell::RefCell<Option<std::sync::Arc<Pack>>> =
         const { std::cell::RefCell::new(None) };
 }
-/// Replace the installed themes (the Themes Folder catalog). A family may
+/// Replace the installed themes (the Style catalog). A family may
 /// not take a built-in id. The active pack is re-read by the next
 /// [`set_pack`]. Returns each family's broken `inherits`, by family id.
 pub fn set_installed(installed: Vec<po_theme::Family>) -> Vec<(String, po_theme::Diagnostic)> {
@@ -1479,6 +1480,8 @@ impl Theme {
             agent_stage: false,
             header,
             sidebar,
+            agent_sidebar: c(s.agent_sidebar),
+            user_bubble: c(s.user_bubble),
             canvas: c(s.canvas),
             panel: c(s.surface_panel),
             panel_raised: c(s.surface_panel_raised),
@@ -1589,8 +1592,8 @@ impl Theme {
     pub fn with_agent_stage(mut self, enabled: bool) -> Self {
         self.agent_stage = enabled;
         if enabled {
+            self.sidebar = self.agent_sidebar;
             if !self.dark {
-                self.sidebar = mix(self.sidebar, self.canvas, 0.4);
                 self.menu_bg = self.panel_raised;
                 self.sidebar_utility = mix(self.muted, self.sidebar, 0.8);
             }

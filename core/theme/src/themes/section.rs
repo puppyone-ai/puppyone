@@ -112,7 +112,7 @@ impl Resolver<'_> {
 macro_rules! section {
     (
         $(#[$doc:meta])*
-        $name:ident {
+        $name:ident, $patch:ident {
             $($field:ident: $kind:ident = $key:literal,)*
         }
         scaled {
@@ -123,6 +123,24 @@ macro_rules! section {
         pub struct $name<C = $crate::color::Color> {
             $(pub $field: section!(@ty $kind C),)*
             $(pub $role: section!(@ty $role_kind C),)*
+        }
+
+        /// Sparse Rust input. Only the fields supplied by the author override the base.
+        pub struct $patch<C> {
+            $(pub $field: Option<section!(@ty $kind C)>,)*
+        }
+        impl<C> Default for $patch<C> {
+            fn default() -> Self {
+                Self { $($field: None,)* }
+            }
+        }
+        impl<C> $patch<C> {
+            pub(crate) fn overrides(self, color: &impl Fn(C) -> $crate::Color) -> Vec<(usize, $crate::Value)> {
+                use $crate::value::ToValue;
+                [$(self.$field.map(|v| section!(@map $kind v, color).to_value()),)*]
+                    .into_iter().enumerate()
+                    .filter_map(|(i, v)| v.map(|value| (i, value))).collect()
+            }
         }
 
         // By hand: `derive` does not read macro-written field types.

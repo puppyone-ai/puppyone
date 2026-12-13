@@ -1,17 +1,20 @@
-//! Themes for every PuppyOne platform: one token table, JSON theme files,
-//! and their resolution into the colours the desktop (GPUI), web content
+//! Themes for every PuppyOne platform. Rust authors share typed fields
+//! and resolve them into the colours the desktop (GPUI), web content
 //! and the phone apps paint with. No GPUI here.
 //!
 //! ```text
-//! theme file (JSON) ─ file ─▶ Family ─ registry + resolve ─▶ Resolved
+//! Rust overrides ──────────▶ Family ─ registry + resolve ─▶ Resolved
 //!                                                             style    (derive: colour rules)
 //!                                                             markdown (section rules, text scale)
 //!                                                             table
-//!                         export: --po-* for web content, JSON Schema
+//!                         export: --po-* for web content
 //! ```
 pub mod themes;
+pub use themes::author::Overrides;
 
-pub use themes::{color, derive, export, file, markdown, registry, resolve, section, table, tokens, value};
+pub use themes::{
+    color, derive, export, file, markdown, registry, resolve, section, table, tokens, value,
+};
 pub use themes::{
     color::Color,
     file::{Appearance, Diagnostic, Family, Problem},

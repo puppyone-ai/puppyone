@@ -231,6 +231,7 @@ pub enum Slot {
 }
 
 mod controls;
+pub use crate::paint::drop_shadow;
 pub use controls::{ButtonColors, CursorShape, TerminalOptions};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -533,7 +534,12 @@ impl Node {
                             | Region::PaneHeader
                             | Region::Markdown
                     )
-                    && (!self.paint.frame_only() || (self.gap != 0 && r != Region::PaneHeader))
+                    && (!(self.paint.frame_only()
+                        // The workbench may inset its panes from the window edge.
+                        || r == Region::Workbench
+                            && !self.paint.has_size()
+                            && !self.paint.has_alignment())
+                        || (self.gap != 0 && r != Region::PaneHeader))
                 || !root
                     && !ink
                     && !matches!(self.slot, Row | CodeBlock | Table | EmptyState)
@@ -784,6 +790,7 @@ impl Widget {
                 true,
                 self.slot.accepts_text(region)
                     || self.slot.ink_part()
+                    || self.slot == Body
                     || region == Region::TerminalTheme,
             )?;
         }

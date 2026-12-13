@@ -71,8 +71,7 @@ impl AgentSidebar {
         }?;
         // A wallpaper is always behind the native controls. The host owns
         // their contrast and geometry, including in light mode.
-        if !self.has_custom_surface()
-            || matches!(node.kind, Kind::Column | Kind::Row | Kind::ChatList)
+        if !self.framed_controls() || matches!(node.kind, Kind::Column | Kind::Row | Kind::ChatList)
         {
             return Some(element);
         }
@@ -101,6 +100,13 @@ impl AgentSidebar {
 
     pub(super) fn has_custom_surface(&self) -> bool {
         self.view.artwork.is_some() || self.view.layout.paint.background.is_some()
+    }
+
+    /// Native controls get the host's light panels over a custom surface,
+    /// unless the view sets them straight on it (`plain_controls`).
+    pub(super) fn framed_controls(&self) -> bool {
+        self.has_custom_surface()
+            && self.view.controls == po_ui_templates::sidebar::Controls::Framed
     }
 
     pub(super) fn paper(&self, t: &Theme) -> Rgba {

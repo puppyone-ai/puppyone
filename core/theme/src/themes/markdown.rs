@@ -15,7 +15,7 @@ use crate::file::Appearance;
 
 section! {
     /// Everything the Markdown viewer reads, for one theme and appearance.
-    Markdown {
+    Markdown, MarkdownOverrides {
 selection_bg: Color = "selection.bg",
         selection_inactive_bg: Color = "selection.inactive.bg",
         surface_background: Color = "surface.background",

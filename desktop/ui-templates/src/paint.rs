@@ -2,8 +2,8 @@
 //! method names, GPUI internals, callbacks or expression parser in the file.
 use crate::author::{DESIGN_REM, pixels};
 use gpui_kit::{
-    AbsoluteLength, AlignItems, DefiniteLength, FontWeight, Hsla, JustifyContent, Length,
-    StyleRefinement, Styled, px, rgba,
+    AbsoluteLength, AlignItems, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla,
+    JustifyContent, Length, StyleRefinement, Styled, px, rgba,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,18 +26,53 @@ pub struct Paint {
     height: Option<u8>,
     #[serde(skip_serializing_if = "is_default")]
     padding: [u8; 4],
-    #[serde(skip_serializing_if = "is_default")]
-    radius: u8,
+    /// `None` keeps the control's native corners; `Some(0)` is square.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radius: Option<u8>,
     #[serde(skip_serializing_if = "is_default")]
     border: u8,
+    /// Border widths per side (top, right, bottom, left) when they differ.
+    #[serde(skip_serializing_if = "is_default")]
+    edges: [u8; 4],
     #[serde(skip_serializing_if = "Option::is_none")]
     stroke: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shadow: Option<Shadow>,
+    /// A typeface name the system resolves; missing faces fall back natively.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    family: Option<String>,
+    #[serde(skip_serializing_if = "is_default")]
+    italic: bool,
     #[serde(skip_serializing_if = "is_default")]
     center: bool,
     #[serde(skip_serializing_if = "is_default")]
     justify_center: bool,
     #[serde(skip_serializing_if = "is_default")]
     between: bool,
+}
+
+/// One drop shadow: offset, blur and spread in pixels, and its colour.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shadow {
+    pub x: i8,
+    pub y: i8,
+    pub blur: u8,
+    pub spread: i8,
+    pub color: u32,
+}
+
+/// A single shadow for `Styled::shadow`, e.g. `.shadow(drop_shadow(4., 4., 0., rgb(0)))`.
+pub fn drop_shadow(x: f32, y: f32, blur: f32, color: gpui_kit::Rgba) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(x), px(y), color.into()).blur_radius(px(blur))]
+}
+
+fn signed(p: gpui_kit::Pixels) -> Result<i8, String> {
+    let v = f32::from(p);
+    if v.fract() != 0. || !(-24. ..=24.).contains(&v) {
+        return Err("expected a whole shadow offset within 24px".into());
+    }
+    Ok(v as i8)
 }
 
 pub(crate) fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -85,10 +120,43 @@ impl Paint {
         self.height
     }
     pub fn vertical_inset(&self) -> u16 {
-        u16::from(self.padding[0]) + u16::from(self.padding[2]) + 2 * u16::from(self.border)
+        u16::from(self.padding[0])
+            + u16::from(self.padding[2])
+            + 2 * u16::from(self.border)
+            + u16::from(self.edges[0])
+            + u16::from(self.edges[2])
     }
     pub fn horizontal_inset(&self) -> u16 {
-        u16::from(self.padding[1]) + u16::from(self.padding[3]) + 2 * u16::from(self.border)
+        u16::from(self.padding[1])
+            + u16::from(self.padding[3])
+            + 2 * u16::from(self.border)
+            + u16::from(self.edges[1])
+            + u16::from(self.edges[3])
+    }
+    pub fn radius_px(&self) -> Option<u8> {
+        self.radius
+    }
+    pub fn has_padding(&self) -> bool {
+        self.padding != [0; 4]
+    }
+    pub fn family(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+    pub fn italic(&self) -> bool {
+        self.italic
+    }
+    /// Paint the frame of a native control: everything but text and layout.
+    pub fn frame(&self) -> Self {
+        Self {
+            background: self.background,
+            radius: self.radius,
+            border: self.border,
+            edges: self.edges,
+            stroke: self.stroke,
+            shadow: self.shadow,
+            padding: self.padding,
+            ..Self::default()
+        }
     }
     pub fn has_size(&self) -> bool {
         self.width.is_some() || self.height.is_some()
@@ -100,7 +168,13 @@ impl Paint {
         self.padding == [0; 4] && !self.has_size() && !self.has_alignment()
     }
     pub(crate) fn text_only(&self) -> bool {
-        self.frame_only() && self.radius == 0 && self.background.is_none() && self.stroke.is_none()
+        self.frame_only()
+            && self.radius.is_none()
+            && self.background.is_none()
+            && self.stroke.is_none()
+            && self.border == 0
+            && self.edges == [0; 4]
+            && self.shadow.is_none()
     }
 
     pub(crate) fn paragraph_only(&self) -> bool {
@@ -161,21 +235,47 @@ impl Paint {
             *edge = value.map(definite).transpose()?.unwrap_or_default();
         }
         if s.corner_radii == StyleRefinement::default().rounded_full().corner_radii {
-            paint.radius = u8::MAX;
+            paint.radius = Some(u8::MAX);
             s.corner_radii = Default::default();
         } else if let Some(radius) = s.corner_radii.top_left
             && s.corner_radii == StyleRefinement::default().rounded(radius).corner_radii
         {
-            paint.radius = absolute(radius)?;
+            paint.radius = Some(absolute(radius)?);
             s.corner_radii = Default::default();
         }
-        if let Some(width) = s.border_widths.top
-            && s.border_widths == StyleRefinement::default().border(width).border_widths
+        let widths = &s.border_widths;
+        if let Some(width) = widths.top
+            && *widths == StyleRefinement::default().border(width).border_widths
         {
             paint.border = absolute(width)?;
             s.border_widths = Default::default();
+        } else if [widths.top, widths.right, widths.bottom, widths.left]
+            .iter()
+            .any(Option::is_some)
+        {
+            let sides = [widths.top, widths.right, widths.bottom, widths.left];
+            for (edge, side) in paint.edges.iter_mut().zip(sides) {
+                *edge = side.map(absolute).transpose()?.unwrap_or_default();
+            }
+            s.border_widths = Default::default();
         }
         paint.stroke = s.border_color.take().map(packed).transpose()?;
+        if let Some(shadows) = s.box_shadow.take() {
+            let [shadow] = shadows.as_slice() else {
+                return Err("expected one shadow".into());
+            };
+            let blur = f32::from(shadow.blur_radius);
+            if shadow.inset || blur.fract() != 0. || !(0. ..=48.).contains(&blur) {
+                return Err("expected an outer shadow with a whole blur up to 48px".into());
+            }
+            paint.shadow = Some(Shadow {
+                x: signed(shadow.offset.x)?,
+                y: signed(shadow.offset.y)?,
+                blur: blur as u8,
+                spread: signed(shadow.spread_radius)?,
+                color: packed(shadow.color)?,
+            });
+        }
         if text {
             paint.color = s.text.color.take().map(packed).transpose()?;
             paint.font = s.text.font_size.take().map(absolute).transpose()?;
@@ -185,6 +285,20 @@ impl Paint {
                     return Err("invalid font weight".into());
                 }
                 paint.weight = Some(weight.0 as u16);
+            }
+            if let Some(family) = s.text.font_family.take() {
+                if family.trim().is_empty()
+                    || family.chars().count() > 64
+                    || family.chars().any(char::is_control)
+                {
+                    return Err("expected a typeface name up to 64 characters".into());
+                }
+                paint.family = Some(family.to_string());
+            }
+            match s.text.font_style.take() {
+                Some(FontStyle::Italic) => paint.italic = true,
+                Some(FontStyle::Normal) | None => {}
+                Some(_) => return Err("expected normal or italic type".into()),
             }
         }
         if s.align_items == Some(AlignItems::Center) {
@@ -220,8 +334,14 @@ impl Paint {
     /// Calculate a conservative height for one non-interactive block. The
     /// host also clips it, so no text, border or image can cover native actions.
     pub(crate) fn height(&self, text: bool, children: usize) -> Result<usize, String> {
-        if self.padding.iter().any(|v| *v > 24)
+        if self.family.as_ref().is_some_and(|f| {
+            f.trim().is_empty() || f.chars().count() > 64 || f.chars().any(char::is_control)
+        }) || self.shadow.is_some_and(|s| {
+            s.blur > 48 || [s.x, s.y, s.spread].iter().any(|v| v.unsigned_abs() > 24)
+        }) || self.padding.iter().any(|v| *v > 24)
             || self.border > 4
+            || self.edges.iter().any(|v| *v > 4)
+            || self.border > 0 && self.edges != [0; 4]
             || self.width.is_some_and(|w| w == 0)
             || self.height.is_some_and(|h| h == 0 || h > 144)
             || self.font.is_some_and(|f| !(9..=48).contains(&f))
@@ -234,7 +354,9 @@ impl Paint {
                 && (self.font.is_some()
                     || self.weight.is_some()
                     || self.line.is_some()
-                    || self.color.is_some())
+                    || self.color.is_some()
+                    || self.family.is_some()
+                    || self.italic)
         {
             return Err("invalid decorative size, spacing or text style".into());
         }
@@ -247,7 +369,9 @@ impl Paint {
             content
                 + usize::from(self.padding[0])
                 + usize::from(self.padding[2])
-                + 2 * usize::from(self.border),
+                + 2 * usize::from(self.border)
+                + usize::from(self.edges[0])
+                + usize::from(self.edges[2]),
         ))
     }
 
@@ -268,16 +392,32 @@ impl Paint {
         if let Some(h) = self.height {
             e = e.h(px(h as f32));
         }
-        if self.radius == u8::MAX {
-            e = e.rounded_full();
-        } else if self.radius > 0 {
-            e = e.rounded(px(self.radius as f32));
+        match self.radius {
+            Some(u8::MAX) => e = e.rounded_full(),
+            Some(r) => e = e.rounded(px(r as f32)),
+            None => {}
         }
         if self.border > 0 {
             e = e.border(px(self.border as f32));
         }
+        let [top, right, bottom, left] = self.edges.map(|v| px(v as f32));
+        if self.edges != [0; 4] {
+            e = e
+                .border_t(top)
+                .border_r(right)
+                .border_b(bottom)
+                .border_l(left);
+        }
         if let Some(stroke) = self.stroke.map(rgba) {
             e = e.border_color(stroke);
+        }
+        if let Some(s) = self.shadow {
+            let [color] = [s.color].map(rgba);
+            e = e.shadow(vec![
+                BoxShadow::new(px(s.x as f32), px(s.y as f32), color.into())
+                    .blur_radius(px(s.blur as f32))
+                    .spread_radius(px(s.spread as f32)),
+            ]);
         }
         if self.center {
             e = e.items_center();
@@ -297,6 +437,12 @@ impl Paint {
             }
             if let Some(w) = self.weight {
                 e = e.font_weight(FontWeight(w as f32));
+            }
+            if let Some(family) = &self.family {
+                e = e.font_family(family.clone());
+            }
+            if self.italic {
+                e = e.italic();
             }
         }
         e

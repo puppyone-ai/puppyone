@@ -899,3 +899,117 @@ fn template_studio_examples_follow_the_export_mode() {
         assert_ne!(light.root.paint.background, dark.root.paint.background);
     }
 }
+
+#[test]
+fn rust_theme_exports_both_appearances_without_a_layout_or_a_sidecar() {
+    use crate::{
+        bundle::{Adaptive, Bundle},
+        theme::{Length, Snapshot, Theme, rgb},
+    };
+    let make = |dark| {
+        crate::for_appearance(dark, || {
+            let snapshot = Snapshot::capture(|t: &mut Theme| {
+                t.style.agent_sidebar =
+                    Some(rgb(if crate::is_dark() { 0x132433 } else { 0xabcdee }));
+                t.markdown.block_gap = Some(Length::Px(17.));
+                t.table.radius = Some(Length::Px(6.));
+            })
+            .unwrap();
+            Bundle {
+                schema_version: 2,
+                id: "test".into(),
+                theme: Some(snapshot),
+                ..Default::default()
+            }
+        })
+    };
+    let pair = Adaptive {
+        schema_version: 3,
+        id: "test".into(),
+        light: make(false),
+        dark: make(true),
+    };
+    let bytes = serde_json::to_vec(&pair).unwrap();
+    let pair = Adaptive::parse(&bytes, "test").unwrap();
+    let themes = [
+        pair.light.theme.unwrap().entry(false).unwrap(),
+        pair.dark.theme.unwrap().entry(true).unwrap(),
+    ];
+    let registry = po_theme::Registry::with_installed(vec![po_theme::Family {
+        id: "test".into(),
+        name: "test".into(),
+        author: None,
+        themes: themes.into(),
+    }]);
+    for (dark, expected) in [(false, 0xabcdeeff), (true, 0x132433ff)] {
+        let (resolved, problems) = registry.resolve("test", po_theme::Appearance::from_dark(dark));
+        assert!(problems.is_empty());
+        assert_eq!(resolved.style.agent_sidebar.packed(), expected);
+        assert_eq!(resolved.markdown.block_gap, Length::Px(17.));
+        assert_eq!(resolved.table.radius, Length::Px(6.));
+    }
+    let bad = |v: &mut serde_json::Value| {
+        assert!(Adaptive::parse(&serde_json::to_vec(v).unwrap(), "test").is_err())
+    };
+    let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    data["dark"]["theme"]["style"]["unknown"] = serde_json::json!(123);
+    bad(&mut data);
+    data = serde_json::from_slice(&bytes).unwrap();
+    data["light"]["theme"]["markdown"]["block.gap"] = serde_json::json!({"Text":"invalid"});
+    bad(&mut data);
+    data = serde_json::from_slice(&bytes).unwrap();
+    data["dark"]["theme"] = serde_json::Value::Null;
+    bad(&mut data);
+    assert!(Snapshot::capture(|t| t.markdown.block_gap = Some(Length::Px(f32::NAN))).is_err());
+    assert!(Snapshot::capture(|t| t.markdown.content_line_height = Some(0.)).is_err());
+    assert!(Snapshot::capture(|t| t.markdown.content_size_small = Some(Length::Px(0.))).is_err());
+    assert!(
+        Snapshot::capture(|t| t.markdown.code_block_line_height = Some(Length::Em(100.))).is_err()
+    );
+    let mut bad_line: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    bad_line["dark"]["theme"]["markdown"]["content.line.height"] = serde_json::json!({"Number":0});
+    bad(&mut bad_line);
+}
+
+#[test]
+fn author_and_installed_data_enforce_the_same_ink_limits() {
+    use crate::{bundle::Bundle, surface::*};
+    let build = |body| {
+        user_message()
+            .child(body)
+            .child(message_actions())
+            .export(Region::UserMessage)
+    };
+    assert!(build(message_body().font_family("x".repeat(65))).is_err());
+    assert!(build(message_body().shadow(drop_shadow(0., 2., 49., gpui_kit::rgb(0)))).is_err());
+    let template = build(
+        message_body()
+            .italic()
+            .font_family("Georgia")
+            .border_l(px(2.))
+            .rounded(px(0.))
+            .shadow(drop_shadow(2., 3., 8., gpui_kit::rgb(0))),
+    )
+    .unwrap();
+    let bundle = Bundle {
+        schema_version: 2,
+        id: "ink".into(),
+        templates: [(Region::UserMessage, template)].into(),
+        ..Default::default()
+    };
+    let bytes = serde_json::to_vec(&bundle).unwrap();
+    assert_eq!(Bundle::parse(&bytes, "ink").unwrap(), bundle);
+    for field in ["family", "blur", "x", "spread"] {
+        let mut b: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let p = &mut b["templates"]["user_message"]["root"]["children"][0]["paint"];
+        if field == "family" {
+            p["family"] = serde_json::json!("x".repeat(65));
+        } else {
+            p["shadow"][field] = serde_json::json!(49);
+        }
+        assert!(
+            Bundle::parse(&serde_json::to_vec(&b).unwrap(), "ink").is_err(),
+            "{field}"
+        );
+    }
+}
