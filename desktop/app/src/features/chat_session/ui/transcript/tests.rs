@@ -601,10 +601,24 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
 /// instead of the TS rule of one inline detail at a time.
 #[gpui::test]
 fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
+    check_tool_disclosures(cx, false);
+}
+
+#[gpui::test]
+fn afterglow_reordered_steps_keep_independent_details(cx: &mut TestAppContext) {
+    check_tool_disclosures(cx, true);
+}
+
+fn check_tool_disclosures(cx: &mut TestAppContext, afterglow: bool) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
     view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    if afterglow {
+        view.update(cx, |v, cx| {
+            v.set_skin(crate::features::ui_templates::afterglow_skin(), cx)
+        });
+    }
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
         actor
@@ -1715,5 +1729,36 @@ fn user_and_assistant_messages_reserve_footer_with_timestamp_and_raw_copy(cx: &m
         cx.read_from_clipboard().and_then(|c| c.text()),
         Some(raw_markdown.to_string()),
         "AI copy must preserve exact raw Markdown source"
+    );
+}
+
+#[gpui::test]
+fn afterglow_copy_targets_code_and_original_message_separately(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    let raw = "**Example**\n\n```rust\nfn hi() {}\n```";
+    view.update(cx, |v, cx| {
+        v.set_skin(crate::features::ui_templates::afterglow_skin(), cx)
+    });
+    show(&view, answers([raw.to_owned()]), cx);
+    draw(cx);
+    let part = view.read_with(cx, |v, _| v.model.borrow().rows[0].part_ids[0].clone());
+    assert!(cx.debug_bounds("agent-template-avatar").is_some());
+    let code = cx.debug_bounds("agent-code-copy").unwrap();
+    let lang = cx.debug_bounds("agent-code-language:rust").unwrap();
+    assert!(code.left() > lang.right());
+    cx.simulate_click(code.center(), Modifiers::none());
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|v| v.text()).as_deref(),
+        Some("fn hi() {}")
+    );
+    draw(cx);
+    let copy = cx
+        .debug_bounds(leak(format!("agent-assistant-copy:{part}")))
+        .unwrap();
+    cx.simulate_click(copy.center(), Modifiers::none());
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|v| v.text()).as_deref(),
+        Some(raw)
     );
 }

@@ -112,6 +112,12 @@ pub(super) fn code_block(
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
     let copy = text.to_owned();
+    use crate::features::ui_templates as parts;
+    use po_ui_templates::surface::Slot;
+    let header = cx
+        .template
+        .and_then(|t| t.find(Slot::CodeBlock))
+        .and_then(|n| n.children.first());
     let display_lang = meaningful_language(language);
     let is_diff = display_lang
         .as_deref()
@@ -269,10 +275,15 @@ pub(super) fn code_block(
             d.bg(rest_bg)
                 .border_color(rest_border)
                 .text_color(a.text_muted)
-                .opacity(0.)
-                .group_hover(group_name.clone(), |s| s.opacity(1.))
+                .when(header.is_none(), |d| {
+                    d.opacity(0.)
+                        .group_hover(group_name.clone(), |s| s.opacity(1.))
+                })
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(a.text))
                 .active(move |s| s.bg(active_bg))
+        })
+        .when_some(header.and_then(|n| n.find(Slot::Copy)), |d, n| {
+            n.paint.apply(d, true)
         })
         .child(icon_el)
         .child(label)
@@ -314,7 +325,22 @@ pub(super) fn code_block(
             }
         });
 
-    let lang_el = display_lang.map(|lang| {
+    let mut copy_btn = Some(copy_btn.into_any_element());
+    let custom_header = header.map(|row| {
+        let items = parts::children(row, |n| match n.slot {
+            Slot::Copy => copy_btn.take(),
+            Slot::CodeLanguage => display_lang.clone().map(|lang| {
+                let selector = format!("agent-code-language:{lang}");
+                n.paint
+                    .apply(div().debug_selector(move || selector), true)
+                    .child(lang)
+                    .into_any_element()
+            }),
+            _ => None,
+        });
+        parts::group(row).w_full().children(items)
+    });
+    let lang_el = display_lang.filter(|_| header.is_none()).map(|lang| {
         let selector = format!("agent-code-language:{lang}");
         div()
             .id(SharedString::from(format!("{}:{path}:lang", cx.key)))
@@ -358,6 +384,7 @@ pub(super) fn code_block(
         .overflow_hidden()
         .rounded(px(8.))
         .bg(a.code_surface)
+        .children(custom_header)
         .child(
             div()
                 .id(SharedString::from(format!("{}:{path}:pre", cx.key)))
@@ -395,6 +422,6 @@ pub(super) fn code_block(
                 .children(scrollbar),
         )
         .children(lang_el)
-        .child(div().absolute().top(px(6.)).right(px(8.)).child(copy_btn))
+        .children(copy_btn.map(|button| div().absolute().top(px(6.)).right(px(8.)).child(button)))
         .into_any_element()
 }

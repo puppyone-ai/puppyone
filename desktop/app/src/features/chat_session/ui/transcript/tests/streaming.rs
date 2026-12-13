@@ -7,14 +7,21 @@ use core::prelude::v1::test;
 fn streaming_markdown_has_zero_vertical_shift_on_block_boundaries_and_completion(
     cx: &mut TestAppContext,
 ) {
-    check_stable_stream(cx, false);
+    check_stable_stream(cx, None);
 }
 
 #[gpui::test]
 fn studio_stream_stays_stable_through_partial_code_fence_and_completion(cx: &mut TestAppContext) {
-    check_stable_stream(cx, true);
+    check_stable_stream(cx, Some(crate::features::ui_templates::studio_skin()));
 }
-fn check_stable_stream(cx: &mut TestAppContext, studio: bool) {
+#[gpui::test]
+fn afterglow_stream_keeps_row_height_and_identity_after_completion(cx: &mut TestAppContext) {
+    check_stable_stream(cx, Some(crate::features::ui_templates::afterglow_skin()));
+}
+fn check_stable_stream(
+    cx: &mut TestAppContext,
+    skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
+) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
@@ -50,10 +57,8 @@ fn check_stable_stream(cx: &mut TestAppContext, studio: bool) {
     show(&view, stream_text("第一段中文说明文字。\n", false), cx);
     settle_stream(cx);
     let row_id = view.read_with(cx, |v, _| v.model.borrow().rows[0].row.id.clone());
-    if studio {
-        view.update(cx, |s, cx| {
-            s.set_skin(crate::features::ui_templates::studio_skin(), cx)
-        });
+    if let Some(skin) = skin {
+        view.update(cx, |s, cx| s.set_skin(skin, cx));
         draw(cx);
         assert!(cx.debug_bounds("agent-template-indicator").is_some());
         assert_eq!(

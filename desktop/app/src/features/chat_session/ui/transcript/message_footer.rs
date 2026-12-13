@@ -90,6 +90,13 @@ impl TranscriptView {
     }
 }
 
+#[derive(Default)]
+pub(super) struct MessageActions {
+    pub bar: Option<AnyElement>,
+    pub copy: Option<AnyElement>,
+    pub timestamp: Option<AnyElement>,
+}
+
 impl TranscriptModel {
     /// Resolves the best available wall-clock timestamp (epoch ms) for a user
     /// or assistant message part.
@@ -143,16 +150,43 @@ impl TranscriptModel {
         a: &AgentTheme,
         palette: theme::Theme,
         weak: &WeakEntity<TranscriptView>,
-    ) -> AnyElement {
+    ) -> MessageActions {
+        use po_ui_templates::surface::{Region, Slot};
+        let layout = self.skin.root(if align_right {
+            Region::UserMessage
+        } else {
+            Region::AssistantMessage
+        });
+        let copy_node = layout.find(Slot::Copy);
         let role = if align_right { "user" } else { "assistant" };
         let footer_selector = format!("agent-{role}-footer:{part_id}");
         if suppress_content {
-            return div()
-                .debug_selector(move || footer_selector)
-                .w_full()
-                .mt(px(MESSAGE_FOOTER_TOP_GAP))
-                .h(px(MESSAGE_FOOTER_HEIGHT))
-                .into_any_element();
+            if let Some(button) = copy_node {
+                // Reserve the eventual button height. Partial output cannot be copied.
+                return MessageActions {
+                    copy: Some(
+                        div()
+                            .h(px(button
+                                .paint
+                                .height_px()
+                                .map(f32::from)
+                                .unwrap_or(MESSAGE_FOOTER_HEIGHT)))
+                            .into_any_element(),
+                    ),
+                    ..Default::default()
+                };
+            }
+            return MessageActions {
+                bar: Some(
+                    div()
+                        .debug_selector(move || footer_selector)
+                        .w_full()
+                        .mt(px(MESSAGE_FOOTER_TOP_GAP))
+                        .h(px(MESSAGE_FOOTER_HEIGHT))
+                        .into_any_element(),
+                ),
+                ..Default::default()
+            };
         }
         let m = theme::ty();
         let copied = self
@@ -163,12 +197,13 @@ impl TranscriptModel {
 
         let time_el = time_label.map(|label| {
             let selector = format!("agent-{role}-timestamp:{part_id}");
-            div()
+            let time = div()
                 .debug_selector(move || selector)
                 .flex_none()
                 .text_size(px(m.left.meta))
                 .line_height(px(16.))
-                .text_color(a.text_subtle)
+                .text_color(a.text_subtle);
+            time.when_some(layout.find(Slot::Timestamp), |d, n| n.paint.apply(d, true))
                 .child(label)
                 .into_any_element()
         });
@@ -190,7 +225,12 @@ impl TranscriptModel {
                 Icon::new("copy")
                     .with_size(px(13.))
                     .stroke(1.7)
-                    .color(a.text_subtle)
+                    .color(
+                        copy_node
+                            .and_then(|n| n.paint.ink())
+                            .map(rgba)
+                            .unwrap_or(a.text_subtle),
+                    )
                     .group_hover_color(btn_group.clone(), a.text_muted)
             };
             let tip = t(if copied {
@@ -204,13 +244,14 @@ impl TranscriptModel {
                 .debug_selector(move || copy_selector)
                 .group(btn_group)
                 .size(px(MESSAGE_FOOTER_HEIGHT))
-                .when(!align_right, |d| d.ml(px(-4.)))
+                .when(!align_right && copy_node.is_none(), |d| d.ml(px(-4.)))
                 .rounded(px(6.))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor(theme::clickable_cursor())
+                .when_some(copy_node, |d, n| n.paint.apply(d, true))
                 .hover(move |s| s.bg(hover_bg))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
@@ -224,6 +265,13 @@ impl TranscriptModel {
                 .into_any_element()
         });
 
+        if copy_node.is_some() {
+            return MessageActions {
+                bar: None,
+                copy: copy_el,
+                timestamp: time_el,
+            };
+        }
         let mut bar = h_flex()
             .debug_selector(move || footer_selector)
             .w_full()
@@ -249,7 +297,10 @@ impl TranscriptModel {
                 .children(time_el);
         }
 
-        bar.into_any_element()
+        MessageActions {
+            bar: Some(bar.into_any_element()),
+            ..Default::default()
+        }
     }
 }
 

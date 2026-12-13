@@ -185,6 +185,7 @@ impl RenderOnce for TaskBar {
             .w_full()
             .max_w(px(self.width))
             .mx_auto()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(10.))

@@ -8,7 +8,7 @@ use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
-use po_ui_templates::surface::Region;
+use po_ui_templates::surface::{Region, Slot};
 
 /// Outer presentation shell for an active chat session.
 pub struct ChatSessionShell {
@@ -147,8 +147,30 @@ impl ChatSessionShell {
                 .child(column)
         });
 
-        self.skin
-            .root(Region::Layout)
+        let layout = self.skin.root(Region::Layout);
+        let beside = layout.children.iter().any(|n| n.slot == Slot::Row);
+        let mut header = self.header;
+        let mut status = status_region.map(IntoElement::into_any_element);
+        let mut transcript = Some(conversation.min_w_0().into_any_element());
+        let mut dock = dock.map(IntoElement::into_any_element);
+        let children = crate::features::ui_templates::children(layout, |n| match n.slot {
+            Slot::TaskBar if beside => header.take().map(|h| {
+                div()
+                    .w(px(244.))
+                    .max_w(relative(0.45))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(h)
+                    .into_any_element()
+            }),
+            Slot::TaskBar => header.take(),
+            Slot::StatusRegion => status.take(),
+            Slot::Transcript => transcript.take(),
+            Slot::Dock => dock.take(),
+            // Empty state shares the native transcript viewport.
+            _ => None,
+        });
+        layout
             .paint
             .without_background()
             .apply(v_flex(), false)
@@ -170,10 +192,7 @@ impl ChatSessionShell {
             .children(self.skin.background(Region::Layout))
             .text_size(px(theme::ty().left.content))
             .text_color(t.text)
-            .children(self.header)
-            .children(status_region)
-            .child(conversation)
-            .children(dock)
+            .children(children)
             .children(self.announcer)
     }
 }
