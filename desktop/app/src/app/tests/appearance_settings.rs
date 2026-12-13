@@ -35,6 +35,14 @@ fn hidden_file_icons_keep_the_slot_and_leave_folder_disclosures(cx: &mut TestApp
     let (view, cx) = setup(cx);
     let root = tempfile::tempdir().unwrap();
     isolate_preferences(&view, cx, root.path());
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.workspace_view = crate::features::settings::WorkspaceView::Files,
+                cx,
+            )
+        })
+    });
     let session = session_of(&view, cx);
     let (file, folder) = session.read_with(cx, |e, _| {
         let rows = &e.tree().rows;
@@ -76,9 +84,10 @@ fn hidden_file_icons_keep_the_slot_and_leave_folder_disclosures(cx: &mut TestApp
     );
 }
 
-/// Appearance opens on the Style (Official's colours and sidebars beneath
-/// it, and a New style menu), then the workspace view; file icons live on
-/// Files beside the other file-list choices.
+/// Appearance opens on Workspace view (ADE default vs IDE) at the top, then
+/// strictly scopes the rest of the page to the chosen view: ADE shows Style,
+/// ADE sidebar and template preview (no IDE window); IDE shows Colors and IDE
+/// window (no Style, ADE sidebar or template preview). File icons live on Files.
 #[gpui::test]
 fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
@@ -99,6 +108,29 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
     });
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     draw(cx);
+    // Default view is ADE; Workspace sits above Style.
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.workspace_view),
+        crate::features::settings::WorkspaceView::Agent
+    );
+    let ade_card = cx
+        .debug_bounds("workspace-view-Agent")
+        .expect("ADE View card");
+    let official_card = cx.debug_bounds("style-official").expect("Official card");
+    assert!(
+        ade_card.origin.y < official_card.origin.y,
+        "Workspace view sits above Style"
+    );
+    // ADE sidebar is rendered; IDE window switch is absent.
+    assert!(
+        cx.debug_bounds("experimental-left-sidebar-card-mark-minimap")
+            .is_some(),
+        "ADE sidebar controls must render in ADE mode"
+    );
+    assert!(
+        cx.debug_bounds("experimental-switch-showHeader").is_none(),
+        "IDE window controls must be hidden in ADE mode"
+    );
     cx.update(|w, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(w);
         let has = |id: &'static str| {
@@ -111,8 +143,7 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
             "the workspace view is on Appearance"
         );
         assert!(!has("show-file-icons"), "file icons are on Files");
-        // One style is chosen at a time; Official lists its own colours and
-        // its five sidebars beneath it.
+        // ADE mode: Style, Official variants, and live preview show.
         assert!(has("style-official") && has("style-new"));
         assert!(has("style-colors-default.neutral"));
         for slug in [
@@ -126,12 +157,16 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
                 Box::leak(format!("experimental-left-sidebar-layout-{slug}").into_boxed_str());
             assert!(has(id), "{id}");
         }
+        // IDE window settings stay hidden in ADE mode.
+        for id in ["showHeader", "header-changes", "header-terminal"] {
+            assert!(!has(id), "IDE setting `{id}` must be hidden in ADE mode");
+        }
         // The old pickers are gone: no colour select, no template selects.
         for id in ["theme-pack", "sidebar-template", "workbench-template"] {
             assert!(!has(id), "{id}");
         }
         // Live preview stays; starting a template and the packages folder
-        // moved into the New style menu.
+        // live in the New style menu.
         assert!(has("template-studio-start"));
         for id in [
             "template-studio-open",
@@ -151,6 +186,55 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
             Some(crate::localization::t("settings.appearance.style.new"))
         );
     });
+
+    // Switch to IDE View: IDE window & Colors appear; ADE Style, sidebar, and
+    // template preview disappear.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.workspace_view = crate::features::settings::WorkspaceView::Files,
+                cx,
+            )
+        })
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("experimental-switch-showHeader").is_some(),
+        "IDE window controls must render in IDE mode"
+    );
+    assert!(
+        cx.debug_bounds("experimental-left-sidebar-card-mark-minimap")
+            .is_none(),
+        "ADE sidebar controls must be hidden in IDE mode"
+    );
+    cx.update(|w, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(w);
+        let has = |id: &'static str| {
+            snapshots
+                .iter()
+                .any(|s| s.path().contains(&ElementId::from(id)))
+        };
+        assert!(has("workspace-view-Files") && has("workspace-view-Agent"));
+        assert!(
+            has("style-colors-default.neutral"),
+            "IDE View retains built-in Colors"
+        );
+        for id in ["showHeader", "header-changes", "header-terminal"] {
+            assert!(has(id), "IDE setting `{id}` must show in IDE mode");
+        }
+        for id in [
+            "style-official",
+            "style-new",
+            "style-toggle-all",
+            "experimental-left-sidebar-layout-computer-grid",
+            "template-studio-start",
+        ] {
+            assert!(!has(id), "ADE setting `{id}` must be hidden in IDE mode");
+        }
+    });
+    // Bundled Official previews decode cleanly for both colour modes.
+    assert!(crate::features::ui_templates::official_preview(true).is_some());
+    assert!(crate::features::ui_templates::official_preview(false).is_some());
 }
 
 /// `appearanceArchitecture`: the window resolves its Color Mode first and

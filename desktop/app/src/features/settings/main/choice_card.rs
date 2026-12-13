@@ -44,14 +44,14 @@ impl Caption {
     }
 }
 
-/// A choice card `width` wide: `picture` over its caption, lit when
-/// `active`. The caller adds the click, or hands the card to a menu as
-/// its trigger.
+/// A choice card: `picture` over its caption, lit when `active`. Pass
+/// `Some(width)` for a fixed width or `None` to fill a grid cell. The caller
+/// adds the click, or hands the card to a menu as its trigger.
 pub(super) fn choice_card(
     id: impl Into<SharedString>,
     caption: Caption,
     active: bool,
-    width: f32,
+    width: Option<f32>,
     picture: impl IntoElement,
     t: Theme,
 ) -> gpui_kit::base::Button {
@@ -79,7 +79,8 @@ pub(super) fn choice_card(
         .flex()
         .flex_col()
         .gap(px(5.))
-        .w(px(width))
+        .when_some(width, |b, w| b.w(px(w)))
+        .when(width.is_none(), |b| b.w_full().min_w_0())
         .p(px(5.))
         .border_1()
         .rounded(px(8.))

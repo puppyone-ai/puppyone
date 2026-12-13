@@ -982,6 +982,8 @@
   "settings.appearance.style.missing": "{name} 不可用，正在使用官方风格。",
   "settings.appearance.style.new": "新风格",
   "settings.appearance.style.showTheme": "定位配色文件 theme.rs",
+  "settings.appearance.style.showAll": "展开全部 ({count})",
+  "settings.appearance.style.showLess": "收起",
   "settings.appearance.style.official": "官方",
   "settings.appearance.style.sidebar": "侧栏",
   "settings.appearance.style.sidebarOnly": "仅侧栏",

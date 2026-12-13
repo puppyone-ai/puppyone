@@ -982,6 +982,8 @@
   "settings.appearance.style.missing": "{name} ist nicht verfügbar. Offiziell wird verwendet.",
   "settings.appearance.style.new": "Neuer Stil",
   "settings.appearance.style.showTheme": "theme.rs anzeigen",
+  "settings.appearance.style.showAll": "Alle anzeigen ({count})",
+  "settings.appearance.style.showLess": "Weniger anzeigen",
   "settings.appearance.style.official": "Offiziell",
   "settings.appearance.style.sidebar": "Seitenleiste",
   "settings.appearance.style.sidebarOnly": "Nur Seitenleiste",

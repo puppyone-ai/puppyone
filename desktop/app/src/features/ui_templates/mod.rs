@@ -22,7 +22,7 @@ mod skin;
 pub(crate) use skin::Program;
 mod scene;
 pub(crate) use scene::{ActionHandler, draw as draw_scene, worker as template_worker};
-pub(crate) use skin::{Skin, Style, background, official};
+pub(crate) use skin::{Skin, Style, background, official, official_preview};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
 mod watch;

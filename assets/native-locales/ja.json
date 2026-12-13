@@ -982,6 +982,8 @@
   "settings.appearance.style.missing": "{name} は利用できません。公式を使用しています。",
   "settings.appearance.style.new": "新しいスタイル",
   "settings.appearance.style.showTheme": "theme.rs を表示",
+  "settings.appearance.style.showAll": "すべて表示 ({count})",
+  "settings.appearance.style.showLess": "折りたたむ",
   "settings.appearance.style.official": "公式",
   "settings.appearance.style.sidebar": "サイドバー",
   "settings.appearance.style.sidebarOnly": "サイドバーのみ",

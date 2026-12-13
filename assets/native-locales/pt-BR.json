@@ -982,6 +982,8 @@
   "settings.appearance.style.missing": "{name} não está disponível. Usando Oficial.",
   "settings.appearance.style.new": "Novo estilo",
   "settings.appearance.style.showTheme": "Mostrar theme.rs",
+  "settings.appearance.style.showAll": "Mostrar todos ({count})",
+  "settings.appearance.style.showLess": "Mostrar menos",
   "settings.appearance.style.official": "Oficial",
   "settings.appearance.style.sidebar": "Barra lateral",
   "settings.appearance.style.sidebarOnly": "Só barra lateral",

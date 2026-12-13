@@ -52,7 +52,7 @@ fn artwork(
     let bytes = read(dir, package::WALLPAPER, package::MAX_WALLPAPER_BYTES)?;
     decode_art(bytes, previous, hash)
 }
-fn decode_art(
+pub(super) fn decode_art(
     bytes: Vec<u8>,
     previous: Option<&Arc<Artwork>>,
     hash: Option<&str>,
@@ -257,7 +257,10 @@ pub(super) fn load_bundle(
     let mut total = 0;
     let mut assets = BTreeMap::new();
     let mut resolve =
-        |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
+        |manifest: Bundle,
+         preview_name: &str,
+         previous: Option<&Arc<super::Skin>>|
+         -> Result<_, String> {
             let mut skin = super::Skin {
                 program: program.clone(),
                 activity: manifest.activity.map(Arc::new),
@@ -290,6 +293,12 @@ pub(super) fn load_bundle(
                 assets.insert(key, asset.clone());
                 skin.art.insert(area, asset);
             }
+            skin.preview = asset("", preview_name)
+                .ok()
+                .or_else(|| asset("", "preview.jpg").ok())
+                .and_then(|bytes| {
+                    decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
+                });
             let views = manifest
                 .sidebar
                 .into_iter()
@@ -304,9 +313,15 @@ pub(super) fn load_bundle(
                 .collect::<Views>();
             Ok((views, Arc::new(skin)))
         };
-    let (views, skin) = resolve(light, old.map(|b| &b.skin))?;
+    let (views, skin) = resolve(light, "preview-light.jpg", old.map(|b| &b.skin))?;
     let dark = dark
-        .map(|b| resolve(b, old.and_then(|p| p.dark.as_ref().map(|(_, s)| s))))
+        .map(|b| {
+            resolve(
+                b,
+                "preview-dark.jpg",
+                old.and_then(|p| p.dark.as_ref().map(|(_, s)| s)),
+            )
+        })
         .transpose()?;
     return Ok((
         views,
