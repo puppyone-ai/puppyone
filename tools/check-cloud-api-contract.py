@@ -828,14 +828,19 @@ def extract_usage_manifest(
         else:
             http_grouped.setdefault((call.method, call.path), []).append(source_ref)
 
-    endpoints = [
-        {
-            "method": method,
-            "path": path,
-            "sources": sorted(set(sources)),
-        }
-        for (method, path), sources in sorted(http_grouped.items(), key=lambda item: (item[0][1], item[0][0]))
-    ]
+    endpoints = []
+    optional_endpoints = []
+    for (method, path), sources in sorted(http_grouped.items(), key=lambda item: (item[0][1], item[0][0])):
+        entry = {"method": method, "path": path, "sources": sorted(set(sources))}
+        # This client falls back to local members on 404/405. A new caller
+        # without that fallback makes the same operation required again.
+        optional_presence = (
+            method in ("GET", "POST")
+            and path == "/api/v1/projects/{param}/workbench/presence"
+            and all(ref.rsplit(":", 1)[0] == "core/workspace/src/workspace/cloud/presence.rs"
+                    for ref in sources)
+        )
+        (optional_endpoints if optional_presence else endpoints).append(entry)
     websockets = [
         {
             "path": path,
@@ -854,6 +859,7 @@ def extract_usage_manifest(
     if commit_sha:
         manifest["commit"] = commit_sha
     manifest["endpoints"] = endpoints
+    manifest["optional_endpoints"] = optional_endpoints
     manifest["websockets"] = websockets
     return manifest
 
@@ -1082,7 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(serialize_manifest(extracted), encoding="utf-8")
         print(
-            f"Wrote {len(extracted['endpoints'])} HTTP endpoints and "
+            f"Wrote {len(extracted['endpoints'])} required HTTP endpoints, {len(extracted['optional_endpoints'])} optional endpoints and "
             f"{len(extracted['websockets'])} WebSocket routes to {out_path}"
         )
 
@@ -1097,7 +1103,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         committed = json.loads(manifest_path.read_text(encoding="utf-8"))
         # Ignore optional release metadata fields (version, commit) during sync check.
-        comparable_keys = ("schema_version", "client", "scan_roots", "endpoints", "websockets")
+        comparable_keys = ("schema_version", "client", "scan_roots", "endpoints", "optional_endpoints", "websockets")
         committed_core = {k: committed.get(k) for k in comparable_keys}
         extracted_core = {k: extracted.get(k) for k in comparable_keys}
         if committed_core != extracted_core:
@@ -1125,7 +1131,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         print(
-            f"Manifest OK: {len(extracted['endpoints'])} HTTP endpoints and "
+            f"Manifest OK: {len(extracted['endpoints'])} required HTTP endpoints, {len(extracted['optional_endpoints'])} optional endpoints and "
             f"{len(extracted['websockets'])} WebSocket routes match source."
         )
 

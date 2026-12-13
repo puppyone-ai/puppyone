@@ -257,6 +257,24 @@ fn ignored() {
                 1,
             )
 
+    def test_only_presence_client_with_a_fallback_is_optional(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            client = root / "core/workspace/src/workspace/cloud/presence.rs"
+            client.parent.mkdir(parents=True)
+            source = '''fn ping() {
+                let path = format!("/projects/{}/workbench/presence", project);
+                let _ = self.transport.request(ApiRequest { method: Method::POST, path, body: None });
+            }'''
+            client.write_text(source)
+            manifest = CONTRACT.extract_usage_manifest(root)
+            self.assertEqual(manifest["endpoints"], [])
+            self.assertEqual(len(manifest["optional_endpoints"]), 1)
+            client.with_name("another.rs").write_text(source)
+            manifest = CONTRACT.extract_usage_manifest(root)
+            self.assertEqual(manifest["optional_endpoints"], [])
+            self.assertEqual(len(manifest["endpoints"]), 1)
+
     def test_committed_desktop_manifest_matches_current_source(self):
         rc = CONTRACT.main(["--repo-root", str(REPO_ROOT), "--check-manifest"])
         self.assertEqual(rc, 0)
