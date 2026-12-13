@@ -251,7 +251,67 @@ mod unit_tests {
     }
 
     #[test]
-    fn tight_decodes_fill_palette_copy_gradient_and_jpeg_with_rgb_to_bgra() {
+    fn tight_decodes_three_color_rows_and_rejects_an_unknown_index() {
+        let (client, server) = ScreenSocket::pair();
+        let (_, rx) = client.into_split();
+        let mut reader = ByteReader::new(rx);
+        let mut decoder = TightDecoder::new();
+        let mut fb = Framebuffer::new(2, 2).unwrap();
+        let palette = [0x40, 1, 2, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+        block_on(async {
+            server
+                .send([&palette[..], &[2, 0, 1, 2]].concat())
+                .await
+                .unwrap();
+            decoder
+                .decode_rect(&mut reader, &mut fb, 0, 0, 2, 2)
+                .await
+                .unwrap();
+            let blue = [255, 0, 0, 255];
+            let red = [0, 0, 255, 255];
+            let green = [0, 255, 0, 255];
+            assert_eq!(fb.pixels, [blue, red, green, blue].concat());
+            server.send([&palette[..], &[3]].concat()).await.unwrap();
+            drop(server);
+            assert_eq!(
+                decoder.decode_rect(&mut reader, &mut fb, 0, 0, 1, 1).await,
+                Err(TransportError::Protocol)
+            );
+        });
+    }
+
+    #[test]
+    fn gradient_clamps_the_predictor_before_adding_wrapping_residuals() {
+        let (client, server) = ScreenSocket::pair();
+        let (_, rx) = client.into_split();
+        let mut reader = ByteReader::new(rx);
+        let mut fb = Framebuffer::new(2, 2).unwrap();
+        // The fourth predictor is (290, -90, 130). Clamp to (255, 0, 130)
+        // before adding (2, 6, 5) modulo 256, then convert RGB to BGRA.
+        let residuals = [10, 100, 100, 190, 156, 10, 90, 166, 20, 2, 6, 5];
+        let mut stream = Compress::new(flate2::Compression::default(), true);
+        let compressed = deflate_sync(&mut stream, &residuals);
+        let mut wire = vec![0x40, 2];
+        encode_compact_len(compressed.len(), &mut wire);
+        wire.extend(compressed);
+        block_on(async {
+            server.send(wire).await.unwrap();
+            drop(server);
+            TightDecoder::new()
+                .decode_rect(&mut reader, &mut fb, 0, 0, 2, 2)
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            fb.pixels,
+            [
+                100, 100, 10, 255, 110, 0, 200, 255, 120, 10, 100, 255, 135, 6, 1, 255
+            ]
+        );
+    }
+
+    #[test]
+    fn tight_decodes_fill_palette_copy_and_jpeg_with_rgb_to_bgra() {
         let (client_sock, server_sock) = ScreenSocket::pair();
         let (_, rx) = client_sock.into_split();
         let mut reader = ByteReader::new(rx);
