@@ -16,6 +16,8 @@ const RAIL_MARK_SIZE: f32 = 18.;
 /// directly on the shared `x = 30px` sidebar icon axis (`6` tiles per row at 256px).
 const GRID_TILE_SIZE: f32 = 32.;
 const GRID_MARK_SIZE: f32 = 18.;
+/// The livery dot under a computer tile's mark.
+const LIVERY_DOT: f32 = 4.;
 
 /// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
 /// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
@@ -185,8 +187,10 @@ impl AgentSidebar {
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(RAIL_MARK_SIZE)
+                .ink(t.ink_secondary(), t.dark)
                 .busy(is_working, format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
+            let livery = Self::livery_dot(&m.identity, &format!("rail-{}", m.key), t);
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
@@ -204,6 +208,7 @@ impl AgentSidebar {
                 }),
                 t,
             )
+            .child(livery)
             .on_click(cx.listener(move |s, _, window, cx| {
                 s.select_rail_machine(click_machine.clone(), window, cx);
             }))
@@ -292,6 +297,23 @@ impl AgentSidebar {
                     .children(cloud_tiles)
                     .children(add_tile),
             )
+            .into_any_element()
+    }
+
+    /// A computer's own colour (its livery), kept as a 4px dot under its
+    /// one-colour mark so tiles read as one quiet row and the colour still
+    /// tells computers apart.
+    fn livery_dot(identity: &ComputerIdentity, key: &str, t: &Theme) -> AnyElement {
+        let color = theme::sidebar_livery_dot(identity.color, t.dark);
+        let selector = format!("agent-sidebar-livery-dot-{key}");
+        div()
+            .debug_selector(move || selector.clone())
+            .absolute()
+            .bottom(px(3.))
+            .left(px(RAIL_TILE_SIZE / 2. - LIVERY_DOT / 2.))
+            .size(px(LIVERY_DOT))
+            .rounded_full()
+            .bg(color)
             .into_any_element()
     }
 
@@ -520,8 +542,10 @@ impl AgentSidebar {
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(GRID_MARK_SIZE)
+                .ink(t.ink_secondary(), t.dark)
                 .busy(is_working, format!("computer-busy-grid-{}", m.key))
                 .into_any_element();
+            let livery = Self::livery_dot(&m.identity, &format!("grid-{}", m.key), t);
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
                 Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
@@ -536,7 +560,7 @@ impl AgentSidebar {
                     m.key
                 )))
                 .debug_selector(move || selector.clone())
-                .group(tile_group.clone())
+                .group(tile_group)
                 .relative()
                 .size(px(GRID_TILE_SIZE))
                 .flex_shrink_0()
@@ -563,12 +587,9 @@ impl AgentSidebar {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(!selected, |d| {
-                            d.opacity(0.80)
-                                .group_hover(tile_group, |s| s.opacity(1.0))
-                        })
                         .child(mark),
                 )
+                .child(livery)
                 .when_some(led, |d, led| {
                     d.child(div().absolute().top(px(1.)).right(px(1.)).child(led))
                 })
@@ -641,9 +662,13 @@ impl AgentSidebar {
 
         let header_group: SharedString =
             format!("agent-sidebar-rail-header-group-{}", m.key).into();
+        // The heading's secondary actions appear when the pointer is on it;
+        // at rest it reads as just the computer's name and count.
         let search_btn = || {
             div()
                 .flex_shrink_0()
+                .invisible()
+                .group_hover(header_group.clone(), |s| s.visible())
                 .debug_selector(|| "agent-sidebar-rail-search-wrap".into())
                 .child(
                     RowActionButton::new(
@@ -701,6 +726,8 @@ impl AgentSidebar {
         let more_sel = format!("agent-sidebar-rail-more-wrap-{}", m.key);
         let more_btn = div()
             .flex_shrink_0()
+            .invisible()
+            .group_hover(header_group.clone(), |s| s.visible())
             .debug_selector(move || more_sel.clone())
             .child(
                 RowActionButton::more(SharedString::from(format!(
