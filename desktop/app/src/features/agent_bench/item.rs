@@ -90,6 +90,7 @@ pub trait AgentBenchItem {
     fn snapshot(&self, cx: &App) -> ItemSnapshot;
     /// The item's content view.
     fn view(&self) -> AnyView;
+    fn set_skin(&self, _skin: std::sync::Arc<crate::features::ui_templates::Skin>, _cx: &mut App) {}
     /// `renderStatus`: the item's own status mark instead of the generic one
     /// drawn from the snapshot.
     fn status_mark(&self, _tab: Id, _color: Rgba, _cx: &App) -> Option<AnyElement> {

@@ -79,6 +79,7 @@ impl AgentBench {
                         |r| self.can_create_for(r, ItemKind::Terminal),
                     );
                     let context = LauncherContext {
+                        skin: self.active_skin(),
                         group: id,
                         tab: active,
                         root: tab_root,

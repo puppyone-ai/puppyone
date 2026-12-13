@@ -10,6 +10,9 @@ mod drag;
 mod header;
 mod header_layout;
 mod host;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
 mod item;
 #[cfg(feature = "dev-capture")]
 mod lab;
@@ -19,14 +22,12 @@ mod pane;
 mod pane_content;
 mod persistence;
 mod store;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
+mod template;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
 pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
-pub use item::{CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus, AgentBenchItem};
+pub use item::{AgentBenchItem, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus};
 #[cfg(feature = "dev-capture")]
 pub use lab::LabTabs;
 pub use layout::Id;
@@ -45,8 +46,8 @@ use drag::DropIntent;
 pub use drag::Edge;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
-use layout::{Layout, Node};
 pub use layout::{Axis, PaneTree};
+use layout::{Layout, Node};
 use persistence::StoredProject;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::mpsc};
 
@@ -232,6 +233,8 @@ pub enum AgentBenchEvent {
 }
 impl EventEmitter<AgentBenchEvent> for AgentBench {}
 pub struct AgentBench {
+    skin: std::sync::Arc<crate::features::ui_templates::Skin>,
+    pending_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     projects: HashMap<PathBuf, Project>,
     root: Option<PathBuf>,
     /// Window-level temporary tab bar mode (decoupled from left-sidebar
@@ -326,6 +329,8 @@ impl AgentBench {
                 .detach();
         });
         Self {
+            skin: crate::features::ui_templates::official(),
+            pending_skin: None,
             wake,
             store_tx,
             store_rx,
@@ -376,11 +381,7 @@ impl AgentBench {
     }
     /// Sets (or clears, e.g. in File Mode) the window-top-bar chrome provider
     /// for Row-1 header integration on a headerless main canvas.
-    pub fn set_top_chrome(
-        &mut self,
-        provider: Option<TopChromeProvider>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_top_chrome(&mut self, provider: Option<TopChromeProvider>, cx: &mut Context<Self>) {
         self.top_chrome = provider;
         cx.notify();
     }
@@ -504,6 +505,9 @@ impl AgentBench {
             }
         }
         for (item, presented, command_target) in updates {
+            if presented {
+                item.set_skin(self.active_skin(), cx);
+            }
             item.set_presentation(presented, command_target, window, cx);
         }
     }

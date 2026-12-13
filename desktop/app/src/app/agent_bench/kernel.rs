@@ -9,8 +9,8 @@ use super::{AgentBenchLauncher, NewCloudMachine, compose};
 use crate::app::{agent_sidebar::AgentSidebar, dialogs::DialogLayer, sessions::Sessions};
 use crate::features::{
     agent_bench::{AgentBench, ItemKind},
-    cloud::CloudCatalog,
     chat_session::UnifiedChatConversation,
+    cloud::CloudCatalog,
     settings::{AgentRoutingPreferences, PreferencesStore, WorkspaceView},
 };
 use crate::workspace::Workspace;
@@ -44,7 +44,10 @@ impl AgentCore {
     ) -> Self {
         let is_agent = initial_view == WorkspaceView::Agent;
         let (bench, launcher) = compose(window, cx);
-        bench.update(cx, |b, _| b.set_global_tabs(is_agent));
+        bench.update(cx, |b, cx| {
+            b.set_global_tabs(is_agent);
+            b.bind_templates(preferences.clone(), cx);
+        });
         let store = preferences.clone();
         let catalog_for_launcher = catalog.clone();
         launcher.update(cx, |l, cx| {

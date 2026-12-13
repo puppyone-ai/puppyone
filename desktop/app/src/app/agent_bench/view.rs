@@ -3,7 +3,9 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
+use crate::features::chat_session::{
+    AgentTheme, create_agent_chat_history_target, format_history_date,
+};
 use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -754,10 +756,33 @@ impl AgentBenchLauncher {
             crate::features::cloud::render_cloud_status_row(project_id, auto_send, cx)
         });
         let scroll = self.page_scroll(slot, cx);
+        use po_ui_templates::surface::{Region, Slot};
+        let skin = &context.skin;
+        let style = skin.root(Region::Launcher);
+        let mut hero = Some(hero_card);
+        let card = style
+            .paint
+            .apply(v_flex().min_w_0().w_full().gap(px(style.gap as f32)), false)
+            .children(style.children.iter().filter_map(|node| {
+                match node.slot {
+                    Slot::Text => Some(
+                        node.paint
+                            .apply(div().truncate(), true)
+                            .child(node.value.clone())
+                            .into_any_element(),
+                    ),
+                    Slot::LauncherBody => hero.take(),
+                    _ => None,
+                }
+            }));
         div()
             .relative()
             .size_full()
-            .bg(t.agent())
+            .bg(if skin.has_background(Region::Workbench) {
+                theme::alpha(t.agent(), 0.28)
+            } else {
+                t.agent()
+            })
             .child(
                 div()
                     .id(("launcher", key_id))
@@ -793,7 +818,7 @@ impl AgentBenchLauncher {
                                         .max_w(px(HERO_COLUMN_MAX))
                                         .child(heading)
                                         .children(place_bar)
-                                        .child(hero_card)
+                                        .child(card)
                                         .child(availability),
                                 )
                                 .child(

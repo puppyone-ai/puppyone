@@ -3,7 +3,7 @@
 //! workbench owns the topology and hosts items; it never names the Agent
 //! chat, the terminal or the hosted Agent. The shell's launcher creates
 //! their items and places them with [`super::AgentBench::place`].
-use super::{Id, RetainedItem, AgentBenchItem};
+use super::{AgentBenchItem, Id, RetainedItem};
 use gpui::{AnyElement, App, Rgba, Window};
 use std::{
     path::{Path, PathBuf},
@@ -14,6 +14,7 @@ use std::{
 /// project still admits (`ProjectWorkbenchStore.canCreate`).
 #[derive(Clone, Debug)]
 pub struct LauncherContext {
+    pub skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub group: Id,
     /// The launcher tab; `None` when the empty workbench shows the launcher
     /// without a tab.
