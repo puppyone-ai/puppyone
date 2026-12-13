@@ -19,6 +19,8 @@ pub struct Bundle {
     pub theme: Option<crate::theme::Snapshot>,
     #[serde(default)]
     pub templates: BTreeMap<Region, Layout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<puppyone_ui::ActivityLayouts>,
     #[serde(default)]
     pub panels: BTreeMap<String, Layout>,
     #[serde(default)]
@@ -65,6 +67,12 @@ impl Bundle {
                 && b.sidebar.is_empty()
         {
             return Err("invalid bundle version, id, template or count".into());
+        }
+        if let Some(activity) = &b.activity {
+            if !b.templates.contains_key(&Region::Activity) {
+                return Err("activity variants require an activity region".into());
+            }
+            activity.validate()?;
         }
         if let Some(theme) = &b.theme {
             theme.entry(false)?;
@@ -123,6 +131,7 @@ impl Adaptive {
             }
         }
         if pair.light.theme.is_some() != pair.dark.theme.is_some()
+            || pair.light.activity.is_some() != pair.dark.activity.is_some()
             || pair.light.templates.keys().ne(pair.dark.templates.keys())
             || pair.light.panels.keys().ne(pair.dark.panels.keys())
             || pair.light.sidebar.keys().ne(pair.dark.sidebar.keys())
@@ -140,4 +149,45 @@ impl Adaptive {
 pub fn asset_name(digest: &str) -> Result<String, String> {
     let hash = blake3::Hash::from_hex(digest).map_err(|_| "invalid wallpaper digest")?;
     Ok(format!("{}.jpg", hash.to_hex()))
+}
+
+// Keep the original fn() -> Widget entry point working. Let Rust resolve
+// the function signature, without reading or interpreting author syntax.
+#[doc(hidden)]
+pub trait ActivitySource<Args> {
+    fn export(self, bundle: &mut Bundle) -> Result<crate::surface::Widget, String>;
+}
+impl<F: Fn() -> crate::surface::Widget> ActivitySource<()> for F {
+    fn export(self, _: &mut Bundle) -> Result<crate::surface::Widget, String> {
+        Ok(self())
+    }
+}
+impl<F: Fn(&puppyone_ui::Activity) -> puppyone_ui::View> ActivitySource<puppyone_ui::Activity>
+    for F
+{
+    fn export(self, bundle: &mut Bundle) -> Result<crate::surface::Widget, String> {
+        use crate::surface::{activity, activity_body};
+        let layouts = puppyone_ui::ActivityLayouts::compile(crate::is_dark(), self)?;
+        let root = if layouts.has_steps() {
+            activity().show_steps()
+        } else {
+            activity()
+        };
+        bundle.activity = Some(layouts);
+        Ok(root.child(activity_body()))
+    }
+}
+#[doc(hidden)]
+pub fn install_activity<Args>(
+    bundle: &mut Bundle,
+    source: impl ActivitySource<Args>,
+) -> Result<(), String> {
+    if bundle.templates.contains_key(&Region::Activity) {
+        return Err("duplicate activity template".into());
+    }
+    let widget = source.export(bundle)?;
+    bundle
+        .templates
+        .insert(Region::Activity, widget.export(Region::Activity)?);
+    Ok(())
 }

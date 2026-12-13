@@ -6,6 +6,8 @@ pub fn view() -> Widget {
     let dark = po_ui_templates::is_dark();
     let c = |light: u32, dark_: u32| rgb(if dark { dark_ } else { light });
     chat_card()
+        .selected_bg(c(0xe8e8e6, 0x1c1e22))
+        .selected_text_color(c(0x111111, 0xf0f1f3))
         .flex_row()
         .items_center()
         .h(px(28.))

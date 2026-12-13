@@ -240,6 +240,9 @@ pub use controls::{ButtonColors, CursorShape, TerminalOptions};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
+    /// Keep each host-provided activity step visible in the summary.
+    #[serde(default, skip_serializing_if = "crate::paint::is_default")]
+    pub show_steps: bool,
     pub width: Option<u16>,
     pub gutter: Option<u8>,
     /// Zero means the available width. None follows the transcript.
@@ -304,6 +307,9 @@ impl Layout {
     }
     pub fn validate(&self, region: Region) -> Result<(), String> {
         use Slot::*;
+        if self.metrics.show_steps && region != Region::Activity {
+            return Err("show_steps is only supported on activity".into());
+        }
         if region == Region::TerminalTheme {
             return self.validate_theme();
         }
@@ -344,6 +350,13 @@ impl Layout {
                 // Leave room for the block drag handle and editable table controls.
                 Region::FileMarkdown => {
                     self.metrics.gutter.is_some_and(|g| !(24..=64).contains(&g))
+                }
+                Region::Activity => {
+                    self.metrics
+                        != Metrics {
+                            show_steps: self.metrics.show_steps,
+                            ..Default::default()
+                        }
                 }
                 _ => self.metrics != Metrics::default(),
             }
@@ -449,11 +462,15 @@ impl Node {
         let states = self.states;
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
+            || (states.selected_text.is_some() && !(r == Region::ChatCard && d == 0))
             || ((states.hover.is_some() || states.selected.is_some())
                 && !(d == 0
                     && matches!(
                         r,
-                        Region::FileTree | Region::FileCard | Region::ComputerTile
+                        Region::FileTree
+                            | Region::FileCard
+                            | Region::ComputerTile
+                            | Region::ChatCard
                     )))
         {
             return Err("unsupported state colours for this element".into());
@@ -748,6 +765,11 @@ impl Widget {
         } else {
             u16::MAX
         });
+        self
+    }
+    /// Display one row per tool step. Details and actions stay in the host.
+    pub fn show_steps(mut self) -> Self {
+        self.metrics.show_steps = true;
         self
     }
     pub fn composer_full_width(mut self) -> Self {

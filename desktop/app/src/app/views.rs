@@ -444,6 +444,11 @@ fn render_agent_body(
             )
             .into_any_element()
         });
+        let meta = handles.agent_sidebar.read(cx).template_labels(
+            window.window_handle().window_id().as_u64(),
+            &template.scene.root,
+            cx,
+        );
         let body = crate::features::ui_templates::draw_scene(
             &template.scene.root,
             Some((&template.open, template.accent)),
@@ -451,7 +456,7 @@ fn render_agent_body(
                 Kind::Sidebar => sidebar.take(),
                 Kind::Workbench | Kind::Chat(_) => main.take(),
                 Kind::Drawer => end.take(),
-                _ => None,
+                other => meta.element(other, cx),
             },
         );
         let top = if frame.headerless {
@@ -466,7 +471,14 @@ fn render_agent_body(
             .left_0()
             .right_0()
             .overflow_hidden()
-            .child(body);
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(end.is_some(), |d| d.right(px(frame.layout.auxiliary.w)))
+                    .overflow_hidden()
+                    .child(body),
+            );
         if let Some(drawer) = end {
             root = root.child(
                 div()

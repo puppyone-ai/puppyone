@@ -199,6 +199,8 @@ enum Step {
     /// `sidebar-fixture`: the ADE sidebar's Spaces and cards, some running,
     /// waiting or unread.
     SidebarFixture,
+    PresetFixture,
+    ShowContextDrawer,
     /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
     CloudFixture,
     /// A new chat on a fixture cloud computer, its own CLI at a state.
@@ -336,6 +338,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-history-open" => Step::AgentHistoryOpen,
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
+                "preset-fixture" => Step::PresetFixture,
+                "show-context-drawer" => Step::ShowContextDrawer,
                 "cloud-fixture" => Step::CloudFixture,
                 "cloud-computer" => Step::CloudComputer(arg.to_string()),
                 "sidebar-search" => Step::SidebarSearch(arg.to_string()),
@@ -755,6 +759,10 @@ impl Shell {
                 }
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
+            Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
+            Step::ShowContextDrawer => self.panes.update(cx, |p, cx| {
+                p.set_right_open(true, cx);
+            }),
             Step::CloudFixture => self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx)),
             Step::CloudComputer(state) => {
                 let state = state.clone();

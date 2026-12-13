@@ -1,6 +1,8 @@
 //! Public, portable Rust view functions. No GPUI entities or host handles cross this boundary.
 extern crate self as puppyone_ui;
 use serde::{Deserialize, Serialize};
+mod activity;
+pub use activity::*;
 mod validate;
 mod view;
 pub use view::*;
@@ -8,8 +10,9 @@ pub mod examples;
 pub mod official;
 pub mod prelude {
     pub use crate::{
-        Action, Appearance, SessionId, State, Theme, Turn, Ui, View, column, div, drop_shadow,
-        official, polyline, px, rgb, rgba, row, text,
+        Action, Activity, ActivityKind, ActivityStatus, Appearance, LaneColors, SessionId, State,
+        Theme, Turn, Ui, View, column, div, drop_shadow, official, polyline, px, rgb, rgba, row,
+        text,
     };
 }
 
@@ -179,6 +182,18 @@ impl Ui<'_> {
     }
     pub fn drawer_open(&self) -> bool {
         self.input.drawer
+    }
+    pub fn session_icon(&self, id: SessionId) -> View {
+        Kind::SessionIcon(id).view()
+    }
+    pub fn session_agent(&self, id: SessionId) -> View {
+        Kind::SessionAgent(id).view()
+    }
+    pub fn session_age(&self, id: SessionId) -> View {
+        Kind::SessionAge(id).view()
+    }
+    pub fn computer_name(&self) -> View {
+        Kind::ComputerName.view()
     }
     pub fn sidebar(&self) -> View {
         Kind::Sidebar.view()

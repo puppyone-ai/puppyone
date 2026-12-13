@@ -394,14 +394,14 @@ fn conversation() -> Vec<Value> {
         event(
             4,
             "tool.completed",
-            json!({ "kind": "command", "tool": "bash", "command": "rg -n \"DocumentSession\" src", "output": "src/editor/session.rs:12:pub struct DocumentSession\nsrc/editor/view.rs:40:session: DocumentSession,", "exitCode": 0 }),
+            json!({ "kind": "command", "tool": "bash", "durationMs": 400, "command": "rg -n \"DocumentSession\" src", "output": "src/editor/session.rs:12:pub struct DocumentSession\nsrc/editor/view.rs:40:session: DocumentSession,", "exitCode": 0 }),
             turn,
             Some("search-1"),
         ),
         event(
             5,
             "tool.completed",
-            json!({ "tool": "read", "input": { "path": "src/editor/session.rs" }, "output": "pub struct DocumentSession { … }" }),
+            json!({ "tool": "read", "durationMs": 100, "input": { "path": "src/editor/session.rs" }, "output": "pub struct DocumentSession { … }" }),
             turn,
             Some("read-1"),
         ),
@@ -409,7 +409,7 @@ fn conversation() -> Vec<Value> {
             6,
             "tool.completed",
             json!({
-                "kind": "file-change", "tool": "edit",
+                "kind": "file-change", "tool": "edit", "durationMs": 200,
                 "changes": [{ "path": "src/editor/session.rs", "additions": 4, "deletions": 1,
                     "blocks": [{ "removed": "fn apply(&self)", "added": "fn apply(&mut self, command: Command)" }] }],
             }),
@@ -1060,6 +1060,16 @@ impl UnifiedChatConversation {
     ) -> Self {
         let events = conversation();
         let models = models();
+        #[cfg(feature = "dev-capture")]
+        let models = {
+            let mut models = models;
+            if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
+                .is_ok_and(|s| s.split(';').any(|step| step == "preset-fixture"))
+            {
+                models[0]["displayName"] = json!("GPT-5.5");
+            }
+            models
+        };
         Self::fixture(
             FixtureConfig {
                 root: "/visual-reference-only".into(),

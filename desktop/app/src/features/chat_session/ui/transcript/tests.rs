@@ -603,23 +603,35 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
 /// instead of the TS rule of one inline detail at a time.
 #[gpui::test]
 fn a_tool_group_opens_its_steps_and_unfolds_its_exploration(cx: &mut TestAppContext) {
-    check_tool_disclosures(cx, false);
+    check_tool_disclosures(cx, None);
 }
 
 #[gpui::test]
 fn afterglow_reordered_steps_keep_independent_details(cx: &mut TestAppContext) {
-    check_tool_disclosures(cx, true);
+    check_tool_disclosures(cx, Some(crate::features::ui_templates::afterglow_skin));
 }
 
-fn check_tool_disclosures(cx: &mut TestAppContext, afterglow: bool) {
+#[gpui::test]
+fn template_show_steps_keeps_independent_tool_details(cx: &mut TestAppContext) {
+    check_tool_disclosures(cx, Some(crate::features::ui_templates::soda_skin));
+}
+
+fn check_tool_disclosures(
+    cx: &mut TestAppContext,
+    skin: Option<fn() -> std::sync::Arc<crate::features::ui_templates::Skin>>,
+) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
     let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
     view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
-    if afterglow {
-        view.update(cx, |v, cx| {
-            v.set_skin(crate::features::ui_templates::afterglow_skin(), cx)
-        });
+    let mut visible_steps = false;
+    if let Some(make) = skin {
+        let skin = make();
+        visible_steps = skin
+            .layout(po_ui_templates::surface::Region::Activity)
+            .metrics
+            .show_steps;
+        view.update(cx, |v, cx| v.set_skin(skin, cx));
     }
     let actor = SessionActor::new(ActorOptions::default()).unwrap();
     let event = |event: serde_json::Value| {
@@ -672,16 +684,23 @@ fn check_tool_disclosures(cx: &mut TestAppContext, afterglow: bool) {
             .map(|r| r.row.id.clone())
             .expect("a tool group")
     });
-    let work = cx
-        .debug_bounds(leak(format!("agent-work-fold:{row}")))
-        .expect("one sentence for the settled run");
-    assert!(
-        cx.debug_bounds(leak(format!("agent-step:{}", ids[0])))
-            .is_none(),
-        "folded, the steps are not drawn"
-    );
-    cx.simulate_click(work.center(), Modifiers::none());
-    draw(cx);
+    if visible_steps {
+        assert!(
+            cx.debug_bounds(leak(format!("agent-work-fold:{row}")))
+                .is_none()
+        );
+    } else {
+        let work = cx
+            .debug_bounds(leak(format!("agent-work-fold:{row}")))
+            .expect("one sentence for the settled run");
+        assert!(
+            cx.debug_bounds(leak(format!("agent-step:{}", ids[0])))
+                .is_none(),
+            "folded, the steps are not drawn"
+        );
+        cx.simulate_click(work.center(), Modifiers::none());
+        draw(cx);
+    }
     let open = |cx: &mut VisualTestContext, id: &str| {
         let line = cx.debug_bounds(leak(format!("agent-step:{id}"))).unwrap();
         cx.simulate_click(line.center(), Modifiers::none());
@@ -728,6 +747,15 @@ fn check_tool_disclosures(cx: &mut TestAppContext, afterglow: bool) {
     else {
         panic!("an Explored line: {segments:?}")
     };
+    if visible_steps {
+        for step in parts {
+            assert!(
+                cx.debug_bounds(leak(format!("agent-step:{}", step.id)))
+                    .is_some()
+            );
+        }
+        return;
+    }
     let fold = cx
         .debug_bounds(leak(format!("agent-fold:{id}")))
         .expect("one Explored line");
@@ -1432,6 +1460,40 @@ fn timeline_and_tool_detail_cards_align_right_edges_cleanly(cx: &mut TestAppCont
     assert!(
         (visual_detail_right - timeline_right).abs() < 1.0,
         "expanded tool detail card right edge ({visual_detail_right}) must align with timeline card right edge ({timeline_right})"
+    );
+
+    // Editing only chat/activity.rs must invalidate measured rows without
+    // discarding either open disclosure. The body may precede its header.
+    use po_ui_templates::ui::{ActivityLayouts, ActivityKind, column, row};
+    for height in [38., 57.] {
+        let mut skin = (*crate::features::ui_templates::soda_skin()).clone();
+        skin.activity = Some(std::sync::Arc::new(
+            ActivityLayouts::compile(false, |cx| match cx.kind() {
+                ActivityKind::Timeline => row().child(cx.title()).child(cx.ribbon()),
+                ActivityKind::Command => column()
+                    .child(cx.body())
+                    .child(row().h(height).child(cx.summary()).child(cx.duration())),
+                _ => cx.default_view(),
+            })
+            .unwrap(),
+        ));
+        view.update(cx, |v, cx| v.set_skin(std::sync::Arc::new(skin), cx));
+        draw(cx);
+        let header = cx.debug_bounds("agent-step:activity:command-1").unwrap();
+        assert_eq!(header.size.height, px(height));
+        let detail = cx
+            .debug_bounds("agent-step-detail:activity:command-1")
+            .unwrap();
+        assert!(detail.bottom() <= header.top());
+        assert!(cx.debug_bounds("agent-turn-timeline-card").is_some());
+    }
+    let summary = cx.debug_bounds("agent-turn-summary:Worked for 5s").unwrap();
+    cx.simulate_click(summary.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("agent-turn-timeline-card").is_none());
+    assert!(
+        cx.debug_bounds("agent-step-detail:activity:command-1")
+            .is_some()
     );
 }
 

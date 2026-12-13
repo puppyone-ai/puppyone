@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Export every shipped style with the public author tool and compare the data."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -41,7 +42,22 @@ def main():
         for source in sorted((EXAMPLES / "presets").iterdir()):
             if source.is_dir():
                 export(source, out / "presets" / source.name)
-        expected, actual = files(out / "presets"), files(presets)
+        # Wasm compositions are built and verified by pack_compositions.
+        compositions = {d.name for d in (ROOT / "desktop/puppyone-ui/compositions").iterdir()
+                        if (d / "main.rs").is_file()}
+
+        for name in compositions:
+            package = presets / name
+            manifest = json.loads((package / "manifest.json").read_bytes())
+            module = f"{manifest['digest']}.wasm"
+            if set(files(package)) != {Path("manifest.json"), Path(module)}:
+                raise SystemExit(f"Check module for {name} with pack_compositions")
+
+        def native_packages():
+            return {path: data for path, data in files(presets).items()
+                    if path.parts[0] not in compositions}
+
+        expected, actual = files(out / "presets"), native_packages()
         if args.write:
             for path, data in expected.items():
                 (presets / path).parent.mkdir(parents=True, exist_ok=True)
@@ -49,7 +65,7 @@ def main():
             for path in actual.keys() - expected.keys():
                 if path.suffix == ".jpg" and len(path.stem) == 64:
                     (presets / path).unlink()
-            actual = files(presets)
+            actual = native_packages()
         stale = [str(p) for p in expected.keys() | actual.keys() if expected.get(p) != actual.get(p)]
         if stale:
             raise SystemExit(f"Run tools/check-rust-styles.py --write. Stale files {sorted(stale)}")

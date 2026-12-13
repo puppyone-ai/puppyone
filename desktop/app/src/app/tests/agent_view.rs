@@ -6529,3 +6529,50 @@ fn template_keeps_selected_card_beyond_cap_and_accepts_keyboard_events(cx: &mut 
         Some(first)
     );
 }
+
+#[gpui::test]
+fn template_scrolling_rows_and_workbench_keep_their_bounds_when_files_opens(
+    cx: &mut TestAppContext,
+) {
+    use po_ui_templates::ui::prelude::*;
+    let (shell, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    shell.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(false, cx));
+        s.agent.live.override_for_test(Some(|ui| {
+            row()
+                .size_full()
+                .child(column().scroll_y().w(px(180.)).children((0..160).map(|i| {
+                    text(format!("Session {i}"))
+                        .h(px(30.))
+                        .on_click(ui.actions().toggle(1))
+                })))
+                .child(ui.workbench().flex_1())
+        }));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let before = cx.debug_bounds("template-toggle").expect("scroll row");
+    assert!(
+        before.size.height >= gpui::px(29.),
+        "scroll rows collapsed to {before:?}"
+    );
+    // The stored drawer preference may already be open. Exercise both states explicitly.
+    shell.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(true, cx))
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let drawer = cx
+        .debug_bounds("inspector-drawer-header")
+        .expect("visible drawer");
+    let work = cx
+        .debug_bounds("agent-view-template-root")
+        .expect("custom view");
+    assert!(
+        work.right() <= drawer.left() + gpui::px(1.),
+        "drawer {drawer:?} overlaps {work:?}"
+    );
+    assert!(work.size.width > gpui::px(200.));
+}

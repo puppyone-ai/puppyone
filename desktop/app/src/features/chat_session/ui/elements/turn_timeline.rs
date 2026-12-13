@@ -42,6 +42,7 @@ pub fn live_lane_key(row_id: &str, lane_tag: u8) -> String {
 /// Render props for [`turn_timeline_row`].
 pub struct TurnTimelineProps<'a> {
     pub row_id: &'a str,
+    pub layout: Option<&'a po_ui_templates::ui::View>,
     pub header_label: String,
     pub selector: String,
     pub model: &'a TurnTimelineModel,
@@ -75,7 +76,26 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
     });
 
     let group = SharedString::from(format!("turn-timeline-head-g:{row_id}"));
-    let ribbon = render_ribbon(props.model, tl);
+    let title = |text: String| div().min_w_0().truncate().child(text).into_any_element();
+    let summary = if let Some(view) = props.layout {
+        use po_ui_templates::ui::{ActivityPart, Kind};
+        crate::features::ui_templates::draw_scene(view, None, |slot| match slot {
+            Kind::ActivityPart(ActivityPart::Title) => Some(title(props.header_label.clone())),
+            Kind::ActivityPart(ActivityPart::Ribbon) => Some(render_ribbon(
+                props.model,
+                tl,
+                view.find(slot).map(|v| &v.style),
+            )),
+            _ => None,
+        })
+    } else {
+        h_flex()
+            .gap(px(10.))
+            .min_w_0()
+            .child(title(props.header_label))
+            .child(render_ribbon(props.model, tl, None))
+            .into_any_element()
+    };
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_angle = props.disclosure.openness * FRAC_PI_2;
     let chevron = div()
@@ -102,7 +122,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .group(group)
         .debug_selector(move || selector)
         .mx(px(STEP_OUTER_MARGIN))
-        .h(px(28.))
+        .min_h(px(28.))
         .px(px(ROW_PADDING))
         .gap(px(10.))
         .items_center()
@@ -114,13 +134,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .hover(move |s| s.bg(hover_bg).text_color(text_hover))
         .on_click(move |_, window, cx| on_toggle(window, cx))
         .children(head_icon)
-        .child(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .child(props.header_label),
-        )
-        .child(ribbon)
+        .child(summary)
         .child(div().flex_1().min_w_0())
         .child(chevron);
 
@@ -150,27 +164,49 @@ fn lane_color(lane: TimelineLane, tl: &TurnTimelinePalette) -> Rgba {
     }
 }
 
-fn render_ribbon(model: &TurnTimelineModel, tl: &TurnTimelinePalette) -> AnyElement {
+fn render_ribbon(
+    model: &TurnTimelineModel,
+    tl: &TurnTimelinePalette,
+    style: Option<&po_ui_templates::ui::Style>,
+) -> AnyElement {
+    let width = style.and_then(|s| s.w).unwrap_or(RIBBON_WIDTH);
+    let height = style.and_then(|s| s.h).unwrap_or(RIBBON_HEIGHT);
+    let gap = style.map_or(RIBBON_GAP, |s| s.gap);
+    let radius = style.map_or(1.5, |s| s.corners[0]);
+    let ink = style.and_then(|s| s.ink).map(theme::template_color);
+    let segment = |lane| {
+        if let Some(colors) = style.and_then(|s| s.lanes) {
+            return theme::template_color(match lane {
+                TimelineLane::Think => colors.think,
+                TimelineLane::Explore => colors.explore,
+                TimelineLane::Run => colors.run,
+                TimelineLane::Edit => colors.edit,
+                TimelineLane::Waiting => colors.waiting,
+                TimelineLane::Output => colors.output,
+            });
+        }
+        ink.unwrap_or_else(|| lane_color(lane, tl))
+    };
     let run_count = model.ribbon.len() + usize::from(model.pending_ms > 0.);
     if run_count == 0 {
         return div()
-            .w(px(RIBBON_WIDTH))
-            .h(px(RIBBON_HEIGHT))
+            .w(px(width))
+            .h(px(height))
             .flex_none()
             .rounded(px(2.))
             .bg(tl.lane_track)
             .into_any_element();
     }
-    let total_gap = RIBBON_GAP * run_count.saturating_sub(1) as f32;
-    let usable = (RIBBON_WIDTH - total_gap).max(20.);
+    let total_gap = gap * run_count.saturating_sub(1) as f32;
+    let usable = (width - total_gap).max(20.);
     let denom =
         (model.ribbon.iter().map(|r| r.duration_ms).sum::<f64>() + model.pending_ms).max(1.);
 
     let mut bar = h_flex()
-        .w(px(RIBBON_WIDTH))
-        .h(px(RIBBON_HEIGHT))
+        .w(px(width))
+        .h(px(height))
         .flex_none()
-        .gap(px(RIBBON_GAP))
+        .gap(px(gap))
         .items_center()
         .overflow_hidden();
 
@@ -181,8 +217,8 @@ fn render_ribbon(model: &TurnTimelineModel, tl: &TurnTimelinePalette) -> AnyElem
                 .w(px(w))
                 .h_full()
                 .flex_shrink_1()
-                .rounded(px(1.5))
-                .bg(lane_color(run.lane, tl)),
+                .rounded(px(radius))
+                .bg(segment(run.lane)),
         );
     }
     if model.pending_ms > 0. {
@@ -192,7 +228,7 @@ fn render_ribbon(model: &TurnTimelineModel, tl: &TurnTimelinePalette) -> AnyElem
                 .w(px(w))
                 .h_full()
                 .flex_1()
-                .rounded(px(1.5))
+                .rounded(px(radius))
                 .bg(tl.grid),
         );
     }

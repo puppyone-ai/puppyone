@@ -222,10 +222,17 @@ impl AgentBench {
         let active = self
             .project()
             .is_some_and(|p| p.layout.active_group == group && panes > 1);
+        let skin = self.active_skin();
+        let header = skin.compact_header().filter(|_| panes == 1);
+        let compact = header.is_some();
+        let ink = header.and_then(|s| s.ink).map(theme::template_color);
         let has_leading = leading.is_some();
         let has_trailing = trailing.is_some();
         let mut bar = h_flex()
             .id(("pane-bar", group))
+            .when_some(header.and_then(|s| s.bg), |bar, bg| {
+                bar.bg(theme::template_color(bg))
+            })
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
             .h(px(theme::HEADER))
             .w_full()
@@ -251,7 +258,9 @@ impl AgentBench {
                 content,
                 Some(Content::Retained(RetainedItem::Terminal { .. }))
             );
-            let action_color = if active || panes <= 1 {
+            let action_color = if let Some(ink) = ink {
+                ink
+            } else if active || panes <= 1 {
                 t.ink_tertiary()
             } else {
                 t.ink_faint()
@@ -266,7 +275,7 @@ impl AgentBench {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .pl(px(if has_leading { 0. } else { 8. }))
+                .pl(px(if has_leading || compact { 0. } else { 8. }))
                 .pr(px(if has_trailing { 0. } else { 8. }))
                 .gap(px(2.))
                 .on_mouse_down(
@@ -278,7 +287,9 @@ impl AgentBench {
                 // Match left-sidebar card ink (`t.sidebar_text`) for both the
                 // chat title and its monochrome Agent logo so the pane header
                 // feels calm and unified with the sidebar.
-                let header_color = if active || panes <= 1 {
+                let header_color = if let Some(ink) = ink {
+                    ink
+                } else if active || panes <= 1 {
                     t.sidebar_text
                 } else {
                     t.muted
@@ -338,12 +349,20 @@ impl AgentBench {
                         })
                     });
                 // The chat's own type size: the name reads as the chat's line.
+                let name_text = if compact && !is_terminal {
+                    icon.as_deref()
+                        .and_then(crate::agent::contract::provider_catalog::canonical_display_name)
+                        .map(SharedString::from)
+                        .unwrap_or(title)
+                } else {
+                    title
+                };
                 let name = div()
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().left.content))
                     .text_color(header_color)
-                    .child(title);
+                    .child(name_text);
                 pane_bar = pane_bar.child(div().pl(px(3.)).child(handle)).child(
                     title_bar
                         .debug_selector(move || format!("workbench-pane-name-{group}"))

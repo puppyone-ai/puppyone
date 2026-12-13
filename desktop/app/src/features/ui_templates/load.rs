@@ -260,6 +260,7 @@ pub(super) fn load_bundle(
         |manifest: Bundle, previous: Option<&Arc<super::Skin>>| -> Result<_, String> {
             let mut skin = super::Skin {
                 program: program.clone(),
+                activity: manifest.activity.map(Arc::new),
                 layouts: super::official().layouts.clone(),
                 panels: manifest.panels,
                 ..Default::default()

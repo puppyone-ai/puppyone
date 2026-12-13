@@ -115,7 +115,23 @@ pub(super) fn code_block(
     use crate::features::ui_templates as parts;
     use po_ui_templates::surface::Slot;
     let code_template = cx.template.and_then(|t| t.find(Slot::CodeBlock));
-    let outer_fill = code_template.is_some_and(|n| n.paint.background.is_some());
+    let background = code_template
+        .and_then(|n| n.paint.background)
+        .map(gpui::rgba);
+    let outer_fill = background.is_some();
+    // An inverted code panel has its own syntax contrast, independent of
+    // the application's chrome and the surrounding page.
+    let code_dark = background.filter(|bg| bg.a >= 0.85).map_or(t.dark, |bg| {
+        0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.53
+    });
+    let ink_dark = 0.2126 * a.text.r + 0.7152 * a.text.g + 0.0722 * a.text.b < 0.53;
+    let code_ink = if ink_dark != code_dark || background.is_none() {
+        a.text
+    } else if code_dark {
+        gpui::white().into()
+    } else {
+        gpui::black().into()
+    };
     let radius = code_template
         .and_then(|n| n.paint.radius_px())
         .map_or(8., f32::from);
@@ -145,13 +161,13 @@ pub(super) fn code_block(
         diff_body(&source, font, code, line_height, t, &a, cx, path)
     } else {
         cx.order += 1;
-        let base_ink = theme::alpha(a.text, 0.88);
+        let base_ink = theme::alpha(code_ink, 0.94);
         let prepared = cache::cached_prepared_code(
             text,
             language,
             &font,
             base_ink,
-            t.dark,
+            code_dark,
             cx.streaming_ephemeral,
         );
         let fade_segments = match cx.reveal.as_deref_mut() {
@@ -353,7 +369,7 @@ pub(super) fn code_block(
             .top(px(7.))
             .right(px(10.))
             .text_size(px((code - 1.).max(11.)))
-            .text_color(a.text_meta)
+            .text_color(theme::alpha(code_ink, 0.67))
             .when(copied, |d| d.opacity(0.))
             .when(!copied, |d| {
                 d.group_hover(group_name.clone(), |s| s.opacity(0.))

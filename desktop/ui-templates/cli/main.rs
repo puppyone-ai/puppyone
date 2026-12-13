@@ -109,6 +109,7 @@ fn render_bundle(
             .into());
         }
     }
+    install_activity(&mut bundle).map_err(|e| format!("chat/activity.rs: {e}"))?;
     for area in bundle.image_areas() {
         let folder = Path::new(env!("SIDEBAR_AUTHOR_DIR")).join(area);
         let variant = folder.join(if po_ui_templates::is_dark() {

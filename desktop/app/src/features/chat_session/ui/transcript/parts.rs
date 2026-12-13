@@ -130,10 +130,10 @@ impl TranscriptModel {
     ) -> AnyElement {
         use po_ui_templates::ui::Kind;
         let Some(layout) = self.skin.turn_layout().cloned() else {
-            return self.native_row(index, weak, window, cx);
+            return self.native_row(index, false, weak, window, cx);
         };
         let Some(range) = self.composed_range(index) else {
-            return self.native_row(index, weak, window, cx);
+            return self.native_row(index, false, weak, window, cx);
         };
         if range.start != index {
             return div().h(px(0.)).into_any_element();
@@ -143,14 +143,14 @@ impl TranscriptModel {
         let mut steps = vec![];
         let mut replies = vec![];
         for i in index..end {
-            let element = self.native_row(i, weak, window, cx);
+            let element = self.native_row(i, true, weak, window, cx);
             match self.rows[i].row.kind.as_str() {
                 "user" => users.push(element),
                 "assistant" => replies.push(element),
                 _ => steps.push(element),
             }
         }
-        crate::features::ui_templates::draw_scene(&layout, None, |k| {
+        let turn = crate::features::ui_templates::draw_scene(&layout, None, |k| {
             let items = match k {
                 Kind::User => &mut users,
                 Kind::Assistant => &mut replies,
@@ -166,11 +166,23 @@ impl TranscriptModel {
                     .children(std::mem::take(items))
                     .into_any_element()
             })
-        })
+        });
+        div()
+            .w_full()
+            .min_w_0()
+            .when(index == 0 && !self.compact_stream(), |d| d.pt(px(PAD_TOP)))
+            .child(turn)
+            .into_any_element()
+    }
+    fn compact_stream(&self) -> bool {
+        self.skin
+            .stream_style()
+            .is_some_and(|s| s.compact == Some(true))
     }
     fn native_row(
         &mut self,
         index: usize,
+        composed: bool,
         weak: &WeakEntity<TranscriptView>,
         window: &mut Window,
         cx: &mut App,
@@ -248,15 +260,24 @@ impl TranscriptModel {
             .then(|| self.render_history_notice(&self.input.projection, &a, weak))
             .flatten();
         let entering = format!("agent-row-entering:{row_id}");
+        let gap = if composed { 0. } else { gap };
         let row_element = div()
             .debug_selector(move || format!("agent-row:{row_id}"))
             .w_full()
             .min_w_0()
             .pl(px(self.skin.gutter()))
             .pr(px(self.skin.gutter()))
-            .when(index == 0, |d| d.pt(px(PAD_TOP)))
+            .when(index == 0 && !composed && !self.compact_stream(), |d| {
+                d.pt(px(PAD_TOP))
+            })
             .children(notice)
-            .pb(px(gap + tail_padding + if last { PAD_BOTTOM } else { 0. }))
+            .pb(px(gap
+                + tail_padding
+                + if last && !self.compact_stream() {
+                    PAD_BOTTOM
+                } else {
+                    0.
+                }))
             .child(
                 div()
                     .w_full()
@@ -509,8 +530,20 @@ impl TranscriptModel {
             });
         });
 
+        use po_ui_templates::ui::{ActivityKind, ActivityStatus};
+        let status = if model.live {
+            ActivityStatus::Running
+        } else {
+            ActivityStatus::Completed
+        };
+        let layout = self
+            .skin
+            .activity
+            .as_ref()
+            .and_then(|views| views.get(ActivityKind::Timeline, status));
         turn_timeline_row(
             TurnTimelineProps {
+                layout,
                 row_id,
                 header_label,
                 selector,

@@ -19,6 +19,7 @@ pub(crate) struct Program {
 pub struct Skin {
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
+    pub(crate) activity: Option<Arc<po_ui_templates::ui::ActivityLayouts>>,
     pub(crate) layouts: BTreeMap<Region, Layout>,
     pub(crate) panels: BTreeMap<String, Layout>,
     pub(crate) art: BTreeMap<String, Arc<Artwork>>,
@@ -35,6 +36,7 @@ pub fn official() -> Arc<Skin> {
         .expect("embedded official layouts");
         Arc::new(Skin {
             layouts: b.templates,
+            activity: b.activity.map(Arc::new),
             ..Default::default()
         })
     });
@@ -160,6 +162,32 @@ impl Skin {
         self.chat_layout()?
             .find(&po_ui_templates::ui::Kind::Stream)
             .map(|n| &n.style)
+    }
+    pub(crate) fn compact_header(&self) -> Option<&po_ui_templates::ui::Style> {
+        use po_ui_templates::ui::Kind;
+        self.scene
+            .as_ref()
+            .and_then(|s| s.root.find(&Kind::Workbench))
+            .filter(|v| v.style.compact == Some(true))
+            .map(|v| &v.style)
+    }
+    pub(crate) fn composer_style(&self) -> Option<&po_ui_templates::ui::Style> {
+        self.chat_layout()?
+            .find(&po_ui_templates::ui::Kind::Composer)
+            .map(|v| &v.style)
+    }
+    pub(crate) fn fill_composer(&self) -> bool {
+        self.composer_style().is_some_and(|s| s.flex)
+    }
+    pub(crate) fn compact_composer(&self) -> bool {
+        self.composer_style()
+            .is_some_and(|s| s.compact == Some(true))
+    }
+    pub(crate) fn turn_style(
+        &self,
+        slot: po_ui_templates::ui::Kind,
+    ) -> Option<&po_ui_templates::ui::Style> {
+        self.turn_layout()?.find(&slot).map(|n| &n.style)
     }
     pub(crate) fn composer_width(&self) -> f32 {
         self.chat_layout().map_or_else(

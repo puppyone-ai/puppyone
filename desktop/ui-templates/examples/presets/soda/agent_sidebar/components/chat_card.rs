@@ -4,7 +4,10 @@ use po_ui_templates::surface::*;
 
 pub fn view() -> Widget {
     let dark = po_ui_templates::is_dark();
+    let c = |day, night| rgb(if dark { night } else { day });
     chat_card()
+        .selected_bg(rgba(if dark { 0xffffff1a } else { 0xffffffeb }))
+        .selected_text_color(c(0x2a2340, 0xffffff))
         .flex_row()
         .bg(rgba(0))
         .items_center()

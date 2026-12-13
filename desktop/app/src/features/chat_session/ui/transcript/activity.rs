@@ -116,7 +116,34 @@ impl TranscriptModel {
         use po_ui_templates::surface::{Region, Slot};
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
-        let line = if custom {
+        let template = super::activity_template::layout(&self.skin, shell);
+        let line = if let Some(view) = template {
+            v_flex()
+                .id(SharedString::from(format!("tool-step-{key}")))
+                .w_full()
+                .min_w_0()
+                .min_h(px(20.))
+                .justify_center()
+                .text_size(px(super::super::elements::TOOL_STEP_FONT_SIZE))
+                .line_height(px(super::super::elements::TOOL_STEP_LINE_HEIGHT))
+                .text_color(if shell.active() {
+                    a.tool_active
+                } else {
+                    a.tool_step
+                })
+                .when(has_detail, |d| {
+                    d.cursor(theme::clickable_cursor())
+                        .hover(move |d| d.bg(a.row_hover))
+                })
+                .child(super::activity_template::header(
+                    view,
+                    shell,
+                    part,
+                    &key,
+                    disclosure.openness,
+                    &a,
+                ))
+        } else if custom {
             let items = parts::children(root, |n| {
                 Some(match n.slot {
                     Slot::ActivityIcon => {
@@ -371,9 +398,20 @@ impl TranscriptModel {
                 .into_any_element();
             disclosure_reveal(wrapped, disclosure, detail_height)
         });
-        let frame = v_flex()
-            .min_w_0()
-            .when(!in_group, |d| d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM)));
+        let frame = v_flex().min_w_0().when(!in_group, |d| {
+            d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM))
+        });
+        if let Some(view) = template {
+            let body = (viewed_strip.is_some() || detail.is_some()).then(|| {
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .children(viewed_strip)
+                    .children(detail)
+                    .into_any_element()
+            });
+            return super::activity_template::with_body(view, frame, line, body);
+        }
         if !custom {
             return frame
                 .child(line)
@@ -424,6 +462,33 @@ impl TranscriptModel {
             && !parts.iter().any(|part| part.id == *selected)
         {
             self.group_selected.remove(row_id);
+        }
+        // Keep the normal expandable detail and navigation of each host step.
+        let compact = self
+            .skin
+            .turn_style(po_ui_templates::ui::Kind::Activity)
+            .is_some_and(|s| s.compact == Some(true));
+        if compact
+            || self
+                .skin
+                .layout(po_ui_templates::surface::Region::Activity)
+                .metrics
+                .show_steps
+        {
+            let mut rows = v_flex()
+                .min_w_0()
+                .when(compact, |d| d.border_t_1().border_color(a.border_subtle));
+            for part in parts {
+                rows = rows.child(
+                    div()
+                        .min_w_0()
+                        .when(compact, |d| d.border_b_1().border_color(a.border_subtle))
+                        .child(self.render_activity(
+                            row_index, row_id, part, true, false, weak, window, cx,
+                        )),
+                );
+            }
+            return rows.into_any_element();
         }
         let segments = agent_tool_step_segments(parts);
         // The space under a group is its row's gap (`row_gap`), which knows

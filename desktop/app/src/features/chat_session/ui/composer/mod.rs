@@ -319,6 +319,32 @@ impl ComposerView {
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
         cx: &mut Context<Self>,
     ) {
+        // Change only presentation. Never replace the editor, IME state or draft on a live reload.
+        if self.skin.composer_style() != skin.composer_style() {
+            self.input.update(cx, |input, cx| {
+                use super::pickers::session_menu::{configure_prompt, PROMPT_ROWS};
+                let style = skin.composer_style();
+                if let Some(font) = style.and_then(|s| s.font) {
+                    let size = font.clamp(10., 32.);
+                    let line = style
+                        .and_then(|s| s.line)
+                        .unwrap_or(size * 1.5)
+                        .clamp(size, size * 2.);
+                    let min_rows = if skin.compact_composer() {
+                        1
+                    } else {
+                        PROMPT_ROWS.0
+                    };
+                    input.prompt_text = Some((size, line));
+                    input.placeholder_color = Some(|t| t.ink_tertiary());
+                    input.min_height = line * min_rows as f32;
+                    input.set_rows(min_rows, PROMPT_ROWS.1, cx);
+                } else {
+                    configure_prompt(input, cx);
+                }
+                cx.notify();
+            });
+        }
         self.skin = skin;
         cx.notify();
     }
@@ -558,6 +584,7 @@ impl ComposerView {
         let slots = ComposerSlots {
             visual,
             editor: composer_prompt(has_visual)
+                .when(self.skin.compact_composer(), |d| d.px_0())
                 .debug_selector(|| "agent-composer-input".into())
                 .child(self.input.clone())
                 .into_any_element(),
@@ -565,21 +592,25 @@ impl ComposerView {
             picker: unified_control,
             primary,
         };
+        let fill = self.skin.fill_composer();
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         div()
+            .when(fill, |d| d.h_full().min_h_0())
             .w_full()
             .min_w_0()
             .child(
                 v_flex()
                     .w_full()
                     .min_w_0()
+                    .when(fill, |d| d.h_full().min_h_0())
                     .max_w(px(self.skin.composer_width()))
                     .mx_auto()
                     .children(commands.map(|c| div().mb(px(6.)).child(c)))
                     .child(
                         slots
                             .mount(composer_frame(&a, focused), &self.skin)
+                            .when(fill, |d| d.flex_1().min_h_0())
                             .when(view.composer_disabled, |d| d.opacity(0.72))
                             .when(
                                 !view.composer_disabled && view.accepts_resource_drop,

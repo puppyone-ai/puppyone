@@ -4,6 +4,7 @@ enum Area {
     Root,
     Chat,
     Turn,
+    Step,
 }
 impl Scene {
     /// Validate in the desktop even when the worker has already checked the frame.
@@ -17,7 +18,7 @@ impl Scene {
             let mut slots = vec![];
             check(root, area, data, 0, &mut count, &mut slots, false)?;
             let required: &[Kind] = match area {
-                Area::Root => &[],
+                Area::Root | Area::Step => &[],
                 Area::Chat => &[Kind::TaskBar, Kind::Status, Kind::Stream, Kind::Composer],
                 Area::Turn => &[Kind::User, Kind::Activity, Kind::Assistant],
             };
@@ -28,6 +29,45 @@ impl Scene {
         Ok(())
     }
 }
+pub(super) fn validate_activity(view: &View, timeline: bool, step: bool) -> Result<usize, String> {
+    use ActivityPart::*;
+    let mut count = 0;
+    let mut slots = vec![];
+    check(
+        view,
+        Area::Step,
+        &Input::default(),
+        0,
+        &mut count,
+        &mut slots,
+        false,
+    )?;
+    let has = |p| slots.contains(&Kind::ActivityPart(p));
+    if count > 48 || (!has(Title) && !has(Summary)) {
+        return Err("activity needs a title or summary and at most 48 nodes".into());
+    }
+    if timeline
+        && slots
+            .iter()
+            .any(|slot| !matches!(slot, Kind::ActivityPart(Title | Ribbon)))
+    {
+        return Err("timeline accepts only title and ribbon mounts".into());
+    }
+    if step && has(Ribbon) {
+        return Err("ribbon requires ActivityKind::Timeline".into());
+    }
+    if has(Body)
+        && (view.kind != Kind::Column
+            || ![view.children.first(), view.children.last()]
+                .into_iter()
+                .flatten()
+                .any(|v| v.kind == Kind::ActivityPart(Body)))
+    {
+        return Err("body must be the first or last child of the activity column".into());
+    }
+    Ok(count)
+}
+
 fn check(
     node: &View,
     area: Area,
@@ -39,7 +79,7 @@ fn check(
 ) -> Result<(), String> {
     use Kind::*;
     *count += 1;
-    if *count > 2048 || depth > 20 {
+    if *count > 2048 || depth > 20 || (area == Area::Step && (*count > 48 || depth > 8)) {
         return Err("template exceeds layout budget".into());
     }
     let s = &node.style;
@@ -58,6 +98,20 @@ fn check(
                 || !(-128.0..=128.).contains(&y)
                 || !(0.0..=96.).contains(&b)
         })
+        || s.lines.is_some_and(|n| !(1..=8).contains(&n))
+        || s.padding
+            .is_some_and(|e| e.iter().any(|v| !(0.0..=512.).contains(v)))
+        || s.outline.is_some_and(|(w, _)| !(0.0..=16.).contains(&w))
+        || s.line.is_some_and(|v| !(6.0..=192.).contains(&v))
+        || s.weight.is_some_and(|w| !(100..=900).contains(&w))
+        || s.family
+            .as_ref()
+            .is_some_and(|f| f.is_empty() || f.len() > 96 || f.chars().any(char::is_control))
+        || (s.backdrop == Some(true)
+            && (!matches!(node.kind, Polyline { .. }) || node.action.is_some() || depth == 0))
+        || (s.compact == Some(true)
+            && !matches!(node.kind, Workbench | Composer | Stream | Activity | User))
+        || (s.lanes.is_some() && node.kind != Kind::ActivityPart(crate::ActivityPart::Ribbon))
         || (s.gradient.is_some() && s.bg.is_none())
         || (s.resizable && !matches!(node.kind, Sidebar | Drawer))
     {
@@ -86,6 +140,9 @@ fn check(
     }
     match &node.kind {
         Column | Row => {}
+        ComputerName if area == Area::Root => {}
+        SessionIcon(id) | SessionAge(id) | SessionAgent(id)
+            if area == Area::Root && data.sessions.iter().any(|s| s.id == *id) => {}
         Polyline { points, stroke, .. } => {
             if !(2..=256).contains(&points.len())
                 || !(0.5..=16.).contains(stroke)
@@ -111,6 +168,7 @@ fn check(
                 Chat(id) => area == Area::Root && Some(*id) == data.active,
                 TaskBar | Status | Stream | Composer => area == Area::Chat,
                 Activity | User | Assistant => area == Area::Turn,
+                ActivityPart(_) => area == Area::Step,
                 _ => false,
             };
             let mount = if matches!(slot, Chat(_)) {

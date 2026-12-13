@@ -71,7 +71,7 @@ impl Live {
     }
 }
 
-fn opaque(window: u64, card: &str) -> SessionId {
+pub(super) fn opaque(window: u64, card: &str) -> SessionId {
     let mut h = blake3::Hasher::new();
     h.update(&window.to_le_bytes());
     h.update(card.as_bytes());
@@ -85,6 +85,14 @@ fn packed(c: Rgba) -> u32 {
 fn project(s: &Sessions, w: u64, data: &mut Input) {
     let lib = s.library();
     let machine = s.active_machine();
+    // Library cards are stored by place, not necessarily in the visible Space order.
+    let order: std::collections::HashMap<_, _> = lib
+        .spaces
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.id.as_str(), (i, g.name.as_str())))
+        .collect();
+    let mut ranks = std::collections::HashMap::new();
     const LIMIT: usize = 160;
     for card in lib
         .cards
@@ -105,11 +113,12 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
         if s.shown() == Some(card.id.as_str()) {
             data.active = Some(id);
         }
-        let group = card
+        let (rank, group) = card
             .space
-            .as_ref()
-            .and_then(|id| lib.spaces.iter().find(|a| a.id == *id))
-            .map_or("Chats", |a| a.name.as_str());
+            .as_deref()
+            .and_then(|id| order.get(id).copied())
+            .unwrap_or((usize::MAX, "Chats"));
+        ranks.insert(id, rank);
         let state = match s.card_mark(card) {
             Some(Mark::Running) => State::Running,
             Some(Mark::Waiting) => State::Waiting,
@@ -123,6 +132,7 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
             state,
         ));
     }
+    data.sessions.sort_by_key(|card| ranks[&card.id()]);
 }
 impl AgentCore {
     pub(super) fn live_enabled(&self) -> bool {
@@ -200,8 +210,17 @@ impl AgentCore {
         let win = window.window_handle().window_id().as_u64();
         let t = cx.palette();
         let mut input = Input {
-            width: frame.w as u16,
-            height: frame.h as u16,
+            // Breakpoints describe the usable stage. An omitted native drawer
+            // still owns the trailing area, even on a custom root.
+            width: (frame.w - frame.panes.end.map_or(0., |_| frame.layout.auxiliary.w)).max(0.)
+                as u16,
+            height: (frame.h
+                - if frame.headerless {
+                    0.
+                } else {
+                    crate::theme::HEADER
+                })
+            .max(0.) as u16,
             sidebar: frame.plane.is_some(),
             drawer: frame.panes.end.is_some(),
             dark: cx.is_dark(),

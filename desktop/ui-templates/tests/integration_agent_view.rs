@@ -224,3 +224,218 @@ fn ambiguous_rust_entries_are_classified_outside_the_desktop() {
     assert!(registry.add_isolated(theme, b"broken", worker).is_err());
     assert!(registry.finish().unwrap().contains("entry_theme::theme"));
 }
+
+#[test]
+fn headline_preserves_the_editorial_grid_and_groups_long_session_lists() {
+    let root = puppyone_ui::examples::roots()
+        .into_iter()
+        .find(|(id, _)| *id == "headline")
+        .unwrap()
+        .1;
+    for dark in [false, true] {
+        let mut data = input();
+        data.dark = dark;
+        let page = Scene::render(
+            &data,
+            Overrides {
+                root,
+                ..Default::default()
+            },
+        );
+        page.validate(&data).unwrap();
+        assert_eq!(page.root.children[0].style.w, Some(330.));
+        assert!(page.root.has(&Kind::Text("ALPHA".into())));
+        assert!(page.root.has(&Kind::Text("BETA".into())));
+        assert_eq!(
+            page.root.style.bg,
+            Some(rgb(if dark { 0x0e0e0e } else { 0xf3f1eb }))
+        );
+    }
+}
+
+#[test]
+fn every_composition_handles_160_different_projects_in_a_narrow_window() {
+    let data = Input {
+        width: 520,
+        height: 360,
+        sessions: (1..=160)
+            .map(|i| {
+                Session::new(
+                    i,
+                    "长标题，不能压缩其他行",
+                    &format!("project-{i}"),
+                    State::Running,
+                )
+            })
+            .collect(),
+        active: Some(SessionId(160)),
+        ..Default::default()
+    };
+    for (name, root) in puppyone_ui::examples::roots() {
+        let scene = Scene::render(
+            &data,
+            Overrides {
+                root,
+                ..Default::default()
+            },
+        );
+        scene
+            .validate(&data)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+#[test]
+fn selected_ink_and_separate_steps_belong_to_their_own_surfaces() {
+    use po_ui_templates::surface::*;
+    let card = chat_card()
+        .selected_bg(gpui_kit::rgb(0xffd83a))
+        .selected_text_color(gpui_kit::rgb(0x111111))
+        .child(agent_icon())
+        .child(chat_title())
+        .child(running_indicator())
+        .child(unread_indicator())
+        .export(Region::ChatCard)
+        .unwrap();
+    assert!(card.root.states.selected_text.is_some());
+    let mut steps = activity()
+        .show_steps()
+        .child(activity_body())
+        .export(Region::Activity)
+        .unwrap();
+    assert!(steps.metrics.show_steps);
+    steps.root.states = card.root.states;
+    assert!(steps.validate(Region::Activity).is_err());
+    assert!(
+        chat_card()
+            .show_steps()
+            .child(card_body())
+            .export(Region::ChatCard)
+            .is_err()
+    );
+}
+
+#[test]
+fn activity_templates_choose_real_kinds_and_default_independently() {
+    use po_ui_templates::bundle::{Bundle, install_activity};
+    fn view(cx: &Activity) -> View {
+        match cx.kind() {
+            ActivityKind::Timeline => row().child(cx.title()).child(cx.ribbon()),
+            ActivityKind::Command => column()
+                .child(
+                    row()
+                        .child(cx.icon())
+                        .child(cx.summary())
+                        .child(cx.duration()),
+                )
+                .child(cx.body()),
+            ActivityKind::Edit if cx.status() == ActivityStatus::Failed => row()
+                .child(cx.title().text_color(if cx.is_dark() {
+                    rgb(0xffcccc)
+                } else {
+                    rgb(0x990000)
+                }))
+                .child(cx.diff_stats()),
+            _ => cx.default_view(),
+        }
+    }
+    for dark in [false, true] {
+        let mut b = Bundle {
+            schema_version: 2,
+            id: "demo".into(),
+            ..Default::default()
+        };
+        po_ui_templates::for_appearance(dark, || install_activity(&mut b, view)).unwrap();
+        let bytes = serde_json::to_vec(&b).unwrap();
+        let loaded = Bundle::parse(&bytes, "demo").unwrap();
+        // The desktop does not rely on the author tool having run validation.
+        let mut forged = serde_json::to_value(&b).unwrap();
+        let first = forged["activity"][0].clone();
+        forged["activity"].as_array_mut().unwrap().push(first);
+        assert!(Bundle::parse(&serde_json::to_vec(&forged).unwrap(), "demo").is_err());
+        let mut forged = serde_json::to_value(&b).unwrap();
+        forged["activity"][0]["view"]["kind"] = serde_json::json!("Stream");
+        assert!(Bundle::parse(&serde_json::to_vec(&forged).unwrap(), "demo").is_err());
+        let layouts = loaded.activity.as_ref().unwrap();
+        assert_eq!(layouts, b.activity.as_ref().unwrap());
+        let cmd = layouts
+            .get(ActivityKind::Command, ActivityStatus::Running)
+            .unwrap();
+        assert!(cmd.has(&Kind::ActivityPart(puppyone_ui::ActivityPart::Body)));
+        assert!(std::ptr::eq(
+            cmd,
+            layouts
+                .get(ActivityKind::Command, ActivityStatus::Completed)
+                .unwrap()
+        ));
+        assert!(
+            layouts
+                .get(ActivityKind::Edit, ActivityStatus::Completed)
+                .is_none()
+        );
+        let edit = layouts
+            .get(ActivityKind::Edit, ActivityStatus::Failed)
+            .unwrap();
+        assert_eq!(
+            edit.children[0].style.ink,
+            Some(if dark { rgb(0xffcccc) } else { rgb(0x990000) })
+        );
+        assert!(
+            layouts
+                .get(ActivityKind::Timeline, ActivityStatus::Running)
+                .is_some()
+        );
+        assert!(
+            bytes.len() < 10000,
+            "repeated identical trees should share storage"
+        );
+    }
+    use po_ui_templates::surface::{Region, activity, activity_body};
+    let mut legacy = Bundle::default();
+    install_activity(&mut legacy, || activity().child(activity_body())).unwrap();
+    assert!(legacy.activity.is_none());
+    assert!(legacy.templates.contains_key(&Region::Activity));
+}
+
+#[test]
+fn activity_templates_cannot_replace_interactions_or_mount_foreign_views() {
+    use puppyone_ui::ActivityLayouts;
+    let simple =
+        ActivityLayouts::compile(false, |cx| row().child(cx.icon()).child(cx.summary())).unwrap();
+    assert!(
+        simple
+            .get(ActivityKind::Command, ActivityStatus::Running)
+            .is_some()
+    );
+    assert!(
+        simple
+            .get(ActivityKind::Timeline, ActivityStatus::Running)
+            .is_none()
+    );
+    assert!(ActivityLayouts::compile(false, |_| row().child(text("pretend success"))).is_err());
+    for invalid in [
+        row().child(Kind::Stream.view()),
+        row().child(Kind::ActivityPart(puppyone_ui::ActivityPart::Body).view()),
+        row().on_click(Action::Toggle(0)),
+        row().w(f32::NAN),
+        column().children((0..60).map(|_| text("too many"))),
+    ] {
+        assert!(
+            ActivityLayouts::compile(false, |cx| row().child(cx.title()).child(invalid.clone()))
+                .is_err()
+        );
+    }
+    assert!(
+        ActivityLayouts::compile(false, |cx| row().child(cx.title()).child(cx.title())).is_err()
+    );
+    assert!(
+        ActivityLayouts::compile(false, |cx| row().child(cx.title()).child(cx.ribbon())).is_err()
+    );
+    let data = input();
+    let mut scene = Scene::render(&data, Overrides::default());
+    scene
+        .root
+        .children
+        .push(Kind::ActivityPart(puppyone_ui::ActivityPart::Title).view());
+    assert!(scene.validate(&data).is_err());
+}

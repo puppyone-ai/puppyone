@@ -68,6 +68,10 @@ impl TranscriptModel {
             .apply(
                 v_flex().group(group).relative().min_w_0().w_full().when(
                     region == Region::UserMessage
+                        && !self
+                            .skin
+                            .turn_style(po_ui_templates::ui::Kind::User)
+                            .is_some_and(|s| s.compact == Some(true))
                         && self.skin.layout(Region::Layout).metrics.user_left != Some(true),
                     |d| d.items_end(),
                 ),
