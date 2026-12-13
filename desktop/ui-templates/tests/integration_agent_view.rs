@@ -224,3 +224,63 @@ fn ambiguous_rust_entries_are_classified_outside_the_desktop() {
     assert!(registry.add_isolated(theme, b"broken", worker).is_err());
     assert!(registry.finish().unwrap().contains("entry_theme::theme"));
 }
+
+#[test]
+fn headline_preserves_the_editorial_grid_and_groups_long_session_lists() {
+    let root = puppyone_ui::examples::roots()
+        .into_iter()
+        .find(|(id, _)| *id == "headline")
+        .unwrap()
+        .1;
+    for dark in [false, true] {
+        let mut data = input();
+        data.dark = dark;
+        let page = Scene::render(
+            &data,
+            Overrides {
+                root,
+                ..Default::default()
+            },
+        );
+        page.validate(&data).unwrap();
+        assert_eq!(page.root.children[0].style.w, Some(330.));
+        assert!(page.root.has(&Kind::Text("ALPHA".into())));
+        assert!(page.root.has(&Kind::Text("BETA".into())));
+        assert_eq!(
+            page.root.style.bg,
+            Some(rgb(if dark { 0x0e0e0e } else { 0xf3f1eb }))
+        );
+    }
+}
+
+#[test]
+fn every_composition_handles_160_different_projects_in_a_narrow_window() {
+    let data = Input {
+        width: 520,
+        height: 360,
+        sessions: (1..=160)
+            .map(|i| {
+                Session::new(
+                    i,
+                    "长标题，不能压缩其他行",
+                    &format!("project-{i}"),
+                    State::Running,
+                )
+            })
+            .collect(),
+        active: Some(SessionId(160)),
+        ..Default::default()
+    };
+    for (name, root) in puppyone_ui::examples::roots() {
+        let scene = Scene::render(
+            &data,
+            Overrides {
+                root,
+                ..Default::default()
+            },
+        );
+        scene
+            .validate(&data)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
