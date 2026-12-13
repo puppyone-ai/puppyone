@@ -6102,10 +6102,168 @@ fn community_panel_keeps_its_tab_across_reload_and_removal(cx: &mut TestAppConte
         wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].retained.clone()),
         saved.retained
     );
+    let card = sessions.read_with(cx, |s, _| s.shown().unwrap().to_owned());
     let point = cx.debug_bounds("panel-open-chat").unwrap().center();
     cx.simulate_click(point, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(wb.read_with(cx, |w, _| w.active_blank_launcher().is_some()));
     assert_eq!(sessions.read_with(cx, |s, _| s.rows_for_test()).len(), 1);
+
+    // A stale menu cannot consume a draft that was typed after it opened.
+    let (group, draft) = wb.read_with(cx, |s, _| s.active_blank_launcher().unwrap());
+    wb.update_in(cx, |s, w, cx| s.focus_active(w, cx));
+    cx.simulate_input("unfinished");
+    launcher.update_in(cx, |s, w, cx| {
+        s.open_panel(group, draft, "desk", "time", w, cx)
+    });
+    assert_eq!(
+        wb.read_with(cx, |s, _| s.active_blank_launcher()),
+        Some((group, draft))
+    );
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let shown = wb.read_with(cx, |w, cx| {
+        w.global_tabs(cx)
+            .into_iter()
+            .find(|t| t.tab == tab.tab)
+            .unwrap()
+    });
+    let group = shown.group.unwrap();
+    let name = Box::leak(format!("workbench-pane-name-{group}").into_boxed_str());
+    let point = cx.debug_bounds(name).unwrap().center();
+    cx.simulate_mouse_move(point, None, Modifiers::none());
+    draw(cx);
+    let close = Box::leak(format!("workbench-pane-close-{group}").into_boxed_str());
+    let point = cx
+        .debug_bounds(close)
+        .expect("panel offers to close")
+        .center();
+    cx.simulate_click(point, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(wb.read_with(cx, |w, cx| {
+        w.global_tabs(cx).iter().all(|t| t.tab != tab.tab)
+    }));
+    assert!(sessions.read_with(cx, |s, _| s.rows_for_test()).is_empty());
+}
+
+#[gpui::test]
+fn theme_changes_leave_a_chat_a_terminal_and_a_poster_in_their_own_panes(cx: &mut TestAppContext) {
+    use crate::features::{
+        agent_bench::{AgentBenchEvent, Edge, ItemKind, RetainedItem},
+        terminal::{TerminalItem, TerminalView},
+        ui_templates::install_for_test,
+    };
+    use crate::platform::terminal::Terminal;
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("desk");
+    std::fs::create_dir_all(&path).unwrap();
+    let mut bundle = Bundle {
+        id: "desk".into(),
+        schema_version: 2,
+        ..Default::default()
+    };
+    bundle.panels.insert(
+        "poster".into(),
+        panel()
+            .child(text("My own page"))
+            .export(Region::Panel)
+            .unwrap(),
+    );
+    bundle.templates.insert(
+        Region::PaneHeader,
+        header_actions()
+            .child(split_down())
+            .child(split_right())
+            .child(close_pane())
+            .export(Region::PaneHeader)
+            .unwrap(),
+    );
+    std::fs::write(
+        path.join("manifest.json"),
+        serde_json::to_vec(&bundle).unwrap(),
+    )
+    .unwrap();
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1600.), px(1040.)));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        install_for_test(cx, folder.path());
+    });
+    let (bench, launcher, sessions) = view.read_with(cx, |s, _| {
+        (
+            s.agent.bench.clone(),
+            s.agent.launcher.clone(),
+            s.agent.sessions.clone(),
+        )
+    });
+    let card = sessions.update_in(cx, |s, window, cx| {
+        let card = s.add_saved_session_for_test("Keep this chat", None);
+        s.show_for_test(&card, window, cx);
+        card
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let chat = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let split = |cx: &mut VisualTestContext, tab, edge| {
+        bench.update(cx, |_, cx| cx.emit(AgentBenchEvent::Split { tab, edge }));
+        cx.run_until_parked();
+        draw(cx);
+        bench.read_with(cx, |w, _| w.active_blank_launcher().expect("new pane"))
+    };
+    let (g, term) = split(cx, chat, Edge::Right);
+    let terminal = view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal.clone(), "repo".into(), None);
+        bench.update(cx, |b, cx| {
+            b.place(g, Some(term), std::rc::Rc::new(item), cx).unwrap()
+        });
+        terminal.downgrade()
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let (g, poster) = split(cx, term, Edge::Bottom);
+    launcher.update_in(cx, |s, w, cx| {
+        s.open_panel(g, poster, "desk", "poster", w, cx)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let original = bench.read_with(cx, |b, _| b.shown_panes().unwrap());
+    let ids = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(ids.len(), 3);
+    let selector = |name: &str| -> &'static str {
+        Box::leak(format!("workbench-{name}-{g}").into_boxed_str())
+    };
+    for choice in [Some("desk"), None] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = choice.map(str::to_owned),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let center = cx.debug_bounds(selector("group-content")).unwrap().center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        draw(cx);
+        let down = cx.debug_bounds(selector("pane-split-down")).unwrap();
+        let right = cx.debug_bounds(selector("pane-split-right")).unwrap();
+        assert_eq!(down.left() < right.left(), choice.is_some());
+        assert!(cx.debug_bounds("panel-Text").is_some());
+        assert!(terminal.upgrade().is_some());
+        assert_eq!(sessions.read_with(cx, |s, _| s.tabs_for_test(&card)), ids);
+        bench.read_with(cx,|b,cx|{
+            assert!(b.shown_panes().unwrap().same(&original));
+            let tabs=b.global_tabs(cx);
+            assert!(tabs.iter().any(|t|t.tab==chat &&matches!(t.retained,Some(RetainedItem::Chat{..}))));
+            assert!(tabs.iter().any(|t|t.tab==term &&t.kind==Some(ItemKind::Terminal)));
+            assert!(tabs.iter().any(|t|t.tab==poster &&t.kind==Some(ItemKind::Panel)));
+        });
+    }
 }

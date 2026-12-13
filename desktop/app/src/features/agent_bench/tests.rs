@@ -1175,3 +1175,19 @@ fn pane_content_repaints_without_replacing_a_live_item(cx: &mut TestAppContext) 
     }
     assert_eq!(closes.get(), 0);
 }
+
+#[test]
+fn panel_activity_counts_only_one_state_per_visible_chat() {
+    let mut counts = CardActivity::default();
+    counts.observe(false, false);
+    counts.observe(true, true);
+    counts.observe(false, true);
+    counts.observe(true, false);
+    assert_eq!(
+        counts,
+        CardActivity {
+            running: 1,
+            waiting: 2
+        }
+    );
+}
