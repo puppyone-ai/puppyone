@@ -22,6 +22,8 @@ pub enum Region {
     Markdown,
     Panel,
     ChatCard,
+    /// One computer in the sidebar's top row (grid or rail).
+    ComputerTile,
     Terminal,
     TerminalTheme,
     Drawer,
@@ -46,7 +48,7 @@ impl Region {
         match self {
             Self::Workbench | Self::Pane | Self::PaneHeader | Self::Launcher => "agent_bench",
             Self::Panel => "panels",
-            Self::ChatCard => "agent_sidebar",
+            Self::ChatCard | Self::ComputerTile => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
             Self::Drawer => "context_drawer",
             Self::Files
@@ -67,6 +69,7 @@ impl Region {
         use Region::*;
         let region = match (area, id) {
             ("agent_sidebar/components", "chat_card") => ChatCard,
+            ("agent_sidebar/components", "computer_tile") => ComputerTile,
             ("terminal", "layout") => Terminal,
             ("terminal", "theme") => TerminalTheme,
             ("context_drawer", "layout") => Drawer,
@@ -386,6 +389,7 @@ impl Layout {
             | Region::AssistantMessage
             | Region::Activity
             | Region::ChatCard
+            | Region::ComputerTile
             | Region::Terminal
             | Region::Drawer
             | Region::Files
@@ -434,7 +438,11 @@ impl Node {
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
             || ((states.hover.is_some() || states.selected.is_some())
-                && !(d == 0 && matches!(r, Region::FileTree | Region::FileCard)))
+                && !(d == 0
+                    && matches!(
+                        r,
+                        Region::FileTree | Region::FileCard | Region::ComputerTile
+                    )))
         {
             return Err("unsupported state colours for this element".into());
         }
@@ -610,6 +618,7 @@ pub fn panel() -> Widget {
     stack().flex_col()
 }
 pub use panel as chat_card;
+pub use panel as computer_tile;
 pub use panel as terminal_page;
 pub use panel as terminal_theme;
 pub use panel as context_drawer;

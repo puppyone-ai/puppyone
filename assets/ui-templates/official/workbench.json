@@ -179,6 +179,27 @@
         ]
       }
     },
+    "computer_tile": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "computer_icon",
+            "paint": {
+              "width": 22,
+              "height": 22
+            }
+          }
+        ],
+        "paint": {
+          "width": 40,
+          "height": 40,
+          "radius": 10,
+          "center": true,
+          "justify_center": true
+        }
+      }
+    },
     "terminal": {
       "root": {
         "slot": "column",

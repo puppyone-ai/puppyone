@@ -179,6 +179,27 @@ pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
 /// mark wear the quiet grey of `ade-computer-marks/v1.1.html` A (at the
 /// cards' size), so computers and the cards under them part at a glance
 /// without shouting. Light, then dark.
+/// The native card under a computer in the sidebar's top row (when a skin's
+/// `computer_tile` names no colour): a faint wash of the text ink, so every
+/// computer sits on a small card of its own.
+pub fn computer_tile_card(t: &Theme) -> Rgba {
+    alpha(t.text, if t.dark { 0.05 } else { 0.04 })
+}
+/// That card under the pointer.
+pub fn computer_tile_hover(t: &Theme) -> Rgba {
+    alpha(t.text, if t.dark { 0.08 } else { 0.075 })
+}
+/// A selected computer's card and ring: tinted with the computer's own livery
+/// and ringed in it, so choosing a computer is that computer lighting up
+/// rather than a grey block.
+pub fn computer_tile_selected(color: u32, t: &Theme) -> (Rgba, Rgba) {
+    let livery = rgb(color);
+    if t.dark {
+        (mix(livery, t.sidebar, 0.26), tint(livery, 0.85))
+    } else {
+        (mix(livery, t.sidebar, 0.15), alpha(livery, 0.72))
+    }
+}
 pub fn sidebar_machine_ink(dark: bool) -> Rgba {
     rgb(sidebar_machine_mark(dark))
 }
