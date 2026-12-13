@@ -1497,6 +1497,133 @@ mod unit_tests {
     }
 
     #[test]
+    fn unsharing_closes_the_last_reported_folder_once_and_recovers_a_lost_close() {
+        let mut core = StatusReporterCore::default();
+        let transport = MockTransport::default();
+        let shared = |_: &Path| Some(("device".into(), "shared-folder".into()));
+        let mut obs = LocalSessionObservation {
+            session_id: "session".into(),
+            workspace_root: "folder".into(),
+            state: RemoteSessionState::Running,
+            revision: 7,
+            occurred_at: "2026-12-08T01:00:00Z".into(),
+        };
+        assert!(core.send_full_snapshot("device", std::slice::from_ref(&obs), shared, &transport));
+        obs.revision = 3;
+        for _ in 0..2 {
+            assert!(!core.handle_observation(&obs, |_| None, &transport));
+        }
+        {
+            let sent = transport.statuses.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            let (device, closed) = &sent[0];
+            assert_eq!(device, "device");
+            assert_eq!(closed.folder_id, "shared-folder");
+            assert_eq!(closed.state, RemoteSessionState::Closed);
+            assert_eq!(closed.revision, 8);
+        }
+        assert!(!core.needs_snapshot());
+
+        obs.revision = 9;
+        assert!(core.handle_observation(&obs, shared, &transport));
+        *transport.fail_next.lock().unwrap() = true;
+        assert!(!core.handle_observation(&obs, |_| None, &transport));
+        assert!(core.needs_snapshot());
+        assert!(core.send_full_snapshot("device", &[obs], |_| None, &transport));
+        assert!(!core.needs_snapshot());
+        let snapshots = transport.snapshots.lock().unwrap();
+        assert_eq!(snapshots[1], ("device".to_owned(), true, vec![]));
+    }
+
+    #[test]
+    fn stale_reconnects_cannot_override_newer_status_or_replay_an_alert() {
+        let mut store = RemoteStatusStore::new();
+        let event = HostStatusStreamEvent::Status {
+            device_id: "Mac".into(),
+            folder_id: "repo".into(),
+            session_id: "SessionA".into(),
+            state: RemoteSessionState::NeedsApproval,
+            generation: 4,
+            revision: 2,
+            occurred_at: "2026-12-08T01:00:00Z".into(),
+        };
+        assert_eq!(store.apply_stream_event(None, event).len(), 1);
+        let snapshot = |state: RemoteSessionState| {
+            parse_statuses_response(&json!({"devices": [
+                {"id": "MAC", "sessions": [{
+                    "folder_id": "REPO", "session_id": "SessionA", "state": state.as_str(),
+                    "generation": 3, "revision": 99
+                }]},
+                {"name": "incomplete device"}
+            ]}))
+            .unwrap()
+        };
+        let stale = snapshot(RemoteSessionState::Finished);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].id, "mac");
+        assert_eq!(stale[0].sessions[0].folder_id, "repo");
+        assert!(store.apply_reconcile(None, stale).is_empty());
+        let session = store.session("mac", "SessionA").unwrap();
+        assert_eq!(session.state, RemoteSessionState::NeedsApproval);
+        assert!(!store.is_unread("mac", "SessionA"));
+
+        for offline in [
+            RemoteSessionState::Unknown,
+            RemoteSessionState::AppNotRunning,
+        ] {
+            assert!(store.apply_reconcile(None, snapshot(offline)).is_empty());
+            let session = store.session("mac", "SessionA").unwrap();
+            assert_eq!(session.state, offline);
+            assert_eq!((session.generation, session.revision), (4, 2));
+            assert_eq!(session.occurred_at, "2026-12-08T01:00:00Z");
+        }
+    }
+
+    #[test]
+    fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
+        let mut store = RemoteStatusStore::new();
+        store.set_device_muted("Mac", true);
+        let mut parser = SseStatusParser::default();
+        let events =
+            parser.push(b"event: device\ndata: {\"device_id\":\"MAC\",\"online\":true}\n\n");
+        assert_eq!(events.len(), 1);
+        for event in events {
+            assert!(store.apply_stream_event(None, event).is_empty());
+        }
+        assert!(store.device("mac").unwrap().window_online);
+        assert!(store.is_device_muted("mac"));
+        let status = |revision, state| HostStatusStreamEvent::Status {
+            device_id: "mac".into(),
+            folder_id: "repo".into(),
+            session_id: "task".into(),
+            state,
+            generation: 1,
+            revision,
+            occurred_at: String::new(),
+        };
+        assert!(
+            store
+                .apply_stream_event(None, status(1, RemoteSessionState::NeedsAnswer))
+                .is_empty()
+        );
+        assert!(
+            store
+                .apply_stream_event(None, status(2, RemoteSessionState::Finished))
+                .is_empty()
+        );
+        assert!(store.is_unread("MAC", "task"));
+        store.mark_seen("Mac", "task");
+        assert!(!store.is_unread("mac", "task"));
+        store.set_device_muted("MAC", false);
+        assert_eq!(
+            store
+                .apply_stream_event(None, status(3, RemoteSessionState::NeedsAnswer))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects_mute() {
         let mut store = RemoteStatusStore::new();
         // 1. Initial reconcile ignores own device and adds remote device A.
