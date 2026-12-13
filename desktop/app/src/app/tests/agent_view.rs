@@ -6267,3 +6267,99 @@ fn theme_changes_leave_a_chat_a_terminal_and_a_poster_in_their_own_panes(cx: &mu
         });
     }
 }
+
+#[gpui::test]
+fn afterglow_more_does_not_activate_the_reordered_chat_card(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        crate::features::ui_templates::install_afterglow(cx);
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = Some("afterglow".into()),
+                cx,
+            )
+        })
+    });
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let id = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Saved target", None);
+        cx.notify();
+        id
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let row = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    let more = cx
+        .debug_bounds(Box::leak(
+            format!("agent-template-more-{id}").into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(more.left() > row.center().x);
+    cx.simulate_click(more.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(!sessions.read_with(cx, |s, _| s.is_open_for_test(&id)));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(sessions.read_with(cx, |s, _| s.is_open_for_test(&id)));
+}
+
+#[gpui::test]
+fn afterglow_plus_creates_a_sibling_without_replacing_the_active_terminal(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::platform::terminal::Terminal;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(760.)));
+    cx.run_until_parked();
+    draw(cx);
+    let sidebar = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let workbench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let tab = workbench.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        workbench.update(cx, |wb, cx| {
+            wb.place(
+                tab.group.unwrap(),
+                Some(tab.tab),
+                std::rc::Rc::new(item),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
+    assert_eq!(rows.len(), 1, "the terminal is listed: {rows:?}");
+
+    let card = sidebar.read_with(cx, |s, _| s.shown_for_test().unwrap());
+    let original = sidebar.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(original.len(), 1);
+    cx.update(|_, cx| crate::features::ui_templates::install_afterglow(cx));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = Some("afterglow".into()),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let button = cx.debug_bounds("template-add-terminal").unwrap();
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let next = sidebar.read_with(cx, |s, _| s.tabs_for_test(&card));
+    workbench.update(cx, |w, cx| w.shutdown(cx));
+    assert_eq!(next.len(), 2);
+    assert!(next.contains(&original[0]));
+}
