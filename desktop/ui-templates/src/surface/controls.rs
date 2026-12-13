@@ -5,6 +5,10 @@ use gpui_kit::Rgba;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ButtonColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover: Option<u32>,
     pub running: Option<u32>,
     pub busy: Option<u32>,
     pub disabled: Option<u32>,
@@ -32,6 +36,14 @@ fn packed(value: Rgba) -> u32 {
     u32::from_be_bytes([value.r, value.g, value.b, value.a].map(|x| (x * 255.).round() as u8))
 }
 impl Widget {
+    pub fn selected_bg(mut self, c: Rgba) -> Self {
+        self.states.selected = Some(packed(c));
+        self
+    }
+    pub fn hover_bg(mut self, c: Rgba) -> Self {
+        self.states.hover = Some(packed(c));
+        self
+    }
     pub fn running_bg(mut self, c: Rgba) -> Self {
         self.states.running = Some(packed(c));
         self
@@ -78,10 +90,37 @@ impl Region {
                 | Self::Drawer
                 | Self::Files
                 | Self::FileCard
+                | Self::FileTree
+                | Self::FileState
+                | Self::Preview
+                | Self::Screen
+                | Self::ScreenActivation
+                | Self::Browser
+                | Self::Git
+                | Self::History
+                | Self::Record
+                | Self::ComputerSettings
+                | Self::HostTools
         )
     }
 }
 impl Slot {
+    pub fn fills_page(self) -> bool {
+        use Slot::*;
+        matches!(
+            self,
+            ActiveSurface
+                | FileViewport
+                | TerminalGrid
+                | NoticeBody
+                | EditorViewport
+                | ScreenViewport
+                | BrowserViewport
+                | ChangesViewport
+                | HistoryViewport
+                | ToolViewport
+        )
+    }
     pub fn ink_part(self) -> bool {
         use Slot::*;
         matches!(
@@ -113,6 +152,13 @@ impl Slot {
                 | Primary
                 | Copy
                 | CodeLanguage
+                | NoticeTitle
+                | NoticeDetail
+                | RecordTitle
+                | RecordMeta
+                | RecordStatus
+                | SaveStatus
+                | ConnectionStatus
         )
     }
 }
@@ -191,6 +237,7 @@ impl Layout {
             && self.root.children.len() == 1
             && self.root.children[0].slot == slot
             && self.root.paint == Paint::default()
+            && self.root.states == ButtonColors::default()
             && self.root.gap == 0
     }
     pub(super) fn parts_valid(&self, r: Region, s: &[Slot]) -> bool {
@@ -204,7 +251,6 @@ impl Layout {
         }
         let has = |v| s.contains(&v);
         let only = |allowed: &[Slot]| s.iter().all(|n| *n == Spacer || allowed.contains(n));
-        let wall = self.wallpaper();
         match r {
             Region::UserMessage | Region::AssistantMessage => {
                 has(Body)
@@ -275,8 +321,7 @@ impl Layout {
                     })
             }
             Region::Files => {
-                !wall
-                    && has(FileViewport)
+                has(FileViewport)
                     && (if has(FilesToolbar) {
                         only(&[FilesToolbar, FileViewport])
                     } else {
@@ -296,11 +341,118 @@ impl Layout {
                 self.native_only(FileItemBody)
                     || has(FileName) && only(&[FileIcon, FileName, FileInfo])
             }
+            Region::FileTree => {
+                self.native_only(NativeBody)
+                    || (has(FileName)
+                        && has(Expand)
+                        && only(&[TreeIndent, Expand, FileIcon, FileName, FileInfo]))
+            }
+            Region::FileState => {
+                self.native_only(NativeBody)
+                    || (has(NoticeBody) && has(NoticeAction) && only(&[NoticeBody, NoticeAction]))
+            }
+            Region::Preview => {
+                self.native_only(NativeBody)
+                    || (has(EditorViewport)
+                        && has(Back)
+                        && only(&[
+                            Back,
+                            Forward,
+                            Breadcrumb,
+                            FileName,
+                            SaveStatus,
+                            EditorViewport,
+                        ]))
+            }
+            Region::Screen => {
+                self.native_only(NativeBody)
+                    || (has(ScreenViewport)
+                        && has(ControlButton)
+                        && has(DisplayOptions)
+                        && only(&[
+                            ScreenViewport,
+                            ConnectionStatus,
+                            ControlButton,
+                            Screenshot,
+                            DisplayOptions,
+                            PowerButton,
+                            StatusLed,
+                            ScreenExpand,
+                            Reconnect,
+                        ]))
+            }
+            Region::ScreenActivation => {
+                self.native_only(NativeBody)
+                    || (has(NoticeTitle)
+                        && has(NoticeDetail)
+                        && has(NoticeAction)
+                        && has(NoticeError)
+                        && only(&[
+                            NoticeIcon,
+                            NoticeTitle,
+                            NoticeDetail,
+                            NoticeAction,
+                            NoticeError,
+                        ]))
+            }
+            Region::Browser => {
+                self.native_only(NativeBody)
+                    || (has(Back)
+                        && has(UrlLabel)
+                        && has(BrowserViewport)
+                        && only(&[Back, UrlLabel, Reload, OpenExternal, BrowserViewport]))
+            }
+            Region::Git => {
+                self.native_only(NativeBody)
+                    || (has(GitToolbar)
+                        && has(ChangesViewport)
+                        && only(&[GitToolbar, ChangesViewport]))
+            }
+            Region::History => {
+                self.native_only(NativeBody)
+                    || (has(HistoryToolbar)
+                        && has(HistoryViewport)
+                        && has(HistoryFooter)
+                        && only(&[HistoryToolbar, HistoryViewport, HistoryFooter]))
+            }
+            Region::Record => {
+                self.native_only(NativeBody)
+                    || (has(RecordTitle)
+                        && has(RecordStatus)
+                        && only(&[RecordTitle, RecordMeta, RecordStatus]))
+            }
+            Region::ComputerSettings => {
+                self.native_only(NativeBody)
+                    || (has(ComputerDetails)
+                        && has(AppearanceSettings)
+                        && has(FilePreferences)
+                        && has(ComputerActions)
+                        && has(DeleteComputer)
+                        && only(&[
+                            ComputerDetails,
+                            AppearanceSettings,
+                            FilePreferences,
+                            ComputerActions,
+                            DeleteComputer,
+                        ]))
+            }
+            Region::HostTools => {
+                self.native_only(NativeBody)
+                    || (has(ToolTabs)
+                        && has(ToolLauncher)
+                        && has(ToolViewport)
+                        && only(&[ComputerName, ToolTabs, ToolLauncher, ToolViewport]))
+            }
             _ => false,
         }
     }
 }
 impl Node {
+    /// A viewport and its ancestors must follow the available space.
+    pub fn contains_viewport(&self) -> bool {
+        self.slot.fills_page() || self.children.iter().any(Node::contains_viewport)
+    }
+
     pub(super) fn validate_part(
         &self,
         r: Region,
@@ -310,10 +462,7 @@ impl Node {
     ) -> Result<(), String> {
         use Slot::*;
         let group = matches!(self.slot, Column | Row);
-        let surface = matches!(
-            self.slot,
-            ActiveSurface | FileViewport | TerminalGrid | Body | ActivityBody
-        );
+        let surface = self.slot.fills_page() || matches!(self.slot, Body | ActivityBody);
         let root = d == 0;
         let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator);
         let p = &self.paint;
@@ -324,16 +473,33 @@ impl Node {
             || !group && (!self.children.is_empty() || self.gap != 0)
             || self.slot == Wallpaper
                 && (d != 1
-                    || !matches!(r, Region::Terminal | Region::Drawer)
+                    || !matches!(
+                        r,
+                        Region::Terminal
+                            | Region::Drawer
+                            | Region::Files
+                            | Region::Preview
+                            | Region::Screen
+                            | Region::ScreenActivation
+                            | Region::Browser
+                            | Region::Git
+                            | Region::History
+                            | Region::ComputerSettings
+                            | Region::HostTools
+                    )
                     || p != &Paint::default())
             || self.slot == Text
                 && (self.value.chars().count() > 96 || self.value.chars().any(char::is_control))
             || self.slot != Text && !self.value.is_empty()
-            || root && p.has_size() && !matches!(r, Region::ChatCard | Region::FileCard)
+            || root
+                && p.has_size()
+                && !matches!(r, Region::ChatCard | Region::FileCard | Region::FileTree)
             || root
                 && p.width_px()
                     .is_some_and(|w| r != Region::FileCard || w < 56)
             || root && p.height_px().is_some_and(|h| h < 26)
+            || root && r == Region::FileTree && p.height_px().is_some_and(|h| h > 80)
+            || self.slot == TreeIndent && p.width_px().is_some_and(|w| !(4..=40).contains(&w))
             || surface && p.has_size()
             || matches!(
                 self.slot,
@@ -344,6 +510,7 @@ impl Node {
                     | Actions
                     | CardBody
                     | FileItemBody
+                    | NativeBody
                     | DrawerHeader
                     | FilesToolbar
             ) && p != &Paint::default()
@@ -358,17 +525,9 @@ impl Node {
             || !root
                 && group
                 && p.has_size()
-                && self.children.iter().any(|c| {
-                    [
-                        ActiveSurface,
-                        TerminalGrid,
-                        FileViewport,
-                        Body,
-                        ActivityBody,
-                    ]
-                    .iter()
-                    .any(|s| c.find(*s).is_some())
-                })
+                && (self.contains_viewport()
+                    || self.find(Body).is_some()
+                    || self.find(ActivityBody).is_some())
         {
             return Err(format!("invalid element or size in {r:?}: {:?}", self.slot));
         }

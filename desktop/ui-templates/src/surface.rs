@@ -27,6 +27,17 @@ pub enum Region {
     Drawer,
     Files,
     FileCard,
+    FileTree,
+    FileState,
+    Preview,
+    Screen,
+    ScreenActivation,
+    Browser,
+    Git,
+    History,
+    Record,
+    ComputerSettings,
+    HostTools,
 }
 
 impl Region {
@@ -37,7 +48,14 @@ impl Region {
             Self::ChatCard => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
             Self::Drawer => "context_drawer",
-            Self::Files | Self::FileCard => "context_drawer/files",
+            Self::Files | Self::FileCard | Self::FileTree | Self::FileState | Self::Preview => {
+                "context_drawer/files"
+            }
+            Self::Screen | Self::ScreenActivation => "context_drawer/screen",
+            Self::Browser => "context_drawer/browser",
+            Self::Git | Self::History | Self::Record => "context_drawer/history",
+            Self::ComputerSettings => "context_drawer/settings",
+            Self::HostTools => "context_drawer/host_tools",
             _ => "chat",
         }
     }
@@ -51,6 +69,17 @@ impl Region {
             // Flat v2 author paths remain valid. The manifest keys never changed.
             ("context_drawer", "files") | ("context_drawer/files", "layout") => Files,
             ("context_drawer", "file_card") | ("context_drawer/files", "card") => FileCard,
+            ("context_drawer/files", "tree") => FileTree,
+            ("context_drawer/files", "state") => FileState,
+            ("context_drawer/files", "preview") => Preview,
+            ("context_drawer/screen", "layout") => Screen,
+            ("context_drawer/screen", "activation") => ScreenActivation,
+            ("context_drawer/browser", "layout") => Browser,
+            ("context_drawer/history", "git") => Git,
+            ("context_drawer/history", "layout") => History,
+            ("context_drawer/history", "record") => Record,
+            ("context_drawer/settings", "layout") => ComputerSettings,
+            ("context_drawer/host_tools", "layout") => HostTools,
             ("panels", name) if valid_id(name) => Panel,
             ("agent_bench", "workbench") => Workbench,
             ("agent_bench", "pane") => Pane,
@@ -155,6 +184,45 @@ pub enum Slot {
     ActivityDuration,
     Expand,
     ActivityStatus,
+    TreeIndent,
+    NoticeBody,
+    NoticeAction,
+    NoticeIcon,
+    NoticeTitle,
+    NoticeDetail,
+    NoticeError,
+    SaveStatus,
+    EditorViewport,
+    ScreenViewport,
+    ConnectionStatus,
+    ControlButton,
+    Screenshot,
+    DisplayOptions,
+    PowerButton,
+    StatusLed,
+    ScreenExpand,
+    Reconnect,
+    UrlLabel,
+    Reload,
+    OpenExternal,
+    BrowserViewport,
+    GitToolbar,
+    ChangesViewport,
+    HistoryToolbar,
+    HistoryViewport,
+    HistoryFooter,
+    RecordTitle,
+    RecordMeta,
+    RecordStatus,
+    ComputerDetails,
+    AppearanceSettings,
+    FilePreferences,
+    ComputerActions,
+    DeleteComputer,
+    ToolTabs,
+    ToolLauncher,
+    ToolViewport,
+    NativeBody,
 }
 
 mod controls;
@@ -214,6 +282,17 @@ impl Layout {
                     && matches!(
                         region,
                         Region::FileCard
+                            | Region::FileTree
+                            | Region::FileState
+                            | Region::Preview
+                            | Region::Screen
+                            | Region::ScreenActivation
+                            | Region::Browser
+                            | Region::Git
+                            | Region::History
+                            | Region::Record
+                            | Region::ComputerSettings
+                            | Region::HostTools
                             | Region::ChatCard
                             | Region::Drawer
                             | Region::Files
@@ -282,7 +361,18 @@ impl Layout {
             | Region::Terminal
             | Region::Drawer
             | Region::Files
-            | Region::FileCard => self.parts_valid(region, &slots),
+            | Region::FileCard
+            | Region::FileTree
+            | Region::FileState
+            | Region::Preview
+            | Region::Screen
+            | Region::ScreenActivation
+            | Region::Browser
+            | Region::Git
+            | Region::History
+            | Region::Record
+            | Region::ComputerSettings
+            | Region::HostTools => self.parts_valid(region, &slots),
             Region::TerminalTheme => false,
             Region::Markdown => {
                 !slots.is_empty()
@@ -311,8 +401,13 @@ impl Node {
         *count += 1;
         let panel = r == Region::Panel;
         let group = matches!(self.slot, Column | Row | Details);
-        if !crate::paint::is_default(&self.states) && self.slot != Primary {
-            return Err("state colours only apply to the primary action".into());
+        let states = self.states;
+        if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
+            && self.slot != Primary)
+            || ((states.hover.is_some() || states.selected.is_some())
+                && !(d == 0 && matches!(r, Region::FileTree | Region::FileCard)))
+        {
+            return Err("unsupported state colours for this element".into());
         }
         // Only the task bar may share a row with the transcript. Approval
         // prompts and the input dock always keep the whole available width.
@@ -494,6 +589,18 @@ pub use panel as terminal_page;
 pub use panel as terminal_theme;
 pub use panel as context_drawer;
 pub use panel as files_page;
+pub use panel as file_tree_row;
+pub use panel as files_state;
+pub use panel as preview_page;
+pub use panel as screen_page;
+pub use panel as screen_activation;
+pub use panel as browser_page;
+pub use panel as git_page;
+pub use panel as history_page;
+pub use panel as history_record;
+pub use panel as settings_page;
+pub use panel as host_tools_page;
+
 pub use panel as file_card;
 pub use panel as workbench;
 pub use panel as pane;
@@ -511,6 +618,45 @@ macro_rules! slots {
     )*};
 }
 slots! {
+    tree_indent => TreeIndent,
+    notice_body => NoticeBody,
+    notice_action => NoticeAction,
+    notice_icon => NoticeIcon,
+    notice_title => NoticeTitle,
+    notice_detail => NoticeDetail,
+    notice_error => NoticeError,
+    save_status => SaveStatus,
+    editor_viewport => EditorViewport,
+    screen_viewport => ScreenViewport,
+    connection_status => ConnectionStatus,
+    control_button => ControlButton,
+    screenshot_button => Screenshot,
+    display_options => DisplayOptions,
+    power_button => PowerButton,
+    status_led => StatusLed,
+    screen_expand_button => ScreenExpand,
+    reconnect_button => Reconnect,
+    url_label => UrlLabel,
+    reload_button => Reload,
+    open_external_button => OpenExternal,
+    browser_viewport => BrowserViewport,
+    git_toolbar => GitToolbar,
+    changes_viewport => ChangesViewport,
+    history_toolbar => HistoryToolbar,
+    history_viewport => HistoryViewport,
+    history_footer => HistoryFooter,
+    record_title => RecordTitle,
+    record_meta => RecordMeta,
+    record_status => RecordStatus,
+    computer_details => ComputerDetails,
+    appearance_settings => AppearanceSettings,
+    file_preferences => FilePreferences,
+    computer_actions => ComputerActions,
+    delete_computer => DeleteComputer,
+    tool_tabs => ToolTabs,
+    tool_launcher => ToolLauncher,
+    tool_viewport => ToolViewport,
+    native_body => NativeBody,
     attach_button => Attach, visibility_toggle => Visibility, sync_toggle => Sync,
     agent_icon => AgentIcon, chat_title => CardTitle, chat_subtitle => Subtitle,
     running_indicator => Running, unread_indicator => Unread, timestamp => Timestamp,
@@ -592,17 +738,11 @@ impl Widget {
             }
         }
         if self.style.flex_grow.is_some()
-            && matches!(
-                self.slot,
-                PaneTree
-                    | PaneContent
-                    | Transcript
-                    | Editor
-                    | Spacer
-                    | FileViewport
-                    | ActiveSurface
-                    | TerminalGrid
-            )
+            && (self.slot.fills_page()
+                || matches!(
+                    self.slot,
+                    PaneTree | PaneContent | Transcript | Editor | Spacer
+                ))
         {
             allowed = allowed.flex_1();
         }

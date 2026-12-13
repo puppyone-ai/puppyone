@@ -314,7 +314,7 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         "official",
     )
     .unwrap();
-    assert_eq!(bundle.templates.len(), 16);
+    assert_eq!(bundle.templates.len(), 27);
     assert_eq!(bundle.sidebar.len(), 5);
     let mut invalid = serde_json::to_value(&bundle).unwrap();
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
@@ -363,6 +363,39 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     {
         compare!("context_drawer/files", layout, Files);
         compare!("context_drawer/files", card, FileCard);
+    }
+    {
+        compare!("context_drawer/files", tree, FileTree);
+    }
+    {
+        compare!("context_drawer/files", state, FileState);
+    }
+    {
+        compare!("context_drawer/files", preview, Preview);
+    }
+    {
+        compare!("context_drawer/screen", layout, Screen);
+    }
+    {
+        compare!("context_drawer/screen", activation, ScreenActivation);
+    }
+    {
+        compare!("context_drawer/browser", layout, Browser);
+    }
+    {
+        compare!("context_drawer/history", git, Git);
+    }
+    {
+        compare!("context_drawer/history", layout, History);
+    }
+    {
+        compare!("context_drawer/history", record, Record);
+    }
+    {
+        compare!("context_drawer/settings", layout, ComputerSettings);
+    }
+    {
+        compare!("context_drawer/host_tools", layout, HostTools);
     }
     compare!("terminal", theme, TerminalTheme);
     {
@@ -607,4 +640,152 @@ fn flat_and_grouped_drawer_sources_resolve_to_the_same_region() {
         );
     }
     assert!(Region::from_source("context_drawer/files/..", "layout").is_err());
+}
+
+#[test]
+fn drawer_layouts_validate_real_control_ownership_and_multiplicity() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px, rgb};
+    let live = || {
+        screen_page()
+            .child(control_button())
+            .child(display_options())
+            .child(screen_viewport().flex_1())
+    };
+    assert!(
+        live()
+            .child(screenshot_button())
+            .child(reconnect_button())
+            .export(Region::Screen)
+            .is_ok()
+    );
+    for (region, invalid) in [
+        (Region::Screen, live().child(screen_viewport())),
+        (Region::Screen, live().child(editor_viewport())),
+        (
+            Region::Drawer,
+            context_drawer()
+                .child(files_button())
+                .child(more_button())
+                .child(collapse_button())
+                .child(active_surface())
+                .child(screen_viewport()),
+        ),
+        (
+            Region::Screen,
+            screen_page()
+                .child(control_button())
+                .child(display_options())
+                .child(stack().h(px(40.)).child(stack().child(screen_viewport()))),
+        ),
+        (
+            Region::Screen,
+            screen_page()
+                .child(screen_viewport())
+                .child(display_options()),
+        ),
+        (Region::Screen, live().child(native_body())),
+        (
+            Region::Screen,
+            live().child(power_button()).child(power_button()),
+        ),
+        (
+            Region::ScreenActivation,
+            screen_activation()
+                .child(notice_title())
+                .child(notice_action()),
+        ),
+        (
+            Region::Browser,
+            browser_page()
+                .child(browser_viewport())
+                .child(back_button()),
+        ),
+        (
+            Region::FileTree,
+            file_tree_row()
+                .child(expand_button())
+                .child(file_name())
+                .child(tree_indent().w(px(99.))),
+        ),
+        (
+            Region::Preview,
+            preview_page()
+                .child(back_button())
+                .child(editor_viewport())
+                .child(editor_viewport()),
+        ),
+        (Region::FileState, files_state().child(notice_body())),
+        (
+            Region::Record,
+            history_record().child(record_title()).child(power_button()),
+        ),
+        (
+            Region::Git,
+            git_page()
+                .child(changes_viewport())
+                .child(history_toolbar()),
+        ),
+        (
+            Region::History,
+            history_page()
+                .child(history_viewport())
+                .child(history_toolbar()),
+        ),
+        (
+            Region::ComputerSettings,
+            settings_page().child(delete_computer()),
+        ),
+        (
+            Region::HostTools,
+            host_tools_page().child(tool_tabs()).child(tool_viewport()),
+        ),
+        (
+            Region::HostTools,
+            host_tools_page()
+                .child(native_body())
+                .hover_bg(rgb(0xffffff)),
+        ),
+    ] {
+        assert!(
+            invalid.export(region).is_err(),
+            "accepted invalid {region:?}"
+        );
+    }
+}
+
+#[test]
+fn untrusted_data_cannot_rebind_a_screen_action_to_another_page() {
+    use crate::{bundle::Bundle, surface::*};
+    let mut bundle = Bundle {
+        schema_version: 2,
+        id: "monitor".into(),
+        ..Default::default()
+    };
+    let layout = screen_page()
+        .child(screen_viewport())
+        .child(control_button())
+        .child(display_options())
+        .child(power_button())
+        .export(Region::Screen)
+        .unwrap();
+    bundle.templates.insert(Region::Screen, layout);
+    let encode = |b: &Bundle| serde_json::to_vec(b).unwrap();
+    Bundle::parse(&encode(&bundle), "monitor").unwrap();
+    for slot in [
+        Slot::DeleteComputer,
+        Slot::NewTerminal,
+        Slot::NewChat,
+        Slot::ScreenViewport,
+        Slot::EditorViewport,
+    ] {
+        bundle
+            .templates
+            .get_mut(&Region::Screen)
+            .unwrap()
+            .root
+            .children[3]
+            .slot = slot;
+        assert!(Bundle::parse(&encode(&bundle), "monitor").is_err());
+    }
 }

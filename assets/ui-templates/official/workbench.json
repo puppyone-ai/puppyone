@@ -229,6 +229,116 @@
           }
         ]
       }
+    },
+    "file_tree": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "file_state": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "preview": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "screen": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "screen_activation": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "browser": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "git": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "history": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "record": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "computer_settings": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
+    },
+    "host_tools": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "native_body"
+          }
+        ]
+      }
     }
   },
   "panels": {},
