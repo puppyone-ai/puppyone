@@ -1,5 +1,7 @@
 //! Local authoring is started explicitly, never by the package watcher.
 //! Only the immutable, validated result goes back through the normal loader.
+#[cfg(all(test, feature = "native-probes"))]
+mod e2e_native_tests;
 #[cfg(test)]
 mod integration_tests;
 mod workspace;
