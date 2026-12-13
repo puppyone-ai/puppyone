@@ -186,8 +186,8 @@ pub struct Style {
     pub views: Vec<String>,
     /// The package's first picture in the current appearance, for its card.
     pub picture: Option<Arc<gpui::RenderImage>>,
-    /// Without a picture, its own page colour (RGBA) paints the card.
-    pub tint: Option<u32>,
+    /// Without a picture, its own page colour paints the card.
+    pub tint: Option<gpui::Rgba>,
 }
 impl TemplateStore {
     pub fn styles(&self) -> Vec<Style> {
@@ -230,6 +230,7 @@ impl TemplateStore {
                     ]
                     .into_iter()
                     .find_map(|r| skin.layouts.get(&r)?.root.paint.background)
+                    .map(gpui::rgba)
                 });
                 Some(Style {
                     id: id.clone(),

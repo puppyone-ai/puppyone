@@ -16,7 +16,7 @@ use crate::{
     localization::{t as tr, tf},
     theme::{self, Theme},
     ui::appearance::ActiveAppearance as _,
-    ui::components::{Icon, MenuItem, PopoverMenu, SettingRow},
+    ui::components::{Icon, MenuItem, PopoverMenu, ProductIcon, SettingRow},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -213,19 +213,11 @@ fn artwork(image: std::sync::Arc<RenderImage>, height: f32, t: Theme) -> Div {
 }
 
 /// A package without a picture: a miniature window on its own page colour,
-/// its lines in black or white by the page's lightness.
-fn tinted_picture(tint: u32, height: f32, t: Theme) -> Div {
-    let paper = gpui::rgba(tint);
+/// its lines in the default light or dark ink by the page's lightness.
+fn tinted_picture(paper: Rgba, height: f32, t: Theme) -> Div {
     let light = paper.r * 0.299 + paper.g * 0.587 + paper.b * 0.114 > 0.55;
-    let ink = |a: f32| {
-        let v = if light { 0. } else { 1. };
-        Rgba {
-            r: v,
-            g: v,
-            b: v,
-            a,
-        }
-    };
+    let text = theme::pack_theme(theme::DEFAULT_PACK, !light).text;
+    let ink = move |a: f32| theme::alpha(text, a);
     let bar = move |width: f32, a: f32| div().w(relative(width)).h(px(3.)).rounded_full().bg(ink(a));
     picture_frame(height, t).child(
         h_flex()
@@ -528,13 +520,13 @@ impl SettingsWorkspaceSurface {
                 .separator()
                 .item(
                     MenuItem::new(tr("settings.appearance.style.folder"))
-                        .icon("folder-open")
+                        .product_icon(ProductIcon::Folder)
                         .selector("style-new-folder")
                         .on_click(move |_, cx| folder.update(cx, |s, cx| s.open_directory(cx))),
                 )
                 .item(
                     MenuItem::new(tr("settings.appearance.style.colorsFolder"))
-                        .icon("folder-open")
+                        .product_icon(ProductIcon::Folder)
                         .selector("style-new-colors-folder")
                         .on_click(move |_, cx| {
                             if let Some(catalog) = colours_folder.clone() {
