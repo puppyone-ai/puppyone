@@ -153,15 +153,20 @@ pub(super) fn flatten(
                 {
                     push_chip(out, &chip);
                 } else if !code.is_empty() {
-                    let padded = format!("\u{2009}{code}\u{2009}");
+                    // The pill's breathing room is a thin space in the text
+                    // face on each side: a monospace face draws it a whole
+                    // cell wide, which made `a` a pill four letters wide.
                     let start = out.text.len();
+                    let pad = font(crate::theme::sans(), FontWeight::NORMAL);
+                    push(out, "\u{2009}", pad.clone(), color, None);
                     push(
                         out,
-                        &padded,
+                        code,
                         font(crate::theme::mono(), FontWeight::NORMAL),
                         color,
                         None,
                     );
+                    push(out, "\u{2009}", pad, color, None);
                     out.code_pills.push(start..out.text.len());
                 }
             }

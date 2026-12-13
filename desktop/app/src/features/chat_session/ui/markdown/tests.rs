@@ -73,7 +73,27 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
         .expect("inline code run");
     assert_eq!(code.1.font.family.as_ref(), crate::theme::mono());
     assert!(code.1.background_color.is_none());
-    assert_eq!(out.code_pills, vec![code.0]);
+    // The pill wraps the code and one thin space in the text face on each
+    // side (a monospace thin space is a whole cell wide).
+    let thin = '\u{2009}'.len_utf8();
+    assert_eq!(out.code_pills, vec![code.0.start - thin..code.0.end + thin]);
+    for pad in [
+        code.0.start - thin..code.0.start,
+        code.0.end..code.0.end + thin,
+    ] {
+        assert_eq!(&out.text[pad.clone()], "\u{2009}");
+        let run = out
+            .runs
+            .iter()
+            .scan(0, |at, run| {
+                let start = *at;
+                *at += run.len;
+                Some((start..*at, run))
+            })
+            .find(|(range, _)| *range == pad)
+            .expect("pad run");
+        assert_eq!(run.1.font.family.as_ref(), crate::theme::sans());
+    }
     assert_eq!(out.links.len(), 1, "only the https link is navigable");
     assert_eq!(
         out.chips.len(),

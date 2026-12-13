@@ -30,6 +30,9 @@ use std::sync::Arc;
 
 type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 
+/// Bottom margin of a step line standing on its own (not inside a group).
+pub(super) const STEP_BOTTOM: f32 = 2.;
+
 impl TranscriptModel {
     /// An activity part standalone, as a tool-group step, or nested inside an
     /// expanded group.
@@ -307,7 +310,9 @@ impl TranscriptModel {
         });
         v_flex()
             .min_w_0()
-            .when(!in_group, |d| d.mx(px(STEP_OUTER_MARGIN)).mb(px(2.)))
+            .when(!in_group, |d| {
+                d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM))
+            })
             .child(line)
             .children(viewed_strip)
             .children(detail)
@@ -333,7 +338,9 @@ impl TranscriptModel {
         {
             self.group_selected.remove(row_id);
         }
-        let mut group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN)).mb(px(8.));
+        // The space under a group is its row's gap (`row_gap`), which knows
+        // whether answer text follows it.
+        let mut group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN));
         for segment in agent_tool_step_segments(parts) {
             match segment {
                 AgentToolStepSegment::Step { part, .. } => {

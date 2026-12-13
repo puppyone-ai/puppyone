@@ -1,10 +1,13 @@
 //! `TranscriptRow` and `AgentPartRenderer`: row wrapper, entrance motion, and
 //! part-kind dispatch (user & assistant messages live in sibling modules).
-use super::super::theme::AgentTheme;
 use super::super::elements::{
     DisclosureFrame, MeasuredHeight, TIMELINE_LIVE_LANE_KEY_PREFIX, TurnTimelineProps,
     live_lane_key, turn_timeline_row,
 };
+use super::super::theme::AgentTheme;
+use super::super::tool_group_presentation::AgentTranscriptRow;
+use super::activity::STEP_BOTTOM;
+use super::assistant_message::ANSWER_TOP;
 use super::turn_header::TURN_LIVE_KIND;
 use super::view::{
     CONTENT_INSET, CONTENT_MAX, INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView,
@@ -24,6 +27,74 @@ use std::sync::Arc;
 
 /// `desktop-agent-part-in`'s duration.
 const ENTRANCE: std::time::Duration = std::time::Duration::from_millis(140);
+
+/// Space between the boxes of an answer's text and the agent's work beside
+/// it in one turn (steps, thinking), the same above the work and below it.
+/// A text line carries ~4px of leading and a 26px step row ~6px, so this
+/// reads as ~16px ink to ink: a paragraph meeting a code block.
+const WORK_GAP: f32 = 6.;
+/// Breathing space under a tool group that no answer text follows (the
+/// live `Working` pulse, the next turn).
+const TOOL_GROUP_TRAILING: f32 = 8.;
+
+/// Rows that draw as quiet step lines: a tool group, or one step, thought or
+/// plan on its own.
+fn is_step_row(row: &AgentTranscriptRow) -> bool {
+    row.tool_group
+        || matches!(
+            row.row.kind.as_str(),
+            "reasoning" | "plan" | "tool" | "command" | "file-change"
+        )
+}
+
+fn same_turn(a: &AgentTranscriptRow, b: &AgentTranscriptRow) -> bool {
+    a.row.turn_id.is_some() && a.row.turn_id == b.row.turn_id
+}
+
+impl TranscriptModel {
+    /// Whether the agent's reply carries on after row `index` in the same
+    /// turn (a step, a thought, more text): the text there is one part of a
+    /// reply, not a finished message, so it carries no Copy / time footer.
+    pub(super) fn reply_continues_after(&self, index: usize) -> bool {
+        let (Some(row), Some(next)) = (self.rows.get(index), self.rows.get(index + 1)) else {
+            return false;
+        };
+        row.row.kind == "assistant"
+            && same_turn(row, next)
+            && (is_step_row(next) || next.row.kind == "assistant")
+    }
+
+    /// Whether answer text follows the step row `index` in the same turn.
+    fn answer_follows_steps(&self, index: usize) -> bool {
+        let (Some(row), Some(next)) = (self.rows.get(index), self.rows.get(index + 1)) else {
+            return false;
+        };
+        is_step_row(row) && next.row.kind == "assistant" && same_turn(row, next)
+    }
+
+    /// Space under row `index` (its bottom padding): the semantic timeline
+    /// gap, tuned to what sits on either side so text and the work between
+    /// it keep one even rhythm.
+    pub(super) fn row_gap(&self, index: usize) -> f32 {
+        let Some(row) = self.rows.get(index) else {
+            return 0.;
+        };
+        let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
+        if self.answer_follows_steps(index) {
+            // A lone step keeps its own bottom margin; a group has none.
+            let own = if row.tool_group { 0. } else { STEP_BOTTOM };
+            return (WORK_GAP - ANSWER_TOP - own).max(0.);
+        }
+        if self.reply_continues_after(index) {
+            return WORK_GAP;
+        }
+        match row.row.kind.as_str() {
+            "user" | "assistant" => (raw_gap - 14.).max(4.),
+            _ if row.tool_group => raw_gap + TOOL_GROUP_TRAILING,
+            _ => raw_gap,
+        }
+    }
+}
 
 impl TranscriptModel {
     pub(super) fn render_row(
@@ -81,13 +152,7 @@ impl TranscriptModel {
                         ),
                     }
                 };
-                let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
-                let gap = if matches!(row.row.kind.as_str(), "user" | "assistant") {
-                    (raw_gap - 14.).max(4.)
-                } else {
-                    raw_gap
-                };
-                (body, entrance, gap)
+                (body, entrance, self.row_gap(index))
             }
             None => (self.render_live_tail(weak, cx), None, 0.),
         };
