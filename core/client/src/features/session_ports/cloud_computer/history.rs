@@ -430,6 +430,7 @@ fn apply_event_to_turn(
                     output_text,
                     media: existing.map(|t| t.media).unwrap_or_default(),
                     is_error,
+                    text_offset: None,
                 },
             );
             builder.run.tools = builder

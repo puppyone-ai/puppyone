@@ -352,6 +352,13 @@ pub struct DurableToolCall {
     pub media: Vec<ActivityMedia>,
     #[serde(default)]
     pub is_error: bool,
+    /// Where the step stands in the run's `assistantText`: the byte length
+    /// of the text the Agent had written before the step began (a message
+    /// boundary). A reader shows the text up to here, then the step, then
+    /// the rest. Absent from machines that do not record it; their steps
+    /// all come before the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_offset: Option<u64>,
 }
 
 /// Visual or rich-document artifact kind emitted by an Agent turn.

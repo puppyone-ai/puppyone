@@ -235,6 +235,79 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
     }
 }
 
+/// One piece of a run as the chat shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    /// What the Agent said, `assistant_text[start..end]`.
+    Text { start: usize, end: usize },
+    /// `tools[index]`.
+    Tool(usize),
+}
+
+/// A run's text and steps in the order they were written, with the reply
+/// (`assistant_text[tail..]`) after them.
+struct TextLayout {
+    pieces: Vec<Piece>,
+    tail: usize,
+}
+
+/// Cuts a run's text where its steps began ([`DurableToolCall::text_offset`]).
+/// A record without offsets (an older machine, the Cloud) keeps its old
+/// shape: every step, then the whole text. A step without an offset in a
+/// record that has them stands at the end of the text so far.
+fn text_layout(run: &DurableRun) -> TextLayout {
+    let text = run.assistant_text.as_str();
+    if !run.tools.iter().any(|tool| tool.text_offset.is_some()) {
+        return TextLayout {
+            pieces: (0..run.tools.len()).map(Piece::Tool).collect(),
+            tail: 0,
+        };
+    }
+    let at = |offset: Option<u64>| {
+        let mut at = offset.map_or(text.len(), |offset| {
+            usize::try_from(offset).unwrap_or(usize::MAX).min(text.len())
+        });
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let mut steps: Vec<(usize, usize)> = run
+        .tools
+        .iter()
+        .enumerate()
+        .map(|(index, tool)| (at(tool.text_offset), index))
+        .collect();
+    steps.sort_unstable();
+    let mut pieces = Vec::with_capacity(steps.len() * 2);
+    let mut cursor = 0;
+    for (offset, index) in steps {
+        if offset > cursor {
+            pieces.push(Piece::Text {
+                start: cursor,
+                end: offset,
+            });
+            cursor = offset;
+        }
+        pieces.push(Piece::Tool(index));
+    }
+    TextLayout {
+        pieces,
+        tail: cursor,
+    }
+}
+
+/// The id of the part of a run's text that starts at `start`: the first
+/// keeps the run's one reply id, so a run read before it had steps keeps
+/// its message.
+fn assistant_part_id(run_id: &str, start: usize) -> String {
+    if start == 0 {
+        format!("{run_id}:assistant")
+    } else {
+        format!("{run_id}:assistant@{start}")
+    }
+}
+
 fn upsert_tool(tools: &mut Vec<DurableToolCall>, next: DurableToolCall) {
     if let Some(existing) = tools.iter_mut().find(|t| t.call_id == next.call_id) {
         *existing = next;
@@ -389,9 +462,39 @@ pub fn project_durable_runs(
         part_ids.push(user_id);
         messages.push(user_msg);
 
-        // 2. Tool activities (preserving inline `ActivityMedia`).
-        for (tool_index, tool) in run.tools.iter().enumerate() {
-            let at = base_seq + 10 + tool_index as u64;
+        // 2. The run's text and its steps (preserving inline `ActivityMedia`)
+        // in the order they were written: what the Agent said before a step
+        // shows above it (see [`text_layout`]).
+        let text = run.assistant_text.as_str();
+        let layout = text_layout(run);
+        let mut next_at = base_seq + 10;
+        for piece in &layout.pieces {
+            let tool = match *piece {
+                Piece::Text { start, end } => {
+                    let said = text[start..end].trim_matches('\n');
+                    if said.is_empty() {
+                        continue;
+                    }
+                    let said_id = assistant_part_id(&run.id, start);
+                    part_ids.push(said_id.clone());
+                    messages.push(json!({
+                        "id": said_id,
+                        "turnId": run.id,
+                        "itemId": null,
+                        "role": "assistant",
+                        "text": said,
+                        "streaming": false,
+                        "terminalState": null,
+                        "sequence": next_at,
+                        "updatedSequence": updated_seq,
+                    }));
+                    next_at += 1;
+                    continue;
+                }
+                Piece::Tool(index) => &run.tools[index],
+            };
+            let at = next_at;
+            next_at += 1;
             let part_id = format!("{}:tool:{}", run.id, tool.call_id);
             let mut detail = match &tool.input {
                 Value::Object(map) => map.clone(),
@@ -514,16 +617,20 @@ pub fn project_durable_runs(
             activities.push(act);
         }
 
-        // 3. Assistant reply.
-        if !run.assistant_text.is_empty() || run.state.is_active() {
-            let asst_id = format!("{}:assistant", run.id);
+        // 3. Assistant reply: the text after the last step.
+        let reply = match &text[layout.tail..] {
+            rest if layout.tail > 0 => rest.trim_start_matches('\n'),
+            rest => rest,
+        };
+        if !reply.is_empty() || run.state.is_active() {
+            let asst_id = assistant_part_id(&run.id, layout.tail);
             part_ids.push(asst_id.clone());
             messages.push(json!({
                 "id": asst_id,
                 "turnId": run.id,
                 "itemId": null,
                 "role": "assistant",
-                "text": run.assistant_text,
+                "text": reply,
                 "streaming": run.state.is_active(),
                 "terminalState": terminal_state(run.state),
                 "sequence": base_seq + 999,

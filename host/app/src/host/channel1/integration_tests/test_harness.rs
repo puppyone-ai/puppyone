@@ -93,6 +93,7 @@ impl HostAgentExecutor for MockHostExecutor {
                     output_text: String::new(),
                     media: Vec::new(),
                     is_error: false,
+                    text_offset: None,
                 }],
                 state: DurableRunState::WaitingApproval,
                 error_code: None,
@@ -113,6 +114,7 @@ impl HostAgentExecutor for MockHostExecutor {
                     alt: Some("Remote preview".into()),
                 }],
                 is_error: false,
+                text_offset: None,
             }],
             state: DurableRunState::Succeeded,
             error_code: None,
@@ -140,6 +142,7 @@ impl HostAgentExecutor for MockHostExecutor {
                 output_text: if allow { "ok".into() } else { String::new() },
                 media: Vec::new(),
                 is_error: false,
+                text_offset: None,
             }],
             state: if allow {
                 DurableRunState::Succeeded

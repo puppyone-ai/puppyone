@@ -239,6 +239,7 @@ fn project_durable_runs_produces_transcript_parts_and_preserves_tool_media() {
                 alt: Some("Homepage".into()),
             }],
             is_error: false,
+            text_offset: None,
         }],
         ..Default::default()
     }];
@@ -774,6 +775,7 @@ fn project_durable_runs_handles_team_attribution_approvals_and_terminal_states()
             output_text: String::new(),
             media: Vec::new(),
             is_error: false,
+            text_offset: None,
         }],
         sender_id: Some("user-alice".into()),
         sender_name: Some("Alice".into()),
@@ -1267,4 +1269,209 @@ fn a_finished_run_takes_its_newer_finished_record_but_never_runs_again() {
         }
     ));
     assert_eq!(sessions.runs("s"), vec![pushed]);
+}
+
+/// One frame of a Codex-like turn `t-1`: `said` written first, a step, then
+/// `answer` (each message only once it has text).
+fn speaks_works_answers(
+    said: &str,
+    step: Option<&str>,
+    answer: &str,
+    done: bool,
+) -> crate::agent::contract::dto::AgentProjection {
+    use crate::agent::contract::display_types::AgentDisplay;
+    use crate::agent::contract::dto::AgentProjection;
+    let message = |id: &str, text: &str, sequence: i64, last: bool| {
+        json!({
+            "id": id, "turnId": "t-1", "itemId": id, "role": "assistant", "text": text,
+            "streaming": !done && last,
+            "terminalState": if done && last { Some("completed") } else { None },
+            "sequence": sequence, "updatedSequence": sequence,
+        })
+    };
+    let mut messages = vec![message("m-said", said, 2, answer.is_empty())];
+    if !answer.is_empty() {
+        messages.push(message("m-answer", answer, 4, true));
+    }
+    let activities: Vec<_> = step
+        .map(|status| {
+            json!({
+                "id": "act-1", "turnId": "t-1", "itemId": "call-1", "kind": "command",
+                "label": "python3 fib.py", "status": status, "detail": {"kind": "command"},
+                "output": "", "sequence": 3, "updatedSequence": 3,
+            })
+        })
+        .into_iter()
+        .collect();
+    let display = AgentDisplay::from_value(&json!({
+        "schemaVersion": 1, "sessionState": "active", "lastSequence": 4,
+        "history": { "coverage": "complete", "reason": null },
+        "displayWindow": { "truncated": false }, "missingRanges": [],
+        "messages": messages, "activities": activities, "approvals": [], "questions": [],
+        "turns": [{
+            "id": "t-1", "status": if done { "completed" } else { "running" },
+            "startedAtSequence": 1, "completedAtSequence": if done { Some(5) } else { None },
+            "partIds": [],
+        }],
+        "parts": [], "rows": [], "connectionStatus": null,
+        "runningTurnId": if done { None } else { Some("t-1") },
+        "terminalState": if done { Some("completed") } else { None },
+        "usage": null,
+        "presentation": {
+            "phase": if done { "ready" } else { "running" },
+            "terminalState": if done { "completed" } else { "running" },
+            "pendingPrompt": null, "submitting": false, "stopping": false,
+        }
+    }))
+    .unwrap();
+    AgentProjection::project(&display, None).unwrap()
+}
+
+/// An Agent that says what it will do, runs a step, then answers: the run
+/// keeps both messages (the answer used to be dropped: only the last
+/// message was followed, by a byte count from the first), and records
+/// where the step stands so the chat shows it between them.
+#[test]
+fn a_turn_that_speaks_works_then_answers_keeps_every_message_in_order() {
+    let said = "我会写一个脚本。";
+    let answer = "写好了：fib.py";
+    let frames = [
+        speaks_works_answers("我会写", None, "", false),
+        speaks_works_answers(said, Some("running"), "", false),
+        speaks_works_answers(said, Some("completed"), "写好", false),
+        speaks_works_answers(said, Some("completed"), answer, true),
+    ];
+    let mut projector = IncrementalRunProjector::new(Some("t-1".into()));
+    let mut run = DurableRun {
+        id: "run-1".into(),
+        session_id: "s-1".into(),
+        prompt: "写斐波那契".into(),
+        state: DurableRunState::Running,
+        ..DurableRun::default()
+    };
+    let mut seq = 0;
+    for frame in &frames {
+        for kind in projector.observe(frame).events {
+            seq += 1;
+            apply_run_event(
+                &mut run,
+                &RunEvent {
+                    run_id: "run-1".into(),
+                    seq,
+                    kind,
+                },
+            );
+        }
+    }
+    assert_eq!(run.assistant_text, format!("{said}{MESSAGE_GAP}{answer}"));
+    assert_eq!(run.tools.len(), 1);
+    assert_eq!(run.tools[0].text_offset, Some(said.len() as u64));
+
+    // The chat: what it said, the step, then its answer.
+    run.state = DurableRunState::Succeeded;
+    let display = project_durable_runs(std::slice::from_ref(&run), None);
+    let turn = &display.turns[0];
+    assert_eq!(
+        turn.part_ids,
+        vec![
+            "run-1:user".to_owned(),
+            "run-1:assistant".to_owned(),
+            "run-1:tool:call-1".to_owned(),
+            format!("run-1:assistant@{}", said.len()),
+        ]
+    );
+    let text_of = |id: &str| {
+        display
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.text.clone())
+    };
+    assert_eq!(text_of("run-1:assistant").as_deref(), Some(said));
+    assert_eq!(
+        text_of(&format!("run-1:assistant@{}", said.len())).as_deref(),
+        Some(answer)
+    );
+    // Only the answer carries how the turn ended.
+    let ended = |id: &str| {
+        display
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.terminal_state.clone())
+    };
+    assert_eq!(ended("run-1:assistant"), None);
+    assert_eq!(
+        ended(&format!("run-1:assistant@{}", said.len())).as_deref(),
+        Some("completed")
+    );
+}
+
+/// A record without step positions (an older machine, the Cloud) keeps its
+/// shape: every step, then the whole text as one reply.
+#[test]
+fn a_run_without_step_positions_shows_its_steps_then_its_text() {
+    let run = DurableRun {
+        id: "run-1".into(),
+        session_id: "s-1".into(),
+        prompt: "hi".into(),
+        state: DurableRunState::Succeeded,
+        assistant_text: "first\n\nsecond".into(),
+        tools: vec![DurableToolCall {
+            call_id: "call-1".into(),
+            name: "bash".into(),
+            state: "completed".into(),
+            ..DurableToolCall::default()
+        }],
+        ..DurableRun::default()
+    };
+    let display = project_durable_runs(std::slice::from_ref(&run), None);
+    assert_eq!(
+        display.turns[0].part_ids,
+        vec!["run-1:user", "run-1:tool:call-1", "run-1:assistant"]
+    );
+    assert_eq!(display.messages[1].text, "first\n\nsecond");
+}
+
+/// A step whose position is past the text read so far (its text is still on
+/// the way, or cut mid-character) stands at the end of what is there.
+#[test]
+fn a_step_position_past_the_text_so_far_stands_at_its_end() {
+    let run = DurableRun {
+        id: "run-1".into(),
+        session_id: "s-1".into(),
+        prompt: "hi".into(),
+        state: DurableRunState::Running,
+        assistant_text: "写".into(),
+        tools: vec![
+            DurableToolCall {
+                call_id: "mid".into(),
+                name: "bash".into(),
+                state: "completed".into(),
+                text_offset: Some(1),
+                ..DurableToolCall::default()
+            },
+            DurableToolCall {
+                call_id: "later".into(),
+                name: "bash".into(),
+                state: "executing".into(),
+                text_offset: Some(40),
+                ..DurableToolCall::default()
+            },
+        ],
+        ..DurableRun::default()
+    };
+    let display = project_durable_runs(std::slice::from_ref(&run), None);
+    // "写" is three bytes: offset 1 falls back to 0, so "mid" comes first;
+    // "later" stands after the text there is.
+    assert_eq!(
+        display.turns[0].part_ids,
+        vec![
+            "run-1:user",
+            "run-1:tool:mid",
+            "run-1:assistant",
+            "run-1:tool:later",
+            "run-1:assistant@3",
+        ]
+    );
 }

@@ -1,5 +1,6 @@
 //! Projection of stored native history into the Channel 1 wire format.
 use super::*;
+use crate::agent::contract::session_port::{text_offset_before, turn_assistant_text};
 
 /// Projects a full `po-agent` [`AgentProjection`] snapshot (including turns
 /// initiated locally on Machine A) into chronological Channel 1 [`DurableRun`]s.
@@ -19,13 +20,8 @@ pub fn project_projection_to_durable_runs(
             .find(|m| m.role == "user" && m.turn_id.as_deref() == Some(turn_id))
             .map(|m| m.text.clone())
             .unwrap_or_default();
-        let assistant_text = projection
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant" && m.turn_id.as_deref() == Some(turn_id))
-            .map(|m| m.text.clone())
-            .unwrap_or_default();
+        let in_turn = |id: Option<&str>| id == Some(turn_id);
+        let assistant_text = turn_assistant_text(projection, &in_turn);
         let mut tools: Vec<DurableToolCall> = projection
             .activities
             .iter()
@@ -43,6 +39,7 @@ pub fn project_projection_to_durable_runs(
                 output_text: a.output.clone(),
                 media: a.media.clone(),
                 is_error: a.status == "failed",
+                text_offset: Some(text_offset_before(projection, &in_turn, a.sequence)),
             })
             .collect();
         let mut has_pending_approval = false;
@@ -66,6 +63,11 @@ pub fn project_projection_to_durable_runs(
                     output_text: String::new(),
                     media: Vec::new(),
                     is_error: false,
+                    text_offset: Some(text_offset_before(
+                        projection,
+                        &in_turn,
+                        approval.sequence,
+                    )),
                 });
             }
         }
@@ -136,13 +138,7 @@ pub fn project_to_host_output(
         Some(expected) => tid == Some(expected),
         None => true,
     };
-    let assistant_text = projection
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant" && matches_turn(m.turn_id.as_deref()))
-        .map(|m| m.text.clone())
-        .unwrap_or_default();
+    let assistant_text = turn_assistant_text(projection, &matches_turn);
     let mut tools: Vec<DurableToolCall> = projection
         .activities
         .iter()
@@ -160,6 +156,7 @@ pub fn project_to_host_output(
             output_text: a.output.clone(),
             media: a.media.clone(),
             is_error: a.status == "failed",
+            text_offset: Some(text_offset_before(projection, &matches_turn, a.sequence)),
         })
         .collect();
     let pending_approval = projection
@@ -181,6 +178,7 @@ pub fn project_to_host_output(
                 output_text: String::new(),
                 media: Vec::new(),
                 is_error: false,
+                text_offset: None,
             });
         }
     }

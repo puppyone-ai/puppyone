@@ -73,6 +73,7 @@ impl HostRuntimeDriver for MockDriver {
                     output_text: String::new(),
                     media: Vec::new(),
                     is_error: false,
+                    text_offset: None,
                 }],
                 state: DurableRunState::WaitingApproval,
                 error_code: None,
@@ -96,6 +97,7 @@ impl HostRuntimeDriver for MockDriver {
                     alt: Some("Diagram".into()),
                 }],
                 is_error: false,
+                text_offset: None,
             }],
             state: DurableRunState::Succeeded,
             error_code: None,
@@ -123,6 +125,7 @@ impl HostRuntimeDriver for MockDriver {
                 output_text: if allow { "ok".into() } else { String::new() },
                 media: Vec::new(),
                 is_error: false,
+                text_offset: None,
             }],
             state: if allow {
                 DurableRunState::Succeeded
@@ -470,6 +473,53 @@ fn history_turns_keep_their_own_clock_not_the_sessions() {
             ("", session_changed),
         ]
     );
+}
+
+/// Reopened history keeps everything a turn said, in order: what it said it
+/// would do, the step, then its answer (history used to keep only the last
+/// message), with the step's place in the text.
+#[test]
+fn history_keeps_every_message_of_a_turn_and_where_its_steps_stand() {
+    let message = |id: &str, text: &str, sequence: i64| {
+        json!({
+            "id": id, "turnId": "t-1", "itemId": id, "role": "assistant", "text": text,
+            "streaming": false, "terminalState": null,
+            "sequence": sequence, "updatedSequence": sequence,
+        })
+    };
+    let display = make_display(json!({
+        "schemaVersion": 1,
+        "sessionState": "active",
+        "lastSequence": 9,
+        "history": { "coverage": "complete", "reason": null },
+        "displayWindow": { "truncated": false },
+        "missingRanges": [],
+        "messages": [
+            { "id": "u-1", "turnId": "t-1", "itemId": null, "role": "user", "text": "写斐波那契",
+              "streaming": false, "sequence": 1, "updatedSequence": 1 },
+            message("m-said", "我会写一个脚本。", 2),
+            message("m-answer", "写好了：fib.py", 5),
+        ],
+        "activities": [{
+            "id": "act-1", "turnId": "t-1", "itemId": "call-1", "kind": "command",
+            "label": "python3 fib.py", "status": "completed", "detail": {"kind": "command"},
+            "output": "0 1 1 2", "sequence": 3, "updatedSequence": 4,
+        }],
+        "approvals": [], "questions": [],
+        "turns": [{ "id": "t-1", "status": "completed", "startedAtSequence": 1,
+                    "completedAtSequence": 6, "partIds": [] }],
+        "parts": [], "rows": [], "connectionStatus": null,
+        "runningTurnId": null,
+        "terminalState": "completed",
+        "usage": null,
+        "presentation": { "phase": "ready", "terminalState": "completed", "pendingPrompt": null, "submitting": false, "stopping": false }
+    }));
+    let projection = AgentProjection::project(&display, None).unwrap();
+    let runs = project_projection_to_durable_runs("s", Some("codex"), "", 9, &projection);
+    assert_eq!(runs.len(), 1);
+    let said = "我会写一个脚本。";
+    assert_eq!(runs[0].assistant_text, format!("{said}\n\n写好了：fib.py"));
+    assert_eq!(runs[0].tools[0].text_offset, Some(said.len() as u64));
 }
 
 fn make_display(value: Value) -> AgentDisplay {

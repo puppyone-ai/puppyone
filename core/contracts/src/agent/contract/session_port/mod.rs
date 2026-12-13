@@ -59,7 +59,9 @@ pub use session_state::{
     AgentSubmissionStage, ErrorDescriptor, ReplicaStatus, StateName, StopRequest,
     StopRequestStatus,
 };
-pub use stream::{IncrementalRunProjector, IncrementalStep};
+pub use stream::{
+    IncrementalRunProjector, IncrementalStep, MESSAGE_GAP, text_offset_before, turn_assistant_text,
+};
 pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
     BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,

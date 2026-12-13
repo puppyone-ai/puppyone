@@ -242,6 +242,7 @@ fn tool(state: &str, output: &str, media: bool) -> DurableToolCall {
             Vec::new()
         },
         is_error: false,
+        text_offset: None,
     }
 }
 

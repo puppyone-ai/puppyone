@@ -8,9 +8,58 @@
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, RunArtifact, RunEventKind,
 };
-use crate::agent::contract::dto::{Activity, AgentProjection, Question};
+use crate::agent::contract::dto::{Activity, AgentProjection, Question, TranscriptMessage};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+
+/// What separates two of a turn's assistant messages in its run text.
+pub const MESSAGE_GAP: &str = "\n\n";
+
+/// The assistant messages of the turns `in_turn` accepts that hold text, in
+/// the order they were written.
+fn written_messages<'a>(
+    projection: &'a AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+) -> Vec<&'a TranscriptMessage> {
+    let mut messages: Vec<&TranscriptMessage> = projection
+        .messages
+        .iter()
+        .map(|m| m.as_ref())
+        .filter(|m| m.role == "assistant" && in_turn(m.turn_id.as_deref()) && !m.text.is_empty())
+        .collect();
+    messages.sort_by_key(|m| m.sequence);
+    messages
+}
+
+/// A turn's assistant text as one run text: every message it wrote, in
+/// order, [`MESSAGE_GAP`] between two. An Agent that says what it will do,
+/// works, then answers keeps both what it said and its answer.
+pub fn turn_assistant_text(
+    projection: &AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+) -> String {
+    written_messages(projection, in_turn)
+        .iter()
+        .map(|m| m.text.as_str())
+        .collect::<Vec<_>>()
+        .join(MESSAGE_GAP)
+}
+
+/// Where a step written at `sequence` stands in [`turn_assistant_text`]:
+/// after every message written before it ([`DurableToolCall::text_offset`]).
+pub fn text_offset_before(
+    projection: &AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+    sequence: i64,
+) -> u64 {
+    let before: Vec<usize> = written_messages(projection, in_turn)
+        .iter()
+        .filter(|m| m.sequence < sequence)
+        .map(|m| m.text.len())
+        .collect();
+    let gaps = before.len().saturating_sub(1) * MESSAGE_GAP.len();
+    (before.iter().sum::<usize>() + gaps) as u64
+}
 
 /// Output of observing one incremental [`AgentProjection`] frame.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,7 +81,10 @@ pub struct IncrementalStep {
 pub struct IncrementalRunProjector {
     turn_id: Option<String>,
     prior_turn_ids: HashSet<String>,
+    /// Bytes of the run text sent so far, gaps included.
     emitted_text_bytes: usize,
+    /// Each assistant message sent so far, with the bytes of it sent.
+    emitted_messages: Vec<(String, usize)>,
     emitted_tools: HashMap<String, DurableToolCall>,
     emitted_questions: Vec<Question>,
     emitted_artifacts: HashMap<String, RunArtifact>,
@@ -46,6 +98,7 @@ impl IncrementalRunProjector {
             turn_id,
             prior_turn_ids: HashSet::new(),
             emitted_text_bytes: 0,
+            emitted_messages: Vec::new(),
             emitted_tools: HashMap::new(),
             emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
@@ -69,6 +122,7 @@ impl IncrementalRunProjector {
             turn_id: None,
             prior_turn_ids,
             emitted_text_bytes: 0,
+            emitted_messages: Vec::new(),
             emitted_tools: HashMap::new(),
             emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
@@ -151,6 +205,11 @@ impl IncrementalRunProjector {
                 output_text: activity.output.clone(),
                 media: activity.media.clone(),
                 is_error: activity.status == "failed",
+                text_offset: Some(text_offset_before(
+                    projection,
+                    &matches_turn,
+                    activity.sequence,
+                )),
             };
             self.emit_tool_if_changed(next_tool, &mut step.events);
             if activity.status != "running"
@@ -179,6 +238,11 @@ impl IncrementalRunProjector {
                     output_text: String::new(),
                     media: Vec::new(),
                     is_error: false,
+                    text_offset: Some(text_offset_before(
+                        projection,
+                        &matches_turn,
+                        approval.sequence,
+                    )),
                 };
                 self.emit_tool_if_changed(next_tool, &mut step.events);
             }
@@ -198,20 +262,30 @@ impl IncrementalRunProjector {
             });
         }
 
-        // 4. Emit incremental assistant text delta (UTF-8 safe suffix slicing).
-        if let Some(msg) = projection
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant" && matches_turn(m.turn_id.as_deref()))
-            && msg.text.len() > self.emitted_text_bytes
-            && msg.text.is_char_boundary(self.emitted_text_bytes)
-        {
-            let delta = msg.text[self.emitted_text_bytes..].to_owned();
-            self.emitted_text_bytes = msg.text.len();
-            if !delta.is_empty() {
-                step.events.push(RunEventKind::TextDelta { delta });
+        // 4. Emit what each assistant message wrote since the last frame
+        // (UTF-8 safe suffixes). A turn can write several messages (what it
+        // will do, then its answer after the steps): each is sent in order,
+        // a new one after a gap, so the run text holds all of them.
+        for msg in written_messages(projection, &matches_turn) {
+            let index = match self.emitted_messages.iter().position(|(id, _)| *id == msg.id) {
+                Some(index) => index,
+                None => {
+                    self.emitted_messages.push((msg.id.clone(), 0));
+                    self.emitted_messages.len() - 1
+                }
+            };
+            let sent = self.emitted_messages[index].1;
+            if msg.text.len() <= sent || !msg.text.is_char_boundary(sent) {
+                continue;
             }
+            let mut delta = String::new();
+            if sent == 0 && self.emitted_text_bytes > 0 {
+                delta.push_str(MESSAGE_GAP);
+            }
+            delta.push_str(&msg.text[sent..]);
+            self.emitted_messages[index].1 = msg.text.len();
+            self.emitted_text_bytes += delta.len();
+            step.events.push(RunEventKind::TextDelta { delta });
         }
 
         // 5. Evaluate turn lifecycle transitions (WaitingApproval / WaitingQuestion / Running / Terminal).
