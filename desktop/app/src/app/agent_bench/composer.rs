@@ -73,6 +73,15 @@ impl AgentBenchLauncher {
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
                 .color(t.muted)
+                .when_some(
+                    skin.root(po_ui_templates::surface::Region::Composer)
+                        .find(po_ui_templates::surface::Slot::Attach),
+                    |button, node| {
+                        node.paint
+                            .apply(button, false)
+                            .when_some(node.paint.ink().map(rgba), |b, c| b.color(c))
+                    },
+                )
                 .disabled(!chats)
                 .on_click(cx.listener(move |s, _, w, cx| {
                     s.pick_external_files(slot, group, tab, w, cx);
@@ -145,9 +154,14 @@ impl AgentBenchLauncher {
             submitting: false,
             submittable: can_send,
         };
-        let send_button =
-            composer_primary_button(("launcher-send", key_id), "launcher-send", &send_state, &a)
-                .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
+        let send_button = composer_primary_button(
+            ("launcher-send", key_id),
+            "launcher-send",
+            &send_state,
+            &a,
+            skin,
+        )
+        .on_click(cx.listener(move |s, _, w, cx| s.submit_hero(slot, group, tab, w, cx)));
 
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
@@ -157,7 +171,7 @@ impl AgentBenchLauncher {
                 .debug_selector(|| "launcher-composer-input".into())
                 .child(input)
                 .into_any_element(),
-            leading: attach,
+            leading: [attach, None, None],
             picker: Some(
                 div()
                     .min_w_0()
