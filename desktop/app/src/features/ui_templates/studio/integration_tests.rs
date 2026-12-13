@@ -275,3 +275,96 @@ fn invalid_package_theme_keeps_the_entire_previous_style() {
     );
     assert!(next.bundles[ID] == old.bundles[ID]);
 }
+
+#[test]
+fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    assert!(!src.join("theme.rs").exists());
+    assert!(!src.join("chat/composer.rs").exists());
+    let reference = src.parent().unwrap().join("official");
+    for name in [
+        "main.rs",
+        "chat/turn.rs",
+        "chat/layout.rs",
+        "chat/composer.rs",
+        "theme.rs",
+    ] {
+        assert!(reference.join(name).is_file(), "{name}");
+    }
+    let empty = w.signature().unwrap();
+    fs::write(src.join("main.rs"), "mod station;").unwrap();
+    let root = w.signature().unwrap();
+    assert_ne!(root, empty);
+    let helper = src.join("station.rs");
+    fs::write(&helper, "// application code").unwrap();
+    assert_ne!(w.signature().unwrap(), root);
+    fs::remove_file(helper).unwrap();
+    assert_eq!(w.signature().unwrap(), root);
+    fs::remove_file(src.join("main.rs")).unwrap();
+    assert_eq!(w.signature().unwrap(), empty);
+    assert!(w.theme_source().unwrap().is_file());
+    let initial = w.signature().unwrap();
+    fs::write(src.join("theme.rs"), "// manual theme").unwrap();
+    w.prepare().unwrap();
+    assert_ne!(w.signature().unwrap(), initial);
+    assert_eq!(
+        fs::read_to_string(w.theme_source().unwrap()).unwrap(),
+        "// manual theme"
+    );
+}
+#[test]
+fn sparse_draft_rejects_build_hooks_and_linked_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    for name in ["build.rs", "Cargo.toml", ".cargo"] {
+        fs::write(src.join(name), "untrusted").unwrap();
+        assert!(w.signature().is_err(), "{name}");
+        fs::remove_file(src.join(name)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            src.parent().unwrap().join("official"),
+            src.join("elsewhere"),
+        )
+        .unwrap();
+        assert!(w.signature().is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires the Rust wasm32 target and a built template worker"]
+fn embedded_kit_round_trips_sparse_live_and_broken_drafts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.prepare().unwrap();
+    let cancel = AtomicBool::new(false);
+    let export = || w.build(w.signature().unwrap(), &cancel);
+    let manifest = w.output().join("manifest.json");
+    export().unwrap().unwrap();
+    let empty = fs::read(&manifest).unwrap();
+    let receipt = src.parent().unwrap().join("presets/receipt/main.rs");
+    fs::copy(receipt, src.join("main.rs")).unwrap();
+    export().unwrap().unwrap();
+    let last = fs::read(&manifest).unwrap();
+    assert_ne!(empty, last);
+    let catalog = scan(w.output().parent().unwrap(), &Catalog::default());
+    assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+    assert!(catalog.bundles[ID].skin.program.is_some());
+    fs::write(src.join("main.rs"), "invalid rust").unwrap();
+    assert!(export().is_err());
+    assert_eq!(last, fs::read(&manifest).unwrap());
+    fs::write(
+        src.join("main.rs"),
+        "use puppyone_ui::prelude::*; pub fn view(_: &Ui)->View {loop{}}",
+    )
+    .unwrap();
+    assert!(export().is_err());
+    assert_eq!(last, fs::read(&manifest).unwrap());
+    fs::remove_file(src.join("main.rs")).unwrap();
+    export().unwrap().unwrap();
+    assert_eq!(empty, fs::read(&manifest).unwrap());
+}

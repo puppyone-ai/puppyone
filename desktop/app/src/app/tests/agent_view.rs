@@ -6388,3 +6388,63 @@ fn afterglow_plus_creates_a_sibling_without_replacing_the_active_terminal(cx: &m
     assert_eq!(next.len(), 2);
     assert!(next.contains(&original[0]));
 }
+
+#[gpui::test]
+fn template_root_uses_live_sessions_and_reuses_the_workbench(cx: &mut TestAppContext) {
+    use po_ui_templates::ui::prelude::*;
+    let (shell, cx) = setup_agent_view(cx);
+    let (sessions, bench) =
+        shell.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Launch notes", None);
+        cx.notify();
+        id
+    });
+    shell.update(cx, |s, cx| {
+        s.agent.live.override_for_test(Some(|cx| {
+            row()
+                .size_full()
+                .child(
+                    column().w(px(260.)).children(
+                        cx.sessions()
+                            .filter(|s| s.title() == "Launch notes")
+                            .map(|s| {
+                                text(s.title())
+                                    .h(px(44.))
+                                    .on_click(cx.actions().open_chat(s.id()))
+                            }),
+                    ),
+                )
+                .child(cx.workbench().flex_1())
+        }));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+    let button = cx
+        .debug_bounds("template-open-chat")
+        .expect("real card from Sessions");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card.clone())
+    );
+    shell.update(cx, |s, cx| {
+        s.agent.live.override_for_test(None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.agent.bench.entity_id()),
+        bench.entity_id()
+    );
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.shown_for_test()),
+        Some(card)
+    );
+}
