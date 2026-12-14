@@ -6,5 +6,5 @@ pub mod authorized_project_instructions;
 pub mod authorized_workspace_reference_prompt;
 pub mod sandbox_environment;
 #[cfg(all(test, unix))]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/po_agent/security/tests.rs"]
 mod integration_tests;

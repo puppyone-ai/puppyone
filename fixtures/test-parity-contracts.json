@@ -19539,27 +19539,27 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "SigningPlanTest.test_stable_needs_a_signer_and_one_complete_notarization_set"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "SigningPlanTest.test_dev_and_internal_are_always_ad_hoc"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_written_metadata_passes_the_verifier"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_broken_metadata_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_only_https_feeds_are_stamped_and_never_for_dev"
         }
       ],
@@ -19611,22 +19611,22 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconTest.test_a_png_header_without_valid_pixels_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconTest.test_wrong_retina_sizes_and_another_channels_artwork_are_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconTest.test_every_channel_icon_builds_a_complete_icns"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "InfoPlistTest.test_the_bundle_declares_its_channel"
         }
       ],
@@ -19755,32 +19755,32 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "ReleaseIdentityTest.test_versions_follow_the_channel"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "ReleaseIdentityTest.test_published_builds_refuse_what_cannot_be_released"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "ReleaseIdentityTest.test_only_dev_internal_and_stable_are_channels"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "ReleaseIdentityTest.test_stamps_name_every_coordinate_and_default_production_feeds"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "InfoPlistTest.test_the_bundle_declares_its_channel"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_only_https_feeds_are_stamped_and_never_for_dev"
         },
         {
@@ -23208,12 +23208,12 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "SigningPlanTest.test_stable_needs_a_signer_and_one_complete_notarization_set"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "SigningPlanTest.test_dev_and_internal_are_always_ad_hoc"
         }
       ],
@@ -23595,12 +23595,12 @@
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "CloudConfigurationTest.test_puppyone_hosts_and_loopback_are_accepted"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "CloudConfigurationTest.test_anything_else_is_refused"
         }
       ],
@@ -23628,12 +23628,12 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_written_metadata_passes_the_verifier"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "FeedTest.test_broken_metadata_is_refused"
         },
         {
@@ -52377,37 +52377,37 @@
       "rust": [
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "PackagedBuildTest.test_the_app_its_executable_its_feed_and_the_artifacts_name_one_build"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "PackagedBuildTest.test_an_internal_app_carrying_the_stable_feed_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "PackagedBuildTest.test_a_failing_icon_check_fails_the_release"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconInputTest.test_another_channels_artwork_or_an_unapproved_output_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconInputTest.test_a_missing_icon_icns_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "IconInputTest.test_a_missing_app_image_is_refused"
         },
         {
           "package": "python",
-          "python": "tools/release/test_release.py",
+          "python": "tests/regression/release/python/test_release.py",
           "test": "BuildInfoTest.test_one_build_info_and_the_release_tag_must_match_exactly"
         }
       ]

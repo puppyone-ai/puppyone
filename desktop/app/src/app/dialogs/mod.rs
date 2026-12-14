@@ -20,7 +20,7 @@ mod create_entry;
 pub(super) mod question;
 mod rename;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/component/po_app/app/dialogs/tests.rs"]
 mod component_tests;
 
 use super::Command;

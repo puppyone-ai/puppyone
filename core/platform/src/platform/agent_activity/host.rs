@@ -215,5 +215,5 @@ fn expire_leases(service: Weak<Mutex<Service>>) {
 }
 
 #[cfg(test)]
-#[path = "host_tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/agent_activity/host_tests.rs"]
 mod integration_tests;

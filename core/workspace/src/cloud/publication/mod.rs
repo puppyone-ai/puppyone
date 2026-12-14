@@ -16,15 +16,15 @@ pub mod api;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 pub mod git;
+#[cfg(test)]
+#[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/publication/tests.rs"]
+mod integration_tests;
 pub mod journal;
 pub mod lease;
 mod migrate;
 pub mod preparation;
 pub mod receipt;
 pub mod telemetry;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod integration_tests;
 pub mod transfer;
 pub mod vault;
 

@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 #[cfg(test)]
-#[path = "command_environment_tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_agent/tooling/discovery/command_environment_tests.rs"]
 mod unit_tests;
 
 /// A process environment (`{ NAME: value }`).

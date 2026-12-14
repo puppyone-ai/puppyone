@@ -48,3 +48,7 @@ tokio = { version = "1", features = ["test-util"] }
 
 [features]
 test-support = ["po-providers/test-support", "po-workspace/test-support"]
+
+[[test]]
+name = "integration_host_signals"
+path = "../../tests/regression/agent/integration/puppyone_host/integration_host_signals.rs"

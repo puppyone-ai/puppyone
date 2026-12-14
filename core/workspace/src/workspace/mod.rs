@@ -3,7 +3,7 @@
 pub mod cloud;
 pub mod computer_identity;
 #[cfg(all(test, feature = "live-tests"))]
-#[path = "acceptance.rs"]
+#[path = "../../../../tests/regression/workspace/live/po_workspace/acceptance.rs"]
 mod e2e_live_tests;
 pub mod files_browser;
 pub mod hosts;
@@ -24,10 +24,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "local_tests.rs"]
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/local_tests.rs"]
     mod local_compatibility_tests;
     #[cfg(unix)]
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/local_watch_parity_tests.rs"]
     mod local_watch_parity_tests;
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/tests.rs"]
     mod tests;
 }
 

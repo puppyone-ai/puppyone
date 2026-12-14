@@ -233,5 +233,5 @@ fn observation(result: &ProductResult) -> Observation {
 }
 
 #[cfg(test)]
-#[path = "discovery/tests.rs"]
+#[path = "../../../../../tests/regression/agent/component/po_app/local_agents/discovery/tests.rs"]
 mod component_tests;

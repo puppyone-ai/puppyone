@@ -50,5 +50,5 @@ impl PlatformTextSystem for RecordingText {
 }
 
 #[cfg(test)]
-#[path = "test_support/scheduler_tests.rs"]
+#[path = "../../../tests/regression/platform/component/po_app/test_support/scheduler_tests.rs"]
 mod component_tests;

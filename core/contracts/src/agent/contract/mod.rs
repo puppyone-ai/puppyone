@@ -26,7 +26,7 @@ pub mod schema;
 pub mod session_port;
 pub mod session_status;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_contracts/contract/tests.rs"]
 mod unit_tests;
 pub mod types;
 pub mod validation;

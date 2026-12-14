@@ -30,3 +30,7 @@ tempfile = "3"
 dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture"]
 test-support = ["po-platform/test-support", "po-workspace/test-support"]
 native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes"]
+
+[[test]]
+name = "integration_file_icon_pipeline"
+path = "../../tests/regression/ui/integration/po_ui/integration_file_icon_pipeline.rs"

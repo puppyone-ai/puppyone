@@ -9,7 +9,7 @@ mod client;
 mod display;
 mod history;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/chat/integration/po_client/session/tests.rs"]
 mod integration_tests;
 mod references;
 mod state;

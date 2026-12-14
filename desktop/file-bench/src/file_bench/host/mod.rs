@@ -44,7 +44,7 @@ use std::{
 mod chrome;
 mod read_failure;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/editor/integration/po_file_bench/host/tests.rs"]
 mod integration_tests;
 
 actions!(document_editor, [OpenFind]);

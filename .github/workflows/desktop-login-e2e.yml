@@ -9,9 +9,23 @@ name: Desktop email sign-in (end to end)
 on:
   pull_request:
     branches: [qubits, main]
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'tests/regression/cloud/**'
+      - 'tests/smoke/cloud/**'
+      - 'Cargo.*'
+      - '.github/workflows/desktop-login-e2e.yml'
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [qubits, main]
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'tests/regression/cloud/**'
+      - 'tests/smoke/cloud/**'
+      - 'Cargo.*'
+      - '.github/workflows/desktop-login-e2e.yml'
   workflow_dispatch:
 
 permissions:

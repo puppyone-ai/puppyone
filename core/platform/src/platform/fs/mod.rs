@@ -14,7 +14,7 @@ mod unix;
 mod windows;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/fs/tests.rs"]
 mod integration_tests;
 
 /// Lower bound for a file stamped by a write starting now. On Linux and

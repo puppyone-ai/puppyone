@@ -11,7 +11,7 @@ mod header;
 mod header_layout;
 mod host;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/agent_bench/tests.rs"]
 mod integration_tests;
 mod item;
 #[cfg(feature = "dev-capture")]

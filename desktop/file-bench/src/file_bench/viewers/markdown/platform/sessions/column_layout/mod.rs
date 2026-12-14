@@ -403,5 +403,5 @@ mod preferences;
 pub use preferences::{MemoryStorage, Preferences, Storage};
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/platform/sessions/column_layout/tests.rs"]
 mod unit_tests;

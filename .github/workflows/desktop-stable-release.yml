@@ -132,7 +132,7 @@ jobs:
       - name: Test shared release-infrastructure and Rust release tooling
         run: |
           npm run test:release-infra
-          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+          python3 -B tools/run_python_tests.py release
 
       - name: Verify exact Internal promotion source
         id: promotion
@@ -206,6 +206,8 @@ jobs:
                   f"Verification receipt commit {receipt.get('baseCommit')} != {os.environ['GITHUB_SHA']}"
               )
           verify_source_receipt(receipt, root)
+          from ci_sections import validate_candidate
+          validate_candidate(receipt, os.environ['CI_RUN_ID'])
           print(f"Verified Rust desktop acceptance receipt for {os.environ['GITHUB_SHA']} (run {os.environ['CI_RUN_ID']}).")
           PY
           python3 tools/release/verify-electron-to-gpui-ota.py
@@ -256,6 +258,7 @@ jobs:
             --release
           python3 tools/release/verify-macos-release.py release --channel stable \
             --release-tag "${GITHUB_REF_NAME}"
+          python3 -B tests/smoke/installation/macos/check_archives.py release stable
           node scripts/verify-packaged-desktop-build.mjs
 
       - name: Write stable release preface
@@ -473,7 +476,7 @@ jobs:
           rustup default 1.97.1
           cargo fetch --locked
           python3 tools/fetch-pdfium.py --target win-x64
-          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+          python3 -B tools/run_python_tests.py release
 
       - name: Sign and package Windows release
         if: ${{ inputs.windows_signing == 'authenticode' }}
@@ -607,6 +610,8 @@ jobs:
           $installedPdfium = Join-Path $installDirectory "pdfium.dll"
           if (-not (Test-Path $installedApplication)) { throw "Installed puppy-one-rust.exe was not found." }
           if (-not (Test-Path $installedPdfium)) { throw "Installed pdfium.dll was not found." }
+          python -B tests/smoke/installation/windows/check_install.py release/stage "$installDirectory"
+          if ($LASTEXITCODE -ne 0) { throw "Windows installation differs from the staged application." }
           $signature = Get-AuthenticodeSignature -LiteralPath $installedApplication
           if ($env:WINDOWS_SIGNING_MODE -eq "authenticode" -and $signature.Status -ne "Valid") {
             throw "Installed puppy-one-rust.exe is not Authenticode-valid."

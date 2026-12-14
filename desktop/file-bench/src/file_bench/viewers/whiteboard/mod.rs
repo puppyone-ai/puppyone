@@ -912,5 +912,5 @@ impl Render for WhiteboardView {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/editor/integration/po_file_bench/viewers/whiteboard/tests.rs"]
 mod integration_tests;

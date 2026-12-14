@@ -498,5 +498,5 @@ pub mod flavor {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/paths/tests.rs"]
 mod integration_tests;

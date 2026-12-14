@@ -303,7 +303,7 @@ pub(crate) fn default_interactive_shell() -> (std::path::PathBuf, Vec<String>) {
 }
 
 #[cfg(test)]
-#[path = "shell/tests.rs"]
+#[path = "../../../../../tests/regression/terminal/unit/po_platform/terminal/shell/tests.rs"]
 mod unit_tests;
 
 #[cfg(test)]
@@ -313,8 +313,10 @@ mod integration_tests {
     use super::*;
 
     #[cfg(target_os = "macos")]
+    #[path = "../../../../../../tests/regression/terminal/integration/po_platform/terminal/shell/pty_tests.rs"]
     mod pty_tests;
 
     #[cfg(unix)]
+    #[path = "../../../../../../tests/regression/terminal/integration/po_platform/terminal/shell/bootstrap_tests.rs"]
     mod bootstrap_tests;
 }

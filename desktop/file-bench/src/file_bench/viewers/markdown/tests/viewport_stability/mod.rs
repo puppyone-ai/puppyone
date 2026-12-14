@@ -17,7 +17,9 @@ use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 use image::RgbaImage;
 use std::sync::Arc;
 
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/viewport_stability/edits_and_async.rs"]
 mod edits_and_async;
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/viewport_stability/layout_and_modes.rs"]
 mod layout_and_modes;
 
 pub(super) const DEFAULT_TOLERANCE_PX: f32 = 0.5;
