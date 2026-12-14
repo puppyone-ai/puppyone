@@ -11,11 +11,12 @@ pub fn view() -> Widget {
         .border_1()
         .border_color(c(0x9db9a1, 0x245236))
         .child(attachments())
-        .child(text_editor())
+        .child(text_editor().px(px(8.)).pt(px(9.)))
         .child(
             stack()
                 .flex_row()
                 .items_center()
+                .gap(px(3.))
                 .child(leading_actions())
                 .child(spacer())
                 .child(model_picker())
