@@ -582,11 +582,12 @@ fn main() {
     let root = env::args().nth(1).expect("source root");
     let root = Path::new(&root).canonicalize().unwrap();
     let mut files = Vec::new();
-    // core/, desktop/, host/, and mobile/{bridge,bindgen} hold the Rust crates;
+    // Desktop crates also compile Rust modules from styles/ via #[path].
     // src/ and crates/ are the old one-tree layout.
     for directory in [
         "core",
         "desktop",
+        "styles",
         "host",
         "mobile/bridge",
         "mobile/bindgen",
