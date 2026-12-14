@@ -9,7 +9,7 @@ pub mod autolink;
 pub mod parse;
 pub mod reference;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/unit/po_client/domain/markdown/tests.rs"]
 mod unit_tests;
 
 pub use ast::{Align, Block, Inline, Item, plain, plain_blocks, safe_href};

@@ -11,7 +11,7 @@ pub mod cursor_tool;
 pub mod hooks;
 pub mod installation;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/integration/po_providers/runtimes/cursor/tests.rs"]
 mod integration_tests;
 pub mod setup;
 pub mod spec;

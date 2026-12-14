@@ -12,7 +12,7 @@ pub use crate::agent::runtime::model_connection_port as port;
 pub mod service;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/model-connections/integration/po_providers/model_connections/tests.rs"]
 mod integration_tests;
 
 pub use service::{ModelConnectionService, ServiceComputeAccount};

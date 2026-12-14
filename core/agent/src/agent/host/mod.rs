@@ -2,7 +2,7 @@
 pub mod agent_host;
 pub mod create_agent_runtime_host;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/po_agent/host/tests.rs"]
 mod integration_tests;
 pub mod provider_registry;
 pub mod session_status;

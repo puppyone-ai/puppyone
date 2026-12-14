@@ -14,7 +14,7 @@
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/model-connections/component/po_app/model_connections/managed/tests.rs"]
 mod component_tests;
 mod wallet;
 

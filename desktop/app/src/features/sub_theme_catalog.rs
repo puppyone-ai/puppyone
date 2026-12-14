@@ -93,18 +93,9 @@ pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn builtin_ids_are_distinct_from_installed_styles() {
-        assert_eq!(effective("default.warm"), "default.warm");
-        assert_eq!(effective("unknown"), "default.neutral");
-        assert_eq!(effective(&style_id("warm")), "default.neutral");
-        assert_eq!(style_id("warm"), "style:warm");
-    }
-}
+#[path = "../../../../tests/regression/ui/unit/po_app/sub_theme_catalog.rs"]
+mod unit_tests;
 
 #[cfg(test)]
-#[path = "sub_theme_catalog_tests.rs"]
+#[path = "../../../../tests/regression/ui/component/po_app/sub_theme_catalog_tests.rs"]
 mod component_tests;

@@ -13,7 +13,7 @@ use std::{
 };
 
 #[cfg(test)]
-#[path = "worker/tests.rs"]
+#[path = "../../../../../tests/regression/source-control/integration/po_platform/git_watch/worker/tests.rs"]
 mod integration_tests;
 
 const RECONCILE: Duration = Duration::from_secs(2);

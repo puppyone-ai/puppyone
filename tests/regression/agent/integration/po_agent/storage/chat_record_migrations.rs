@@ -1,0 +1,382 @@
+use super::*;
+use core::prelude::v1::test;
+
+/// Historical published schema fixtures. Every time a new schema version is
+/// shipped, add its SQL text fixture here so upgrade tests validate every
+/// historical database up to `LATEST_SCHEMA_VERSION`.
+struct SchemaFixture {
+    version: u32,
+    sql: &'static str,
+    expected_session_id: &'static str,
+    expected_event_count: i64,
+}
+
+const PUBLISHED_FIXTURES: &[SchemaFixture] = &[SchemaFixture {
+    version: 1,
+    sql: include_str!(
+        "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v1.sql"
+    ),
+    expected_session_id: "fixture-v1-session-1",
+    expected_event_count: 7,
+}];
+
+#[test]
+fn creates_fresh_database_at_v1_with_wal_and_indexes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent-runtime/chats.sqlite");
+
+    let outcome = open_and_migrate(&db_path).unwrap();
+    let OpenOutcome::ReadWrite {
+        conn,
+        migrated_from,
+        backup_created,
+    } = outcome
+    else {
+        panic!("expected ReadWrite on fresh db");
+    };
+    assert_eq!(migrated_from, Some(0));
+    assert!(backup_created.is_none());
+
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, LATEST_SCHEMA_VERSION);
+
+    let journal_mode: String = conn
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode.to_lowercase(), "wal");
+
+    let indexes: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_sessions_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+    assert_eq!(
+        indexes,
+        vec!["idx_sessions_provider_session", "idx_sessions_updated_at"]
+    );
+}
+
+#[test]
+fn reopening_same_version_is_a_no_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chats.sqlite");
+
+    let first = open_and_migrate(&db_path).unwrap();
+    drop(first);
+
+    let second = open_and_migrate(&db_path).unwrap();
+    let OpenOutcome::ReadWrite {
+        conn,
+        migrated_from,
+        backup_created,
+    } = second
+    else {
+        panic!("expected ReadWrite on reopen");
+    };
+    assert_eq!(migrated_from, None);
+    assert!(backup_created.is_none());
+    let version: u32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, LATEST_SCHEMA_VERSION);
+}
+
+#[test]
+fn newer_schema_version_opens_strictly_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chats.sqlite");
+
+    {
+        let OpenOutcome::ReadWrite { conn, .. } = open_and_migrate(&db_path).unwrap() else {
+            panic!("expected ReadWrite");
+        };
+        conn.execute(
+                "INSERT INTO sessions (id, workspace_root, provider_id, title, last_state, last_sequence, created_at, updated_at)
+                 VALUES ('s1', '/workspace', 'codex', 'Future chat', 'idle', 0, '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        conn.pragma_update(None, "user_version", LATEST_SCHEMA_VERSION + 5)
+            .unwrap();
+    }
+
+    let outcome = open_and_migrate(&db_path).unwrap();
+    let OpenOutcome::ReadOnlyNewerSchema {
+        conn,
+        db_version,
+        app_version,
+    } = outcome
+    else {
+        panic!("expected ReadOnlyNewerSchema");
+    };
+    assert_eq!(db_version, LATEST_SCHEMA_VERSION + 5);
+    assert_eq!(app_version, LATEST_SCHEMA_VERSION);
+
+    // Reading still succeeds.
+    let title: String = conn
+        .query_row("SELECT title FROM sessions WHERE id = 's1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(title, "Future chat");
+
+    // Writing is rejected by SQLite.
+    let write_err = conn.execute("UPDATE sessions SET title = 'mutated'", []);
+    assert!(
+        write_err.is_err(),
+        "read-only connection must reject writes"
+    );
+}
+
+#[test]
+fn failed_migration_rolls_back_atomically_and_leaves_pre_migration_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chats.sqlite");
+
+    {
+        let OpenOutcome::ReadWrite { conn, .. } = open_and_migrate(&db_path).unwrap() else {
+            panic!("expected ReadWrite");
+        };
+        conn.execute(
+                "INSERT INTO sessions (id, workspace_root, provider_id, title, last_state, last_sequence, created_at, updated_at)
+                 VALUES ('keep-me', '/workspace', 'codex', 'Before v2', 'completed', 0, '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+    }
+
+    fn failing_v2(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        tx.execute("ALTER TABLE sessions ADD COLUMN extra_col TEXT", [])?;
+        tx.execute("INSERT INTO nonexistent_table VALUES (1)", [])?;
+        Ok(())
+    }
+
+    let broken_chain = [
+        MIGRATIONS[0],
+        Migration {
+            version: 2,
+            name: "failing_step",
+            up: failing_v2,
+        },
+    ];
+
+    let err = open_and_migrate_with(&db_path, &broken_chain)
+        .err()
+        .expect("v2 migration must fail");
+    assert!(err.message.contains("v2"), "{err}");
+
+    // Database remains at v1 with original data and no partial DDL.
+    let check = Connection::open(&db_path).unwrap();
+    let version: u32 = check
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    let title: String = check
+        .query_row("SELECT title FROM sessions WHERE id = 'keep-me'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(title, "Before v2");
+    let has_extra: bool = check
+        .prepare("SELECT name FROM pragma_table_info('sessions') WHERE name = 'extra_col'")
+        .unwrap()
+        .exists([])
+        .unwrap();
+    assert!(!has_extra, "rolled-back DDL must not remain");
+
+    // Pre-migration VACUUM INTO backup exists and is a valid SQLite copy.
+    let bak = backup_path(&db_path);
+    assert!(bak.is_file(), "backup file must exist at {}", bak.display());
+    let bak_conn = Connection::open(&bak).unwrap();
+    let bak_title: String = bak_conn
+        .query_row("SELECT title FROM sessions WHERE id = 'keep-me'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(bak_title, "Before v2");
+}
+
+#[test]
+fn sequential_upgrades_keep_only_the_most_recent_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chats.sqlite");
+
+    open_and_migrate(&db_path).unwrap();
+
+    fn v2(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        tx.execute("ALTER TABLE sessions ADD COLUMN v2_note TEXT", [])?;
+        Ok(())
+    }
+    fn v3(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        tx.execute("ALTER TABLE sessions ADD COLUMN v3_note TEXT", [])?;
+        Ok(())
+    }
+
+    let chain_v2 = [
+        MIGRATIONS[0],
+        Migration {
+            version: 2,
+            name: "add_v2_note",
+            up: v2,
+        },
+    ];
+    let OpenOutcome::ReadWrite { backup_created, .. } =
+        open_and_migrate_with(&db_path, &chain_v2).unwrap()
+    else {
+        panic!("expected v2 upgrade");
+    };
+    assert_eq!(backup_created, Some(backup_path(&db_path)));
+
+    let chain_v3 = [
+        MIGRATIONS[0],
+        Migration {
+            version: 2,
+            name: "add_v2_note",
+            up: v2,
+        },
+        Migration {
+            version: 3,
+            name: "add_v3_note",
+            up: v3,
+        },
+    ];
+    open_and_migrate_with(&db_path, &chain_v3).unwrap();
+
+    let bak_files: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".bak"))
+        .collect();
+    assert_eq!(bak_files, vec!["chats.sqlite.pre-migration.bak"]);
+
+    // Latest backup reflects v2 (the version right before v3 ran).
+    let bak_conn = Connection::open(backup_path(&db_path)).unwrap();
+    let bak_version: u32 = bak_conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(bak_version, 2);
+}
+
+#[test]
+fn upgrades_every_published_fixture_to_latest_and_reads_all_records() {
+    for fixture in PUBLISHED_FIXTURES {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir
+            .path()
+            .join(format!("fixture_v{}.sqlite", fixture.version));
+        {
+            let seed = Connection::open(&db_path).unwrap();
+            seed.execute_batch(fixture.sql).unwrap();
+        }
+
+        let outcome = open_and_migrate(&db_path).unwrap();
+        let OpenOutcome::ReadWrite { conn, .. } = outcome else {
+            panic!("fixture v{} must open ReadWrite", fixture.version);
+        };
+        let version: u32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, LATEST_SCHEMA_VERSION);
+
+        let (title, last_seq): (String, i64) = conn
+            .query_row(
+                "SELECT title, last_sequence FROM sessions WHERE id = ?1",
+                [fixture.expected_session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(!title.is_empty());
+        assert_eq!(last_seq, fixture.expected_event_count);
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE session_id = ?1",
+                [fixture.expected_session_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, fixture.expected_event_count);
+        drop(conn);
+
+        // The current reader decodes every column of every published version.
+        let loaded = crate::agent::application::tests_support::run_local(async {
+            let store = super::super::chat_record_store::ChatRecordStore::open(db_path.clone());
+            let loaded = crate::agent::application::ports::ChatRecords::load_session_with_events(
+                &store,
+                fixture.expected_session_id.into(),
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("fixture session readable");
+            crate::agent::application::ports::ChatRecords::close(&store)
+                .await
+                .unwrap();
+            loaded
+        });
+        assert_eq!(loaded.events.len() as i64, fixture.expected_event_count);
+        assert!(loaded.session.sandboxed);
+        assert_eq!(loaded.session.title_source, "custom");
+        assert_eq!(
+            loaded.session.source_scope_id.as_deref(),
+            Some("codex-home-fixture")
+        );
+        assert_eq!(loaded.session.selection["selectedEffort"], "high");
+    }
+}
+
+/// A published fixture is the schema that shipped: it must equal what the
+/// migration chain builds at that version, so a later edit to a shipped
+/// step (instead of a new step) fails here.
+#[test]
+fn published_fixtures_match_the_schema_the_migrations_build() {
+    fn schema(conn: &Connection) -> Vec<(String, String)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, sql FROM sqlite_master
+                     WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+                     ORDER BY name",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            let sql: String = row.get(1)?;
+            Ok((
+                row.get(0)?,
+                sql.split_whitespace().collect::<Vec<_>>().join(" "),
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+    for fixture in PUBLISHED_FIXTURES {
+        let dir = tempfile::tempdir().unwrap();
+        let built_path = dir.path().join("built.sqlite");
+        let steps: Vec<Migration> = MIGRATIONS
+            .iter()
+            .copied()
+            .filter(|m| m.version <= fixture.version)
+            .collect();
+        let OpenOutcome::ReadWrite { conn: built, .. } =
+            open_and_migrate_with(&built_path, &steps).unwrap()
+        else {
+            panic!("expected ReadWrite");
+        };
+        let seeded = Connection::open(dir.path().join("fixture.sqlite")).unwrap();
+        seeded.execute_batch(fixture.sql).unwrap();
+        assert_eq!(
+            schema(&seeded),
+            schema(&built),
+            "fixture v{} no longer matches migrations up to v{}",
+            fixture.version,
+            fixture.version
+        );
+    }
+}

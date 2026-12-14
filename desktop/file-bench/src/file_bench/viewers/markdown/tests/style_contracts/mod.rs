@@ -23,8 +23,11 @@ use crate::{
 };
 use gpui::{Entity, Rgba, VisualTestContext};
 
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/style_contracts/blocks_and_tables.rs"]
 mod blocks_and_tables;
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/style_contracts/layout_and_widgets.rs"]
 mod layout_and_widgets;
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/style_contracts/typography_and_theme.rs"]
 mod typography_and_theme;
 
 pub(super) const ALL_SCALES: [Scale; 3] = [Scale::Small, Scale::Medium, Scale::Large];

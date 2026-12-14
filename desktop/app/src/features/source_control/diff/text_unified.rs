@@ -139,14 +139,5 @@ pub(super) fn line(line: &DiffLine, p: &DiffPalette, density: super::Density) ->
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn tabs_expand_to_eight_column_stops() {
-        assert_eq!(expand_tabs("a\tb"), "a       b");
-        assert_eq!(expand_tabs("\t\tx"), " ".repeat(16) + "x");
-        assert_eq!(expand_tabs("plain"), "plain");
-    }
-}
+#[path = "../../../../../../tests/regression/source-control/unit/po_app/source_control/diff/text_unified.rs"]
+mod unit_tests;

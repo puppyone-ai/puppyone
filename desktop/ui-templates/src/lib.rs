@@ -12,6 +12,7 @@ pub use template_theme as theme;
 #[cfg(test)]
 extern crate self as po_ui_templates;
 #[cfg(test)]
+#[path = "../../../tests/regression/ui/unit/po_ui_templates/unit_tests.rs"]
 mod unit_tests;
 
 // A trusted Rust author runs twice during export. The app reads data only.

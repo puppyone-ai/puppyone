@@ -25,7 +25,7 @@ use std::{
 mod keyboard;
 pub use keyboard::bind_keys;
 #[cfg(test)]
-#[path = "menu/tests.rs"]
+#[path = "../../../../../tests/regression/ui/component/po_ui/components/menu/tests.rs"]
 mod component_tests;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;

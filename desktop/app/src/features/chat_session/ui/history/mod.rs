@@ -4,7 +4,7 @@
 //! Discovery waits for the explicit permission; rows are locators only, and
 //! opening one is the workbench's job (`HistoryBrowserEvent::Open`).
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/history/tests.rs"]
 mod component_tests;
 mod list;
 mod model;

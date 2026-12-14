@@ -10,7 +10,7 @@ use std::{
 };
 
 #[cfg(test)]
-#[path = "subscriptions/tests.rs"]
+#[path = "../../../../../tests/regression/source-control/integration/po_platform/git_watch/subscriptions/tests.rs"]
 mod integration_tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -1155,5 +1155,5 @@ impl ExplorerSession {
 }
 
 #[cfg(test)]
-#[path = "session/tests.rs"]
+#[path = "../../../../../tests/regression/workspace/integration/po_app/app/explorer/session/tests.rs"]
 mod integration_tests;

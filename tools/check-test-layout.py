@@ -70,6 +70,9 @@ def run_source_index(root: Path = ROOT) -> dict:
 
 
 def resolve_domain(rel_path: str, contract: dict) -> str | None:
+    parts = rel_path.split("/")
+    if parts[0] == "tests" and len(parts) >= 5 and parts[1] in ("regression", "performance", "smoke"):
+        return parts[2] if parts[2] in contract["domains"]["canonical"] else None
     prefixes = contract["domains"]["path_prefixes"]
     canonical = set(contract["domains"]["canonical"])
     # Longest-prefix match wins.
@@ -119,6 +122,18 @@ def inherited_context(
     return mod_names, features
 
 
+def cargo_targets(root: Path = ROOT) -> dict[str, set[str]]:
+    """Only explicit Cargo [[test]] entries may bypass the module graph."""
+    targets = {}
+    for directory in ("core", "desktop", "host", "mobile"):
+        for manifest in (root / directory).glob("*/Cargo.toml"):
+            for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get("test", []):
+                if "path" in target:
+                    path = (manifest.parent / target["path"]).resolve().relative_to(root).as_posix()
+                    targets[path] = set(target.get("required-features", []))
+    return targets
+
+
 def detect_layer(
     rel_path: str,
     test_entry: dict,
@@ -142,7 +157,7 @@ def detect_layer(
     # 1. Check Cargo integration test target files: <core|desktop|crates>/*/tests/<prefix>*.rs or tests/<prefix>*.rs
     parts = rel_path.split("/")
     in_crate = len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests"
-    if in_crate or (len(parts) >= 2 and parts[0] == "tests"):
+    if in_crate or (parts[0] == "tests" and not ancestor_mods):
         stem = Path(parts[-1]).stem
         target_name = parts[3] if (in_crate and len(parts) > 4) else stem
         for prefix, layer_id in prefix_to_layer.items():
@@ -170,6 +185,17 @@ def validate_layout(
 ) -> dict:
     files = index_data.get("files", [])
     incoming, reachable = build_module_graph(files)
+    targets = cargo_targets()
+    indexed = {f["path"] for f in files}
+    mounted = {p for p in indexed if ROOT_ENTRY.match(p)} | set(targets)
+    # Walk from real crate roots. A disconnected pair of mod files is not a mounted suite.
+    children = {f["path"]: [m["path"] for m in f.get("modules", [])] for f in files}
+    pending = list(mounted)
+    while pending:
+        for child in children.get(pending.pop(), []):
+            if child not in mounted:
+                mounted.add(child)
+                pending.append(child)
     policy = contract.get("policy", {})
     layers_cfg = contract["layers"]
 
@@ -191,6 +217,9 @@ def validate_layout(
         parts = rel_path.split("/")
         tests = f.get("tests", [])
 
+        central = parts[0] == "tests" and len(parts) >= 5
+        if central and policy.get("require_reachable_test_files", True) and rel_path not in mounted:
+            record(f"orphan:{rel_path}", f"{rel_path}: no path from a crate root or Cargo test target")
         # Check reachability of dedicated test files in src/ (must be mounted via `mod`)
         if (
             policy.get("require_reachable_test_files", True)
@@ -257,6 +286,11 @@ def validate_layout(
                 continue
 
             stats["by_layer"][layer] += 1
+            if central:
+                group = "performance" if layer.startswith("perf_") else "regression"
+                folder = layer.removeprefix("perf_").removeprefix("e2e_")
+                if parts[1] != group or parts[3] != folder:
+                    record(f"location:{qual}", f"{qual}: expected tests/{group}/<domain>/{folder}/")
             lcfg = layers_cfg[layer]
 
             # 3. Required Cargo feature gate check (for Cargo integration targets, check Cargo.toml externally or module cfg)
@@ -266,7 +300,9 @@ def validate_layout(
                 (len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests")
                 or (len(parts) >= 2 and parts[0] == "tests")
             )
-            if req_feat and not is_cargo_test_target and req_feat not in active_feats:
+            if central:
+                active_feats.update(targets.get(rel_path, ()))
+            if req_feat and (central or not is_cargo_test_target) and req_feat not in active_feats:
                 record(
                     f"feature:{qual}",
                     f"{qual}: layer `{layer}` requires #[cfg(feature = \"{req_feat}\")]",
@@ -315,6 +351,16 @@ def main() -> int:
 
     contract = load_contract(args.contract)
     index_data = json.loads(args.index.read_text(encoding="utf-8")) if args.index else run_source_index(ROOT)
+
+    # Validate a complete discovery before considering any legacy exemptions.
+    indexed = {f["path"] for f in index_data["files"]}
+    outside = [f["path"] for f in index_data["files"] if f["tests"] and not
+               f["path"].startswith(("tests/regression/", "tests/performance/"))]
+    missing = sorted(set(cargo_targets()) - indexed)
+    if outside or missing or not any(f["tests"] for f in index_data["files"]):
+        print(f"Invalid Rust discovery: outside tests/={outside}, missing targets={missing}, "
+              f"indexed files={len(indexed)}", file=sys.stderr)
+        return 1
 
     if args.write_baseline:
         res = validate_layout(index_data, contract, baseline_violations=set())

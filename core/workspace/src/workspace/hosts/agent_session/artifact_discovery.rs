@@ -389,5 +389,5 @@ fn sniff_html_title(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "artifact_discovery_tests.rs"]
+#[path = "../../../../../../tests/regression/hosts/integration/po_workspace/hosts/agent_session/artifact_discovery_tests.rs"]
 mod integration_tests;

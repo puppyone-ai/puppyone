@@ -415,9 +415,9 @@ fn install_one(step: &InstallStep, layout: &InstallLayout, runner: &dyn Runner) 
 }
 
 #[cfg(test)]
-#[path = "steward_tests.rs"]
+#[path = "../../../../tests/regression/agent/unit/puppyone_host/host/steward_tests.rs"]
 mod unit_tests;
 
 #[cfg(test)]
-#[path = "steward_apply_tests.rs"]
+#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/steward_apply_tests.rs"]
 mod integration_tests;

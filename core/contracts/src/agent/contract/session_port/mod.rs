@@ -18,7 +18,7 @@ mod session_state;
 mod stream;
 mod types;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_contracts/contract/session_port/tests.rs"]
 mod unit_tests;
 mod wake;
 

@@ -750,5 +750,5 @@ fn tracked(
 }
 
 #[cfg(test)]
-#[path = "sync_state/tests.rs"]
+#[path = "../../../../../tests/regression/source-control/integration/po_platform/git/sync_state/tests.rs"]
 mod integration_tests;

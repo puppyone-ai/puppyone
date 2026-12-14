@@ -234,5 +234,5 @@ pub fn command<T: AdapterCommand>(value: Value) -> T {
 }
 
 #[cfg(test)]
-#[path = "adapter_commands_tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/runtime/adapter_commands_tests.rs"]
 mod unit_tests;

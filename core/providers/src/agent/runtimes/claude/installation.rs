@@ -51,37 +51,5 @@ pub const LOCAL_AGENT: crate::agent::connections::legacy_local_agent_inventory::
     };
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use crate::agent::tooling::installation::installation_definition::CandidateContext;
-
-    /// v0.4.4 `9c136437f`: on macOS, Homebrew's Claude Code is found even
-    /// when the app was not launched from a shell with it on PATH.
-    #[test]
-    fn homebrew_claude_code_is_a_candidate_on_macos_only() {
-        let definition = claude_installation_definition();
-        let candidates = |platform: &str| {
-            let env = Default::default();
-            let context = CandidateContext {
-                env: &env,
-                homedir: std::path::Path::new("/Users/me"),
-                platform,
-                registered_applications: &[],
-            };
-            (definition.candidate_paths.as_ref().unwrap())(&context)
-                .unwrap()
-                .into_iter()
-                .map(|c| {
-                    assert_eq!(c.source, "product-fallback");
-                    c.path
-                })
-                .collect::<Vec<_>>()
-        };
-        let mac = candidates("darwin");
-        assert!(mac.ends_with(&[
-            "/opt/homebrew/bin/claude".into(),
-            "/usr/local/bin/claude".into()
-        ]));
-        assert!(!candidates("linux").iter().any(|p| p.contains("homebrew")));
-    }
-}
+#[path = "../../../../../../tests/regression/agent/unit/po_providers/runtimes/claude/installation.rs"]
+mod unit_tests;

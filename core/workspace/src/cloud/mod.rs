@@ -9,5 +9,5 @@ pub mod publication;
 mod main_flow;
 
 #[cfg(all(test, feature = "live-tests"))]
-#[path = "live_e2e.rs"]
+#[path = "../../../../tests/regression/cloud/live/po_workspace/cloud/live_e2e.rs"]
 mod e2e_live_tests;
