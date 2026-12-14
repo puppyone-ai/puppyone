@@ -16,6 +16,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/rust-cross-platform.yml'
+      - '.github/scripts/linux-app-tests.py'
   push:
     branches: [puppyone-rust, qubits, main]
     paths:
@@ -32,6 +33,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/rust-cross-platform.yml'
+      - '.github/scripts/linux-app-tests.py'
   workflow_dispatch:
 
 permissions:
@@ -140,6 +142,9 @@ jobs:
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: matrix.run_tests
         run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/linux-app-tests.py"
+          fi
           cargo test --locked --workspace --no-fail-fast
 
   windows-webview-probes:
