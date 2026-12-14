@@ -74,6 +74,8 @@ pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 /// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
 /// deterministic tests over real `russh` without spawning external CLIs).
 pub trait HostRuntimeDriver: Send + Sync {
+    fn release_guest_root(&self, _root: &Path) {}
+
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError>;
     /// One runtime's provider and readiness, inspecting only that runtime
     /// (see [`HostAgentExecutor::runtime_capabilities`]).
@@ -395,6 +397,14 @@ impl RuntimeHostAgentExecutor {
 }
 
 impl HostAgentExecutor for RuntimeHostAgentExecutor {
+    fn release_guest_root(&self, root: &Path) {
+        self.run_roots
+            .lock()
+            .unwrap()
+            .retain(|_, path| path != root);
+        self.driver.release_guest_root(root);
+    }
+
     /// The Core walks each turn's workspace and reports new artifacts as
     /// artifact activities, which the run projector publishes.
     fn projects_artifacts(&self) -> bool {
@@ -1163,6 +1173,17 @@ impl AgentHostRuntimeDriver {
 }
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
+    fn release_guest_root(&self, root: &Path) {
+        if self.managed_guest_roots
+            && let Ok(handle) = self.handle()
+        {
+            let mut set = self.authorized_roots.lock().unwrap();
+            if set.remove(root.to_string_lossy().as_ref()) {
+                handle.configure_remote_guest(self.window_id, set.iter().cloned());
+            }
+        }
+    }
+
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
         self.inventory()
     }

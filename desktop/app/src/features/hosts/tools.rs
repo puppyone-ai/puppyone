@@ -71,6 +71,7 @@ pub fn launchers() -> &'static [&'static str] {
 #[derive(Clone)]
 pub struct Target {
     pub hosts: Arc<Hosts>,
+    pub device: String,
     pub folder: String,
     pub host: String,
     pub capabilities: Vec<String>,
@@ -107,6 +108,7 @@ struct Changes {
 pub struct HostTools {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     target: Option<Target>,
+    git_generation: u64,
     pub tool: Option<Tool>,
     launcher: &'static str,
     sessions: HashMap<(Tool, &'static str), Session>,
@@ -125,6 +127,7 @@ impl HostTools {
         Self {
             drawer_skin: None,
             target: None,
+            git_generation: 0,
             tool: None,
             launcher: launchers().first().copied().unwrap_or("shell"),
             sessions: HashMap::new(),
@@ -135,7 +138,9 @@ impl HostTools {
     /// The folder on screen changed (or left): its sessions there end.
     pub fn set_target(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
         let same = match (&self.target, &target) {
-            (Some(a), Some(b)) => a.folder == b.folder && Arc::ptr_eq(&a.hosts, &b.hosts),
+            (Some(a), Some(b)) => {
+                a.device == b.device && a.folder == b.folder && Arc::ptr_eq(&a.hosts, &b.hosts)
+            }
             (None, None) => return,
             _ => false,
         };
@@ -147,8 +152,19 @@ impl HostTools {
         }
         if !same {
             self.sessions.clear();
-            self.changes = Changes::default();
             self.tool = None;
+        } else if let Some(next) = &target {
+            let allowed = next.tools();
+            self.sessions.retain(|(tool, _), _| allowed.contains(tool));
+        }
+        if !same
+            || !target
+                .as_ref()
+                .is_some_and(|t| t.tools().contains(&Tool::Git))
+        {
+            self.git_generation = self.git_generation.wrapping_add(1);
+            self.changes = Changes::default();
+            self.message.update(cx, |m, cx| m.clear(cx));
         }
         self.target = target;
         if let Some(tool) = self.tool
@@ -238,6 +254,10 @@ impl HostTools {
         let Some(target) = self.target.clone() else {
             return;
         };
+        if !target.tools().contains(&Tool::Git) {
+            return;
+        }
+        let generation = self.git_generation;
         let host = target.host.clone();
         let task = cx.background_executor().spawn(async move {
             runtime()
@@ -247,8 +267,10 @@ impl HostTools {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
-                done(s, result, cx);
-                cx.notify();
+                if generation == s.git_generation {
+                    done(s, result, cx);
+                    cx.notify();
+                }
             });
         })
         .detach();

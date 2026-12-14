@@ -706,3 +706,154 @@ impl MemoryKeysOnce {
         Shared(KEYS.get_or_init(Arc::default).clone())
     }
 }
+
+/// Access an actual installed desktop Host, selected by a single-use test
+/// folder. The helper in tools/verify-machine-access.py provisions the marker.
+/// No default account or implicit model turn. Never edit a pre-existing file.
+#[test]
+fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
+    use crate::agent::contract::session_port::{
+        DurableRunState, InputPart, SessionControlAction, SubmitTurn,
+    };
+    let Ok(code) = std::env::var("PUPPYONE_PAIR_CHECK") else {
+        panic!("Run explicitly through tools/verify-machine-access.py check");
+    };
+    assert_eq!(uuid::Uuid::parse_str(&code).unwrap().to_string(), code);
+    for key in ["ACCEPT_API", "ACCEPT_ACCOUNT_FILE", "ACCEPT_SUPABASE_FILE"] {
+        assert!(
+            !std::env::var(key)
+                .expect("explicit test deployment and account")
+                .is_empty()
+        );
+    }
+    let mode = std::env::var("PUPPYONE_PAIR_MODE").unwrap();
+    assert!(matches!(mode.as_str(), "files" | "agent"));
+    let name = format!("PuppyOne-check-{code}");
+    // Use a distinct access device and the same caller proofs as the desktop.
+    // Keep its registration alive until both channels are done.
+    let (access, _device) = Access::registered();
+    let hosts = Hosts::new(Arc::new(access));
+    let catalog = runtime().block_on(hosts.catalog()).unwrap();
+    let candidates: Vec<_> = catalog
+        .iter()
+        .filter(|d| d.online)
+        .flat_map(|d| {
+            d.folders
+                .iter()
+                .filter(|f| f.name == name)
+                .map(move |f| (d, f))
+        })
+        .collect();
+    let [(device, folder)] = candidates.as_slice() else {
+        panic!("Expected exactly one online test folder");
+    };
+    let id = &folder.id;
+    hosts.bind_folder(&device.id, id).unwrap();
+    let request = |op: Request| runtime().block_on(hosts.request(id, &op));
+    let read = |path: &str| {
+        let data = request(Request::Read { path: path.into() }).unwrap();
+        (
+            STANDARD
+                .decode(data["content_base64"].as_str().unwrap())
+                .unwrap(),
+            data["revision"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (marker, _) = read("分享方.txt");
+    let expected = format!("{}\r\n{code}\r\n", device.platform);
+    assert_eq!(
+        marker,
+        expected.as_bytes(),
+        "Host marker or platform mismatch"
+    );
+    let path = "访问方 👋.md";
+    let write = |text: &str, revision| {
+        request(Request::Write {
+            path: path.into(),
+            content_base64: STANDARD.encode(text),
+            expected_revision: Some(revision),
+        })
+    };
+    write("v1\r\n", None).expect("use a fresh check folder for each pairing");
+    let (_, first) = read(path);
+    write("v2\r\n", Some(first.clone())).unwrap();
+    assert_eq!(write("stale", Some(first)).unwrap_err().status, 409);
+    assert_eq!(
+        request(Request::Read {
+            path: "../outside".into()
+        })
+        .unwrap_err()
+        .code,
+        "invalid_path"
+    );
+    hosts.close(id);
+    assert_eq!(read(path).0, b"v2\r\n");
+    if mode == "agent" {
+        let provider = std::env::var("PUPPYONE_PAIR_PROVIDER").expect("choose a test provider");
+        assert!(!provider.trim().is_empty());
+        let client = runtime()
+            .block_on(hosts.agent_session(id))
+            .expect("Agent grant required");
+        runtime().block_on(client.capabilities()).unwrap();
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let mut run = runtime().block_on(client.submit(SubmitTurn {
+            request_id: request_id.clone(),
+            provider_id: Some(provider),
+            parts: vec![InputPart::Text {
+                text: format!("Create only the new file result.txt in the current workspace with exactly this single line: {nonce}. Do not include the period. Then finish."),
+            }],
+            ..Default::default()
+        })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while !run.state.is_terminal() {
+            if Instant::now() >= deadline {
+                let _ =
+                    runtime().block_on(client.control(run.id.clone(), SessionControlAction::Stop));
+                panic!("Agent did not finish in three minutes");
+            }
+            std::thread::sleep(Duration::from_millis(750));
+            run = runtime()
+                .block_on(client.receipt(request_id.clone()))
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(run.state, DurableRunState::Succeeded);
+        assert_eq!(
+            String::from_utf8(read("result.txt").0).unwrap().trim(),
+            nonce
+        );
+        eprintln!("On the sharing computer, turn off Agent and keep file access enabled.");
+        wait("Agent withdrawal", Duration::from_secs(120), || {
+            !client.is_open()
+        });
+        assert!(runtime().block_on(hosts.agent_session(id)).is_err());
+        assert_eq!(read(path).0, b"v2\r\n");
+    } else {
+        assert!(
+            runtime().block_on(hosts.agent_session(id)).is_err(),
+            "expected files only"
+        );
+    }
+    let open = runtime().block_on(hosts.files(id)).unwrap();
+    eprintln!("Now stop sharing the test folder on the sharing computer.");
+    wait("folder removal", Duration::from_secs(120), || {
+        runtime().block_on(hosts.catalog()).is_ok_and(|devices| {
+            !devices
+                .iter()
+                .any(|d| d.folders.iter().any(|f| &f.id == id && f.state == "active"))
+        })
+    });
+    assert!(
+        runtime()
+            .block_on(open.request(&Request::Read { path: path.into() }))
+            .is_err()
+    );
+    hosts.close(id);
+    assert!(request(Request::Read { path: path.into() }).is_err());
+    println!(
+        "\nPAIR_OK {} {} {mode} {code}",
+        super::service::platform(),
+        device.platform
+    );
+}

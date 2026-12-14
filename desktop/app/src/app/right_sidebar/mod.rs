@@ -616,12 +616,17 @@ impl RightSidebar {
     /// Files skeleton reflect the target Machine, and exits any stale file
     /// `Preview` (or `Screen` when leaving a screen-capable Cloud Computer) back
     /// to `Surface::Files`.
-    pub fn begin_context_switch(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
+    pub fn begin_context_switch(
+        &mut self,
+        hosted_project: Option<String>,
+        workspace_changed: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.is_agent_shell() {
             return;
         }
         let machine_changed = self.set_host(hosted_project, cx);
-        if machine_changed && self.surface == Surface::Preview {
+        if (machine_changed || workspace_changed) && self.surface == Surface::Preview {
             self.surface = Surface::Files;
             self.agent_surface = Surface::Files;
         }

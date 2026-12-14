@@ -60,7 +60,15 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
             Box::new(Same(shared)) as Box<dyn KeyStore>
         })
     };
-    let host = HostService::new(temp.path().join("host"), vec![], "0.4.0", None, keys, None);
+    let gateways: Gateways = Arc::new(|_| Arc::new(Unreachable));
+    let host = HostService::new(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(gateways),
+        keys,
+        None,
+    );
     assert!(
         host.identity_register("Mac", "darwin").is_err(),
         "not configured"
@@ -91,12 +99,14 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
     assert_eq!(status["paused"], true);
     assert_eq!(status["folders"][0]["folderId"], folder.as_str());
     assert_eq!(status["folders"][0]["execution"]["terminal"], false);
-    host.call(
+    assert_eq!(status["supported"]["write"], true);
+    assert_eq!(status["supported"]["execution"]["terminal"], false);
+    let denied = host.call(
         "registrySetExecution",
         &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-    )
-    .unwrap();
-    assert_eq!(host.status()["folders"][0]["execution"]["terminal"], true);
+    ).unwrap_err();
+    assert_eq!(denied, "sandbox_unavailable");
+    assert_eq!(host.status()["folders"][0]["execution"]["terminal"], false);
     assert_eq!(
         host.call(
             "registryRemove",

@@ -42,20 +42,12 @@ pub struct Row {
 impl Row {
     /// `capabilitiesOf`: what this computer itself grants for the folder.
     pub fn capabilities(&self) -> Vec<Capability> {
-        let mut capabilities = vec![Capability::Read];
-        if self.writable {
-            capabilities.push(Capability::Write);
-            for (on, capability) in [
-                (self.execution.terminal, Capability::Shell),
-                (self.execution.git, Capability::Git),
-                (self.execution.agent, Capability::Agent),
-            ] {
-                if on {
-                    capabilities.push(capability);
-                }
-            }
+        super::access::FolderAccess {
+            read: true,
+            write: self.writable,
+            execution: self.execution,
         }
-        capabilities
+        .capabilities()
     }
 }
 
@@ -134,7 +126,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -199,7 +191,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -320,6 +312,7 @@ impl Registry {
 /// The folders an active owner shares, as the file service and SSH server
 /// admit them.
 pub struct Shared {
+    pub supported: super::access::FolderAccess,
     pub registry: std::sync::Arc<Registry>,
     pub owner: std::sync::Arc<Mutex<Option<Owner>>>,
 }
@@ -327,8 +320,13 @@ impl Folders for Shared {
     fn resolve(&self, folder: &str) -> Option<Grant> {
         let owner = self.owner.lock().unwrap().clone()?;
         let row = self.registry.resolve(&owner, folder)?;
+        let mut capabilities = row.capabilities();
+        capabilities.retain(|cap| self.supported.allows(*cap));
+        if !capabilities.contains(&Capability::Read) {
+            return None;
+        }
         Some(Grant {
-            capabilities: row.capabilities(),
+            capabilities,
             root: row.root_path,
             active: true,
         })

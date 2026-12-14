@@ -417,6 +417,31 @@ impl ContextDrawer {
             })
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned());
 
+        if let Some(sessions) = &sessions_entity
+            && let Machine::Remote(device) = sessions.read(cx).active_machine()
+        {
+            let remote = crate::features::hosts::current(cx).and_then(|catalog| {
+                catalog
+                    .others()
+                    .find(|d| d.id.eq_ignore_ascii_case(&device))
+            });
+            let label = remote
+                .map(|d| d.name.clone())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
+            let mut identity = ComputerIdentity::local_default();
+            identity.name = Some(label.clone());
+            return ResolvedComputer {
+                key: format!("remote:{device}"),
+                label,
+                identity,
+                busy: false,
+                running: remote.is_some_and(|d| d.online),
+                hosted: false,
+                can_delete: false,
+                workspace_label,
+            };
+        }
         if let Some(project_id) = hosted_project {
             let identity = identities
                 .get(project_id)

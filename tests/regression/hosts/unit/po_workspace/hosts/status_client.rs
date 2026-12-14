@@ -75,6 +75,34 @@ fn status_payload_serializes_only_opaque_ids_and_state() {
 }
 
 #[test]
+fn status_stream_reconciles_before_events_on_connect_and_reconnect() {
+    // The HTTP transport delivers Connected inside block_on. The snapshot
+    // request is synchronous and drives that same runtime again.
+    let http = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut sink = status_stream_sink(
+        || http.block_on(async { tx.send("snapshot").unwrap() }),
+        |_| tx.send("device").is_ok(),
+    );
+    http.block_on(async {
+        for _ in 0..2 {
+            sink(StreamEvent::Connected).unwrap();
+            sink(StreamEvent::Data(
+                b"event: device\ndata: {\"device_id\":\"AA\",\"online\":true}\n\n",
+            ))
+            .unwrap();
+        }
+    });
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["snapshot", "device", "snapshot", "device"]
+    );
+}
+
+#[test]
 fn sse_parser_handles_chunked_status_device_and_keepalive_frames() {
     let mut parser = SseStatusParser::default();
     assert!(parser.push(b": connected\n\n").is_empty());

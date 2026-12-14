@@ -800,6 +800,7 @@ impl AgentBenchLauncher {
         };
         let target = crate::features::hosts::Target {
             hosts,
+            device: sign_in.host.device_id.clone(),
             folder: sign_in.host.folder_id.clone(),
             host: sign_in.host.name.clone(),
             capabilities: vec!["folder.agent".into()],
@@ -2945,41 +2946,34 @@ impl AgentBenchLauncher {
             return Err("Workbench is unavailable.".into());
         };
         let tab_root = MachineId::remote_tab_root(device_id, folder_id);
+        let item =
+            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
         let Some((group, tab)) = workbench.update(cx, |w, cx| {
             w.open_tab_for_project(tab_root.clone(), false, cx)
         }) else {
             return Err("Unable to open a tab for this remote session.".into());
         };
-        let item =
-            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
         workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
         cx.notify();
         Ok(tab)
     }
 
-    /// The SSH pool and the name of the other computer `device_id`.
+    /// Revalidate both identities and today's grant before opening history or a chat.
     fn remote_host(
         device_id: &str,
+        folder_id: &str,
         cx: &App,
     ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String), String> {
-        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
-            return Err(crate::localization::t("hosts.folder.denied").to_string());
-        };
-        let device_name = crate::features::hosts::read(cx)
-            .and_then(|c| {
-                c.devices()
-                    .iter()
-                    .find(|d| d.id.eq_ignore_ascii_case(device_id))
-                    .map(|d| d.name.clone())
-            })
-            .or_else(|| {
-                crate::features::hosts::read_status_feed(cx)
-                    .and_then(|f| f.device(device_id))
-                    .map(|d| d.name.clone())
-                    .filter(|n| !n.trim().is_empty())
-            })
-            .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_string());
-        Ok((hosts, device_name))
+        let denied = || crate::localization::t("hosts.folder.denied").to_string();
+        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let (device, _) = catalog
+            .remote_agent_for(device_id, Some(folder_id))
+            .ok_or_else(denied)?;
+        let hosts = catalog.hosts().ok_or_else(denied)?;
+        hosts
+            .bind_folder(device_id, folder_id)
+            .map_err(|_| denied())?;
+        Ok((hosts, device.name.clone()))
     }
 
     /// The History of the other computer's folder `folder_id`.
@@ -2990,7 +2984,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Entity<HistoryBrowser>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, cx)?;
+        let (hosts, device_name) = Self::remote_host(device_id, folder_id, cx)?;
         Ok(self
             .pool
             .remote_host_history(hosts, folder_id, &device_name, window, cx))
@@ -3005,7 +2999,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, cx)?;
+        let (hosts, device_name) = Self::remote_host(device_id, folder_id, cx)?;
         let current_user =
             crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let item = self.pool.remote_host_chat(

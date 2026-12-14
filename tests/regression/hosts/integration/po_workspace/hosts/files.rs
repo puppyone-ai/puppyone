@@ -318,6 +318,58 @@ impl Folders for Changing {
     }
 }
 
+#[test]
+fn revocation_during_io_hides_the_read_and_cancels_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    std::fs::write(root.join("note"), "before").unwrap();
+    for write in [false, true] {
+        let grants = Arc::new(Changing(Mutex::new(Grant {
+            root: root.clone(),
+            active: true,
+            capabilities: vec![Capability::Read, Capability::Write],
+        })));
+        let files = FileService::new(grants.clone());
+        BEFORE_IO.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || grants.0.lock().unwrap().active = false))
+        });
+        let result = if write {
+            files.write(
+                "f",
+                "note",
+                &STANDARD.encode(b"after"),
+                Some(&revision(b"before")),
+            )
+        } else {
+            files.read("f", "note")
+        };
+        assert_eq!(result, Err("folder_unavailable"));
+        assert_eq!(std::fs::read(root.join("note")).unwrap(), b"before");
+    }
+}
+
+#[test]
+fn portable_moves_never_overwrite_and_private_temporaries_cannot_be_named() {
+    let temp = tempfile::tempdir().unwrap();
+    let files = service(temp.path(), vec![Capability::Read, Capability::Write]);
+    files.mkdir("f", "资料").unwrap();
+    files.mkdir("f", "existing").unwrap();
+    assert!(files.move_entry("f", "资料", "existing").is_err());
+    assert!(temp.path().join("资料").is_dir());
+    files
+        .write("f", "资料/文件", &STANDARD.encode(b"data"), None)
+        .unwrap();
+    files.move_entry("f", "资料/文件", "existing/new").unwrap();
+    assert_eq!(
+        std::fs::read(temp.path().join("existing/new")).unwrap(),
+        b"data"
+    );
+    assert_eq!(
+        files.write("f", ".puppyone-write-fake", "", None),
+        Err("invalid_path")
+    );
+}
+
 /// Every request checks the folder's grant as it is now: read-only
 /// refuses writing, making and removing, and a revoked share refuses
 /// even reading. Two writes from the same revision cannot both land:

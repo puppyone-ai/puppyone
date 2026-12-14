@@ -196,6 +196,11 @@ impl HostSsh {
                 }
             }
         }
+        if !self.allows(folder, Some(Capability::Agent))
+            && let Some(endpoint) = &self.agent_sessions
+        {
+            endpoint.revoke_remote(Some(folder), None);
+        }
         if self.allows(folder, None) {
             return;
         }
@@ -216,6 +221,9 @@ impl HostSsh {
         }
         for (_, stop) in self.connections.lock().unwrap().values() {
             let _ = stop.send(true);
+        }
+        if let Some(endpoint) = &self.agent_sessions {
+            endpoint.revoke_remote(None, None);
         }
     }
     /// Serves one tunnel admitted for `folder` until it closes; `false`
@@ -482,13 +490,31 @@ impl server::Handler for Connection {
                         .map(|g| g.root)
                 })
             };
-            tokio::spawn(super::agent_session::server::serve(
-                channel.into_stream(),
-                service,
-                folder,
-                resolve_root,
-                allow,
-            ));
+            // Latch a withdrawal on this channel even if the folder is
+            // shared again before an in-flight request finishes.
+            let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tx, stop) = tokio::sync::watch::channel(false);
+            let stops = host.channel_stops.clone();
+            stops
+                .lock()
+                .unwrap()
+                .insert(key, (folder.clone(), Capability::Agent, tx));
+            let revoked = stop.clone();
+            let still_allowed: lines::Allow = Arc::new(move |cap| !*revoked.borrow() && allow(cap));
+            tokio::spawn(async move {
+                if still_allowed(Capability::Agent) {
+                    super::agent_session::server::serve_until(
+                        channel.into_stream(),
+                        service,
+                        folder,
+                        resolve_root,
+                        still_allowed,
+                        stop,
+                    )
+                    .await;
+                }
+                stops.lock().unwrap().remove(&key);
+            });
             return Ok(());
         }
         if name != FILES_SUBSYSTEM || !self.allows(Capability::Read) {

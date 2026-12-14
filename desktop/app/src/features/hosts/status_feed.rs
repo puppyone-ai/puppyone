@@ -10,7 +10,7 @@ use crate::workspace::hosts::{
     },
 };
 use gpui::*;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 enum FeedMessage {
     Reconciled {
@@ -62,10 +62,6 @@ pub fn read(cx: &App) -> Option<&HostStatusFeed> {
 impl HostStatusFeed {
     pub fn store(&self) -> &RemoteStatusStore {
         &self.store
-    }
-
-    pub fn devices(&self) -> &HashMap<String, RemoteDeviceEntry> {
-        self.store.devices()
     }
 
     pub fn device(&self, device_id: &str) -> Option<&RemoteDeviceEntry> {
@@ -260,8 +256,12 @@ impl HostStatusFeed {
             }
             FeedMessage::StreamEvent { epoch, event } if epoch == self.epoch => {
                 let own = self.own_device.clone();
+                let device_changed = matches!(&event, HostStatusStreamEvent::Device { .. });
                 let notes = self.store.apply_stream_event(own.as_deref(), event);
                 Self::dispatch_notifications(&notes);
+                if device_changed {
+                    self.refresh_catalog(true, cx);
+                }
                 cx.notify();
             }
             _ => {}
@@ -272,7 +272,16 @@ impl HostStatusFeed {
         let own = self.own_device.clone();
         let notes = self.store.apply_reconcile(own.as_deref(), devices);
         Self::dispatch_notifications(&notes);
+        self.refresh_catalog(false, cx);
         cx.notify();
+    }
+
+    // Status events don't carry folder grants. Refresh the authorized catalog
+    // on device changes and check for stale grants after reconnecting.
+    fn refresh_catalog(&self, force: bool, cx: &mut Context<Self>) {
+        if self.account.is_some() && !cfg!(test) {
+            super::global(cx).update(cx, |catalog, cx| catalog.ensure(true, true, force, cx));
+        }
     }
 
     fn dispatch_notifications(notes: &[StatusNotification]) {

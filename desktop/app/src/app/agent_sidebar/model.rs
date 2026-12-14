@@ -219,21 +219,24 @@ impl AgentSidebar {
             );
         }
         if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
-            let mut seen_remote: HashSet<String> = HashSet::new();
+            use crate::workspace::hosts::protocol::Capability;
             let feed = crate::features::hosts::read_status_feed(cx);
-            if let Some(catalog) = crate::features::hosts::read(cx) {
+            if let Some(catalog) = crate::features::hosts::current(cx) {
+                // A device registration or a status event alone grants no
+                // access. Keep unavailable computers in Settings, not the picker.
                 for dev in catalog.others() {
+                    if dev.resolve_folder(None, Capability::Read).is_none() {
+                        continue;
+                    }
                     let dev_id = dev.id.to_lowercase();
-                    seen_remote.insert(dev_id.clone());
-                    let feed_dev = feed.and_then(|f| f.device(&dev_id));
-                    let online = feed_dev.map(|d| d.online).unwrap_or(dev.online);
+                    if feed
+                        .and_then(|f| f.device(&dev_id))
+                        .is_some_and(|d| !d.online)
+                    {
+                        continue;
+                    }
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
-                    let can_chat = online
-                        && !dev.paused()
-                        && dev
-                            .folders
-                            .iter()
-                            .any(|f| f.state == "active" && !f.paused() && f.agent());
+                    let can_chat = s.remote_chat_folder(&dev_id, cx).is_some();
                     let machine = Machine::Remote(dev_id.clone());
                     let name = if dev.name.trim().is_empty() {
                         tr("hosts.settings.others").to_owned()
@@ -251,42 +254,9 @@ impl AgentSidebar {
                         connecting: false,
                         creating: false,
                         entry: None,
-                        remote_online: Some(online),
+                        remote_online: Some(true),
                         remote_muted: muted,
                         remote_can_chat: can_chat,
-                    });
-                }
-            }
-            if let Some(feed) = feed {
-                let mut extra: Vec<_> = feed
-                    .devices()
-                    .values()
-                    .filter(|d| !seen_remote.contains(&d.device_id.to_lowercase()))
-                    .collect();
-                extra.sort_by_key(|d| d.name.to_lowercase());
-                for dev in extra {
-                    let dev_id = dev.device_id.to_lowercase();
-                    let muted = feed.is_device_muted(&dev_id);
-                    let machine = Machine::Remote(dev_id.clone());
-                    let name = if dev.name.trim().is_empty() {
-                        tr("hosts.settings.others").to_owned()
-                    } else {
-                        dev.name.clone()
-                    };
-                    let mut identity = ComputerIdentity::local_default();
-                    identity.name = Some(name.clone());
-                    out.push(MachineDescriptor {
-                        summary: Self::machine_summary(s, &machine),
-                        machine,
-                        key: dev_id,
-                        display_name: name.into(),
-                        identity,
-                        connecting: false,
-                        creating: false,
-                        entry: None,
-                        remote_online: Some(dev.online),
-                        remote_muted: muted,
-                        remote_can_chat: false,
                     });
                 }
             }

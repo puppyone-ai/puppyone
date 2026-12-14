@@ -1095,7 +1095,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Local,
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1233,7 +1232,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Cloud(inspect_id.clone()),
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1466,7 +1464,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Remote(inspect_id.clone()),
                 surface: InspectComputerSurface::Files,
-                new_chat: false,
             });
         }))
     }
@@ -1729,14 +1726,12 @@ impl AgentSidebar {
         .on_click(cx.listener(move |s, _, _, cx| {
             s.menu = None;
             s.customizing = None;
-            let new_chat = !inspect_machine.is_remote();
             if let Machine::Remote(ref dev_id) = inspect_machine {
                 s.sync_remote_sessions(dev_id, cx);
             }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
                 surface: InspectComputerSurface::Files,
-                new_chat,
             });
         }))
     }

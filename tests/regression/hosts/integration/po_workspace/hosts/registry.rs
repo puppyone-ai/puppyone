@@ -7,6 +7,54 @@ fn owner() -> Owner {
     }
 }
 
+#[test]
+fn restored_grants_are_limited_by_this_hosts_runtime_and_current_consent() {
+    use super::super::access::FolderAccess;
+    use std::sync::Arc;
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("code");
+    std::fs::create_dir(&root).unwrap();
+    let registry = Arc::new(Registry::new(temp.path().join("reg.json"), "deployment"));
+    let owner = owner();
+    let (folder, _) = registry
+        .register(&owner, &root, "code", true, |id, _, _| Ok(id.to_owned()))
+        .unwrap();
+    registry
+        .set_execution(
+            &owner,
+            &folder,
+            Execution {
+                agent: true,
+                git: true,
+                terminal: true,
+            },
+        )
+        .unwrap();
+    let mut shared = Shared {
+        owner: Arc::new(Mutex::new(Some(owner.clone()))),
+        registry,
+        supported: FolderAccess::personal(true, false),
+    };
+    assert_eq!(
+        shared.resolve(&folder).unwrap().capabilities,
+        [Capability::Read, Capability::Write]
+    );
+    shared.supported = FolderAccess::personal(true, true);
+    assert_eq!(shared.resolve(&folder).unwrap().capabilities.len(), 5);
+    shared
+        .registry
+        .set_access(&owner, &folder, "code", false)
+        .unwrap();
+    assert_eq!(
+        shared.resolve(&folder).unwrap().capabilities,
+        [Capability::Read]
+    );
+    shared.supported = FolderAccess::default();
+    assert!(shared.resolve(&folder).is_none());
+}
+
 /// A folder is shared once under one ID, runs nothing until allowed,
 /// loses everything with editing, and is denied before the Cloud hears.
 #[test]

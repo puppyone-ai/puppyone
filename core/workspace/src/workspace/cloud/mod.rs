@@ -384,6 +384,11 @@ impl Cloud {
     }
 }
 impl DataPort for Cloud {
+    fn workspace_target(&self) -> Option<super::machine::WorkspaceTarget> {
+        Some(super::machine::WorkspaceTarget::Cloud(
+            self.shared.runtime.project_id.clone(),
+        ))
+    }
     fn descriptor(&self) -> Descriptor {
         self.shared.descriptor.clone()
     }

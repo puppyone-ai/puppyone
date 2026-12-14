@@ -230,6 +230,20 @@ impl Workspace {
             },
         }))
     }
+    /// Both channels use this identity. Unaddressable previews have no target.
+    pub fn target(&self) -> Option<machine::WorkspaceTarget> {
+        self.local_root()
+            .map(|root| machine::WorkspaceTarget::Local(root.to_owned()))
+            .or_else(|| self.provider.workspace_target())
+    }
+
+    pub fn matches_remote(&self, device: &str, folder: &str) -> bool {
+        self.lease.check().is_ok()
+            && self
+                .target()
+                .is_some_and(|t| t.matches_remote(device, folder))
+    }
+
     /// The hosted Agent target (`useCloudAgentWorkspace`): Cloud only.
     pub fn agent_target(&self) -> Option<cloud::agent::AgentTarget> {
         self.provider.agent_target()

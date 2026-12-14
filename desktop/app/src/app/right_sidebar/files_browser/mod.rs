@@ -66,6 +66,15 @@ pub(super) enum FilesBrowserEvent {
     OpenFile(PathBuf),
 }
 
+/// Retain navigation alongside the Explorer tree's lifetime. A loading
+/// placeholder has no owner and never receives a history entry.
+struct FolderPosition {
+    nav: BrowserNav,
+    grid: UniformListScrollHandle,
+    list: UniformListScrollHandle,
+    forward_file: Option<PathBuf>,
+}
+
 /// Finder-style 3-view browser entity over the window's shared `Explorer`.
 pub(super) struct FilesBrowser {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -77,6 +86,8 @@ pub(super) struct FilesBrowser {
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
+    tree_id: u64,
+    positions: std::collections::HashMap<u64, FolderPosition>,
     /// Recently backed-out file preview so clicking `>` Forward in `Files`
     /// jumps straight back into that opened document.
     forward_file: Option<PathBuf>,
@@ -113,19 +124,49 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> Self {
         let session = explorer.read(cx).session().clone();
+        let tree_id = session.read(cx).tree().id;
         let mut nav = BrowserNav::default();
         nav.sync_tree(session.read(cx).tree());
         cx.observe(&host, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |s, session, cx| {
-            let tree = session.read(cx).tree();
-            if s.nav.sync_tree(tree) {
+            let owner = session.read(cx);
+            let tree = owner.tree();
+            let switched = s.tree_id != tree.id;
+            if switched {
+                s.positions
+                    .retain(|id, _| owner.retains_tree(*id) || *id == tree.id);
+                let next = s.positions.remove(&tree.id);
+                let previous = FolderPosition {
+                    nav: std::mem::take(&mut s.nav),
+                    grid: std::mem::replace(&mut s.grid_scroll, UniformListScrollHandle::new()),
+                    list: std::mem::replace(&mut s.list_scroll, UniformListScrollHandle::new()),
+                    forward_file: s.forward_file.take(),
+                };
+                if owner.retains_tree(s.tree_id) {
+                    s.positions.insert(s.tree_id, previous);
+                }
+                s.tree_id = tree.id;
+                if let Some(next) = next {
+                    s.nav = next.nav;
+                    s.grid_scroll = next.grid;
+                    s.list_scroll = next.list;
+                    s.forward_file = next.forward_file;
+                }
+                s.search_input = None;
+                s._search_sub = None;
+                s.dir_cache = DirectoryCache::default();
+            }
+            let moved = s.nav.sync_tree(tree);
+            if moved {
                 s.forward_file = None;
+                s.reset_folder_scroll();
+            }
+            if moved || switched {
                 s.crumbs_menu_open = false;
                 s.search_open = false;
                 s.search_query.clear();
                 s.search_cache.clear();
                 s.clear_tile_interactions();
-                s.reset_folder_scroll();
             }
             cx.notify();
         })
@@ -154,6 +195,8 @@ impl FilesBrowser {
             sessions: None,
             cloud_catalog: None,
             nav,
+            tree_id,
+            positions: Default::default(),
             forward_file: None,
             dir_cache: DirectoryCache::default(),
             search_cache: SearchCache::default(),
@@ -297,7 +340,9 @@ impl FilesBrowser {
             self.after_nav(target, cx);
             return;
         }
-        if let Some(file) = self.forward_file.take() {
+        if self.session.read(cx).workspace().is_some()
+            && let Some(file) = self.forward_file.take()
+        {
             cx.emit(FilesBrowserEvent::OpenFile(file));
             cx.notify();
         }
@@ -400,6 +445,9 @@ impl FilesBrowser {
     }
 
     pub(super) fn activate_entry(&mut self, path: PathBuf, folder: bool, cx: &mut Context<Self>) {
+        if self.session.read(cx).workspace().is_none() {
+            return;
+        }
         self.forward_file = None;
         if folder {
             self.navigate_to(path, cx);

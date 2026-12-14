@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_login_entry_runs_this_program_as_the_host() {
     let temp = tempfile::tempdir().unwrap();
-    let start = Autostart::new(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
+    let start = Autostart::mac(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
     let plist = &start.contents;
     assert!(plist.contains("<string>--puppyone-host</string>"));
     assert!(plist.contains("Puppy &lt;One&gt;"));
@@ -14,6 +14,30 @@ fn the_login_entry_runs_this_program_as_the_host() {
         assert!(!start.set(false));
     }
     assert_eq!(state_dir(Path::new("/d")), Path::new("/d/host-service"));
+}
+
+#[test]
+fn desktop_login_entries_quote_paths_and_preserve_other_installations() {
+    let temp = tempfile::tempdir().unwrap();
+    let linux = Autostart::xdg(temp.path(), Path::new("/opt/Puppy One/100%/app"));
+    assert!(
+        linux
+            .contents
+            .contains(r#"Exec="/opt/Puppy One/100%%/app" --puppyone-host"#)
+    );
+    assert!(linux.set(true));
+    let other = Autostart::xdg(temp.path(), Path::new("/other/app"));
+    assert!(!other.set(false));
+    assert!(!other.set(true));
+    assert!(linux.enabled());
+    assert!(!linux.set(false));
+    assert!(!Autostart::xdg(temp.path(), Path::new("/bin/foo\nBar")).supported());
+    let win = Autostart::windows(Path::new(r"C:\Program Files\PuppyOne\App.exe"));
+    assert_eq!(
+        win.contents,
+        r#""C:\Program Files\PuppyOne\App.exe" --puppyone-host"#
+    );
+    assert!(!Autostart::windows(Path::new("bad\"path")).supported());
 }
 
 fn memory_keys() -> super::super::service::Keys {
