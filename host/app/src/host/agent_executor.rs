@@ -2154,4 +2154,5 @@ pub fn build_local_host_agent_executor_with_models(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/agent_executor/integration_tests.rs"]
 mod integration_tests;

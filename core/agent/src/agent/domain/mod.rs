@@ -16,8 +16,9 @@ mod unit_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "tests/sidebar_contract.rs"]
+    #[path = "../../../../../tests/regression/agent/unit/po_agent/domain/tests/sidebar_contract.rs"]
     mod sidebar_contract_tests;
+    #[path = "../../../../../tests/regression/agent/unit/po_agent/domain/tests.rs"]
     mod tests;
 }
 pub mod transcript;

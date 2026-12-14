@@ -206,5 +206,5 @@ pub fn image(seed: &str, awake: bool, ground: Rgba) -> Arc<Image> {
 }
 
 #[cfg(test)]
-#[path = "agent_creature_tests.rs"]
+#[path = "../../../../tests/regression/ui/unit/po_ui/agent_creature_tests.rs"]
 mod unit_tests;

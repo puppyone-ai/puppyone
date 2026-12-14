@@ -7,7 +7,7 @@ pub(super) mod macos;
 #[cfg(target_os = "macos")]
 pub(super) mod macos_stream;
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
-#[path = "../protocol_tests.rs"]
+#[path = "../../../../../tests/regression/editor/integration/po_file_bench/web_host/protocol_tests.rs"]
 mod integration_tests;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod unsupported;
@@ -281,15 +281,5 @@ pub(super) fn allow_navigation(
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
-mod unit_tests {
-    use super::allow_navigation;
-
-    #[test]
-    fn locked_host_allows_about_srcdoc_and_blocks_external_or_file_navigation() {
-        assert!(allow_navigation("about:blank", true, false, &None));
-        assert!(allow_navigation("about:srcdoc", true, false, &None));
-        assert!(!allow_navigation("https://evil.example/", true, false, &None));
-        assert!(!allow_navigation("http://127.0.0.1:8080/", true, false, &None));
-        assert!(!allow_navigation("file:///etc/passwd", true, false, &None));
-    }
-}
+#[path = "../../../../../tests/regression/editor/unit/po_file_bench/web_host/backend/mod.rs"]
+mod unit_tests;

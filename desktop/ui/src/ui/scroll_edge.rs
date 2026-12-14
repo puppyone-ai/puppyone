@@ -115,16 +115,5 @@ pub fn paint_header_scrim(window: &mut Window, bounds: Bounds<Pixels>, ground: R
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn the_fade_comes_in_over_the_first_24px_of_scroll() {
-        assert_eq!(strength(0.), 0.);
-        assert_eq!(strength(-5.), 0.);
-        assert_eq!(strength(12.), 0.5);
-        assert_eq!(strength(24.), 1.);
-        assert_eq!(strength(400.), 1.);
-    }
-}
+#[path = "../../../../tests/regression/ui/unit/po_ui/scroll_edge.rs"]
+mod unit_tests;

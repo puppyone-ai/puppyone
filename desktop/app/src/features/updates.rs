@@ -721,5 +721,5 @@ pub mod words {
 }
 
 #[cfg(test)]
-#[path = "updates_tests.rs"]
+#[path = "../../../../tests/regression/release/integration/po_app/updates_tests.rs"]
 mod integration_tests;

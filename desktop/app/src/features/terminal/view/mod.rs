@@ -954,6 +954,8 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../tests/regression/terminal/integration/po_app/terminal/view/startup_tests.rs"]
     mod startup_tests;
+    #[path = "../../../../../../tests/regression/terminal/integration/po_app/terminal/view/tests.rs"]
     mod tests;
 }

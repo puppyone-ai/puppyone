@@ -279,5 +279,5 @@ fn typora_with(places: &Places, macos: bool, executable: &Path, timeout: Duratio
 }
 
 #[cfg(test)]
-#[path = "app_folders/tests.rs"]
+#[path = "../../../../tests/regression/platform/integration/po_platform/app_folders/tests.rs"]
 mod integration_tests;

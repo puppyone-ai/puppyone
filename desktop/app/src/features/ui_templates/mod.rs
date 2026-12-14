@@ -11,6 +11,7 @@ use std::{
 };
 
 #[cfg(test)]
+#[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/integration_tests.rs"]
 mod integration_tests;
 #[cfg(test)]
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};

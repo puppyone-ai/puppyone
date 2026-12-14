@@ -209,5 +209,5 @@ pub(crate) fn wait_for_reads(root: &Path, cancel: &AtomicBool) -> Result<(), Str
 }
 
 #[cfg(test)]
-#[path = "coordinator/tests.rs"]
+#[path = "../../../../../tests/regression/source-control/integration/po_platform/git/coordinator/tests.rs"]
 mod integration_tests;

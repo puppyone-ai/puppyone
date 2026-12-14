@@ -13,7 +13,7 @@ mod host;
 mod objects;
 mod selection;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/ui/component/po_ui/rich_text/tests.rs"]
 mod component_tests;
 
 pub use element::{

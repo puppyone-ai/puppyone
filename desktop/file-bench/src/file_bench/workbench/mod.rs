@@ -11,6 +11,6 @@ pub mod resource_operations;
 pub mod retention;
 pub mod runtime;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/editor/integration/po_file_bench/workbench/tests.rs"]
 mod integration_tests;
 pub mod view_state;

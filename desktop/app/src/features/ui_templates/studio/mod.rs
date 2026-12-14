@@ -1,8 +1,10 @@
 //! Local authoring is started explicitly, never by the package watcher.
 //! Only the immutable, validated result goes back through the normal loader.
 #[cfg(all(test, feature = "native-probes"))]
+#[path = "../../../../../../tests/regression/ui/native/po_app/ui_templates/studio/e2e_native_tests.rs"]
 mod e2e_native_tests;
 #[cfg(test)]
+#[path = "../../../../../../tests/regression/ui/integration/po_app/ui_templates/studio/integration_tests.rs"]
 mod integration_tests;
 pub(super) mod workspace;
 use super::{Catalog, distribution, Preferences, SidebarView, TemplateStore, official_id};

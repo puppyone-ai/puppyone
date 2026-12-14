@@ -5,5 +5,5 @@ pub mod pi_rpc_client;
 pub mod pi_rpc_runtime_adapter;
 pub mod wire;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/integration/po_agent/protocols/pi_rpc/tests.rs"]
 mod integration_tests;

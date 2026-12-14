@@ -1807,7 +1807,7 @@ mod references;
 mod resize;
 mod settings;
 #[cfg(test)]
-#[path = "view/tests.rs"]
+#[path = "../../../../../../tests/regression/editor/component/po_file_bench/viewers/csv/view/tests.rs"]
 mod component_tests;
 
 use crate::file_bench::engines::table::interaction::Gestures;

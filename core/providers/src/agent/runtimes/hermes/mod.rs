@@ -10,5 +10,5 @@ pub mod installation;
 pub mod setup;
 pub mod spec;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_providers/runtimes/hermes/tests.rs"]
 mod unit_tests;

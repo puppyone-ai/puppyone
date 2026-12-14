@@ -361,5 +361,5 @@ impl SessionPickers {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/pickers/tests.rs"]
 mod component_tests;

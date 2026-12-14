@@ -11,7 +11,7 @@ pub(crate) use layout::ComposerSlots;
 mod thumbnail;
 pub use thumbnail::attachment_thumbnail;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/composer/tests.rs"]
 mod component_tests;
 mod toolbar;
 

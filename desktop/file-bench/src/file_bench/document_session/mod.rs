@@ -9,6 +9,8 @@ mod unit_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../tests/regression/editor/unit/po_file_bench/document_session/acceptance_tests.rs"]
     mod acceptance_tests;
+    #[path = "../../../../../tests/regression/editor/unit/po_file_bench/document_session/tests.rs"]
     mod tests;
 }

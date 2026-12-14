@@ -28,7 +28,7 @@ use std::{
 mod notices;
 mod sync;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/editor_area/tests.rs"]
 mod integration_tests;
 
 /// Where each pane (or split) was painted, by its id.

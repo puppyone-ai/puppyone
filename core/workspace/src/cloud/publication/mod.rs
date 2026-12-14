@@ -23,7 +23,7 @@ pub mod preparation;
 pub mod receipt;
 pub mod telemetry;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/publication/tests.rs"]
 mod integration_tests;
 pub mod transfer;
 pub mod vault;

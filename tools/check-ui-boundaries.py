@@ -585,6 +585,13 @@ for crate in source_view.crate_dirs(real_root):
             if (entry.suffix == '.rs' or entry.is_dir()) and (entry.stem if entry.suffix == '.rs' else entry.name) not in children:
                 errors.append(f'{entry.relative_to(real_root)}: not declared by {crate_root.relative_to(real_root)}')
     for target in re.findall(r'#\[path\s*=\s*"([^"]*)"\]', text):
+        # External test modules must be gated and belong to this crate.
+        package = source_view.crate_name(crate).replace('-', '_')
+        if (re.fullmatch(r'\.\./\.\./\.\./tests/(regression|performance)/[\w-]+/[a-z]+/'
+                         + re.escape(package) + r'/[\w./-]+\.rs', target)
+                and (src / target).resolve().is_relative_to(real_root / 'tests')
+                and re.search(r'#\[cfg\(test\)\]\s*#\[path\s*=\s*"' + re.escape(target) + r'"\]', text)):
+            continue
         if target.startswith('..') and not target.endswith('file-bench/src/bench.rs'):
             errors.append(f'{crate_root.relative_to(real_root)}: mounts {target} from another crate')
 # Unified Chat Session anti-regression guard: retired duplicate Chat UI,

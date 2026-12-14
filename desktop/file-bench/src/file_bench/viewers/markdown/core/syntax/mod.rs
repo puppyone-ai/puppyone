@@ -15,7 +15,7 @@ mod incremental;
 mod lines;
 mod list_structure;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/core/syntax/tests.rs"]
 mod unit_tests;
 mod tree;
 mod tree_inline;

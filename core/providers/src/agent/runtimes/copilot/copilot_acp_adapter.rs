@@ -58,18 +58,5 @@ pub fn copilot_acp_adapter(mut options: AcpAdapterOptions) -> AgentResult<AcpRun
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn manifest_describes_a_user_billed_acp_runtime() {
-        let descriptor = &*COPILOT_RUNTIME_DESCRIPTOR;
-        assert!(descriptor.is_object());
-        assert_eq!(COPILOT_RUNTIME_MANIFEST["iconKey"], "github-copilot");
-        assert_eq!(COPILOT_RUNTIME_MANIFEST["protocol"]["kind"], "acp");
-        assert_eq!(
-            COPILOT_RUNTIME_MANIFEST["ownership"]["billing"],
-            json!(["user-provider"])
-        );
-    }
-}
+#[path = "../../../../../../tests/regression/agent/unit/po_providers/runtimes/copilot/copilot_acp_adapter.rs"]
+mod unit_tests;
