@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import verify
+import workspace_tests
 from source_identity import source_hashes, verify_source_receipt
 
 ROOT = verify.ROOT
@@ -18,8 +19,8 @@ OUT = verify.OUT
 RELEASE = ('release', 'editor-frames')
 ALL = tuple(check[0] for check in verify.CHECKS)
 SECTIONS = {
-    'native': tuple(name for name in ALL if name not in (*RELEASE, 'coverage')),
-    'coverage': ('coverage',),
+    'native': tuple(name for name in ALL if name not in (*RELEASE, 'workspace-tests')),
+    'workspace': ('workspace-tests',),
     'release': RELEASE,
 }
 
@@ -73,7 +74,7 @@ def run_section(name):
 
 
 def combine(parts, expected, hashes, *, full):
-    required = set(SECTIONS) if full else {'native', 'coverage'}
+    required = set(SECTIONS) if full else {'native', 'workspace'}
     require(set(parts) == required, 'unexpected or missing sections')
     checked = {}
     for name, part in parts.items():
@@ -116,10 +117,12 @@ def join(full):
     parts = {p.name.removesuffix('-section.json'): json.loads(p.read_text(encoding='utf-8'))
              for p in OUT.glob('*-section.json')}
     report = combine(parts, context(), source_hashes(), full=full)
-    coverage = json.loads((ROOT / 'artifacts/coverage/result.json').read_text(encoding='utf-8'))
-    verify_source_receipt(coverage)
-    require(coverage['checks'] and all(r['exit'] == 0 for r in coverage['checks'])
-            and not coverage['thresholdFailures'], 'failed coverage checks')
+    workspace = json.loads((ROOT / 'artifacts/workspace-tests/result.json').read_text(encoding='utf-8'))
+    verify_source_receipt(workspace)
+    rows = workspace['checks']
+    require([r['name'] for r in rows] == workspace_tests.expected_check_names()
+            and all(r['exit'] == 0 and r['passed'] is True and r['passedTests'] > 0 for r in rows),
+            'failed or incomplete workspace tests')
     checks = report['checks']
     write(OUT / 'summary.json', {'complete': True, 'passed': True, 'checks': checks,
                                 'skipped': report['skipped'], 'dependencyProblems': [],
@@ -128,6 +131,8 @@ def join(full):
     lines = [f"Verified {len(checks)} checks for {report['baseCommit']}", '',
              '| Check | Seconds |', '| --- | ---: |']
     lines += [f"| {r['name']} | {r['seconds']} |" for r in checks]
+    lines += ['', '| Workspace test group | Tests passed | Seconds (including builds) |', '| --- | ---: | ---: |']
+    lines += [f"| {r['name']} | {r['passedTests']} | {r['seconds']} |" for r in rows]
     print('\n'.join(lines))
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:

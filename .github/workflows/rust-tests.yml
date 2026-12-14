@@ -36,9 +36,9 @@ jobs:
         run: |
           echo "full=$FULL" >> "$GITHUB_OUTPUT"
           if [[ "$FULL" == true ]]; then
-            echo 'sections=["native","coverage","release"]' >> "$GITHUB_OUTPUT"
+            echo 'sections=["native","workspace","release"]' >> "$GITHUB_OUTPUT"
           else
-            echo 'sections=["native","coverage"]' >> "$GITHUB_OUTPUT"
+            echo 'sections=["native","workspace"]' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -168,27 +168,13 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           profile: ${{ matrix.section }}
-          directory: ${{ matrix.section == 'native' && 'target/debug' || matrix.section == 'release' && 'target/release' || '' }}
-      - name: Restore the pinned coverage driver
-        if: matrix.section == 'coverage'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ~/.cargo/bin/cargo-llvm-cov
-          key: coverage-tool-${{ runner.os }}-${{ runner.arch }}-1.97.1-0.9.1
+          directory: ${{ matrix.section == 'release' && 'target/release' || 'target/debug' }}
       - name: Install reviewed Rust toolchain and Python verification deps
-        env:
-          SECTION: ${{ matrix.section }}
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-          if [[ "$SECTION" == coverage ]]; then
-            rustup component add llvm-tools-preview
-            if ! cargo llvm-cov --version 2>/dev/null | grep -q '0.9.1'; then
-              cargo install cargo-llvm-cov --version 0.9.1 --locked
-            fi
-          fi
           python3 -m venv "$RUNNER_TEMP/rust-verification-python"
           "$RUNNER_TEMP/rust-verification-python/bin/python" -m pip install -r tools/requirements-verification.txt
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"

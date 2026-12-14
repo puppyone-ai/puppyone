@@ -92,20 +92,20 @@ class FailureExcerpt(unittest.TestCase):
         self.assertEqual(shown[-1], 'case::2999: passed')
         self.assertLess(len(shown), 60)
 
-    def test_collect_failed_tests_reads_coverage_shards_native_checks_and_gate_logs(self):
+    def test_collect_failed_tests_reads_workspace_shards_native_checks_and_gate_logs(self):
         import json
 
         with tempfile.TemporaryDirectory() as directory:
             artifacts = Path(directory)
             out = artifacts / 'gpui-verification'
-            cov = artifacts / 'coverage'
+            suite = artifacts / 'workspace-tests'
             out.mkdir()
-            cov.mkdir()
-            (cov / 'workspace-app-h.log').write_text(
+            suite.mkdir()
+            (suite / 'workspace-app-h.log').write_text(
                 'test app::integration_tests::home_groups::ok_case ... ok\n'
                 'test app::integration_tests::home_groups::bad_case ... FAILED\n'
             )
-            (cov / 'result.json').write_text(json.dumps({
+            (suite / 'result.json').write_text(json.dumps({
                 'passed': False,
                 'checks': [
                     {'name': 'workspace-app-h', 'exit': 101, 'passed': False},
@@ -118,8 +118,8 @@ class FailureExcerpt(unittest.TestCase):
                     },
                 ],
             }))
-            (out / 'coverage.log').write_text(
-                'Coverage: workspace-app-h: FAILED (exit 101)\n'
+            (out / 'workspace-tests.log').write_text(
+                'workspace-app-h: FAILED (exit 101) (2s)\n'
                 '  FAILED test: app::integration_tests::home_groups::bad_case\n'
             )
             (out / 'native-editor.log').write_text(
@@ -127,35 +127,35 @@ class FailureExcerpt(unittest.TestCase):
                 'file_bench::editor::integration_tests::broken_case: exit 101\n'
             )
             failed = verify.collect_failed_tests(
-                ['coverage', 'native-editor'],
+                ['workspace-tests', 'native-editor'],
                 artifacts_dir=artifacts,
                 out_dir=out,
             )
             self.assertEqual(failed, [
-                ('coverage/workspace-app-h', 'app::integration_tests::home_groups::bad_case'),
-                ('coverage/po-platform', 'platform::pdf::e2e_native_tests::renders'),
+                ('workspace-tests/workspace-app-h', 'app::integration_tests::home_groups::bad_case'),
+                ('workspace-tests/po-platform', 'platform::pdf::e2e_native_tests::renders'),
                 ('native-editor', 'file_bench::editor::integration_tests::broken_case'),
             ])
 
             summary_file = artifacts / 'step-summary.md'
-            verify.write_step_summary(['coverage'], failed, summary_path=summary_file)
+            verify.write_step_summary(['workspace-tests'], failed, summary_path=summary_file)
             rendered = summary_file.read_text()
             self.assertIn('app::integration_tests::home_groups::bad_case', rendered)
             self.assertIn('file_bench::editor::integration_tests::broken_case', rendered)
 
-    def test_collect_failed_tests_handles_missing_coverage_receipt(self):
+    def test_collect_failed_tests_handles_missing_workspace_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             artifacts = Path(directory)
             out = artifacts / 'gpui-verification'
-            cov = artifacts / 'coverage'
+            suite = artifacts / 'workspace-tests'
             out.mkdir()
-            cov.mkdir()
-            (cov / 'workspace-rest.log').write_text(
+            suite.mkdir()
+            (suite / 'workspace-rest.log').write_text(
                 'test workspace::unit_tests::crashed_mid_run ... FAILED\n'
             )
             failed = verify.collect_failed_tests(None, artifacts_dir=artifacts, out_dir=out)
             self.assertEqual(failed, [
-                ('coverage/workspace-rest', 'workspace::unit_tests::crashed_mid_run'),
+                ('workspace-tests/workspace-rest', 'workspace::unit_tests::crashed_mid_run'),
             ])
 
     def test_flaky_layer_is_registered(self):
