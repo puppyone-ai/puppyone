@@ -710,9 +710,12 @@ impl Library {
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
-        let present: HashSet<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
-
+        let mut present = HashSet::new();
         for remote in sessions {
+            if !remote.device_id.eq_ignore_ascii_case(device_id) || remote.folder_id.is_empty() {
+                continue;
+            }
+            present.insert(remote.session_id.as_str());
             let remote_title = remote
                 .title
                 .as_deref()
@@ -733,7 +736,12 @@ impl Library {
                         && s.thread_id() == Some(remote.session_id.as_str())
                 })
             {
-                if existing.remote_folder.as_deref() != Some(remote.folder_id.as_str()) {
+                // Status may fill a missing legacy ID, never move a conversation.
+                if let Some(folder) = &existing.remote_folder {
+                    if !folder.eq_ignore_ascii_case(&remote.folder_id) {
+                        continue;
+                    }
+                } else {
                     existing.remote_folder = Some(remote.folder_id.clone());
                     changed = true;
                 }

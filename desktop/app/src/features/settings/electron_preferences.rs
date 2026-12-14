@@ -490,7 +490,11 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         left_sidebar_card_mark: Default::default(),
         hide_home_view_controls: true,
         start_with_agent: false,
-        host_devices: on("enableHostDevices"),
+        // Older profiles can predate this setting. Keep an explicit opt-out.
+        host_devices: match v.get("enableHostDevices") {
+            None => super::preference_types::HOST_DEVICES_BUILD,
+            Some(value) => value.as_bool().unwrap_or(false),
+        },
         markdown_block_drag: on("enableMarkdownBlockDrag"),
         other_app_imports: on("enableOtherAppImports")
             || on("enableNotionImport")

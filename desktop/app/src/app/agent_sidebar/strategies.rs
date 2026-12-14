@@ -261,7 +261,7 @@ impl AgentSidebar {
         stride: f32,
         heading_height: f32,
     ) -> SidebarLayout {
-        let target_machine = self.effective_rail_machine(machines);
+        let target_machine = s.active_machine();
         let mut builder = LayoutBuilder::new(mode, stride, heading_height)
             .with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;

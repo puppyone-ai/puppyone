@@ -450,9 +450,10 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
     });
     let executor = Arc::new(StreamingHostExecutor::new());
     let service = Arc::new(HostAgentSessionService::new(executor.clone()));
-    let (_host, access) = connect_pair(folders.clone(), Some(service)).await;
+    let (host, access) = connect_pair(folders.clone(), Some(service)).await;
 
     let client = access.agent_session().await.expect("open Channel 1");
+    let first_channel = client.clone();
     let port: Arc<RemoteAgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
 
     // 1. Submit MUST return immediately while run is still Running (sequence == 0).
@@ -634,6 +635,30 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
         "revocation must interrupt long-poll promptly, took {:?}",
         started.elapsed()
     );
+    // The same withdrawal must reach the running executor even after a
+    // client disconnect, not just reject the next poll.
+    host.enforce(FOLDER);
+    assert!(executor.stop_signals.lock().unwrap()[&run3.id].load(Ordering::SeqCst));
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while first_channel.is_open() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the old Agent channel must close");
+    assert!(access.agent_session().await.is_err());
+    let files = access
+        .files()
+        .await
+        .expect("read grant survives Agent removal");
+    assert!(
+        files
+            .request(&Request::List {
+                path: String::new()
+            })
+            .await
+            .is_ok()
+    );
     executor.advance_stage(200);
 }
 
@@ -705,6 +730,19 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
     assert_eq!(run.artifacts.len(), 1);
     assert_eq!(run.artifacts[0].kind, ArtifactKind::Html);
     assert_eq!(run.artifacts[0].title.as_deref(), Some("Live Demo"));
+    // Read exactly the artifact the Agent just wrote over the other channel.
+    let files = access.files().await.expect("open Channel 2");
+    let read = files
+        .request(&Request::Read {
+            path: "demo.html".into(),
+        })
+        .await
+        .unwrap();
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(read["content_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(bytes, std::fs::read(dir.path().join("demo.html")).unwrap());
     assert_eq!(
         run.artifacts[0].source,
         ArtifactSource::WorkspacePath {

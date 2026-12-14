@@ -91,6 +91,38 @@ fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
     )
     .unwrap();
     assert_eq!(listed.len(), 1);
+    assert!(workspace.matches_remote(DEVICE, &FOLDER.to_uppercase()));
+    assert!(!workspace.matches_remote(FOLDER, DEVICE));
+    std::fs::write(root.join("windows.txt"), "old\r\n").unwrap();
+    let win = workspace.read(Path::new("windows.txt")).unwrap();
+    let saved = workspace.save(&win, "new\nline\n").unwrap();
+    assert_eq!(saved.document.line_ending, LineEnding::Crlf);
+    assert_eq!(
+        std::fs::read(root.join("windows.txt")).unwrap(),
+        b"new\r\nline\r\n"
+    );
+    for (name, encoding, bom) in [
+        ("中文.txt", TextEncoding::Utf8, true),
+        ("little.txt", TextEncoding::Utf16Le, true),
+        ("big.txt", TextEncoding::Utf16Be, true),
+        ("legacy.txt", TextEncoding::Gb18030, false),
+    ] {
+        let encode = |text| {
+            crate::workspace::local::encode_with_roundtrip_guard(
+                text,
+                encoding,
+                bom,
+                LineEnding::Crlf,
+            )
+            .unwrap()
+        };
+        std::fs::write(root.join(name), encode("旧文件\n")).unwrap();
+        let original = workspace.read(Path::new(name)).unwrap();
+        assert_eq!(original.text, "旧文件\n");
+        let saved = workspace.save(&original, "新内容\n").unwrap();
+        workspace.save(&saved.document, "第二次\n").unwrap();
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), encode("第二次\n"));
+    }
     let document = workspace.read(Path::new("note.md")).unwrap();
     assert_eq!(
         document.identity.storage.as_str(),
@@ -156,6 +188,7 @@ fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
     assert!(offline.detail.contains("Studio Mac"), "{}", offline.detail);
     // A changed session ends what was admitted under the old one.
     workspace.revoke();
+    assert!(!workspace.matches_remote(DEVICE, FOLDER));
     let stale = workspace.list(Path::new("")).unwrap_err();
     assert_eq!(stale.kind, ErrorKind::StaleLease);
     // No local path ever stands for a file on another computer.

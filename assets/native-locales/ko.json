@@ -297,6 +297,7 @@
   "home.spaceColor.title": "스페이스 색상",
   "home.spaceColor.violet": "바이올렛",
   "hosts.agent.appNotRunning": "{computer}에서 PuppyOne이 열려 있지 않습니다",
+  "hosts.agent.filesOnly": "이 폴더는 파일만 공유합니다. Agent 채팅은 사용할 수 없습니다.",
   "hosts.agent.fromOtherComputer": "다른 컴퓨터에서 시작됨",
   "hosts.agent.muteNotifications": "알림 끄기",
   "hosts.agent.noAgentFolder": "{computer}에 Agent가 켜진 공유 폴더가 아직 없습니다.",

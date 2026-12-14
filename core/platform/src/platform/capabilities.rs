@@ -78,11 +78,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: unavail(
                     "local_vm",
                     "native.localVm.windowsUnavailable",
@@ -124,11 +120,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: Availability::Available,
             },
             Os::Other => Self {

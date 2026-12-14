@@ -119,6 +119,7 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
         }),
         Arc::new(Ca(ca.public_key().clone())),
         Arc::new(super::super::registry::Shared {
+            supported: super::super::access::FolderAccess::personal(true, true),
             registry: registry.clone(),
             owner: Arc::new(Mutex::new(Some(owner.clone()))),
         }),
@@ -342,6 +343,7 @@ fn rig_retrying(silent: Duration, retry: Duration) -> Rig {
         }),
         Arc::new(Ca(new_key().public_key().clone())),
         Arc::new(super::super::registry::Shared {
+            supported: super::super::access::FolderAccess::personal(true, true),
             registry: registry.clone(),
             owner: Arc::new(Mutex::new(Some(owner.clone()))),
         }),

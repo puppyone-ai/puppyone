@@ -11,52 +11,11 @@
 //! - Pure Rust with zero GPUI or I/O dependencies so state transitions are
 //!   deterministically unit-tested.
 use crate::workspace::machine::MachineId;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
-/// The target workspace backing the right Context Drawer / Explorer / Editor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app) enum WorkspaceTarget {
-    Local(PathBuf),
-    Cloud(String),
-    Remote {
-        device_id: String,
-        folder_id: String,
-    },
-}
-
-impl WorkspaceTarget {
-    pub fn cloud_project(&self) -> Option<&str> {
-        match self {
-            Self::Cloud(id) => Some(id.as_str()),
-            Self::Local(_) | Self::Remote { .. } => None,
-        }
-    }
-
-    pub fn local_root(&self) -> Option<&Path> {
-        match self {
-            Self::Local(path) => Some(path.as_path()),
-            Self::Cloud(_) | Self::Remote { .. } => None,
-        }
-    }
-
-    pub fn remote_target(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Remote {
-                device_id,
-                folder_id,
-            } => Some((device_id.as_str(), folder_id.as_str())),
-            Self::Local(_) | Self::Cloud(_) => None,
-        }
-    }
-
-    pub fn machine(&self) -> MachineId {
-        match self {
-            Self::Local(_) => MachineId::Local,
-            Self::Cloud(id) => MachineId::cloud(id.clone()),
-            Self::Remote { device_id, .. } => MachineId::remote(device_id.clone()),
-        }
-    }
-}
+pub(in crate::app) use crate::workspace::machine::WorkspaceTarget;
 
 /// High-level user intent of the current active context.
 ///
@@ -99,7 +58,6 @@ impl ActiveContext {
         self.generation
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn machine(&self) -> &MachineId {
         &self.machine
     }
@@ -108,12 +66,10 @@ impl ActiveContext {
         self.workspace.as_ref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn card(&self) -> Option<&str> {
         self.card.as_deref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn intent(&self) -> &ContextIntent {
         &self.intent
     }
@@ -154,12 +110,12 @@ impl ActiveContext {
         self.generation = self.generation.wrapping_add(1).max(1);
         self.machine = workspace.machine();
         self.workspace = Some(workspace);
+        self.card = None;
         self.intent = ContextIntent::BrowseFiles;
         self.generation
     }
 
     /// Whether an async completion minted at `generation` is still current.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn is_current(&self, generation: u64) -> bool {
         self.generation == generation
     }
@@ -181,8 +137,7 @@ impl ActiveContext {
     pub fn matches_remote(&self, device_id: &str, folder_id: &str) -> bool {
         self.workspace
             .as_ref()
-            .and_then(WorkspaceTarget::remote_target)
-            == Some((device_id, folder_id))
+            .is_some_and(|target| target.matches_remote(device_id, folder_id))
     }
 }
 

@@ -73,6 +73,7 @@ pub(super) struct AdeShellHandles<'a> {
     pub panes: &'a Entity<panes::PaneLayout>,
     pub home: &'a Entity<home::Homepage>,
     pub project: &'a Entity<project::ProjectLifecycle>,
+    pub chat_notice: Option<&'static str>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub explorer_session: &'a Entity<explorer::ExplorerSession>,
@@ -427,10 +428,28 @@ fn render_agent_body(
     let bar = frame
         .headerless
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
+    // Resolve the native slot once, before either layout places it. Hidden
+    // editors retain their entity and draft, but have no input or paint path.
+    let notice = handles.chat_notice.map(|message| {
+        use crate::ui::appearance::ActiveAppearance;
+        div()
+            .id("ade-workspace-notice")
+            .debug_selector(|| "ade-workspace-notice".into())
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .text_color(cx.palette().ink_secondary())
+            .text_sm()
+            .child(message)
+            .into_any_element()
+    });
     let template = &handles.template;
     if !template.standard && !frame.home && !frame.opening {
         use po_ui_templates::ui::Kind;
-        let mut main = Some(handles.agent_bench.clone().into_any_element());
+        let mut main =
+            Some(notice.unwrap_or_else(|| handles.agent_bench.clone().into_any_element()));
         let mut sidebar =
             Some(AgentSidebarColumn::new(handles.agent_sidebar.clone()).into_any_element());
         let mut end = frame.panes.end.map(|_| {
@@ -492,7 +511,7 @@ fn render_agent_body(
         }
         return (
             root.into_any_element(),
-            handles.agent_bench.read(cx).has_top_header(),
+            handles.chat_notice.is_none() && handles.agent_bench.read(cx).has_top_header(),
         );
     }
     let mut stack = panes::PaneStack::new();
@@ -516,7 +535,7 @@ fn render_agent_body(
         stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let agent_bench = handles.agent_bench.clone();
-    let bench_has_header = agent_bench.read(cx).has_top_header();
+    let bench_has_header = notice.is_none() && agent_bench.read(cx).has_top_header();
     let next_top_state = TopChromeState {
         window_top: frame.headerless,
         leading: frame.plane.is_none(),
@@ -524,7 +543,9 @@ fn render_agent_body(
         right_phase: frame.panes.end_phase.kind(),
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
-    let main = if top_changed && bench_has_header {
+    let main = if let Some(notice) = notice {
+        notice
+    } else if top_changed && bench_has_header {
         div().size_full().child(agent_bench).into_any_element()
     } else {
         agent_bench.cached(fill()).into_any_element()

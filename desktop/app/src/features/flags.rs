@@ -70,15 +70,19 @@ fn rollout(_: &App) -> bool {
 }
 #[cfg(test)]
 fn rollout(cx: &App) -> bool {
-    cx.has_global::<HostDevicesRollout>() || crate::workspace::hosts::AVAILABLE
+    cx.try_global::<HostDevicesRollout>()
+        .map_or(crate::workspace::hosts::AVAILABLE, |gate| gate.0)
 }
-/// The release gate as tests open it (`registerHostIpcHandlers({enabled})`);
-/// builds have no way to.
+/// Exercise both release states in tests, independent of the build default.
 #[cfg(test)]
-struct HostDevicesRollout;
+struct HostDevicesRollout(bool);
 #[cfg(test)]
 impl gpui::Global for HostDevicesRollout {}
 #[cfg(test)]
 pub fn open_host_devices_rollout(cx: &mut App) {
-    cx.set_global(HostDevicesRollout);
+    cx.set_global(HostDevicesRollout(true));
+}
+#[cfg(test)]
+pub fn close_host_devices_rollout(cx: &mut App) {
+    cx.set_global(HostDevicesRollout(false));
 }

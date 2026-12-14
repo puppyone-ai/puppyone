@@ -1,6 +1,27 @@
 use super::super::testing::{FOLDER, fake};
 use super::*;
 
+#[test]
+fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
+    use super::super::testing::DEVICE;
+    let other = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let temp = tempfile::tempdir().unwrap();
+    let cloud = fake(temp.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    hosts.bind_folder(other, FOLDER).unwrap();
+    hosts
+        .bind_folder(&other.to_uppercase(), &FOLDER.to_uppercase())
+        .unwrap();
+    assert!(hosts.bind_folder(DEVICE, FOLDER).is_err());
+    assert!(runtime().block_on(hosts.access(FOLDER)).is_err());
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let fresh = Hosts::new(cloud);
+    runtime().block_on(fresh.access(FOLDER)).unwrap();
+    assert!(fresh.bind_folder(other, FOLDER).is_err());
+    fresh.close(FOLDER);
+    assert!(fresh.bind_folder(other, FOLDER).is_err());
+}
+
 /// Opening a folder on another computer end to end, in memory: catalog,
 /// certificate, tunnel and SSH; one connection serves every request, and
 /// an offline computer or a refused tunnel says why.

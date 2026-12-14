@@ -472,6 +472,9 @@ impl HostRunSink {
 /// synchronous unit tests can implement [`Self::execute`] and rely on the
 /// default [`Self::start_turn`] bridge.
 pub trait HostAgentExecutor: Send + Sync {
+    /// Release this guest's root after dispatching interrupts for its turns.
+    fn release_guest_root(&self, _root: &std::path::Path) {}
+
     /// The executor's engine finds each turn's new artifacts itself (and
     /// reports them as artifact activities), so Channel 1 does not walk the
     /// workspace for them too.
@@ -887,6 +890,7 @@ impl BackgroundProcessEntry {
 
 #[derive(Default)]
 struct FolderStore {
+    guest_root: Option<PathBuf>,
     sessions: HashMap<String, SessionSummary>,
     runs_by_session: HashMap<String, Vec<String>>,
     runs_by_id: HashMap<String, DurableRun>,
@@ -2591,12 +2595,72 @@ impl HostAgentSessionService {
 }
 
 impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessionService {
+    fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
+        if self.machine_kind != MachineKind::RemoteHost {
+            return;
+        }
+        // Imported history may include turns that belong to the owner.
+        // Only interrupt submissions received by this remote endpoint.
+        let mut affected = Vec::new();
+        let mut roots = HashSet::new();
+        {
+            let mut folders = self.folders.lock().unwrap();
+            for (id, store) in folders.iter_mut() {
+                if folder.is_some_and(|fid| fid != id) {
+                    continue;
+                }
+                if late_run.is_none() {
+                    roots.extend(store.guest_root.take());
+                }
+                for run_id in store.runs_by_request.values() {
+                    if late_run.is_none_or(|late| late == run_id)
+                        && store
+                            .runs_by_id
+                            .get(run_id)
+                            .is_some_and(|run| !run.state.is_terminal())
+                    {
+                        affected.push((id.clone(), run_id.clone()));
+                    }
+                }
+            }
+            for other in folders.values().filter_map(|s| s.guest_root.as_ref()) {
+                roots.remove(other);
+            }
+        }
+        // The executor can synchronously call the run sink. Never hold
+        // the folder store lock across that callback.
+        for (id, run_id) in affected {
+            if self
+                .control_run(&id, None, &run_id, SessionControlAction::Stop)
+                .is_err()
+            {
+                po_platform::diagnosticln!(
+                    "Remote Agent interrupt was not confirmed after revocation"
+                );
+            }
+        }
+        for root in roots {
+            self.executor.release_guest_root(&root);
+        }
+        self.wake_waiters();
+    }
+
     fn handle_with_root(
         &self,
         folder: &str,
         root: Option<PathBuf>,
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
+        if self.machine_kind == MachineKind::RemoteHost
+            && let Some(path) = root.as_ref()
+        {
+            self.folders
+                .lock()
+                .unwrap()
+                .entry(folder.to_owned())
+                .or_default()
+                .guest_root = Some(path.clone());
+        }
         self.handle_with_root(folder, root, request)
     }
 

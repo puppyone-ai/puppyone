@@ -317,6 +317,14 @@ impl Runtime {
     pub fn take_cloud_failure(&mut self) -> Option<crate::workspace::cloud::opening::Failure> {
         self.last_cloud_failure.take()
     }
+    /// Drop only the pending selection. Late directory reads cannot publish
+    /// into the active workspace after the user switches back.
+    pub fn cancel_workspace_opening(&mut self) {
+        if self.preparing.is_some() {
+            self.revoke_preparing();
+            self.generation += 1;
+        }
+    }
     /// Cancel a Cloud opening: the current host stays as it was.
     pub fn cancel_cloud(&mut self) {
         if let Some(preparing) = &mut self.preparing

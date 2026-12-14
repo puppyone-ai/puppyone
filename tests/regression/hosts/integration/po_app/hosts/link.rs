@@ -1,6 +1,22 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[test]
+fn host_status_distinguishes_explicit_support_from_legacy_sandbox_detection() {
+    let status = |value| {
+        serde_json::from_value::<HostStatus>(value)
+            .unwrap()
+            .access()
+    };
+    assert!(!status(json!({})).execution.agent);
+    assert!(!status(json!({"sandbox": "unknown"})).execution.terminal);
+    assert!(status(json!({"sandbox": "seatbelt"})).execution.git);
+    let files = status(json!({"sandbox": "seatbelt", "supported": {"read": true}}));
+    assert!(files.read);
+    assert!(!files.write);
+    assert_eq!(files.execution, Execution::default());
+}
+
 /// Starting at login says so when the setting cannot be changed.
 #[cfg(target_os = "macos")]
 #[test]

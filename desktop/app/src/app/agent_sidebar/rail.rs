@@ -84,38 +84,19 @@ impl AgentSidebar {
         } else if let Machine::Remote(ref device_id) = machine {
             self.sync_remote_sessions(device_id, cx);
         }
-        let next = Some(machine.clone());
-        if self.rail_filter != next {
-            self.rail_filter = next;
-            self.mark_dirty(cx);
-        }
-        if self.sessions.read(cx).active_machine() != machine {
+        if let Machine::Remote(id) = &machine
+            && self.sessions.read(cx).remote_chat_folder(id, cx).is_none()
+        {
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine,
+                surface: InspectComputerSurface::Files,
+            });
+        } else if self.sessions.read(cx).active_machine() != machine
+            || self.sessions.read(cx).shown().is_none()
+        {
             self.sessions
                 .update(cx, |s, cx| s.open_machine(machine, window, cx));
         }
-    }
-
-    /// Resolves the selected computer in `ComputerRail` / `ComputerGrid` mode,
-    /// preferring `rail_filter`, then the active session's machine, then the
-    /// first visible computer (`This Mac`).
-    pub(super) fn effective_rail_machine(&self, machines: &[MachineDescriptor]) -> Machine {
-        self.rail_filter
-            .as_ref()
-            .filter(|m| machines.iter().any(|d| !d.creating && &d.machine == *m))
-            .cloned()
-            .or_else(|| {
-                machines
-                    .iter()
-                    .find(|d| !d.creating && d.machine == self.last_active_machine)
-                    .map(|d| d.machine.clone())
-            })
-            .or_else(|| {
-                machines
-                    .iter()
-                    .find(|d| !d.creating)
-                    .map(|m| m.machine.clone())
-            })
-            .unwrap_or(Machine::Local)
     }
 
     /// Renders the minimal 48px vertical computer logo rail on the left side of
@@ -124,7 +105,7 @@ impl AgentSidebar {
     /// subtle horizontal divider separating `This Mac` from Cloud Computers.
     pub(super) fn render_computer_rail(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
 
         let (_, mark_size) = self.tile_metrics(RAIL_TILE_SIZE, RAIL_MARK_SIZE);
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
@@ -451,7 +432,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
 
         let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
             && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
@@ -643,7 +624,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
         let selected_machine = machines.iter().find(|d| d.machine == active_machine);
 
         let Some(m) = selected_machine else {
@@ -675,7 +656,8 @@ impl AgentSidebar {
         let new_machine = m.machine.clone();
         let menu_target = match &m.machine {
             Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-            _ => MenuTarget::LocalMachine,
+            Machine::Remote(id) => MenuTarget::RemoteMachine(id.clone()),
+            Machine::Local => MenuTarget::LocalMachine,
         };
         let name_color = t.ink_secondary();
         let new_shortcut =
@@ -742,7 +724,8 @@ impl AgentSidebar {
         // Each slot takes its existing bound element at most once. No event
         // handler or machine id ever comes from the template.
         let mut more = Some(more_btn.into_any_element());
-        let mut new_chat = Some(new_btn.into_any_element());
+        let mut new_chat =
+            (!m.is_remote() || m.remote_can_chat).then(|| new_btn.into_any_element());
         let mut button = |id: &HeaderButton| match id {
             HeaderButton::More => more.take(),
             HeaderButton::NewChat => new_chat.take(),
@@ -795,7 +778,6 @@ impl AgentSidebar {
                                 cx.emit(AgentSidebarEvent::InspectComputer {
                                     machine: inspect_machine.clone(),
                                     surface: InspectComputerSurface::Files,
-                                    new_chat: false,
                                 });
                             }))
                             .child(m.display_name.clone()),

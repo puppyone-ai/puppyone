@@ -375,15 +375,43 @@ pub fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
     }
 }
 
-/// Native folder-execution sandbox binary available on this OS.
+mod wsl;
+pub use wsl::WslSandbox;
+
+/// Folder-execution sandbox available on this OS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SandboxTool {
     Seatbelt(std::path::PathBuf),
     Bubblewrap(std::path::PathBuf),
+    Wsl(WslSandbox),
 }
 
+/// Probe the same namespaces and mount isolation that guest commands use.
+pub const BUBBLEWRAP_BASE: &[&str] = &[
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--unshare-user",
+    "--disable-userns",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--cap-drop",
+    "ALL",
+    "--new-session",
+    "--proc",
+    "/proc",
+    "--tmpfs",
+    "/tmp",
+    "--tmpfs",
+    "/run",
+    "--die-with-parent",
+];
+
 /// Detects an actually working OS execution sandbox (`sandbox-exec` on macOS,
-/// `bwrap` on Linux, none on Windows).
+/// `bwrap` on Linux, explicitly configured WSL with bubblewrap on Windows).
 pub fn detect_sandbox() -> Option<SandboxTool> {
     let works = |program: &Path, args: &[&str]| {
         self::command(program)
@@ -410,13 +438,16 @@ pub fn detect_sandbox() -> Option<SandboxTool> {
             .map(std::path::PathBuf::from)
             .find(|p| p.exists())?;
         // Unprivileged user namespaces may be off; then bubblewrap cannot run.
-        works(
-            &bwrap,
-            &["--ro-bind", "/", "/", "--dev", "/dev", "/bin/true"],
-        )
-        .then_some(SandboxTool::Bubblewrap(bwrap))
+        let mut flags = BUBBLEWRAP_BASE.to_vec();
+        flags.extend(["--", "/bin/true"]);
+        works(&bwrap, &flags).then_some(SandboxTool::Bubblewrap(bwrap))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        let _ = works;
+        WslSandbox::probe().map(SandboxTool::Wsl)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = works;
         None

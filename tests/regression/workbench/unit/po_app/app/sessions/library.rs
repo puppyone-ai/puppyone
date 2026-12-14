@@ -33,6 +33,33 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
+fn status_updates_cannot_retarget_an_existing_conversation() {
+    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    let mut library = Library::default();
+    let mut entry = RemoteSessionEntry {
+        device_id: "studio".into(),
+        folder_id: "notes".into(),
+        session_id: "one".into(),
+        state: RemoteSessionState::Running,
+        generation: 1,
+        revision: 1,
+        occurred_at: String::new(),
+        title: Some("Original".into()),
+    };
+    assert!(
+        library
+            .reconcile_remote_host_sessions("studio", &[entry.clone()])
+            .0
+    );
+    entry.folder_id = "other".into();
+    entry.title = Some("Unrelated".into());
+    assert!(!library.reconcile_remote_host_sessions("studio", &[entry]).0);
+    let session = &library.cards[0].sessions[0];
+    assert_eq!(session.remote_folder.as_deref(), Some("notes"));
+    assert_eq!(session.title, "Original");
+}
+
+#[test]
 fn new_cards_come_first_in_their_place() {
     let mut l = Library::default();
     l.insert_first(card("a"));

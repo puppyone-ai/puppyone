@@ -38,6 +38,8 @@ fn setup_ade_with_local_and_cloud(
     let dir = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("local.md"), "# Local Workspace\n").unwrap();
+    std::fs::create_dir(root.join("reports")).unwrap();
+    std::fs::write(root.join("reports/local-only.md"), "local").unwrap();
 
     let (broker, browser, live_stream) =
         crate::cloud::auth::responding_live_account_fixture(with_catalog(responder));
@@ -183,9 +185,9 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
             !s.agent.launcher.read(cx).is_cloud_live("project-a"),
             "Compute Plane is still waking while workbench handshake is held"
         );
-        assert_eq!(s.session.active_context.hosted_project(), Some("project-a"));
+        assert_eq!(s.active_context(cx).hosted_project(), Some("project-a"));
         assert_eq!(
-            s.session.active_context.intent(),
+            s.active_context(cx).intent(),
             &ContextIntent::ShowCard(cloud_card_id.clone())
         );
         // 2. ZERO ghost blank conversation spawned on the main canvas.
@@ -270,6 +272,23 @@ fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut Te
     draw(cx);
     assert!(cx.debug_bounds("ade-files-item:local.md").is_some());
 
+    // Remember a non-root location, even when the drawer switches via a cached preview.
+    let folder = cx.debug_bounds("ade-files-item:reports").unwrap();
+    cx.simulate_click(folder.center(), Modifiers::none());
+    settle_cloud(&view, cx, "nested local folder", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .loaded_children(std::path::Path::new("reports"))
+            .is_some()
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ade-files-item:reports/local-only.md")
+            .is_some()
+    );
+
     // 1. Cold switch Local -> Cloud A (1 handshake).
     let cloud_card_id = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sess, _| {
@@ -295,6 +314,10 @@ fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut Te
     draw(cx);
     assert!(cx.debug_bounds("ade-files-item:cloud.md").is_some());
     assert_eq!(prepare_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        cx.debug_bounds("ade-files-item:reports/local-only.md")
+            .is_none()
+    );
 
     // 2. Switch Cloud A -> Local: 0ms retained local tree swap on frame 0!
     view.update_in(cx, |s, w, cx| {
@@ -304,8 +327,9 @@ fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut Te
     });
     draw(cx);
     assert!(
-        cx.debug_bounds("ade-files-item:local.md").is_some(),
-        "returning to Local swaps retained tree synchronously on frame 0"
+        cx.debug_bounds("ade-files-item:reports/local-only.md")
+            .is_some(),
+        "returning to Local restores the retained tree and nested folder synchronously"
     );
     assert!(cx.debug_bounds("ade-files-switching").is_none());
     settle_cloud(&view, cx, "local workspace re-entered", &|s, cx| {
