@@ -356,8 +356,10 @@ fn sparse_draft_rejects_build_hooks_and_linked_modules() {
 #[test]
 fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
     use super::super::{official, presets};
-    let mut store = TemplateStore::default();
-    store.catalog = presets::catalog().unwrap();
+    let mut store = TemplateStore {
+        catalog: presets::catalog().unwrap(),
+        ..TemplateStore::default()
+    };
     let mut prefs = Preferences::default();
     prefs.experimental.left_sidebar_template = Some(("soda".into(), "soda".into()));
     prefs.experimental.workbench_template = Some("board".into());

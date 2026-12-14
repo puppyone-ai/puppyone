@@ -336,7 +336,7 @@ pub(super) fn load_bundle(
             )
         })
         .transpose()?;
-    return Ok((
+    Ok((
         views,
         Some(super::skin::Installed {
             manifest: blake3::hash(data),
@@ -345,5 +345,5 @@ pub(super) fn load_bundle(
             skin,
             dark,
         }),
-    ));
+    ))
 }

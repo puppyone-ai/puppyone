@@ -238,7 +238,7 @@ fn retiring_a_standalone_request_preserves_the_next_one_and_its_real_result() {
         };
         assert_eq!(events.len(), 1);
         assert!(apply_run_event(observer, &events[0]));
-        project_durable_runs(&[observer.clone()], None)
+        project_durable_runs(std::slice::from_ref(observer), None)
     };
     let view = read(&mut observer);
     assert_eq!(view.approvals.len(), 1);

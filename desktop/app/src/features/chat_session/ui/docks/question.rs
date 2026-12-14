@@ -133,9 +133,7 @@ impl DocksView {
                         .id(SharedString::from(format!(
                             "question-{request_id}-{index}-{label}"
                         )))
-                        .debug_selector(move || {
-                            format!("agent-question:{index}:{option_index}").into()
-                        })
+                        .debug_selector(move || format!("agent-question:{index}:{option_index}"))
                         .items_start()
                         .gap(px(9.))
                         .px(px(9.))
@@ -244,7 +242,7 @@ impl DocksView {
                 }
                 fieldset = fieldset.child(
                     div()
-                        .debug_selector(move || format!("agent-question:input:{index}").into())
+                        .debug_selector(move || format!("agent-question:input:{index}"))
                         .mt(px(4.))
                         .child(input),
                 );
