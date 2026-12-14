@@ -20,7 +20,8 @@ mod fixtures;
 pub use fixtures::{
     Responder, ScreenResponder, SignInControl, account_fixture, protocol_fixture,
     refresh_token_broker, relogin, responding_account_fixture, responding_live_account_fixture,
-    responding_screen_account_fixture, sign_in_again, sign_in_fixture,
+    responding_live_account_with_connection, responding_screen_account_fixture, sign_in_again,
+    sign_in_fixture,
 };
 /// A refused managed inference read as the product reads one (its
 /// reviewed `ai_*` code and request id survive, never the service's prose):

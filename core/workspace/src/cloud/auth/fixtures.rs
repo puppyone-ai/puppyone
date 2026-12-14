@@ -68,6 +68,7 @@ pub(super) struct FakeRemote {
     pub responder: Mutex<Option<Responder>>,
     pub screen_responder: Mutex<Option<ScreenResponder>>,
     pub keep_workspace_events: bool,
+    pub workspace_connected: Arc<AtomicBool>,
     /// Template downloads sent: (url, access token).
     pub templates: Mutex<Vec<(String, String)>>,
     /// How many template downloads the store refuses as unauthenticated.
@@ -100,6 +101,7 @@ impl Default for FakeRemote {
             responder: Mutex::default(),
             screen_responder: Mutex::default(),
             keep_workspace_events: false,
+            workspace_connected: Arc::default(),
             templates: Mutex::default(),
             template_refusals: AtomicU64::new(0),
             replace_workspace: Arc::default(),
@@ -253,6 +255,7 @@ impl Remote for FakeRemote {
         }
         fence.check()?;
         sink(super::transport::StreamEvent::Connected)?;
+        self.workspace_connected.store(true, Ordering::Release);
         // A screen fixture also owns a live file subscription. An unsupported
         // stream would retire the real Cloud provider before a file can open.
         loop {
@@ -393,8 +396,22 @@ pub fn responding_live_account_fixture(
     async_channel::Receiver<super::service::BrowserEvent>,
     Arc<AtomicBool>,
 ) {
+    responding_live_account_with_connection(responder, Arc::default())
+}
+
+/// Signal only after the first stream invalidation was delivered to the watcher.
+/// Tests can drain its listing before measuring requests from a user action.
+pub fn responding_live_account_with_connection(
+    responder: Responder,
+    workspace_connected: Arc<AtomicBool>,
+) -> (
+    Arc<Broker>,
+    async_channel::Receiver<super::service::BrowserEvent>,
+    Arc<AtomicBool>,
+) {
     let remote = FakeRemote {
         keep_workspace_events: true,
+        workspace_connected,
         ..Default::default()
     };
     let replace = remote.replace_workspace.clone();

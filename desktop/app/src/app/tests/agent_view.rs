@@ -5834,7 +5834,10 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     let (view, cx) = setup_agent_view(cx);
     cx.simulate_resize(size(px(1280.), px(780.)));
     let root = tempfile::tempdir().unwrap();
-    let package = root.path().join("roomy");
+    // The watcher installs bundled styles in the parent of ui-templates.
+    // Keep that parent private too, even with both watchers running together.
+    let packages = root.path().join("ui-templates");
+    let package = packages.join("roomy");
     let views = package.join("agent_sidebar");
     std::fs::create_dir_all(&views).unwrap();
     std::fs::write(
@@ -5870,7 +5873,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
         });
         ui_templates::global(cx)
     });
-    templates.update(cx, |s, cx| s.watch_directory(root.path().to_owned(), cx));
+    templates.update(cx, |s, cx| s.watch_directory(packages, cx));
     let reload = |cx: &mut VisualTestContext| {
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
@@ -5971,7 +5974,8 @@ fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
     let (view, cx) = setup_agent_view(cx);
     cx.simulate_resize(size(px(1280.), px(780.)));
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path().join("night/agent_sidebar");
+    let packages = root.path().join("ui-templates");
+    let dir = packages.join("night/agent_sidebar");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.parent().unwrap().join("manifest.json"),
@@ -6021,7 +6025,7 @@ fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
                 cx,
             )
         });
-        ui_templates::global(cx).update(cx, |t, cx| t.watch_directory(root.path().to_owned(), cx));
+        ui_templates::global(cx).update(cx, |t, cx| t.watch_directory(packages, cx));
     });
     for flip in [false, true] {
         if flip {

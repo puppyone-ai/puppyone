@@ -1,6 +1,9 @@
 import copy
 import json
 from pathlib import Path
+import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -86,6 +89,37 @@ class SectionReceipts(unittest.TestCase):
 
 
 class TestPrograms(unittest.TestCase):
+    def test_coverage_filters_partition_shell_tests_without_gaps_or_duplicates(self):
+        coverage = runpy.run_path(str(ci.ROOT / 'tools/verify-coverage.py'))
+        prefix = coverage['APP_TESTS']
+        cases = [prefix + letter + '_window::case' for letter in 'abcdefghijklmnopqrstuvwxyz']
+        cases += [coverage['AGENT_VIEW'] + '::case', 'app::unit_tests::x', 'workspace::case']
+        for case in cases:
+            matches = []
+            for name, filters in coverage['WORKSPACE_SHARDS']:
+                included = '' if filters[0] == '--skip' else filters[0]
+                skips = filters[1::2] if not included else filters[2::2]
+                if included in case and not any(skip in case for skip in skips):
+                    matches.append(name)
+            self.assertEqual(len(matches), 1, (case, matches))
+            if case.startswith(prefix + 'f'):
+                self.assertEqual(matches, ['app-f'])
+
+    def test_standalone_coverage_requires_its_own_whiteboard_pack_before_cargo(self):
+        coverage = runpy.run_path(str(ci.ROOT / 'tools/verify-coverage.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {'PUPPYONE_RUST_DATA_DIR': tmp}
+            root = Path(tmp)
+            with patch.dict(coverage['verify'].__globals__, ROOT=root, source_hashes=lambda: {}), \
+                    patch.object(sys, 'platform', 'darwin'), \
+                    patch('subprocess.run', side_effect=subprocess.CalledProcessError(1, 'pack')) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    coverage['verify'](None, env)
+                run.assert_called_once_with(
+                    [sys.executable, '-B', 'tools/release/package-excalidraw-pack.py'],
+                    cwd=root, env=env, check=True, timeout=240)
+
+
     def test_renamed_or_missing_filters_cannot_pass_with_zero_cases(self):
         chat = '\n'.join(group + 'example: test' for group in binaries.CHAT)
         self.assertEqual(binaries.test_args('chat', chat)[1], len(binaries.CHAT))

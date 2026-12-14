@@ -425,7 +425,9 @@ fn ade_files_browser_cloud_empty_state_shows_instant_spinner_creates_in_one_rtt_
             p.change(|p| p.experimental.cloud_workspace = true, cx)
         });
     });
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let connected = Arc::new(AtomicBool::new(false));
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_with_connection(responder, connected.clone());
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
         account::has_account(cx)
@@ -453,6 +455,13 @@ fn ade_files_browser_cloud_empty_state_shows_instant_spinner_creates_in_one_rtt_
     assert!(cx.debug_bounds("ade-files-empty-upload").is_some());
     assert!(cx.debug_bounds("ade-files-empty-connect-agents").is_none());
 
+    // Both watch registration and stream connection invalidate the root.
+    // Drain the latter even when its OS thread ran after GPUI first parked.
+    settle_cloud(&view, cx, "initial subscription connected", &|s, cx| {
+        connected.load(Ordering::Acquire) && !s.files(cx).folder_busy
+    });
+    cx.run_until_parked();
+    draw(cx);
     // Gate PUT /file so we can verify frame-0 immediate spinner feedback and 0 pre-list RTTs.
     let lists_before = list_calls.load(Ordering::SeqCst);
     hold_put.store(true, Ordering::SeqCst);

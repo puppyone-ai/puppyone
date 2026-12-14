@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 from coverage_report import measure, failures
 from flaky_tests import load_entries as load_flaky_entries, skip_args as flaky_skip_args
 from test_runner import CARGO, ROOT, execute, isolated_test_environment, outcomes, source_hashes, validate_result
@@ -14,7 +15,9 @@ from test_runner import CARGO, ROOT, execute, isolated_test_environment, outcome
 # Each test runs in exactly one shard: libtest filters and `--skip`s match
 # substrings of the test path.
 APP_TESTS = 'app::integration_tests::'
-OWN_SHARDS = ('a', 'c', 'h', 'p')
+# Keep file-window admission separate from the editor and sidebar suites.
+# They share an instrumented binary but each process gets fresh GPUI workers.
+OWN_SHARDS = ('a', 'c', 'e', 'f', 'h', 'p', 's')
 # agent_view alone is two thirds of the `a` tests; together they ran out of
 # threads on CI's macOS runner, so it gets its own shard.
 AGENT_VIEW = APP_TESTS + 'agent_view'
@@ -50,12 +53,21 @@ def failed_test_names(output):
     return failed
 
 
+def prepare_native_fixtures(env):
+    # workspace-rest runs the whiteboard probe on a clean runner. The separate
+    # viewer-pack job does not share its filesystem with instrumented tests.
+    if sys.platform in ('darwin', 'win32'):
+        subprocess.run([sys.executable, '-B', 'tools/release/package-excalidraw-pack.py'],
+                       cwd=ROOT, env=env, check=True, timeout=240)
+
+
 def verify(args, env):
     out = ROOT / 'artifacts/coverage'
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / 'result.json'
     receipt.unlink(missing_ok=True)
     before = source_hashes()
+    prepare_native_fixtures(env)
     compiler = subprocess.check_output([CARGO, '--version'], text=True).strip()
     quarantined = [entry['name'] for entry in load_flaky_entries()]
     quarantine_skips = flaky_skip_args()
