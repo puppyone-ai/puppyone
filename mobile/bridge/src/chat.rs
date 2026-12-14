@@ -6,12 +6,13 @@
 //! saved conversation) needs it. What the phone shows is the session's display
 //! projected per turn, with the same step labels and lanes desktop's chat uses.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
-use po_contracts::agent::contract::dto::{AgentProjection, Part};
+use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
+#[cfg(test)]
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::activity_presentation::{
@@ -31,7 +32,7 @@ use po_client::features::chat_session::domain::transcript_rows::{
 use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::features::chat_session::session::{UnifiedSessionController, UnifiedSessionState};
 use po_client::features::session_ports::cloud_computer::{
-    AgentChoice, HOST_PHASE, built_in_agent, cloud_agent,
+    AgentChoice, CloudComputerSessionPort, HOST_PHASE, built_in_agent, cloud_agent,
 };
 
 use crate::agents::PhaseSink;
@@ -139,8 +140,40 @@ pub struct ChatInfo {
     pub teammate: bool,
 }
 
+/// `info.turns` contains only changed rows. `order` is authoritative for
+/// deletions and moves. A lost cursor gets a full reset, never a partial patch.
+#[derive(uniffi::Record)]
+pub struct ChatUpdate {
+    pub revision: u64,
+    pub reset: bool,
+    pub order: Vec<String>,
+    pub info: ChatInfo,
+}
+
+struct CachedTurn {
+    source: Arc<SourceTurn>,
+    parts: Vec<Arc<Part>>,
+    view: Arc<TurnInfo>,
+}
+
+#[derive(Default)]
+struct TurnCache {
+    revision: u64,
+    rows: HashMap<String, CachedTurn>,
+}
+
+struct Target {
+    shared: std::sync::Weak<Shared>,
+    account: po_workspace::cloud::auth::model::Binding,
+    computer: String,
+    phase: PhaseSink,
+    port: Mutex<Arc<CloudComputerSessionPort>>,
+}
+
 #[derive(uniffi::Object)]
 pub struct LiveChat {
+    target: Option<Target>,
+    cache: Mutex<TurnCache>,
     controller: UnifiedSessionController,
     closed: Arc<AtomicBool>,
     /// The message sent here, shown until its turn appears.
@@ -174,10 +207,10 @@ pub(crate) fn open(
         .ok_or(MobileError::Failed {
             reason: "Not signed in.".into(),
         })?;
-    let agent = cli_id
-        .as_deref()
-        .and_then(cloud_agent)
-        .unwrap_or_else(built_in_agent);
+    let agent = match cli_id.as_deref() {
+        Some(id) => cloud_agent(id).ok_or_else(|| MobileError::Failed { reason: "Unknown Agent.".into() })?,
+        None => built_in_agent(),
+    };
     let (saved_model, saved_effort) = shared.agents.chosen(&computer_id, &agent);
     let choice = AgentChoice {
         agent,
@@ -199,12 +232,12 @@ pub(crate) fn open(
             }
         })
     };
-    let port: Arc<dyn AgentSessionPort> = shared
+    let port = shared
         .agents
-        .computer_port_with(&computer_id, choice, on_phase)
+        .computer_port_with(&computer_id, choice, on_phase.clone())
         .map_err(|reason| MobileError::Failed { reason })?;
 
-    let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
+    let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
     let closed = Arc::new(AtomicBool::new(false));
     let stop = closed.clone();
     std::thread::spawn(move || {
@@ -216,6 +249,11 @@ pub(crate) fn open(
         }
     });
     Ok(Arc::new(LiveChat {
+        target: Some(Target {
+            shared: Arc::downgrade(shared), account: binding, computer: computer_id,
+            phase: on_phase, port: Mutex::new(port),
+        }),
+        cache: Mutex::default(),
         controller,
         closed,
         sent: Mutex::new(None),
@@ -232,10 +270,36 @@ fn uuid_like() -> String {
     format!("new-{nanos:x}")
 }
 
+impl LiveChat {
+    fn active(&self) -> bool {
+        !self.closed.load(Ordering::SeqCst) && self.target.as_ref().is_none_or(|target| {
+            target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account)
+        })
+    }
+}
+
 #[uniffi::export]
 impl LiveChat {
+    /// Reconcile a saved chat without losing its history cursor or in-flight
+    /// state. False means a settled live Host handle should be reopened.
+    pub fn refresh_history(&self) -> bool {
+        if !self.active() { return true; }
+        let Some(target) = &self.target else { return false };
+        let state = self.controller.snapshot();
+        if state.loading || state.submitting || state.running() { return true; }
+        let Some(id) = state.session_id else { return true };
+        if !target.port.lock().unwrap().invalidate_history(&id) { return false; }
+        self.controller.refresh_display();
+        true
+    }
+
     /// What the chat shows now.
     pub fn info(&self) -> ChatInfo {
+        self.read_update(0).info
+    }
+
+    pub fn read_update(&self, after: u64) -> ChatUpdate {
+        let mut cache = self.cache.lock().unwrap();
         let state = self.controller.snapshot();
         let projection = self.controller.projection();
         let approval = projection.approvals.first().map(|a| ApprovalInfo {
@@ -252,13 +316,14 @@ impl LiveChat {
             (Some(owner), Some(me)) => !owner.is_empty() && owner != me,
             _ => false,
         };
-        let turns = turns(&projection);
-        let (sent, sent_error) = self.pending(&state, &turns);
+        let reset = after == 0 || after != cache.revision;
+        let (rows, turns) = cache.project(&projection, reset);
+        let (sent, sent_error) = self.pending(&state, &rows);
         // How the last turn ended, once nothing new is on its way.
         let ending = (sent.is_none() && !state.submitting && !state.is_running)
             .then(|| turn_ending(&state))
             .flatten();
-        ChatInfo {
+        let info = ChatInfo {
             session_id: state.session_id.clone(),
             title: state.title_hint.clone().filter(|t| !t.trim().is_empty()),
             turns,
@@ -276,12 +341,41 @@ impl LiveChat {
                 .or(sent_error)
                 .or(ending),
             teammate,
+        };
+        ChatUpdate { revision: cache.revision, reset, order: rows.iter().map(|t| t.id.clone()).collect(), info }
+    }
+
+    /// A provider is pinned by the first turn. Changing the computer's picker
+    /// defaults must not silently redirect an existing conversation.
+    pub fn choose(&self, cli_id: Option<String>, model: Option<String>, effort: Option<String>) -> bool {
+        let Some(target) = &self.target else { return false };
+        let Some(shared) = target.shared.upgrade() else { return false };
+        let mut port = target.port.lock().unwrap();
+        let state = self.controller.snapshot();
+        if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
+            || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
+        { return false; }
+        let agent = match cli_id {
+            None => built_in_agent(),
+            Some(id) => match cloud_agent(&id) { Some(a) => a, None => return false },
+        };
+        if port.agent() == agent {
+            port.choose(model, effort);
+        } else {
+            if state.session_id.is_some() || !self.controller.projection().turns.is_empty() { return false; }
+            let choice = AgentChoice { agent, model, effort };
+            let Ok(next) = shared.agents.computer_port_with(&target.computer, choice, target.phase.clone()) else { return false };
+            self.controller.switch_port(next.clone());
+            *port = next;
         }
+        true
     }
 
     /// Sends a message (a new chat's first message creates its session). It
     /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
+        let _selection = self.target.as_ref().map(|target| target.port.lock().unwrap());
+        if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
         let after = self.controller.projection().turns.len();
         *self.sent.lock().unwrap() = Some(Sent {
             text: text.clone(),
@@ -298,15 +392,22 @@ impl LiveChat {
     }
 
     pub fn stop(&self) {
-        self.controller.stop();
+        if self.active() { self.controller.stop(); }
     }
 
     pub fn approve(&self, request_id: String, decision: ApprovalDecision) {
+        if !self.active() { return; }
         let (allow, id) = match decision {
             ApprovalDecision::Once => (true, "accept"),
             ApprovalDecision::Always => (true, "acceptForSession"),
             ApprovalDecision::Deny => (false, "decline"),
         };
+        let display = self.controller.projection();
+        let Some(request) = display.approvals.first().filter(|r| r.request_id == request_id) else { return };
+        if matches!(request.reply_status.as_deref(), Some("queued" | "sending" | "sent" | "accepted"))
+            || (!request.available_decisions.is_empty() && !request.available_decisions.iter().any(|d| d == id))
+            || (matches!(decision, ApprovalDecision::Always) && request.available_decisions.is_empty())
+        { return; }
         self.controller.resolve_approval(request_id, uuid_like(), allow, Some(id.into()));
     }
 
@@ -327,7 +428,7 @@ impl LiveChat {
 impl LiveChat {
     /// The message sent here while its turn has not arrived, and why it
     /// could not go; forgotten once the display has its turn.
-    fn pending(&self, state: &UnifiedSessionState, turns: &[TurnInfo]) -> (Option<String>, Option<String>) {
+    fn pending(&self, state: &UnifiedSessionState, turns: &[Arc<TurnInfo>]) -> (Option<String>, Option<String>) {
         settle_sent(
             &mut self.sent.lock().unwrap(),
             state.submitting || state.loading,
@@ -357,13 +458,13 @@ fn settle_sent(
     slot: &mut Option<Sent>,
     busy: bool,
     failed: bool,
-    turns: &[TurnInfo],
+    turns: &[impl std::borrow::Borrow<TurnInfo>],
 ) -> (Option<String>, Option<String>) {
     let Some(sent) = slot.as_ref() else {
         return (None, None);
     };
     let want = sent.text.trim();
-    let arrived = turns.iter().skip(sent.after).any(|t| t.prompt.trim() == want)
+    let arrived = turns.iter().skip(sent.after).any(|t| t.borrow().prompt.trim() == want)
         // A machine that words the prompt its own way: the send went
         // through and the display has grown since.
         || (!busy && !failed && sent.error.is_none() && turns.len() > sent.after);
@@ -376,15 +477,20 @@ fn settle_sent(
 
 /// Projects `AgentProjection` into turns using core's `transcript_rows`,
 /// `agent_tool_steps`, `folding_policy`, and `domain::markdown`.
-fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
-    let timeline = build_agent_timeline(projection, STANDARD_CONTROL_SIZE, None);
-    let visible_ids: HashSet<&str> = timeline.rows.iter().map(|r| r.part_id.as_str()).collect();
-    let running_turn = projection.running_turn();
+impl TurnCache {
+    fn project(
+        &mut self,
+        projection: &AgentProjection,
+        reset: bool,
+    ) -> (Vec<Arc<TurnInfo>>, Vec<TurnInfo>) {
+        let mut previous = std::mem::take(&mut self.rows);
+        self.revision += 1;
+        let mut changed = Vec::new();
+        let timeline = build_agent_timeline(projection, STANDARD_CONTROL_SIZE, None);
+        let visible_ids: HashSet<&str> = timeline.rows.iter().map(|r| r.part_id.as_str()).collect();
+        let running_turn = projection.running_turn();
 
-    projection
-        .turns
-        .iter()
-        .map(|turn| {
+        let rows = projection.turns.iter().map(|turn| {
             let mut prompt = String::new();
             let mut sender = None;
             let mut answer_parts: Vec<&str> = Vec::new();
@@ -406,6 +512,15 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
                     .collect()
             };
 
+            let running = turn.status == "running" || running_turn == Some(turn.id.as_str());
+            if let Some(old) = previous.remove(&turn.id)
+                && old.source == *turn && old.parts == turn_parts && old.view.running == running
+            {
+                let view = old.view.clone();
+                self.rows.insert(turn.id.clone(), old);
+                if reset { changed.push((*view).clone()); }
+                return view;
+            }
             let flush_tools = |tools: &mut Vec<Arc<Part>>, steps: &mut Vec<StepInfo>| {
                 if tools.is_empty() {
                     return;
@@ -455,7 +570,6 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
             }
             flush_tools(&mut pending_tools, &mut steps);
 
-            let running = turn.status == "running" || running_turn == Some(turn.id.as_str());
             let mut answer = answer_parts.join("\n\n");
             if running {
                 // The block still streaming is closed the way desktop closes it.
@@ -463,7 +577,7 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
                 answer = format!("{stable}{}", heal_streaming_markdown_tail(tail).0);
             }
             let answer_blocks = markdown::parse_str(&answer);
-            TurnInfo {
+            let view = Arc::new(TurnInfo {
                 id: turn.id.clone(),
                 prompt,
                 sender,
@@ -474,9 +588,17 @@ fn turns(projection: &AgentProjection) -> Vec<TurnInfo> {
                 status: turn.status.clone(),
                 started_at_ms: turn.started_at_ms,
                 duration_ms: turn.duration_ms,
-            }
-        })
-        .collect()
+            });
+            changed.push((*view).clone());
+            self.rows.insert(turn.id.clone(), CachedTurn {
+                source: turn.clone(),
+                parts: turn_parts,
+                view: view.clone(),
+            });
+            view
+        }).collect();
+        (rows, changed)
+    }
 }
 
 fn step_from_part(part: &Part) -> Option<StepInfo> {
@@ -618,7 +740,13 @@ mod unit_tests {
         projection.parts = parts;
         projection.rows = rows;
 
-        let result = turns(&projection);
+        let mut cache = TurnCache::default();
+        let (result, initial) = cache.project(&projection, true);
+        assert_eq!(initial.len(), result.len());
+        let (same, diff) = cache.project(&projection, false);
+        assert!(diff.is_empty());
+        assert!(Arc::ptr_eq(&same[0], &result[0]));
+        assert_eq!(cache.project(&projection, true).1.len(), initial.len());
         assert_eq!(result.len(), 1);
         let t = &result[0];
         assert_eq!(t.prompt, "Inspect files and run tests");
@@ -699,13 +827,13 @@ mod unit_tests {
         let mut slot = sent("fix the build", 0);
         // The computer's Host never came: the client holds the error.
         assert_eq!(
-            settle_sent(&mut slot, false, true, &[]),
+            settle_sent(&mut slot, false, true, &[] as &[TurnInfo]),
             (Some("fix the build".into()), None)
         );
         // Refused before it went out: the message carries its own error.
         slot.as_mut().unwrap().error = Some("Not signed in.".into());
         assert_eq!(
-            settle_sent(&mut slot, false, false, &[]),
+            settle_sent(&mut slot, false, false, &[] as &[TurnInfo]),
             (Some("fix the build".into()), Some("Not signed in.".into()))
         );
         assert!(slot.is_some());
@@ -928,6 +1056,8 @@ mod unit_tests {
                 }
             });
             let chat = LiveChat {
+                target: None,
+                cache: Mutex::default(),
                 controller,
                 closed,
                 sent: Mutex::new(None),
@@ -954,7 +1084,7 @@ mod unit_tests {
                     command: Some("cargo test".into()),
                     cwd: Some("/workspace".into()),
                     reason: Some("Verify".into()),
-                    available_decisions: vec!["accept".into(), "acceptForSession".into()],
+                    available_decisions: vec!["accept".into(), "acceptForSession".into(), "decline".into()],
                     reply_status: Some("queued".into()),
                     ..Approval::default()
                 })];
@@ -985,6 +1115,17 @@ mod unit_tests {
             assert_eq!(approval.command.as_deref(), Some("cargo test"));
             assert!(approval.can_allow_always);
             assert!(approval.resolving);
+
+            let initial = chat.read_update(0);
+            assert!(initial.reset);
+            assert_eq!(initial.order, ["turn-live"]);
+            let patch = chat.read_update(initial.revision);
+            assert!(!patch.reset && patch.info.turns.is_empty());
+            let lost = chat.read_update(initial.revision);
+            assert!(lost.reset);
+            assert_eq!(lost.info.turns[0].id, "turn-live");
+            chat.approve("req-1".into(), ApprovalDecision::Once);
+            assert!(port.controls.lock().unwrap().is_empty(), "queued decisions cannot be replayed");
 
             // send() dispatches text to the session port.
             chat.send("Hello from mobile".into()).unwrap();
@@ -1023,6 +1164,7 @@ mod unit_tests {
                         a.request_id == request_id && !a.resolving
                     })
                 }));
+                chat.approve("stale-request".into(), decision);
                 chat.approve(request_id.into(), decision);
                 assert!(events.wait_until(Duration::from_secs(5), || {
                     port.controls.lock().unwrap().iter().any(|(_, action)| {
@@ -1046,6 +1188,7 @@ mod unit_tests {
                     _ => None,
                 })
                 .collect();
+            assert_eq!(decisions.len(), 3);
             assert!(decisions.contains(&("req-1".into(), true, Some("accept".into()))));
             assert!(decisions.contains(&("req-2".into(), true, Some("acceptForSession".into()))));
             assert!(decisions.contains(&("req-3".into(), false, Some("decline".into()))));

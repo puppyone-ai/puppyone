@@ -251,7 +251,9 @@ fn workspace(shared: &Shared, id: &str) -> Result<Arc<Workspace>, MobileError> {
 fn failed(shared: &Shared, id: &str, ws: &Workspace, error: impl std::fmt::Display) -> MobileError {
     if ws.lost() {
         let mut all = shared.files.lock().unwrap();
-        if let Some(slot) = all.get_mut(id) {
+        if let Some(slot) = all.get_mut(id).filter(|slot| {
+            slot.workspace.as_deref().is_some_and(|current| std::ptr::eq(current, ws))
+        }) {
             slot.workspace = None;
             slot.state = FilesState::Closed;
         }
@@ -359,7 +361,11 @@ pub(crate) fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionL
         None => page,
     };
     let list = version_list(&merged);
-    shared.files.lock().unwrap().entry(id.to_owned()).or_default().history = Some(merged);
+    let mut all = shared.files.lock().unwrap();
+    if shared.broker.signed_in_binding().as_ref() != Some(&binding) {
+        return Err(MobileError::Failed { reason: "Account changed.".into() });
+    }
+    all.entry(id.to_owned()).or_default().history = Some(merged);
     Ok(list)
 }
 
@@ -375,6 +381,9 @@ pub(crate) fn version(shared: &Shared, id: &str, version_id: &str) -> Result<Ver
     let commit = history::parse_detail(&raw, version_id)
         .map_err(|e| MobileError::Failed { reason: format!("Version: {e:?}") })?;
     let mut all = shared.files.lock().unwrap();
+    if shared.broker.signed_in_binding().as_ref() != Some(&binding) {
+        return Err(MobileError::Failed { reason: "Account changed.".into() });
+    }
     let history = all.get_mut(id).and_then(|s| s.history.as_mut());
     let (labels, head) = match history {
         Some(h) => {

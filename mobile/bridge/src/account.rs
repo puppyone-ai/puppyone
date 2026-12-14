@@ -54,23 +54,25 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
     let s = shared.clone();
     let mut updates = shared.broker.subscribe();
     rt.spawn(async move {
-        let mut was_in = false;
+        let mut previous = None;
         loop {
             let status = updates.borrow_and_update().status;
             let signed_in = matches!(status, Status::Authenticated | Status::Refreshing | Status::Offline);
             if status != Status::SigningIn {
                 s.events.changed(Change::CloseBrowser);
             }
-            s.events.changed(Change::Account);
-            if signed_in && !was_in {
-                crate::places::refresh(&s);
-            }
-            if !signed_in && was_in {
+            let binding = signed_in.then(|| s.broker.signed_in_binding()).flatten();
+            if previous.is_some() && previous != binding {
                 crate::places::clear(&s);
                 crate::files::clear(&s);
                 s.agents.clear_all();
+                s.events.changed(Change::AccountReset);
             }
-            was_in = signed_in;
+            s.events.changed(Change::Account);
+            if binding.is_some() && binding != previous {
+                crate::places::refresh(&s);
+            }
+            previous = binding;
             if updates.changed().await.is_err() {
                 break;
             }
@@ -103,8 +105,8 @@ impl CredentialStore for AppStore {
         if self.0.set(key(ns, account), secret.to_vec()) { Ok(()) } else { Err(credentials::Error::Backend("app store refused".into())) }
     }
     fn delete(&self, ns: Namespace, account: &str) -> Result<(), credentials::Error> {
-        self.0.delete(key(ns, account));
-        Ok(())
+        self.0.delete(key(ns, account)).then_some(())
+            .ok_or_else(|| credentials::Error::Backend("app store refused deletion".into()))
     }
     fn availability(&self) -> Availability {
         Availability::Available

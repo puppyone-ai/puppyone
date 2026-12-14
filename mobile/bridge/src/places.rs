@@ -24,8 +24,19 @@ pub enum ComputerKind {
     Device,
 }
 
+/// Last observed lifecycle, independent of the existence of a Project or chats.
+#[derive(uniffi::Enum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputeStatus {
+    #[default]
+    Unknown,
+    Running,
+    Waking,
+    Asleep,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ComputerInfo {
+    pub compute: ComputeStatus,
     pub id: String,
     pub name: String,
     pub kind: ComputerKind,
@@ -74,7 +85,15 @@ pub enum LoadState {
     Failed { message: String },
 }
 
+#[derive(Default)]
+struct SessionDirectory {
+    rows: Vec<SessionInfo>,
+    loading: bool,
+    again: bool,
+}
+
 pub(crate) struct State {
+    sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
     pub computers: Vec<ComputerInfo>,
@@ -86,6 +105,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            sessions: Default::default(),
             load: LoadState::default(),
             spaces: Vec::new(),
             computers: Vec::new(),
@@ -115,6 +135,7 @@ pub(crate) fn clear(shared: &Shared) {
     p.machines.ensure_for_binding(true, false, false, true, None);
     let generation = p.generation + 1;
     p.load = LoadState::Idle;
+    p.sessions.clear();
     p.spaces.clear();
     p.computers.clear();
     p.generation = generation;
@@ -152,7 +173,7 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
             .map(|listing| catalog::parse_projects(&listing))
             .map_err(|e| format!("{e:?}"));
         let mut p = s.places.lock().unwrap();
-        if p.generation != generation {
+        if p.generation != generation || self::binding(&s).as_ref() != Some(&binding) {
             return;
         }
         if let Some(done) = machines_done {
@@ -164,8 +185,14 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
             p.machines.status() == MachinesStatus::Error && known_machines.is_empty();
         match projects_res {
             Ok(projects) if !machines_failed => {
-                let computers = build_computers(projects, &known_machines);
+                let mut computers = build_computers(projects, &known_machines);
+                for computer in &mut computers {
+                    if let Some(old) = p.computers.iter().find(|c| c.id == computer.id) {
+                        computer.compute = old.compute;
+                    }
+                }
                 p.spaces = spaces;
+                p.sessions.retain(|id, _| computers.iter().any(|c| &c.id == id));
                 p.computers = computers;
                 p.load = LoadState::Ready;
             }
@@ -206,6 +233,7 @@ fn build_computers(
                 space_id: space.map(|m| m.id.clone()),
                 space_name: space.map(|m| m.name.clone()),
                 updated_ms: p.updated,
+                compute: ComputeStatus::Unknown,
                 can_rename: p.can_rename,
                 can_delete: p.can_delete,
                 kind: ComputerKind::Cloud,
@@ -253,7 +281,7 @@ pub(crate) fn create_computer(
     };
     let client = services::Client::new(Arc::new(services::BrokerTransport {
         broker: shared.broker.clone(),
-        binding,
+        binding: binding.clone(),
         cancel: po_workspace::cloud::auth::Cancellation::default(),
     }));
     let project = client
@@ -261,6 +289,9 @@ pub(crate) fn create_computer(
         .map_err(|e| failed(create_error(&e)))?;
 
     let mut p = shared.places.lock().unwrap();
+    if self::binding(shared).as_ref() != Some(&binding) {
+        return Err(failed("Account changed."));
+    }
     if !p.computers.iter().any(|c| c.id == project.id) {
         p.computers.insert(
             0,
@@ -273,6 +304,7 @@ pub(crate) fn create_computer(
                 space_id: Some(space_id),
                 space_name: Some(space_name),
                 updated_ms: Some(now_ms()),
+                compute: ComputeStatus::Asleep,
                 can_rename: true,
                 can_delete: true,
             },
@@ -311,28 +343,84 @@ fn create_error(error: &services::Error) -> &'static str {
     }
 }
 
-/// Probes whether the cloud computer is running (no wake) and, when it is,
-/// reads its Host's chat list (both the built-in PuppyOne Agent and pinned
-/// CLIs). The app hears `Change::Sessions` when the Host answers.
+/// Directory reconciliation never probes CLIs or opens a Host. A burst of
+/// refreshes during a read requires exactly one subsequent read.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
-    if binding(shared).is_none() {
-        return;
+    let Some(account) = binding(shared) else { return };
+    let Some(access) = shared.agents.current_access() else { return };
+    {
+        let mut p = shared.places.lock().unwrap();
+        if binding(shared).as_ref() != Some(&account) { return; }
+        let slot = p.sessions.entry(computer_id.clone()).or_default();
+        if slot.loading {
+            slot.again = true;
+            return;
+        }
+        slot.loading = true;
     }
-    shared.agents.probe_status(&computer_id);
+    let s = shared.clone();
+    crate::runtime::get().spawn_blocking(move || loop {
+        let status = access.client.status(&computer_id);
+        let compute = match &status {
+            Ok(Some(wb)) if wb.is_running() => ComputeStatus::Running,
+            Ok(Some(wb)) if wb.is_waking() => ComputeStatus::Waking,
+            Ok(Some(wb)) if wb.operation_error().is_some() => ComputeStatus::Unknown,
+            Ok(_) => ComputeStatus::Asleep,
+            Err(_) => ComputeStatus::Unknown,
+        };
+        let result = status.and_then(|wb| {
+            match wb.and_then(|wb| wb.host_device_id) {
+                Some(device) => read_directory(&access.client, &computer_id, &device),
+                None => Ok(Vec::new()),
+            }
+        });
+        let mut p = s.places.lock().unwrap();
+        if binding(&s).as_ref() != Some(&account) { return; }
+        let Some(slot) = p.sessions.get_mut(&computer_id) else { return };
+        // Never replace a good directory with an incomplete page or a network error.
+        let publish = result.is_ok();
+        if let Ok(rows) = result { slot.rows = rows; }
+        let again = std::mem::take(&mut slot.again);
+        slot.loading = again;
+        let changed = p.computers.iter_mut().find(|c| c.id == computer_id).is_some_and(|c| {
+            std::mem::replace(&mut c.compute, compute) != compute
+        });
+        drop(p);
+        if changed { s.events.changed(Change::Computers); }
+        if publish { s.events.changed(Change::Sessions { computer_id: computer_id.clone() }); }
+        if !again { break; }
+    });
 }
 
-/// The computer's chat list, newest first: every chat its Host keeps (built-in
-/// PuppyOne Agent and pinned CLIs), as of the last time the computer was
-/// reached (reading them wakes nothing).
-pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    let mut rows: Vec<SessionInfo> = shared
-        .agents
-        .chats(computer_id)
-        .iter()
-        .filter_map(|chat| host_session_info(computer_id, chat))
-        .collect();
+fn read_directory(
+    client: &po_workspace::workspace::cloud::agent_compute_api::Client,
+    id: &str,
+    device: &str,
+) -> services::Result<Vec<SessionInfo>> {
+    use po_client::features::session_ports::cloud_computer::session_record_to_summary;
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    const PAGE: usize = 100;
+    for offset in (0..).step_by(PAGE) {
+        let page = client.host_chat_page(device, PAGE, offset)?;
+        let previous = seen.len();
+        for record in &page {
+            if seen.insert(record.id.clone())
+                && let Some(row) = host_session_info(id, &session_record_to_summary(record))
+            { rows.push(row); }
+        }
+        if page.len() < PAGE { break; }
+        if previous == seen.len() {
+            return Err(services::Error::Invalid("host chat directory cursor"));
+        }
+    }
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    rows
+    Ok(rows)
+}
+
+pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
+    shared.places.lock().unwrap().sessions.get(computer_id)
+        .map(|slot| slot.rows.clone()).unwrap_or_default()
 }
 
 /// A chat kept by the cloud computer's Host (built-in PuppyOne Agent or CLI).

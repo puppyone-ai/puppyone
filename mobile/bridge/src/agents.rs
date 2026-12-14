@@ -23,6 +23,7 @@ use po_client::features::session_ports::cloud_computer::{
     Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
     cloud_agents, reach_with, status_row_for,
 };
+#[cfg(test)]
 use po_contracts::agent::contract::session_port::SessionSummary;
 use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
@@ -142,7 +143,6 @@ fn app_id(agent: &str) -> String {
 }
 
 type AccessProvider = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
-type SessionsListener = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct ListenerHandle {
     wake: Wake,
@@ -198,7 +198,6 @@ pub(crate) struct AgentsCore {
     agents: Mutex<ComputerAgents>,
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
-    sessions_listener: Mutex<Option<SessionsListener>>,
     /// The signed-in account's way to its computers' Hosts, and whose it is.
     hosts: Mutex<Option<(String, Arc<Hosts>)>>,
 }
@@ -209,27 +208,12 @@ impl AgentsCore {
             agents: Mutex::new(ComputerAgents::new(pace)),
             access: Mutex::new(None),
             listener: Mutex::new(None),
-            sessions_listener: Mutex::new(None),
             hosts: Mutex::new(None),
         })
     }
 
     pub(crate) fn set_access_provider(&self, provider: AccessProvider) {
         *self.access.lock().unwrap() = Some(provider);
-    }
-
-    pub(crate) fn set_sessions_listener(&self, listener: SessionsListener) {
-        *self.sessions_listener.lock().unwrap() = Some(listener);
-    }
-
-    pub(crate) fn probe_status(self: &Arc<Self>, computer_id: &str) {
-        let access = self.current_access();
-        let step = self
-            .agents
-            .lock()
-            .unwrap()
-            .probe_status(computer_id, access);
-        self.drive(computer_id, step);
     }
 
     fn attach_events(self: &Arc<Self>, events: Arc<dyn AgentsEvents>) -> Arc<ListenerHandle> {
@@ -248,7 +232,7 @@ impl AgentsCore {
         }
     }
 
-    fn current_access(&self) -> Option<Access> {
+    pub(crate) fn current_access(&self) -> Option<Access> {
         let provider = self.access.lock().unwrap().clone()?;
         provider()
     }
@@ -256,9 +240,6 @@ impl AgentsCore {
     fn notify(&self, computer_id: &str) {
         if let Some(handle) = self.listener.lock().unwrap().clone() {
             handle.notify(computer_id);
-        }
-        if let Some(cb) = self.sessions_listener.lock().unwrap().clone() {
-            cb(computer_id);
         }
     }
 
@@ -281,6 +262,7 @@ impl AgentsCore {
 
     /// The chats the computer's Host keeps, as of the last time it was
     /// reached (reading them wakes nothing).
+    #[cfg(test)]
     pub(crate) fn chats(&self, computer_id: &str) -> Vec<SessionSummary> {
         self.agents
             .lock()
@@ -672,13 +654,6 @@ impl MobileAgents {
 
     /// Nothing to cancel: CLIs sign in on their computer.
     pub fn cancel_sign_in(&self, computer_id: String) {
-        self.core.notify(&computer_id);
-    }
-
-    /// A CLI signs out on its computer (in a terminal there), not from a
-    /// phone: this only redraws.
-    pub fn logout(&self, computer_id: String, cli_id: String) {
-        let _ = cli_id;
         self.core.notify(&computer_id);
     }
 
@@ -1257,10 +1232,6 @@ mod integration_tests {
 
         let before = count(&events);
         agents.cancel_sign_in("proj-1".into());
-        assert!(wait_for_change(&events, before));
-
-        let before = count(&events);
-        agents.logout("proj-1".into(), "codex".into());
         assert!(wait_for_change(&events, before));
 
         // request_sign_in for a known CLI re-checks the computer's Host.

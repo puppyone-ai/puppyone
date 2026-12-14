@@ -33,13 +33,15 @@ pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
-pub use chat::{ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, StepInfo, LiveChat, StepLane, TurnInfo};
+pub use chat::{
+    ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
+};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
-pub use places::{ComputerKind, ComputerInfo, LoadState, SessionInfo, SpaceInfo};
+pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
 
 uniffi::setup_scaffolding!();
@@ -47,6 +49,8 @@ uniffi::setup_scaffolding!();
 /// What changed; the app reads the new state with the matching getter.
 #[derive(uniffi::Enum, Clone, Debug)]
 pub enum Change {
+    /// Clear native handles even if a following sign-in has already completed.
+    AccountReset,
     Account,
     /// Open this sign-in page (in-app browser); the core answers its loopback.
     OpenUrl { url: String },
@@ -149,16 +153,6 @@ impl Mobile {
             let s = weak_shared.upgrade()?;
             agents::capture_access(&s)
         }));
-        let weak_events = Arc::downgrade(&shared);
-        shared
-            .agents
-            .set_sessions_listener(Arc::new(move |computer_id: &str| {
-                if let Some(s) = weak_events.upgrade() {
-                    s.events.changed(Change::Sessions {
-                        computer_id: computer_id.to_owned(),
-                    });
-                }
-            }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))
     }
@@ -176,6 +170,21 @@ impl Mobile {
     }
     pub fn sign_out(&self) {
         self.shared.broker.sign_out();
+    }
+
+    /// A missing or unconfigured push service never prevents local use.
+    /// Capture access *before* scheduling so logout cannot retarget this request.
+    pub async fn update_push(&self, platform: String, token: String, approvals: bool, finished: bool) -> bool {
+        let Some(access) = self.shared.agents.current_access() else { return false };
+        if token.is_empty() || !matches!(platform.as_str(), "apns" | "apns-sandbox" | "fcm") {
+            return false;
+        }
+        runtime::get().spawn(async move {
+            let task = tokio::task::spawn_blocking(move || {
+                access.client.mobile_push(&platform, &token, approvals, finished).is_ok()
+            });
+            matches!(tokio::time::timeout(std::time::Duration::from_millis(1500), task).await, Ok(Ok(true)))
+        }).await.unwrap_or(false)
     }
 
     // MARK: computers and sessions
@@ -320,7 +329,7 @@ mod unit_tests {
     use super::*;
     use po_client::features::session_ports::cloud_computer::Access;
     use po_workspace::cloud::auth::{
-        account_fixture, responding_account_fixture, sign_in_fixture,
+        responding_account_fixture, sign_in_fixture,
     };
     use po_workspace::cloud::auth::model::ApiRequest;
     use po_workspace::workspace::cloud::{agent_compute_api, services};
@@ -435,16 +444,6 @@ mod unit_tests {
             let s = weak_shared.upgrade()?;
             agents::capture_access(&s)
         }));
-        let weak_events = Arc::downgrade(&shared);
-        shared
-            .agents
-            .set_sessions_listener(Arc::new(move |computer_id: &str| {
-                if let Some(s) = weak_events.upgrade() {
-                    s.events.changed(Change::Sessions {
-                        computer_id: computer_id.to_owned(),
-                    });
-                }
-            }));
         account::start(&shared, browser);
         (Arc::new(Mobile { shared }), events)
     }
@@ -680,6 +679,12 @@ mod unit_tests {
             .open_chat("proj-existing".into(), None, None, None, None, Arc::new(NoopChatEvents))
             .expect("open_chat");
         assert_eq!(live_chat.info().session_id, None);
+        assert!(live_chat.choose(Some("codex".into()), Some("new-model".into()), None));
+        assert!(!live_chat.choose(Some("not-a-cli".into()), None, None));
+        let first = live_chat.read_update(0);
+        assert!(first.reset);
+        assert!(!live_chat.read_update(first.revision).reset);
+        assert!(live_chat.read_update(first.revision).reset);
         live_chat.leave();
 
         let live_screen = mobile
@@ -690,7 +695,8 @@ mod unit_tests {
 
     #[test]
     fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
-        struct StaticCloud;
+        #[derive(Default)]
+        struct StaticCloud(std::sync::atomic::AtomicUsize);
         impl services::Transport for StaticCloud {
             fn request(&self, request: ApiRequest) -> Result<Value, services::Error> {
                 if request.path.ends_with("/personal-agent") {
@@ -699,6 +705,9 @@ mod unit_tests {
                     }}));
                 }
                 if request.path == format!("/hosts/devices/{DEVICE}/chat-history/sessions") {
+                    if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                        return Ok(json!({"sessions": []}));
+                    }
                     return Ok(json!({
                         "sessions": [
                             {
@@ -728,15 +737,20 @@ mod unit_tests {
             }
         }
 
-        let (broker, browser) = account_fixture();
+        let (broker, browser) = responding_account_fixture(Arc::new(|request| match request.path.as_str() {
+            "/organizations/" => Ok(json!({"data":[{"id":"org","name":"Home","is_default":true}]})),
+            "/projects/" => Ok(json!({"data":[{"id":"proj-1","name":"Box","org_id":"org"}]})),
+            _ => Err(auth::Error::Http(404)),
+        }));
         let (mobile, events) = mobile_from_broker(broker, browser);
+        mobile.refresh();
         assert!(events.wait_until(Duration::from_secs(5), |_| {
-            mobile.account().state == AccountState::SignedIn
+            mobile.load_state() == LoadState::Ready && mobile.computers().len() == 1
         }));
         // Reading history for a paused computer must not open a Host tunnel.
         let host = fake("/workspace".into());
         let access = Access {
-            client: agent_compute_api::Client::new(Arc::new(StaticCloud)),
+            client: agent_compute_api::Client::new(Arc::new(StaticCloud::default())),
             hosts: Hosts::new(host.clone()),
         };
         mobile
@@ -744,14 +758,29 @@ mod unit_tests {
             .agents
             .set_access_provider(Arc::new(move || Some(access.clone())));
 
+        let draft = mobile.open_chat("proj-1".into(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
+        assert!(draft.choose(Some("codex".into()), Some("selected".into()), None));
+        assert!(!draft.choose(Some("unknown".into()), None, None));
+        assert!(draft.choose(None, None, None));
+        draft.leave();
+        assert!(!draft.choose(Some("codex".into()), None, None));
+        assert!(draft.send("closed".into()).is_err());
+        let pinned = mobile.open_chat("proj-1".into(), Some("sess-older".into()), Some("codex".into()), None, None, Arc::new(NoopChatEvents)).unwrap();
+        assert!(!pinned.choose(None, None, None));
+        pinned.leave();
         mobile.load_sessions("proj-1".into());
         assert!(events.wait_until(Duration::from_secs(10), |_| {
             mobile.sessions("proj-1".into()).len() == 2
         }));
+        assert_eq!(mobile.computers()[0].compute, ComputeStatus::Asleep);
         let rows = mobile.sessions("proj-1".into());
         assert_eq!(rows[0].id, "sess-newer");
         assert_eq!(rows[1].id, "sess-older");
         assert_eq!(rows[1].agent_id, "codex");
+        mobile.load_sessions("proj-1".into());
+        assert!(events.wait_until(Duration::from_secs(5), |_| {
+            mobile.sessions("proj-1".into()).is_empty()
+        }), "a refresh must observe remote deletion even while asleep");
         assert!(host.tunnels.lock().unwrap().is_empty());
     }
 }
