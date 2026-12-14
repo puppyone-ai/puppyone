@@ -51,12 +51,17 @@ struct CsvBenchHost {
 }
 
 impl Render for CsvBenchHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut root = div().size_full();
-        if let Some(ref e) = self.editor {
-            root = root.child(e.clone());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Match Shell's UI font selection. An empty div never resolves a
+        // platform font, charging process-wide discovery to the first cell.
+        let root = div().size_full().font(crate::ui::fonts::font(
+            crate::typography::fonts::Role::Ui,
+            cx,
+        ));
+        match &self.editor {
+            Some(editor) => root.child(editor.clone()),
+            None => root.child("large.csv"),
         }
-        root
     }
 }
 
@@ -75,9 +80,11 @@ fn csv_table_cost() {
 
     // Pre-warm the window & font system so `open_ms` measures `CsvEditor::new`
     // + immediate first-screen frame (`CS-13`) rather than cold window creation.
+    let setup = Instant::now();
     let (host, cx) = app.add_window_view(|_, _| CsvBenchHost { editor: None });
     cx.simulate_resize(size(px(1000.), px(800.)));
     bench::draw(cx);
+    let host_setup_ms = setup.elapsed().as_secs_f64() * 1000.;
 
     // 1. Open + first-screen draw (`CS-13`: large tables preview synchronously).
     let open_ms = cx.update(|w, cx| {
@@ -152,8 +159,8 @@ fn csv_table_cost() {
 
     bench::report_csv(
         sections,
-        data_rows + 1,
-        cols,
+        (data_rows + 1, cols),
+        host_setup_ms,
         open_ms,
         &scroll,
         &cell_type,

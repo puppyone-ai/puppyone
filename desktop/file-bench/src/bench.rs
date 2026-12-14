@@ -197,8 +197,8 @@ pub fn report_edit(
 #[allow(dead_code)]
 pub fn report_csv(
     sections: usize,
-    rows: usize,
-    cols: usize,
+    (rows, cols): (usize, usize),
+    host_setup_ms: f64,
     open_ms: f64,
     scroll: &Samples,
     cell_type: &Samples,
@@ -211,6 +211,7 @@ pub fn report_csv(
             "sections": sections,
             "lines": rows,
             "cols": cols,
+            "hostSetupMs": host_setup_ms,
             "firstMs": open_ms,
             "scrollMeanMs": scroll.mean(),
             "scrollP95Ms": scroll.p95(),
