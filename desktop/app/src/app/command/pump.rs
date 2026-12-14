@@ -70,10 +70,7 @@ impl Shell {
                     p.record.pending_new_hosted_chat = None;
                 }
             });
-            let reason = failure
-                .reason
-                .map(str::to_owned)
-                .unwrap_or_else(|| failure.code.to_owned());
+            let reason = failure_sentence(failure.code, failure.reason);
             self.explorer
                 .session
                 .update(cx, |e, cx| e.fail_switch(&project, reason.clone(), cx));
@@ -530,5 +527,42 @@ impl Shell {
                 cx,
             )
         });
+    }
+}
+
+/// What a person reads about a failed Cloud opening: the product's sentence
+/// for its code (`cloud.message.workspace-access-denied`), not the allowlisted
+/// diagnostic beside it (`workbench_access_denied`). A code with no sentence
+/// falls back to the diagnostic.
+fn failure_sentence(code: &str, reason: Option<&str>) -> String {
+    let key = format!("cloud.message.{code}");
+    let message = crate::localization::t(&key);
+    if message == key {
+        reason.unwrap_or(code).to_owned()
+    } else {
+        message.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::failure_sentence;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_failed_opening_reads_as_a_sentence_not_a_code() {
+        crate::localization::set_current("en");
+        assert_eq!(
+            failure_sentence("workspace-access-denied", Some("workbench_access_denied")),
+            crate::localization::t("cloud.message.workspace-access-denied")
+        );
+        assert!(
+            !failure_sentence("workspace-access-denied", Some("workbench_access_denied"))
+                .contains('_')
+        );
+        assert_eq!(
+            failure_sentence("no-such-code", Some("some_reason")),
+            "some_reason"
+        );
     }
 }
