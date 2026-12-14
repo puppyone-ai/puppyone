@@ -461,6 +461,9 @@ fn edit_while_sending(cx: &mut TestAppContext, refused: bool) {
     click(cx, ACTION);
     release.send(()).unwrap();
     chat.until(cx, |_| !chat.ctrl.snapshot().submitting);
+    // The receipt can arrive between the last draw and the controller read.
+    // Render the settled state before checking both accepted and refused sends.
+    draw(cx);
     assert_eq!(chat.text(cx), "next 📝");
     assert_eq!(cx.debug_bounds(ERROR).is_some(), refused);
     assert!(cx.debug_bounds(IMAGE).is_none());
