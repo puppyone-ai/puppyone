@@ -15,10 +15,10 @@ export function inspectRustAcceptanceWorkflow(workflowSource) {
     ["tools/verify.py", "Rust desktop acceptance must run the release verification checks"],
     ["tools/check-test-layout.py", "Rust desktop acceptance must enforce the AST test-layout contract"],
     ["node scripts/check-macos-release-config.mjs", "Rust desktop acceptance must test the release tooling before a release needs it"],
-    ["node --test scripts/release-support/tests/*.test.mjs", "Rust desktop acceptance must run the shared release-infrastructure test suite"],
+    ["node --test tests/regression/release/node/*.test.mjs", "Rust desktop acceptance must run the shared release-infrastructure test suite"],
     ["name: Build", "Rust desktop acceptance must provide the required Build status check"],
     ["if: always()", "a failed or skipped acceptance must reach the required Build gate"],
-    ['test "$ACCEPTANCE_RESULT" = success', "acceptance must pass before the Build gate succeeds"],
+    ['python3 -B tools/ci_plan.py --gate', "acceptance must pass before the Build gate succeeds"],
   ]);
   forbidSnippets(workflowSource, errors, [
     ["paths:", "a path filter would leave release commits without the run Internal releases require"],

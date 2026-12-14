@@ -10,6 +10,14 @@ on:
   pull_request:
     paths:
       - 'host/**'
+      - 'tests/regression/**/puppyone_host/**'
+      - 'tests/regression/**/po_agent/**'
+      - 'tests/regression/**/po_contracts/**'
+      - 'tests/regression/**/po_platform/**'
+      - 'tests/regression/**/po_providers/**'
+      - 'tests/regression/**/po_workspace/**'
+      - 'tests/smoke/hosts/**'
+      - 'tests/config/**'
       - 'core/**'
       - 'vendor/**'
       - 'Cargo.toml'
@@ -19,6 +27,14 @@ on:
     branches: [qubits, main]
     paths:
       - 'host/**'
+      - 'tests/regression/**/puppyone_host/**'
+      - 'tests/regression/**/po_agent/**'
+      - 'tests/regression/**/po_contracts/**'
+      - 'tests/regression/**/po_platform/**'
+      - 'tests/regression/**/po_providers/**'
+      - 'tests/regression/**/po_workspace/**'
+      - 'tests/smoke/hosts/**'
+      - 'tests/config/**'
       - 'core/**'
       - 'vendor/**'
       - 'Cargo.toml'
