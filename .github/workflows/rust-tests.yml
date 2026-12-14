@@ -190,7 +190,7 @@ jobs:
           python3 tools/release/package-excalidraw-pack.py
       - name: Run layered Rust verification suite
         env:
-          PUPPYONE_VERIFY_SKIP: ${{ inputs.full && '' || 'release,editor-frames' }}
+          PUPPYONE_VERIFY_SKIP: ${{ !inputs.full && 'release,editor-frames' || '' }}
         run: python3 -B tools/verify.py
       - name: Print failed test names from verification artifacts
         if: failure()
