@@ -31,6 +31,10 @@ def capture(options, task):
     if drawer:
         steps.append("show-context-drawer")
     steps.append("wait:1150")
+    if drawer:
+        # The spring advances in bounded frame steps. A busy worker can reach
+        # the wall clock deadline before it has painted the open drawer.
+        steps.extend(["wait:0"] * 12)
     with tempfile.TemporaryDirectory(prefix="puppyone-preset-") as tmp:
         profile = Path(tmp)
         screenshot = profile / f"{base}.png"
@@ -60,6 +64,10 @@ def capture(options, task):
             raise RuntimeError(f"Expected {expected}, got {geometry['palette']} for {base}")
         if geometry["editor"][2] <= 0 or geometry["editor"][3] <= 0:
             raise RuntimeError(f"Clipped editor for {base}: {geometry}")
+        if drawer and geometry["header"][2] >= 1400:
+            left, _, width, _ = geometry["editor"]
+            if abs(left + width - geometry["auxiliary"][0]) > 1:
+                raise RuntimeError(f"Drawer still moving for {base}: {geometry}")
         output.write_bytes(screenshot.read_bytes())
         output.with_suffix(".json").write_bytes(metadata.read_bytes())
         print(output, flush=True)
