@@ -79,8 +79,6 @@ impl Render for JumpLatestOverlay {
             };
             let surface = palette.panel_raised;
             let hover_surface = theme::mix(palette.panel_raised, palette.hover, 0.55);
-            let border = theme::alpha(a.text, if palette.dark { 0.14 } else { 0.10 });
-            let hover_border = theme::alpha(a.text, if palette.dark { 0.22 } else { 0.16 });
             let shadows = vec![
                 BoxShadow {
                     color: theme::alpha(palette.shadow, if palette.dark { 0.36 } else { 0.08 })
@@ -108,16 +106,15 @@ impl Render for JumpLatestOverlay {
                 .h(px(32.))
                 .when(unread == 0, |d| d.w(px(32.)))
                 .when(unread > 0, |d| d.px(px(11.)).gap(px(5.)))
+                // Its soft shadow lifts it off the transcript; no outline.
                 .rounded_full()
-                .border_1()
-                .border_color(border)
                 .bg(surface)
                 .shadow(shadows)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor(theme::navigation_cursor())
-                .hover(move |s| s.bg(hover_surface).border_color(hover_border))
+                .hover(move |s| s.bg(hover_surface))
                 .on_click(cx.listener(move |_, _, window, cx| {
                     on_jump(window, cx);
                     cx.notify();
