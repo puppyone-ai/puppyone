@@ -24,6 +24,10 @@ class Discovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_ios(result)
             result.write_text(''.join(f"Test Case '-[PuppyOne.{suite} testExample]' passed (0.2 seconds).\n"
-                                      for suite in ('ArchitectureTests', 'SmokeTests', 'ChatUITests',
+                                      for suite in ('ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests',
+                                                    'SignInTests', 'SmokeTests', 'ChatUITests',
                                                     'ComputerPageNavigationUITests')))
+            with self.assertRaisesRegex(ValueError, 'ComputerPageAndChatTests'):
+                check_ios(result)
+            result.write_text(result.read_text() + 'Suite ComputerPageAndChatTests passed after 0.1 seconds.\n')
             check_ios(result)

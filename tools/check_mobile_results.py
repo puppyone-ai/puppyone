@@ -18,9 +18,13 @@ def check_android(path, suites):
 
 def check_ios(path):
     log = path.read_text(encoding='utf-8', errors='replace')
-    for suite in ('ArchitectureTests', 'SmokeTests', 'ChatUITests', 'ComputerPageNavigationUITests'):
+    for suite in ('ArchitectureTests', 'CoreSyncTests', 'RefreshPipelineTests', 'SignInTests',
+                  'SmokeTests', 'ChatUITests', 'ComputerPageNavigationUITests'):
         if not re.search(rf'Test [Cc]ase [^\n]*\b{suite}\b[^\n]* passed', log):
             raise ValueError(f'No passing XCTest case found for {suite}')
+    # Swift Testing emits a suite result separately from libXCTest.
+    if not re.search(r'\bSuite ComputerPageAndChatTests passed\b', log):
+        raise ValueError('Missing Swift Testing result for ComputerPageAndChatTests')
 
 
 if __name__ == '__main__':
