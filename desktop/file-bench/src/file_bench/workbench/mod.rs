@@ -4,13 +4,13 @@
 //! integration is implemented; this is not the completed Cloud/TS migration.
 pub mod catalog;
 pub mod find;
+#[cfg(test)]
+#[path = "../../../../../tests/regression/editor/integration/po_file_bench/workbench/tests.rs"]
+mod integration_tests;
 pub mod layout;
 pub mod pane;
 pub mod pane_preview;
 pub mod resource_operations;
 pub mod retention;
 pub mod runtime;
-#[cfg(test)]
-#[path = "../../../../../tests/regression/editor/integration/po_file_bench/workbench/tests.rs"]
-mod integration_tests;
 pub mod view_state;

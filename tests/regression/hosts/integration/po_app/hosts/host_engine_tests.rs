@@ -21,7 +21,8 @@ fn tests_run_the_engine_in_their_own_process() {
 fn there_is_no_switch_back_to_a_windows_own_engine() {
     let source = include_str!("../../../../../../desktop/app/src/features/hosts/host_engine.rs");
     assert!(!source.contains(concat!("PUPPYONE_", "HOST_ENGINE")));
-    let chats = include_str!("../../../../../../desktop/app/src/features/desktop_agent/workbench/chats.rs");
+    let chats =
+        include_str!("../../../../../../desktop/app/src/features/desktop_agent/workbench/chats.rs");
     assert!(chats.contains("connect_host_window"));
 }
 

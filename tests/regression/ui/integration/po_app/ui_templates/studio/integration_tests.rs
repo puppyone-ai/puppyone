@@ -182,8 +182,9 @@ fn template_studio_replaces_wallpaper_only_after_both_appearances_validate() {
     let light = include_bytes!(
         "../../../../../../../desktop/ui-templates/examples/afterglow/context_drawer/files/wallpaper.jpg"
     );
-    let dark =
-        include_bytes!("../../../../../../../desktop/ui-templates/examples/afterglow/terminal/wallpaper.jpg");
+    let dark = include_bytes!(
+        "../../../../../../../desktop/ui-templates/examples/afterglow/terminal/wallpaper.jpg"
+    );
     let layout = afterglow_skin().layout(Region::Files).clone();
     let mut names = Vec::new();
     for (variant, data) in [(&mut pair.light, &light[..]), (&mut pair.dark, &dark[..])] {

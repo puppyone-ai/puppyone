@@ -80,8 +80,10 @@ fn installed_bundle_assets_keep_range_head_and_owner_revocation_guards() {
 #[test]
 fn byte_ranges_match_executed_typescript_including_safe_integers_and_whitespace() {
     use super::range::ByteRange;
-    let oracle: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../../../fixtures/byte-range-oracle.json")).unwrap();
+    let oracle: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/byte-range-oracle.json"
+    ))
+    .unwrap();
     let cases = oracle["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 480);
     for case in cases {

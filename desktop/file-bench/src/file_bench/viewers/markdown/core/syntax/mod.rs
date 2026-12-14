@@ -14,13 +14,13 @@ mod elements;
 mod incremental;
 mod lines;
 mod list_structure;
-#[cfg(test)]
-#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/core/syntax/tests.rs"]
-mod unit_tests;
 mod tree;
 mod tree_inline;
 mod tree_list;
 mod tree_table;
+#[cfg(test)]
+#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/core/syntax/tests.rs"]
+mod unit_tests;
 
 pub use super::features::{Footnotes, InlineTag};
 pub use elements::{Element, Hl, Kind, Span, Syntax, SyntaxSplice};

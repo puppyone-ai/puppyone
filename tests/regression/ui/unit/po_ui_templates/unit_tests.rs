@@ -244,7 +244,9 @@ fn decorative_nodes_are_bounded_and_cannot_swallow_actions() {
 
 #[test]
 fn a_wallpaper_is_bounded_decorative_data_only() {
-    let data = include_bytes!("../../../../../desktop/ui-templates/examples/midnight/agent_sidebar/wallpaper.jpg");
+    let data = include_bytes!(
+        "../../../../../desktop/ui-templates/examples/midnight/agent_sidebar/wallpaper.jpg"
+    );
     assert!(package::decode_wallpaper(&data[..data.len() / 2]).is_err());
     assert!(package::decode_wallpaper(&[0xff, 0xd8, 0xff, 0xd9]).is_err());
     assert!(package::decode_wallpaper(&vec![0; package::MAX_WALLPAPER_BYTES + 1]).is_err());
@@ -889,7 +891,9 @@ fn template_studio_examples_follow_the_export_mode() {
         include!("../../../../../desktop/ui-templates/examples/ink/context_drawer/files/layout.rs");
     }
     mod reading {
-        include!("../../../../../desktop/ui-templates/examples/ink/context_drawer/files/markdown.rs");
+        include!(
+            "../../../../../desktop/ui-templates/examples/ink/context_drawer/files/markdown.rs"
+        );
     }
     for (key, view) in [
         (Region::Files, files::view as fn() -> crate::surface::Widget),

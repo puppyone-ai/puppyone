@@ -4,6 +4,9 @@
 //! table widget.
 mod commands;
 #[cfg(test)]
+#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/features/table/tests.rs"]
+mod component_tests;
+#[cfg(test)]
 pub(crate) mod controls;
 #[cfg(not(test))]
 mod controls;
@@ -22,9 +25,6 @@ mod operation;
 pub mod plan;
 pub mod scroll;
 pub mod style;
-#[cfg(test)]
-#[path = "../../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/features/table/tests.rs"]
-mod component_tests;
 pub mod viewport;
 #[cfg(test)]
 pub(crate) mod widget;

@@ -359,8 +359,8 @@ pub fn parse_css_color(value: &str) -> Option<Rgba> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/editor/unit/po_file_bench/tokens.rs"]
-mod unit_tests;
-#[cfg(test)]
 #[path = "../../../../tests/regression/editor/integration/po_file_bench/tokens_golden_tests.rs"]
 mod integration_tests;
+#[cfg(test)]
+#[path = "../../../../tests/regression/editor/unit/po_file_bench/tokens.rs"]
+mod unit_tests;

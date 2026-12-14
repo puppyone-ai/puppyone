@@ -1715,8 +1715,8 @@ pub mod pane {
     pub const WINDOW_MIN_HEIGHT: f32 = 520.;
 }
 #[cfg(test)]
-#[path = "../../../tests/regression/ui/unit/po_ui/theme.rs"]
-mod unit_tests;
-#[cfg(test)]
 #[path = "../../../tests/regression/ui/integration/po_ui/theme/golden_tests.rs"]
 mod integration_tests;
+#[cfg(test)]
+#[path = "../../../tests/regression/ui/unit/po_ui/theme.rs"]
+mod unit_tests;

@@ -689,8 +689,8 @@ pub(crate) fn read_budget(path: &str, workspace: &Workspace) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/editor/unit/po_file_bench/documents/resource_tests.rs"]
-mod unit_tests;
-#[cfg(test)]
 #[path = "../../../../tests/regression/editor/integration/po_file_bench/documents/tests.rs"]
 mod integration_tests;
+#[cfg(test)]
+#[path = "../../../../tests/regression/editor/unit/po_file_bench/documents/resource_tests.rs"]
+mod unit_tests;

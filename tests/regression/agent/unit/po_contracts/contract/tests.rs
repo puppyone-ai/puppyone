@@ -43,8 +43,10 @@ fn public_constants_and_typed_operations_match_the_executed_typescript_contract(
         AGENT_SESSION_OPEN_ERROR_CODES, agent_readiness_codes,
     };
     use super::protocol::AgentOperation;
-    let oracle: Value =
-        serde_json::from_str(include_str!("../../../../../../fixtures/test-parity-oracle.json")).unwrap();
+    let oracle: Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/test-parity-oracle.json"
+    ))
+    .unwrap();
     let contract = &oracle["agentContract"];
     assert_eq!(json!(AGENT_EVENT_TYPES), contract["eventTypes"]);
     assert_eq!(json!(agent_readiness_codes()), contract["readinessCodes"]);
