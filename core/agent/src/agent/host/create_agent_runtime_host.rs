@@ -93,5 +93,5 @@ pub fn create_agent_runtime_host(
 }
 
 #[cfg(test)]
-#[path = "create_agent_runtime_host_tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/host/create_agent_runtime_host_tests.rs"]
 mod unit_tests;

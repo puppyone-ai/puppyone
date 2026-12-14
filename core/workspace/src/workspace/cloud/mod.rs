@@ -22,7 +22,7 @@ pub mod open_link;
 pub mod opening;
 pub use agent_compute_api as personal_agent;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/tests.rs"]
 mod integration_tests;
 pub mod presence;
 pub mod pricing;

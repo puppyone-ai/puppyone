@@ -12,7 +12,7 @@ pub(crate) mod highlight;
 mod inline;
 mod inline_images;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/integration/po_app/ui/markdown/tests.rs"]
 mod integration_tests;
 mod math;
 pub(crate) mod media;

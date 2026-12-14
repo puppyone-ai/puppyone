@@ -21,8 +21,12 @@ mod integration_tests {
     use super::*;
 
     #[cfg(unix)]
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/storage/attachment_tests.rs"]
     mod attachment_tests;
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/storage/cache_tests.rs"]
     mod cache_tests;
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/storage/chat_record_tests.rs"]
     mod chat_record_tests;
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/storage/persistence_tests.rs"]
     mod persistence_tests;
 }

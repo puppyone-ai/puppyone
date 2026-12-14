@@ -24,3 +24,7 @@ tempfile = "3"
 
 [dev-dependencies]
 wat = "1"
+
+[[test]]
+name = "integration_agent_view"
+path = "../../tests/regression/ui/integration/po_ui_templates/integration_agent_view.rs"

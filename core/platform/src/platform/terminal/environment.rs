@@ -197,9 +197,9 @@ pub(super) fn prepend_paths(environment: &mut Environment, entries: &[String], p
 }
 
 #[cfg(test)]
-#[path = "environment/tests.rs"]
+#[path = "../../../../../tests/regression/terminal/unit/po_platform/terminal/environment/tests.rs"]
 mod unit_tests;
 
 #[cfg(all(test, target_os = "macos"))]
-#[path = "environment/pty_tests.rs"]
+#[path = "../../../../../tests/regression/terminal/integration/po_platform/terminal/environment/pty_tests.rs"]
 mod integration_tests;

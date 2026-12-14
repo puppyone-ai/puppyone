@@ -13,5 +13,6 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../tests/regression/agent/integration/po_agent/tooling/installation/tests.rs"]
     mod tests;
 }

@@ -16,7 +16,7 @@ from source_identity import source_hashes, verify_source_receipt
 
 ROOT = verify.ROOT
 OUT = verify.OUT
-RELEASE = ('release', 'editor-frames')
+RELEASE = ('release',)
 ALL = tuple(check[0] for check in verify.CHECKS)
 SECTIONS = {
     'native': tuple(name for name in ALL if name not in (*RELEASE, 'workspace-tests')),
@@ -73,12 +73,18 @@ def run_section(name):
                  'sourceUnchangedDuringVerification': True, 'releaseBinarySha256': binary_hash})
 
 
-def combine(parts, expected, hashes, *, full):
+def combine(parts, expected, hashes, *, full, prior=None):
     required = set(SECTIONS) if full else {'native', 'workspace'}
     require(set(parts) == required, 'unexpected or missing sections')
     checked = {}
+    imported = set()
+    if prior:
+        require(full and prior['mode'] in ('full', 'regression') and prior['run'].isdigit(),
+                'invalid prior evidence')
+        imported = required if prior['mode'] == 'full' else {'native', 'workspace'}
     for name, part in parts.items():
-        require(part.get('section') == name and all(part.get(k) == v for k, v in expected.items()),
+        origin = dict(expected, runId=prior['run']) if name in imported else expected
+        require(part.get('section') == name and all(part.get(k) == v for k, v in origin.items()),
                 f'{name}: wrong section, commit or workflow run')
         require(part.get('passed') is True and part.get('sourceUnchangedDuringVerification') is True
                 and part.get('sourceHashes') == hashes and hashes, f'{name}: invalid source receipt')
@@ -95,6 +101,7 @@ def combine(parts, expected, hashes, *, full):
     return {**expected, 'framework': 'gpui-kit 0.8.0 / gpui-pre 0.3.9', 'passed': True,
             'verifiedAt': datetime.now(timezone.utc).isoformat(), 'platform': parts['native']['platform'],
             'implementation': 'Rust desktop CI with per-section source verification',
+            'sectionRuns': {name: part['runId'] for name, part in parts.items()},
             'checks': [checked[key] for key in ALL if key in checked], 'skipped': skipped,
             'sourceUnchangedDuringVerification': True, 'sourceHashes': hashes,
             'releaseBinarySha256': digest}
@@ -111,18 +118,23 @@ def validate_candidate(receipt, run_id):
             'missing release binary checksum')
 
 
-def join(full):
-    result = OUT / 'result.json'
-    result.unlink(missing_ok=True)
-    parts = {p.name.removesuffix('-section.json'): json.loads(p.read_text(encoding='utf-8'))
-             for p in OUT.glob('*-section.json')}
-    report = combine(parts, context(), source_hashes(), full=full)
-    workspace = json.loads((ROOT / 'artifacts/workspace-tests/result.json').read_text(encoding='utf-8'))
+def validate_workspace(workspace):
     verify_source_receipt(workspace)
     rows = workspace['checks']
     require([r['name'] for r in rows] == workspace_tests.expected_check_names()
             and all(r['exit'] == 0 and r['passed'] is True and r['passedTests'] > 0 for r in rows),
             'failed or incomplete workspace tests')
+    return rows
+
+
+def join(full, prior=None):
+    result = OUT / 'result.json'
+    result.unlink(missing_ok=True)
+    parts = {p.name.removesuffix('-section.json'): json.loads(p.read_text(encoding='utf-8'))
+             for p in OUT.glob('*-section.json')}
+    report = combine(parts, context(), source_hashes(), full=full, prior=prior)
+    workspace = json.loads((ROOT / 'artifacts/workspace-tests/result.json').read_text(encoding='utf-8'))
+    rows = validate_workspace(workspace)
     checks = report['checks']
     write(OUT / 'summary.json', {'complete': True, 'passed': True, 'checks': checks,
                                 'skipped': report['skipped'], 'dependencyProblems': [],
@@ -131,6 +143,8 @@ def join(full):
     lines = [f"Verified {len(checks)} checks for {report['baseCommit']}", '',
              '| Check | Seconds |', '| --- | ---: |']
     lines += [f"| {r['name']} | {r['seconds']} |" for r in checks]
+    if prior:
+        lines += ['', f"Reused {prior['mode']} evidence from qubits push {prior['run']}. Times above include prior work."]
     lines += ['', '| Workspace test group | Tests passed | Seconds (including builds) |', '| --- | ---: | ---: |']
     lines += [f"| {r['name']} | {r['passedTests']} | {r['seconds']} |" for r in rows]
     print('\n'.join(lines))
@@ -145,6 +159,12 @@ if __name__ == '__main__':
     parser.add_argument('--full', action='store_true')
     args = parser.parse_args()
     if args.section == 'join':
-        join(args.full)
+        mode = os.environ.get('PRIOR_MODE')
+        prior = None
+        if mode:
+            require(os.environ.get('GITHUB_EVENT_NAME') == 'push' and
+                    os.environ.get('GITHUB_REF') == 'refs/heads/main', 'invalid promotion branch')
+            prior = dict(mode=mode, run=os.environ['PRIOR_RUN'])
+        join(args.full, prior)
     else:
         run_section(args.section)

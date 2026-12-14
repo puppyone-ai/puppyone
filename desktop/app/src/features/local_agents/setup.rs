@@ -1419,5 +1419,5 @@ impl Render for ActivationDialog {
 }
 
 #[cfg(test)]
-#[path = "setup/tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/po_app/local_agents/setup/tests.rs"]
 mod integration_tests;

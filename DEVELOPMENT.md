@@ -152,14 +152,13 @@ The desktop app has no server to deploy. For it, "build → sign → users auto-
       │ open a PR into qubits
       ▼
 ======================================================================================
-②  PR checks (automatic): the Linux fast gate and macOS acceptance run in parallel;
-    Build is green only when both pass. When code changes, Windows, Linux and macOS
-    each compile it and run strict clippy
+②  The fast gate selects the changed platforms and crates.
+    Build requires all selected jobs to pass.
 ======================================================================================
       │ all green: merge into qubits
       ▼
 ======================================================================================
-③  qubits is checked again (automatic): the same checks, on the merged code
+③  qubits runs the affected products’ regression suites on the merged commit
 ======================================================================================
       │ green: a maintainer runs "Desktop Internal Release"
       ▼
@@ -186,9 +185,10 @@ Workflow files live in `.github/workflows/`.
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits`, `main` or `release/**` | The fast gate checks architecture, layout and tooling. macOS native checks and workspace tests run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
-| `rust-cross-platform.yml` | Called once by desktop acceptance or dispatched separately | One Windows job and one Linux job run workspace checks, strict Clippy and tests. Windows also runs Host and WebView2 probes. Full runs, standalone runs and PRs labelled `ci:packages` test NSIS and the two Linux distributions. |
-| `rust-editor-gates.yml` | Editor changes, full acceptance or manual dispatch | Measures frame costs for editor changes. During full acceptance the release section measures frames and the editor workflow runs the Markdown fuzz test. |
+| `rust-tests.yml` | PRs, pushes to integration and release branches, nightly and manual runs | Always emit Build. Run affected PR tests, validate macOS regression sections on pushes, and assemble release evidence for desktop candidates. |
+| `rust-cross-platform.yml` | Selected by the planner or triggered manually | Windows and Linux checks. Windows installation runs for candidates and installer changes. Linux packaging runs nightly, on package changes, on request or with the `ci:packages` PR label. |
+| `mobile-tests.yml` | Selected PRs, integration pushes, nightly or manual runs | Route iOS, Android and the shared mobile Rust checks. Push results stay separate from the desktop release workflow. |
+| `rust-editor-gates.yml` | Nightly on qubits or manual | Measure frame costs and run long Markdown fuzzing independently. |
 | `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch after a successful push run for the same branch and commit | Validates the source receipt. Publishing requires the full plan and both platform builds. |
 | `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promotes the given internal build to a stable release: macOS signing and notarization, Windows packaging, upload to the update feed. Signing runs in the `desktop-signing` environment and needs the owner's approval |
 | `desktop-update-feed-monitor.yml` | Every 6 hours | Checks that the update feed is correct, so users can get the latest stable release |
@@ -197,7 +197,17 @@ Workflow files live in `.github/workflows/`.
 
 Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` and `release/**` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
 
-The full plan adds release compilation, frame budgets, Markdown fuzzing and package installation tests. Re-run a failed job in the same run to reuse successful sections. The Chat and Windows installer jobs validate the test executable against its digest, platform, commit and run before executing it. Their test binaries are retained for three days. If those artifacts expire, rerun the producer first. Workspace tests use plain Cargo with native probes and a separate debug dependency cache.
+The desktop candidate plan includes release compilation and Windows installer checks. It retains
+macOS native tests, Windows probes and the ordinary workspace regression suites. Editor budgets and
+long fuzz runs are independent. Rerun failed jobs in the same workflow run while its artifacts remain available.
+The native job builds and runs the capture-enabled Chat binary on one runner.
+
+For a push to main, the planner can reuse the latest successful qubits push for the exact same SHA.
+It verifies the repository, run, check inventory, workspace results and input hashes against a fresh checkout.
+A partial receipt supplies the native and workspace sections. Windows checks and the release section still run.
+A full receipt supplies the complete desktop result. The new receipt records each section's original run.
+Missing evidence, changed commits or mismatches trigger fresh acceptance.
+Each new package still undergoes its own archive or installation checks before publication.
 
 Only a successful join writes `rust-macos-acceptance`. It compares every section against the fresh source checkout, checks the complete test inventory and verifies every workspace shard and exact native test. Regular CI, release CI and local `python3 tools/verify.py` skip coverage measurement and thresholds. See [TESTING.md](TESTING.md) for the optional report.
 
@@ -205,7 +215,7 @@ Only a successful join writes `rust-macos-acceptance`. It compares every section
 
 ```bash
 cargo run                                        # build and open PuppyOne
-python3 tools/verify.py --layer architecture     # fast gate: architecture, test layout, fmt, clippy
+python3 tools/verify.py --layer architecture     # architecture, layout and tooling
 cargo test --locked --workspace -- unit_tests::  # unit tests; also component_tests:: and integration_tests::
 python3 tools/verify.py                          # full suite; CI's macOS acceptance runs this script
 python3 tools/preflight.py                       # for maintainers before a release: runs every release step that needs no secrets

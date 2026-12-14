@@ -15,7 +15,7 @@ mod fixture;
 mod item;
 mod presentation;
 #[cfg(test)]
-#[path = "tests/mod.rs"]
+#[path = "../../../../../tests/regression/chat/integration/po_app/tests/mod.rs"]
 mod integration_tests;
 mod ui;
 

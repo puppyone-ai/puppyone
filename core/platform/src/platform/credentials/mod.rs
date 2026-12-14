@@ -146,5 +146,5 @@ mod imp;
 pub mod memory;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/unit/po_platform/credentials/tests.rs"]
 mod unit_tests;

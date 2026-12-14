@@ -8,7 +8,7 @@
 //! - Derived conflict blocks, syntax highlights, fold regions, and passive
 //!   decorations are cached by document revision (`CE-03`).
 #[cfg(test)]
-#[path = "viewer_tests.rs"]
+#[path = "../../../../../../tests/regression/editor/component/po_file_bench/viewers/code/viewer_tests.rs"]
 mod component_tests;
 
 pub use crate::file_bench::{viewers::code::decorate, engines::view::plugins::conflicts};

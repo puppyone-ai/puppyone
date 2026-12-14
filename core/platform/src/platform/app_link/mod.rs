@@ -97,15 +97,5 @@ pub(crate) fn data_dir_token(data_dir: &Path) -> String {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn data_dir_token_is_stable_and_distinct() {
-        let a = data_dir_token(Path::new("/tmp/a"));
-        let b = data_dir_token(Path::new("/tmp/b"));
-        assert_eq!(a.len(), 24);
-        assert_ne!(a, b);
-    }
-}
+#[path = "../../../../../tests/regression/platform/unit/po_platform/app_link/mod.rs"]
+mod unit_tests;

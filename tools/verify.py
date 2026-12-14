@@ -4,8 +4,8 @@
 Every check runs, even after one fails, and the summary lists all failures
 with their logs. Checks run side by side in three lanes: quick read-only
 architecture/source checks share a small pool (`light`), Cargo build/test
-checks run one at a time (`cargo`), and timed frame benchmarks run last alone
-(`alone`).
+checks run one at a time (`cargo`). Timed benchmarks run separately with
+`--layer performance`.
 
     python3 tools/verify.py                       # full verification + receipt
     python3 tools/verify.py --layer architecture  # fast static/AST/layout gate
@@ -47,15 +47,14 @@ CHECKS = [
     ('provider-names', [PYTHON, '-B', 'tools/check-provider-names.py'], 'light', ()),
     ('editor-architecture', [PYTHON, '-B', 'tools/check-editor-architecture.py'], 'light', ()),
     ('assets', [PYTHON, '-B', 'tools/generate-assets-rs.py', '--check'], 'light', ()),
-    ('test-runner', [PYTHON, '-B', '-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_*.py'], 'light', ()),
-    ('release-tools', [PYTHON, '-B', '-m', 'unittest', 'discover', '-s', 'tools/release', '-p', 'test_*.py'], 'light', ()),
+    ('test-runner', [PYTHON, '-B', 'tools/run_python_tests.py', 'architecture'], 'light', ()),
+    ('release-tools', [PYTHON, '-B', 'tools/run_python_tests.py', 'release'], 'light', ()),
     ('clippy', [CARGO, 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'native-probes,live-tests,perf-bench', '--', '-D', 'warnings'], 'cargo', ()),
     ('viewer-pack', [PYTHON, '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
     ('filesystem-case-sensitivity', [PYTHON, '-B', 'tools/verify-filesystem-case-sensitivity.py'], 'cargo', ()),
     ('native-editor', [PYTHON, '-B', 'tools/verify-native-editor.py'], 'cargo', ()),
     ('workspace-tests', [PYTHON, '-B', 'tools/workspace_tests.py'], 'cargo', ()),
     ('release', [CARGO, 'build', '--locked', '--release'], 'cargo', ()),
-    ('editor-frames', [PYTHON, '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
 ]
 
 # Standalone per-layer Rust invocations exposed via `--layer <name>`.

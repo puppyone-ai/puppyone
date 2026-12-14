@@ -29,5 +29,5 @@ pub mod ui_state;
 pub mod view_model;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/chat/unit/po_client/domain/tests.rs"]
 mod unit_tests;

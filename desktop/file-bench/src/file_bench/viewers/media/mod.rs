@@ -511,5 +511,5 @@ impl Render for MediaView {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/editor/integration/po_file_bench/viewers/media/tests.rs"]
 mod integration_tests;

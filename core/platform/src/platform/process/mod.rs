@@ -982,5 +982,5 @@ pub fn spawn_sleep_for_test(seconds: u64) -> std::io::Result<std::process::Child
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/process/tests.rs"]
 mod integration_tests;

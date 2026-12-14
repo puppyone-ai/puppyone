@@ -162,5 +162,5 @@ pub fn resolve_terminal_launch_now(id: &str) -> AgentResult<TerminalAgentLaunch>
 }
 
 #[cfg(test)]
-#[path = "terminal_launch/tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/po_agent/host/terminal_launch/tests.rs"]
 mod integration_tests;

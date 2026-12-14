@@ -7,7 +7,7 @@ pub mod plan;
 pub mod state;
 pub mod syntax;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/features/mdx/tests.rs"]
 mod unit_tests;
 mod widget;
 

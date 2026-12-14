@@ -41,12 +41,5 @@ pub fn watch(listener: impl Fn(Event) + Send + Sync + 'static) -> bool {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod unit_tests {
-    use core::prelude::v1::test;
-
-    /// This Mac answers the registration (IOKit's root power domain).
-    #[test]
-    fn this_mac_tells_its_sleep_and_wake() {
-        assert!(super::watch(|_| {}));
-    }
-}
+#[path = "../../../../../tests/regression/platform/unit/po_platform/power/mod.rs"]
+mod unit_tests;

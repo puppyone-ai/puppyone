@@ -15,7 +15,7 @@ mod attachments;
 mod composer;
 mod history;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/agent_bench/tests.rs"]
 mod integration_tests;
 mod kernel;
 #[cfg(feature = "dev-capture")]

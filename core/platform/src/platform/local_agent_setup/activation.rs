@@ -1053,6 +1053,8 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../tests/regression/platform/integration/po_platform/local_agent_setup/activation/journal_tests.rs"]
     mod journal_tests;
+    #[path = "../../../../../../tests/regression/platform/integration/po_platform/local_agent_setup/activation/tests.rs"]
     mod tests;
 }

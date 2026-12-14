@@ -163,5 +163,5 @@ impl Render for DocksView {
     }
 }
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/docks/tests.rs"]
 mod component_tests;

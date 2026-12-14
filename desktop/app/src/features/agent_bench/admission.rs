@@ -122,5 +122,5 @@ impl AgentBench {
 }
 
 #[cfg(test)]
-#[path = "admission/tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/agent_bench/admission/tests.rs"]
 mod integration_tests;

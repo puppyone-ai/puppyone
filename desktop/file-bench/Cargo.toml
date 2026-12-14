@@ -88,17 +88,17 @@ perf-bench = ["po-contracts/perf-bench"]
 
 [[test]]
 name = "e2e_native_webview_stream"
-path = "tests/e2e_native_webview_stream.rs"
+path = "../../tests/regression/editor/native/po_file_bench/e2e_native_webview_stream.rs"
 required-features = ["native-probes"]
 
 [[test]]
 name = "e2e_native_webview_whiteboard"
-path = "tests/e2e_native_webview_whiteboard.rs"
+path = "../../tests/regression/editor/native/po_file_bench/e2e_native_webview_whiteboard.rs"
 required-features = ["native-probes"]
 
 [[test]]
 name = "e2e_native_webview_document_pages"
-path = "tests/e2e_native_webview_document_pages.rs"
+path = "../../tests/regression/editor/native/po_file_bench/e2e_native_webview_document_pages.rs"
 required-features = ["native-probes"]
 
 [[bin]]

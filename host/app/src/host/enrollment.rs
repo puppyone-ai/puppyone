@@ -154,5 +154,5 @@ fn enroll(
 }
 
 #[cfg(test)]
-#[path = "enrollment_tests.rs"]
+#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/enrollment_tests.rs"]
 mod integration_tests;

@@ -623,5 +623,5 @@ pub fn import_electron_preference(electron_root: &Path, root: &Path) -> io::Resu
 }
 
 #[cfg(test)]
-#[path = "service_tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/telemetry/service_tests.rs"]
 mod integration_tests;

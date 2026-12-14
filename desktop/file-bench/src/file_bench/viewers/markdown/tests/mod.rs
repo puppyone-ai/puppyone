@@ -17,6 +17,7 @@ mod unit_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/tests/math_acceptance.rs"]
     mod math_acceptance;
 }
 
@@ -25,36 +26,66 @@ mod component_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/block_acceptance.rs"]
     mod block_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/block_move_acceptance.rs"]
     mod block_move_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/clipboard_acceptance.rs"]
     mod clipboard_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/code_isolation_acceptance.rs"]
     mod code_isolation_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/composition_acceptance.rs"]
     mod composition_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/concurrent_edit_acceptance.rs"]
     mod concurrent_edit_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/core_interaction_acceptance.rs"]
     mod core_interaction_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/document_scope_acceptance.rs"]
     mod document_scope_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/editor_view_acceptance.rs"]
     mod editor_view_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/embed_runtime_acceptance.rs"]
     mod embed_runtime_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/hosted_asset_acceptance.rs"]
     mod hosted_asset_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/html_acceptance.rs"]
     mod html_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/html_fragment_targets_acceptance.rs"]
     mod html_fragment_targets_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/html_policy_acceptance.rs"]
     mod html_policy_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/html_presentation_acceptance.rs"]
     mod html_presentation_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/html_run_acceptance.rs"]
     mod html_run_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/inline_acceptance.rs"]
     mod inline_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/inline_html_acceptance.rs"]
     mod inline_html_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/inline_html_break_acceptance.rs"]
     mod inline_html_break_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/linked_image_acceptance.rs"]
     mod linked_image_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/mdx_acceptance.rs"]
     mod mdx_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/media_isolation_acceptance.rs"]
     mod media_isolation_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/projection_acceptance.rs"]
     mod projection_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/reference_refresh_acceptance.rs"]
     mod reference_refresh_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/render_budget_acceptance.rs"]
     mod render_budget_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/scale_and_resize_acceptance.rs"]
     mod scale_and_resize_acceptance;
     mod style_contracts;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/table_inline_acceptance.rs"]
     mod table_inline_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/table_interaction_acceptance.rs"]
     mod table_interaction_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/table_media_acceptance.rs"]
     mod table_media_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/component/po_file_bench/viewers/markdown/tests/table_viewport_acceptance.rs"]
     mod table_viewport_acceptance;
     mod viewport_stability;
 }
@@ -64,7 +95,9 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../../tests/regression/editor/integration/po_file_bench/viewers/markdown/tests/remote_image_proxy_acceptance.rs"]
     mod remote_image_proxy_acceptance;
+    #[path = "../../../../../../../tests/regression/editor/integration/po_file_bench/viewers/markdown/tests/svg_isolation_acceptance.rs"]
     mod svg_isolation_acceptance;
 }
 

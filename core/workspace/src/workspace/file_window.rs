@@ -7,7 +7,7 @@ use std::{
 };
 
 #[cfg(test)]
-#[path = "file_window_tests.rs"]
+#[path = "../../../../tests/regression/workspace/integration/po_workspace/file_window_tests.rs"]
 mod integration_tests;
 
 struct FileProvider {

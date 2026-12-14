@@ -13,7 +13,7 @@
 //! an install directory the caller names; `npx` and `uvx` entries run through
 //! the user's own `npx` / `uvx`.
 #[cfg(all(test, unix))]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/integration/po_providers/runtimes/acp_registry/tests.rs"]
 mod integration_tests;
 mod runtime_definition;
 

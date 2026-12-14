@@ -54,5 +54,5 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../tests/regression/workspace/unit/po_contracts/acp_agents/tests.rs"]
 mod unit_tests;

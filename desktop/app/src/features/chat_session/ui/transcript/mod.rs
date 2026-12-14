@@ -5,7 +5,7 @@ mod activity;
 mod activity_template;
 mod assistant_message;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/transcript/tests.rs"]
 mod component_tests;
 mod fade;
 mod jump_latest;
@@ -14,7 +14,7 @@ mod message_footer;
 mod message_layout;
 mod parts;
 #[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
-#[path = "tests/perf_bench.rs"]
+#[path = "../../../../../../../tests/performance/chat/bench/po_app/ui/transcript/tests/perf_bench.rs"]
 mod perf_bench_tests;
 mod scroll_state;
 mod stream;
