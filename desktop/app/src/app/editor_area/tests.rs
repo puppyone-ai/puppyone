@@ -1,34 +1,12 @@
 use super::*;
     use crate::{
-        app::{Shell, bind_keys},
+        app::{Shell, integration_tests::setup},
         documents::Intent,
         file_bench::workbench::runtime::Runtime,
         workspace::{Workspace, testing::Memory},
     };
     use core::prelude::v1::test;
     use std::sync::Arc;
-
-    fn setup_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            bind_keys(cx);
-            crate::ui::input::bind_keys(cx);
-            crate::file_bench::engines::view::bind_keys(cx);
-            crate::file_bench::viewers::csv::bind_keys(cx);
-            crate::file_bench::host::bind_keys(cx);
-        });
-        let mut content = None;
-        let (_, cx) = cx.add_window_view(|w, cx| {
-            let view = cx.new(|cx| Shell::new(w, cx));
-            content = Some(view.clone());
-            gpui_kit::base::Root::new(view, w, cx)
-        });
-        let view = content.unwrap();
-        cx.update(|w, cx| {
-            w.draw(cx).clear(cx);
-        });
-        (view, cx)
-    }
 
     fn settle(
         view: &Entity<Shell>,
@@ -56,7 +34,7 @@ use super::*;
     ) {
         let memory = Arc::new(Memory::new("memory://actor/project/"));
         let ws = Workspace::from_provider(memory.clone()).unwrap();
-        let (view, cx) = setup_shell(cx);
+        let (view, cx) = setup(cx);
         view.update_in(cx, |s, w, cx| {
             s.session.project.update(cx, |p, _| {
                 p.record.fixture = false;
@@ -116,7 +94,7 @@ use super::*;
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("mixed.md"), b"one\r\ntwo\nthree\r").unwrap();
         std::fs::write(folder.path().join("note.md"), b"alpha\nbeta\n").unwrap();
-        let (view, cx) = setup_shell(cx);
+        let (view, cx) = setup(cx);
         view.update(cx, |s, cx| {
             s.session.project.update(cx, |p, _| {
                 p.record.fixture = false;
@@ -219,7 +197,7 @@ use super::*;
         std::fs::write(&ext_a, "outside alpha\n").unwrap();
         std::fs::write(&ext_b, "outside beta\n").unwrap();
 
-        let (view, cx) = setup_shell(cx);
+        let (view, cx) = setup(cx);
         view.update(cx, |s, cx| {
             s.session.project.update(cx, |p, _| {
                 p.record.fixture = false;

@@ -322,6 +322,11 @@ fn live_import_preferences_refresh_marks_scan_apps_and_retire_hidden_requests(
         s.prefs.store.read(cx).loaded
     });
     shell.update_in(cx, |s, w, cx| {
+        // Replacing the test store also reset the Files homepage to the ADE default.
+        s.prefs.store.update(cx, |p, _| {
+            p.state.workspace_view = crate::features::settings::WorkspaceView::Files;
+        });
+        s.apply_appearance(w, cx);
         s.home.update(cx, |h, cx| {
             h.app_places = Some(app_folders::Places {
                 home: root.path().join("home"),
