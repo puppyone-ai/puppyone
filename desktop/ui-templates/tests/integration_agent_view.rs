@@ -89,9 +89,21 @@ fn sessions_are_read_only_and_action_is_bound_to_the_present_window() {
     data.active = None;
     assert!(scene.validate(&data).is_err());
 }
+
+fn template_worker() -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_puppyone-template"));
+    // The worker clears its environment, so LLVM writes its default profile in the cwd.
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE")
+        && let Some(dir) = std::path::Path::new(&profile).parent()
+        && dir.is_absolute()
+    {
+        command.current_dir(dir);
+    }
+    command
+}
+
 #[test]
 fn wasm_worker_fails_closed_without_imports_or_unbounded_resources() {
-    let worker = std::path::Path::new(env!("CARGO_BIN_EXE_puppyone-template"));
     for wat in [
         r#"(module (import "env" "host" (func)))"#,
         r#"(module (memory (export "memory") 8192))"#,
@@ -104,7 +116,7 @@ fn wasm_worker_fails_closed_without_imports_or_unbounded_resources() {
     ] {
         let bytes = wat::parse_str(wat).unwrap();
         let start = std::time::Instant::now();
-        assert!(live::evaluate(std::process::Command::new(worker), &bytes, &input()).is_err());
+        assert!(live::evaluate(template_worker(), &bytes, &input()).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }
@@ -200,11 +212,7 @@ fn drawing_and_local_state_stay_inside_the_view_budget() {
 
 #[test]
 fn ambiguous_rust_entries_are_classified_outside_the_desktop() {
-    let worker = || {
-        Ok(std::process::Command::new(env!(
-            "CARGO_BIN_EXE_puppyone-template"
-        )))
-    };
+    let worker = || Ok(template_worker());
     let theme = std::path::Path::new("theme.rs");
     let mut registry = po_ui_templates::source::Registry::default();
     assert!(
