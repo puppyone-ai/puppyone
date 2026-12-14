@@ -71,6 +71,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 
 /** A rounded group of rows on the grouped background. */
 @Composable
@@ -124,9 +127,9 @@ fun SettingsScreen(store: Store) {
             }
             GroupTitle("Tell me when")
             Group {
-                Toggle("An Agent finishes", store.notifyFinish) { store.notifyFinish = it }
-                Toggle("An Agent needs me", store.notifyNeedsMe) { store.notifyNeedsMe = it }
-                Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
+                Toggle("An Agent finishes", store.notifyFinish) { store.notifyFinish = it; store.syncPush() }
+                Toggle("An Agent needs me", store.notifyNeedsMe) { store.notifyNeedsMe = it; store.syncPush() }
+                if (store.isSample) Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
             }
             Spacer(Modifier.height(16.dp))
             Group {
@@ -172,9 +175,9 @@ fun ComputersScreen(store: Store) {
             }
             item { GroupHeader("Add") }
             item {
-                ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
+                if (store.capabilities.provisioning) ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
                     supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer) })
-                ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
+                if (store.isSample) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
                     supportingContent = { Text("Open PuppyOne on your Mac or PC") }, modifier = Modifier.clickable { store.push(Route.UseOwnComputer) })
             }
         }
@@ -194,21 +197,42 @@ fun NewComputerScreen(store: Store) {
     var name by remember { mutableStateOf("") }
     var size by remember { mutableStateOf(SIZES[0]) }
     var region by remember { mutableStateOf(REGIONS[0]) }
+    val scope = rememberCoroutineScope()
+    val operation = rememberSaveable(name, shape, color) { java.util.UUID.randomUUID().toString() }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         BackBar(store, { Text("New cloud computer") }) {
             Button({
-                val id = store.createComputer(name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }, shape, color, size, region)
-                store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
-                store.push(Route.ComputerR(id))
-            }, Modifier.padding(end = 8.dp)) { Text("Create") }
+                if (busy) return@Button
+                busy = true
+                error = null
+                val label = name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }
+                val intentShape = shape
+                val intentColor = color
+                scope.launch {
+                    try {
+                        val id = store.provision(label, intentShape, intentColor, size, region, operation)
+                        if (store.signedIn && store.computer(id) != null) {
+                            store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
+                            store.push(Route.ComputerR(id))
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "Could not create computer. Try again." }
+                    finally { busy = false }
+                }
+            }, Modifier.padding(end = 8.dp), enabled = !busy && store.capabilities.provisioning) { Text(if (busy) "Creating…" else "Create") }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
             LookPicker(store, shape, color, { shape = it }, { color = it })
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
-            Pick("Size", size, SIZES) { size = it }
-            Pick("Region", region, REGIONS) { region = it }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (store.capabilities.sizeAndRegion) {
+                Pick("Size", size, SIZES) { size = it }
+                Pick("Region", region, REGIONS) { region = it }
+            }
             Text("Uses your plan’s credits while it’s awake; asleep it costs nothing.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
         }

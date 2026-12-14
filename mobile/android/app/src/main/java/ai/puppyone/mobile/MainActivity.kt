@@ -80,10 +80,15 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         store.sync()
+        if (store.core != null) MobilePush.register(store)
     }
 
     override fun onStart() {
-        super.onStart(); store.foreground = true; store.sync()
+        super.onStart()
+        store.foreground = true
+        store.sync()
+        store.reload()
+        if (store.core != null) MobilePush.register(store)
     }
     override fun onStop() { super.onStop(); store.foreground = false }
 
@@ -93,6 +98,7 @@ class MainActivity : ComponentActivity() {
             store.push(Route.NewChatR())
             return
         }
+        if (intent?.getStringExtra("kind") == "agent-update") store.reload()
         val id = intent?.getStringExtra("chat") ?: return
         intent.removeExtra("chat")
         if (store.chat(id) == null) return

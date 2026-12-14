@@ -147,8 +147,8 @@ fun ChatScreen(store: Store, id: String) {
                 Box {
                     IconButton({ menu = true }) { Sym(R.drawable.ms_more_vert) }
                     DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Sym(R.drawable.ms_drive_file_rename_outline) })
-                        DropdownMenuItem({ Text("Open terminal") }, { menu = false; store.push(Route.TerminalR(c.id, ch.f)) },
+                        if (store.capabilities.chatEditing) DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Sym(R.drawable.ms_drive_file_rename_outline) })
+                        if (store.capabilities.terminal) DropdownMenuItem({ Text("Open terminal") }, { menu = false; store.push(Route.TerminalR(c.id, ch.f)) },
                             leadingIcon = { Sym(R.drawable.ms_terminal) }, enabled = c.status.isUp)
                         DropdownMenuItem({ Text("Show in Files") }, {
                             menu = false
@@ -160,8 +160,8 @@ fun ChatScreen(store: Store, id: String) {
                             menu = false
                             scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("chat", "https://puppyone.ai/c/${ch.id}"))) }
                         }, leadingIcon = { Sym(R.drawable.ms_link) })
-                        HorizontalDivider()
-                        DropdownMenuItem({ Text("Delete") }, { menu = false; deleting = true }, leadingIcon = { Sym(R.drawable.ms_delete) })
+                        if (store.capabilities.chatEditing) HorizontalDivider()
+                        if (store.capabilities.chatEditing) DropdownMenuItem({ Text("Delete") }, { menu = false; deleting = true }, leadingIcon = { Sym(R.drawable.ms_delete) })
                     }
                 }
             },
@@ -216,11 +216,11 @@ fun ChatScreen(store: Store, id: String) {
                     modifier = Modifier.padding(vertical = 16.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(14.dp))
                 Text(ask.d, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(24.dp))
-                Button({ store.decide(ch.id, Decision.ONCE) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Allow once") }
+                Button({ store.decide(ch.id, Decision.ONCE, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Allow once") }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton({ store.decide(ch.id, Decision.ALWAYS) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Always allow") }
+                if (ch.canAllowAlways) OutlinedButton({ store.decide(ch.id, Decision.ALWAYS, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Always allow") }
                 Spacer(Modifier.height(8.dp))
-                TextButton({ store.decide(ch.id, Decision.DENY) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Deny") }
+                TextButton({ store.decide(ch.id, Decision.DENY, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Deny") }
             }
         }
     }
@@ -338,9 +338,9 @@ private fun Composer(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 6, modifier = Modifier.fillMaxWidth())
                 }
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(attach, Modifier.size(40.dp)) { Sym(R.drawable.ms_add) }
+                    if (store.capabilities.attachments) IconButton(attach, Modifier.size(40.dp)) { Sym(R.drawable.ms_add) }
                     Spacer(Modifier.weight(1f))
-                    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = pickAgent).padding(horizontal = 8.dp, vertical = 8.dp),
+                    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !working && ch.st != ChatState.APPROVAL, onClick = pickAgent).padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AgentMark(ch.agent, 18.dp)
                         Text(ch.agent.label, style = MaterialTheme.typography.labelLarge)
@@ -410,7 +410,8 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                     }
                 }
             } else {
-                ListItem(
+                val pinned = ch.sessionId != null || !ch.id.startsWith("new-") || ch.turns.isNotEmpty()
+                if (!pinned || ch.agent == Agent.PUPPY) ListItem(
                     headlineContent = { Text(Agent.PUPPY.label) },
                     leadingContent = { AgentMark(Agent.PUPPY, 24.dp) },
                     trailingContent = { RadioButton(ch.agent == Agent.PUPPY, { store.setAgent(ch.id, Agent.PUPPY, null, null) }) },
@@ -419,6 +420,7 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                 if (info != null && !info.unsupported) {
                     info.clis.forEach { cli ->
                         val a = Agent.of(agentKey(cli.id))
+                        if (pinned && a != ch.agent) return@forEach
                         ListItem(
                             headlineContent = { Text(cli.label) },
                             supportingContent = if (!cli.loggedIn) ({ Text("Sign in required") }) else null,
@@ -452,19 +454,8 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                             )
                         }
                     }
-                    ListItem(
-                        headlineContent = { Text("Sign out ${selectedCli.label}", color = MaterialTheme.colorScheme.error) },
-                        leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
-                        modifier = Modifier.clickable { store.logoutCli(ch.c, selectedCli.id) },
-                    )
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            ListItem(
-                headlineContent = { Text("Ask before running commands") },
-                supportingContent = { Text("Commands that change things outside the folder (push, delete, install) wait for you.") },
-                trailingContent = { Switch(store.askBeforeCommands, { store.askBeforeCommands = it }) },
-            )
         }
     }
 }

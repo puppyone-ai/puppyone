@@ -76,7 +76,7 @@ class ScreenFeed(val cid: String) {
     @Volatile private var live: LiveScreen? = null
     private var users = 0
     private val main = Handler(Looper.getMainLooper())
-    private val decode = Executors.newSingleThreadExecutor()
+    private companion object { val decode = Executors.newSingleThreadExecutor() }
 
     fun attach(core: Mobile) {
         users += 1
@@ -108,7 +108,12 @@ class ScreenFeed(val cid: String) {
             // RGBA, as `ARGB_8888` lays its bytes out.
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(f.pixels)) }
             val img = bmp.asImageBitmap()
-            main.post { image = img; if (width != w) width = w; if (height != h) height = h }
+            main.post {
+                if (live !== l) return@post
+                image = img
+                if (width != w) width = w
+                if (height != h) height = h
+            }
         }
     }
 
@@ -129,7 +134,8 @@ class ScreenFeed(val cid: String) {
 @Composable
 fun LiveScreenView(store: Store, cid: String, modifier: Modifier = Modifier, interactive: Boolean = false, compact: Boolean = false) {
     val feed = store.screen(cid)
-    DisposableEffect(cid) {
+    // The compact pill is a passive observer, never a request to wake compute.
+    if (!compact) DisposableEffect(feed) {
         store.core?.let { feed.attach(it) }
         onDispose { feed.detach() }
     }

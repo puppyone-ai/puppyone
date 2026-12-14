@@ -28,6 +28,7 @@ import org.junit.Test
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
 import uniffi.po_mobile.ComputerInfo
+import uniffi.po_mobile.ComputeStatus
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.SessionInfo
 import uniffi.po_mobile.StepInfo
@@ -166,7 +167,7 @@ class ModelsTest {
 
         val comp = Computer.of(
             ComputerInfo(
-                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD,
+                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD, compute = ComputeStatus.ASLEEP,
                 shape = "nextcube", color = "#5D7D9C", spaceId = "sp-1",
                 spaceName = "Personal", updatedMs = 1_700_000_000_000L,
                 canRename = true, canDelete = true,
@@ -174,16 +175,17 @@ class ModelsTest {
         )
         assertTrue(comp.isCloud)
         assertEquals("Personal", comp.space)
-        assertEquals(Status.ONLINE, comp.status)
+        assertEquals(Status.ASLEEP, comp.status)
 
         val device = Computer.of(
             ComputerInfo(
-                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE,
+                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE, compute = ComputeStatus.UNKNOWN,
                 shape = "macbook", color = "#5F6670", spaceId = null,
                 spaceName = null, updatedMs = null, canRename = false, canDelete = false,
             ),
         )
         assertFalse(device.isCloud)
+        assertEquals(Status.UNKNOWN, device.status)
 
         val chat = Chat.of(
             SessionInfo(

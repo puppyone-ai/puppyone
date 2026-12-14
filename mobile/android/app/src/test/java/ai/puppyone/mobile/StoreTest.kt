@@ -1,6 +1,7 @@
 package ai.puppyone.mobile
 
 import ai.puppyone.mobile.model.Agent
+import ai.puppyone.mobile.model.Backend
 import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Decision
 import ai.puppyone.mobile.model.Route
@@ -54,6 +55,18 @@ class StoreTest {
         `when`(ctx.assets).thenReturn(assets)
         `when`(ctx.checkSelfPermission(anyString())).thenReturn(PackageManager.PERMISSION_DENIED)
         return Store.sample(ctx)
+    }
+
+    @Test
+    fun missingCoreCannotAdvertiseSampleCapabilities() {
+        val caps = Backend.CoreBackend(null).capabilities
+        assertFalse(caps.provisioning)
+        assertFalse(caps.computerAdmin)
+        assertFalse(caps.terminal)
+        assertFalse(caps.attachments)
+        assertFalse(caps.chatEditing)
+        assertFalse(caps.sizeAndRegion)
+        assertTrue(Backend.Sample.capabilities.provisioning)
     }
 
     @Test

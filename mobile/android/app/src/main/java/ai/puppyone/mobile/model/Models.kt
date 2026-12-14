@@ -19,7 +19,7 @@ enum class Agent(val key: String, val label: String, val models: List<String>, v
 }
 
 enum class Status(val label: String) {
-    RUNNING("Running"), ONLINE("Online"), ASLEEP("Asleep"), OFFLINE("Offline"),
+    UNKNOWN("Status unavailable"), RUNNING("Running"), ONLINE("Online"), ASLEEP("Asleep"), OFFLINE("Offline"),
     WAKING("Waking…"), RESTARTING("Restarting…"), CREATING("Setting up…");
 
     val isUp get() = this == RUNNING || this == ONLINE

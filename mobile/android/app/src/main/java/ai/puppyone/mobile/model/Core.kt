@@ -23,6 +23,7 @@ import uniffi.po_mobile.AgentsEvents
 import uniffi.po_mobile.ChatEvents
 import uniffi.po_mobile.Change
 import uniffi.po_mobile.ComputerInfo
+import uniffi.po_mobile.ComputeStatus
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileEvents
@@ -126,7 +127,12 @@ class KeystoreStore(ctx: Context) : SecureStore {
 
 fun Computer.Companion.of(v: ComputerInfo) = Computer(
     id = v.id, name = v.name, shape = v.shape, color = v.color, kind = if (v.kind == ComputerKind.CLOUD) "cloud" else "local",
-    status = Status.ONLINE, size = null, region = null, hw = null, seen = null, folders = emptyList(),
+    status = when (v.compute) {
+        ComputeStatus.RUNNING -> Status.RUNNING
+        ComputeStatus.WAKING -> Status.WAKING
+        ComputeStatus.ASLEEP -> Status.ASLEEP
+        ComputeStatus.UNKNOWN -> Status.UNKNOWN
+    }, size = null, region = null, hw = null, seen = null, folders = emptyList(),
     space = v.spaceName, updated = v.updatedMs,
 )
 

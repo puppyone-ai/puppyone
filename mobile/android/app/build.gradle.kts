@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Public Firebase app identifiers (not server credentials). Builds without a
+// Firebase project remain usable locally, including the offline test build.
+val firebase = mapOf(
+    "google_app_id" to "PUPPYONE_FCM_APP_ID",
+    "google_api_key" to "PUPPYONE_FCM_API_KEY",
+    "gcm_defaultSenderId" to "PUPPYONE_FCM_SENDER_ID",
+    "project_id" to "PUPPYONE_FCM_PROJECT_ID",
+).mapValues { providers.environmentVariable(it.value).orNull.orEmpty() }
+val pushEnabled = firebase.values.all { it.isNotEmpty() }
+require(pushEnabled || firebase.values.all { it.isEmpty() }) { "Incomplete FCM configuration" }
+
 android {
     namespace = "ai.puppyone.mobile"
     compileSdk {
@@ -11,6 +22,8 @@ android {
 
     defaultConfig {
         applicationId = "ai.puppyone.mobile"
+        manifestPlaceholders["mobilePushEnabled"] = pushEnabled.toString()
+        if (pushEnabled) firebase.forEach { (key, value) -> resValue("string", key, value) }
         minSdk = 31
         targetSdk = 36
         versionCode = 1
@@ -31,10 +44,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    sourceSets["main"].apply {
+        kotlin.directories.add(if (pushEnabled) "src/push/java" else "src/noPush/java")
+    }
+    buildFeatures {
+        compose = true
+        resValues = true
+    }
 }
 
 dependencies {
+    if (pushEnabled) implementation("com.google.firebase:firebase-messaging:25.0.1")
     val bom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(bom)
     implementation("androidx.compose.material3:material3:1.5.0")

@@ -221,7 +221,7 @@ fun ChatItem(store: Store, ch: Chat, dim: Boolean = false) {
     Box {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .combinedClickable(onClick = { store.push(Route.ChatR(ch.id)) }, onLongClick = { menu = true })
+                .combinedClickable(onClick = { store.push(Route.ChatR(ch.id)) }, onLongClick = { if (store.capabilities.chatEditing) menu = true })
                 .padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -306,8 +306,8 @@ private fun EmptyComputers(store: Store) {
         Text("Where should your Agents work?", style = MaterialTheme.typography.titleLarge)
         Text("Pick one. You can add more later.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
-        Button({ store.push(Route.NewComputer) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
-        OutlinedButton({ store.push(Route.UseOwnComputer) }, Modifier.fillMaxWidth()) { Text("Your own computer") }
+        if (store.capabilities.provisioning) Button({ store.push(Route.NewComputer) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
+        if (store.isSample) OutlinedButton({ store.push(Route.UseOwnComputer) }, Modifier.fillMaxWidth()) { Text("Your own computer") }
     }
 }
 

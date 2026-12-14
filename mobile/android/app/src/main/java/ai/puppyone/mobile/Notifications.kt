@@ -15,11 +15,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.net.Uri
 
 /**
  * While an Agent works: an Android 16 Live Update (a promoted ongoing notification; its chip sits in the status bar
  * with a running clock). When it needs you: a heads-up notification with Allow once / Deny right on it.
- * Posted locally while the app runs; a real backend would send them through FCM.
+ * Only a locally verified request has actions. Remote push carries a generic hint only.
  */
 object Notifications {
     private const val WORK = "work"
@@ -42,10 +43,17 @@ object Notifications {
         PendingIntent.getActivity(ctx, chatId.hashCode(), Intent(ctx, MainActivity::class.java).putExtra("chat", chatId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    private fun decision(ctx: Context, chatId: String, d: Decision): PendingIntent =
+    private fun decision(ctx: Context, chatId: String, requestId: String, d: Decision): PendingIntent =
         PendingIntent.getBroadcast(ctx, (chatId + d.name).hashCode(),
-            Intent(ctx, ApprovalReceiver::class.java).putExtra("chat", chatId).putExtra("decision", d.name),
+            Intent(ctx, ApprovalReceiver::class.java)
+                .setData(Uri.Builder().scheme("puppyone-approval").appendPath(chatId).appendPath(requestId).appendPath(d.name).build())
+                .putExtra("chat", chatId).putExtra("request", requestId).putExtra("decision", d.name),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    fun clear(ctx: Context) {
+        last.clear()
+        ctx.getSystemService(NotificationManager::class.java).cancelAll()
+    }
 
     fun sync(ctx: Context, store: Store) {
         if (!allowed(ctx)) return
@@ -80,7 +88,8 @@ object Notifications {
                 }
                 ChatState.APPROVAL -> {
                     val ask = turn?.ask ?: continue
-                    val key = "a|${ask.cmd}"
+                    val request = ch.approvalId ?: continue
+                    val key = "a|$request|${ask.cmd}|${store.notifyNeedsMe}"
                     if (last[ch.id] == key) continue
                     last[ch.id] = key
                     nm.cancel(id)
@@ -94,8 +103,8 @@ object Notifications {
                         .setCategory(Notification.CATEGORY_CALL)
                         .setContentIntent(open(ctx, ch.id))
                         .setAutoCancel(true)
-                        .addAction(Notification.Action.Builder(null, "Allow once", decision(ctx, ch.id, Decision.ONCE)).build())
-                        .addAction(Notification.Action.Builder(null, "Deny", decision(ctx, ch.id, Decision.DENY)).build())
+                        .addAction(Notification.Action.Builder(null, "Allow once", decision(ctx, ch.id, request, Decision.ONCE)).build())
+                        .addAction(Notification.Action.Builder(null, "Deny", decision(ctx, ch.id, request, Decision.DENY)).build())
                         .build())
                 }
                 else -> if (last.remove(ch.id) != null) nm.cancel(id)
@@ -123,8 +132,10 @@ object Notifications {
 class ApprovalReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val chat = intent.getStringExtra("chat") ?: return
-        val d = Decision.valueOf(intent.getStringExtra("decision") ?: return)
-        ctx.getSystemService(NotificationManager::class.java).cancel(chat.hashCode())
-        Store.get(ctx).decide(chat, d)
+        val request = intent.getStringExtra("request") ?: return
+        val d = Decision.entries.firstOrNull { it.name == intent.getStringExtra("decision") } ?: return
+        val store = Store.get(ctx)
+        if (store.chat(chat)?.approvalId != request) return
+        store.decide(chat, d, request)
     }
 }
