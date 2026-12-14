@@ -959,6 +959,7 @@
   "settings.templates.open": "소스 열기",
   "settings.templates.packages": "결과 폴더",
   "settings.templates.preview": "실시간 미리보기",
+  "settings.templates.trust": "미리 보기를 중지할 때까지 저장할 때마다 이 폴더의 Rust 코드를 컴파일하고 실행합니다. 계정 권한으로 파일에 접근할 수 있습니다. 코드와 편집자를 신뢰하는 경우에만 시작하세요.",
   "settings.templates.start": "미리보기 시작",
   "settings.templates.stop": "중지",
   "settings.templates.apply": "템플릿 적용",

@@ -959,6 +959,7 @@
   "settings.templates.open": "ソースを開く",
   "settings.templates.packages": "出力先を開く",
   "settings.templates.preview": "ライブプレビュー",
+  "settings.templates.trust": "プレビューを停止するまで、保存するたびにこのフォルダの Rust コードをコンパイルして実行します。あなたの権限でファイルにアクセスできる場合があります。コードと編集者の両方を信頼できる場合のみ開始してください。",
   "settings.templates.start": "プレビュー開始",
   "settings.templates.stop": "停止",
   "settings.templates.apply": "適用",

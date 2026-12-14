@@ -959,6 +959,7 @@
   "settings.templates.open": "Abrir código",
   "settings.templates.packages": "Resultados",
   "settings.templates.preview": "Prévia ao vivo",
+  "settings.templates.trust": "Até você parar a prévia, o código Rust desta pasta será compilado e executado a cada alteração salva. Ele pode acessar arquivos com suas permissões. Inicie apenas se confiar no código e em quem o edita.",
   "settings.templates.start": "Iniciar prévia",
   "settings.templates.stop": "Parar",
   "settings.templates.apply": "Usar modelo",

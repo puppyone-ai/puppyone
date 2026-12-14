@@ -168,17 +168,36 @@ impl SettingsWorkspaceSurface {
                         }),
                 )
             })
-            .child(button(action).on_click(move |_, _, cx| {
-                start.update(cx, |s, cx| {
-                    if running {
-                        s.stop_preview(cx);
-                    } else if status == Status::Missing {
-                        s.install_tools(cx);
-                    } else {
-                        s.select_author(Some(id.clone()), cx);
-                        s.start_preview(cx);
-                    }
-                })
+            .child(button(action).on_click(move |_, window, cx| {
+                if running {
+                    start.update(cx, |s, cx| s.stop_preview(cx));
+                } else if status == Status::Missing {
+                    start.update(cx, |s, cx| s.install_tools(cx));
+                } else {
+                    // Trust is scoped to this directory and this preview session.
+                    // Never infer permission from selecting or installing a style.
+                    let folder = ui_templates::TemplateStore::author_path(&id);
+                    let detail =
+                        format!("{}\n\n{}", folder.display(), tr("settings.templates.trust"));
+                    let answer = window.prompt(
+                        PromptLevel::Warning,
+                        tr("settings.templates.preview"),
+                        Some(&detail),
+                        &[tr("common.action.cancel"), tr("settings.templates.start")],
+                        cx,
+                    );
+                    let store = start.downgrade();
+                    let selected = id.clone();
+                    cx.spawn(async move |cx| {
+                        if answer.await == Ok(1) {
+                            let _ = store.update(cx, |s, cx| {
+                                s.select_author(Some(selected), cx);
+                                s.start_preview(cx);
+                            });
+                        }
+                    })
+                    .detach();
+                }
             }));
         let palette = cx.palette();
         let error = error.map(|msg| {

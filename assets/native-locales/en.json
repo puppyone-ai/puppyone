@@ -959,6 +959,7 @@
   "settings.templates.open": "Open source folder",
   "settings.templates.packages": "Built templates",
   "settings.templates.preview": "Live preview",
+  "settings.templates.trust": "Preview compiles and runs Rust from this folder on every save until you stop. The code may read or change files you can access. Only start if you trust this code and anyone editing it.",
   "settings.templates.start": "Start preview",
   "settings.templates.stop": "Stop",
   "settings.templates.apply": "Use template",
