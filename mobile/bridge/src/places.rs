@@ -433,6 +433,10 @@ mod unit_tests {
 
     #[test]
     fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+        // This test calls the mapper without constructing the mobile client.
+        po_provider_catalog::install();
+        assert!(!built_in_agent().is_empty());
+
         let built_in_chat = SessionSummary {
             id: "s-1".into(),
             title: Some("   ".into()),
