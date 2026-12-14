@@ -432,7 +432,7 @@ impl Workspace {
                     .and_then(Path::to_str)
                     .unwrap_or_default()
                     .replace('\\', "/");
-                if name == Path::new("palette.rs") {
+                if name == Path::new("palette.rs") || area == "variants" {
                     copy(&native)?;
                 } else if name == Path::new("theme.rs")
                     || area == PORTRAIT_AREA

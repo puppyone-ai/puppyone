@@ -45,15 +45,6 @@ pub const CHAT_COLUMN_MAX: f32 = 680.;
 /// launcher.
 pub const CHAT_GUTTER: f32 = 24.;
 
-/// Top padding of the status / banner region above the conversation.
-pub const STATUS_TOP_PADDING: f32 = 10.;
-
-/// Top padding above the bottom dock region.
-pub const DOCK_TOP_PADDING: f32 = 8.;
-
-/// Bottom breathing room beneath the composer or read-only dock.
-pub const DOCK_BOTTOM_PADDING: f32 = 20.;
-
 // Provider-scoped compute / billing dock & snapshot helpers
 pub use compute_dock::filter_launcher_inspection;
 pub(crate) use domain::chat_policy::{ComputeSnapshot, ManagedCompute};

@@ -44,6 +44,7 @@ pub(super) fn sync_editor_area(
 
 pub(super) fn schedule_screenshot_capture(
     layout: Layout,
+    displayed_module: Option<&str>,
     path: PathBuf,
     window: &mut Window,
     cx: &mut App,
@@ -53,6 +54,7 @@ pub(super) fn schedule_screenshot_capture(
     struct Geometry {
         framework: &'static str,
         palette: String,
+        displayed_module: Option<String>,
         dark: bool,
         header: [f32; 4],
         explorer: [f32; 4],
@@ -65,6 +67,7 @@ pub(super) fn schedule_screenshot_capture(
     let geometry = Geometry {
         framework: "GPUI",
         palette: theme::pack_id(),
+        displayed_module: displayed_module.map(str::to_owned),
         dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
         header: rect(layout.header),
         explorer: rect(layout.explorer),

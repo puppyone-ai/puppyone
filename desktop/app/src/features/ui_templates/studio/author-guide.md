@@ -23,25 +23,17 @@ pub fn view(cx: &Ui, id: SessionId) -> View {
 ```
 
 - 要改变整个 Agent 界面，复制 `../board/main.rs` 到 `main.rs`。用 `mod` 引用自己的模块。`cx.sessions()` 提供当前电脑可见的会话卡片，`cx.actions().open_chat(id)` 将真实点击绑定到会话。
+- 从 Default 复制整个窗口时，同时复制 `main.rs` 和 `panes.rs`。后者定义两侧栏的初始宽度。只改一处时不需要整套复制。
+- `agent_bench/new_machine.rs` 改新建电脑面板的宽度、圆角、标题、图标区和内容外框。`chat/session_menu.rs` 改模型菜单的宽高、左列和按钮。`chat/history.rs` 改启动页会话历史的工具栏、列表、页脚和行。用 `chat/activity.rs` 的 `ActivityKind::Timeline` 分支改时间线标题、色带和间距。保留每一个原生操作。
 - `chat/layout.rs` 可以分别摆放任务、状态、聊天流和输入框。`chat/turn.rs` 可以组合提问、步骤和回答。Receipt 和 Headline 示例各有额外的 `chat/` 文件。原生滚动和编辑状态由应用维护。
 
 ## 改配色
 
 在设置里打开配色文件时，应用会为新草稿准备 `theme.rs` 和 Default 的 `palette.rs`。要查看亮暗两套原始色值、Markdown 和表格的默认参数，请打开 `palette.rs`。手动复制 Default 的 `theme.rs` 时一起复制它引用的 `palette.rs`。只改几个字段时可以单独写下方的 `theme.rs`，无需复制默认值。
 
-新的 `theme.rs` 使用静态签名。也可以用下面的动态签名替换它，只改一个属性。
+不论是否有 `main.rs`，都用同一个 `theme.rs` 定义颜色、Markdown 和表格。动态视图可以直接读 `cx.colors().text_muted`、`cx.colors().accent` 等已解析的角色值。例如 `row().bg(cx.colors().sidebar)`。如果希望从官方的 Warm 变体开始，把 `../default/variants/warm.rs` 复制到本目录同名子目录，在文件顶部添加 `#[path = "variants/warm.rs"] mod warm;`，然后在下面函数开头调用 `warm::apply(t, is_dark(), rgba);`。
 
-```rust
-use puppyone_ui::prelude::*;
-
-pub fn theme(cx: &Appearance) -> Theme {
-    let mut t = official::theme(cx);
-    t.user_bubble = Some(rgb(if cx.is_dark() { 0x234037 } else { 0xd6e9e1 }));
-    t
-}
-```
-
-若要设置更细的文档属性，可以改用 `../default/theme.rs` 的静态接口。两种写法任选一种。浅色和深色各调用一次同一个函数。只填写要修改的字段，其余字段使用默认值。
+浅色和深色各调用一次同一个函数。只填写要修改的字段，其余字段使用默认值。
 
 ```rust
 use po_ui_templates::theme::*;
@@ -82,4 +74,4 @@ pub fn view() -> Widget {
 
 ## For agents
 
-Edit trusted Rust files in this directory. For a new root or a dynamic chat override, import `puppyone_ui::prelude::*`. Use the static `theme.rs` signature if you need document metrics. Use GPUI Styled functions in each region for composition. Preserve the native viewports and actions. References in `../default/` and sibling styles are never compiled as part of the local draft. Share only the exported package.
+Edit trusted Rust files in this directory. For a new root or a dynamic chat override, import `puppyone_ui::prelude::*`. Set colours and document metrics in `theme.rs` with `fn theme(t: &mut Theme)`. Read resolved colour roles from `cx.colors()` in dynamic views. Use GPUI Styled functions in each region for composition. Preserve the native viewports and actions. References in `../default/` and sibling styles are never compiled as part of the local draft. Share only the exported package.

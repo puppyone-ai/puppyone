@@ -605,6 +605,7 @@ impl Shell {
         self.frame.captured = true;
         if let Err(err) = window_sync::schedule_screenshot_capture(
             self.frame.layout,
+            self.agent.live.displayed_module(),
             PathBuf::from(path),
             window,
             cx,

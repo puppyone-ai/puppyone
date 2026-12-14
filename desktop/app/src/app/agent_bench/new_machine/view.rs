@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
-const SHEET_WIDTH: f32 = 432.;
+use po_ui_templates::surface::{Region, Slot};
 const HERO_MARK_SIZE: f32 = 72.;
 
 impl NewCloudMachine {
@@ -46,7 +46,28 @@ impl NewCloudMachine {
             .or_else(|| teams.first())
             .cloned();
         let booting = matches!(sheet.phase, Phase::Booting { .. });
-        let width = px(SHEET_WIDTH).min(viewport.width - px(32.));
+        let store = crate::features::ui_templates::global(cx);
+        let choice = self
+            .launcher
+            .read(cx)
+            .preferences
+            .as_ref()
+            .and_then(|prefs| {
+                prefs
+                    .read(cx)
+                    .state
+                    .experimental
+                    .workbench_template
+                    .as_deref()
+            });
+        let skin = store.read(cx).skin(choice);
+        let layout = skin.layout(Region::NewMachine);
+        let node = &layout.root;
+        let width = px(f32::from(
+            layout.metrics.width.expect("resolved sheet width"),
+        ))
+        .min((viewport.width - px(32.)).max(px(0.)));
+        let part = |slot| &node.find(slot).expect("validated sheet part").paint;
 
         let body = match &sheet.phase {
             Phase::Pick => self.render_pick_body(
@@ -77,24 +98,41 @@ impl NewCloudMachine {
             ),
         };
 
+        let header = self.render_top_bar(&t, cx);
+        let hero = self.render_hero(sheet, booting, &t, cx);
         let surface = SurfaceFrame::dialog("ade-new-cloud-machine")
             .debug_selector(|| "ade-new-cloud-machine".into())
-            .radius(14.)
+            .when_some(node.paint.background, |s, bg| {
+                s.fill(theme::template_color(bg))
+            })
+            .when_some(node.paint.radius_px(), |s, r| s.radius(f32::from(r)))
             .w(width)
-            .max_h(viewport.height - px(32.))
+            .max_h((viewport.height - px(32.)).max(px(0.)))
             .child(
                 v_flex()
                     .w_full()
-                    .pt(px(14.))
-                    .pb(px(18.))
+                    .gap(px(node.gap_px().into()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|s, _, window, cx| s.finish_edit_name(window, cx)),
                     )
-                    .child(self.render_top_bar(&t, cx))
-                    .child(self.render_hero(sheet, booting, &t, cx))
-                    .child(div().w_full().px(px(18.)).child(body)),
+                    .child(
+                        part(Slot::MachineHeader)
+                            .apply(div().w_full(), false)
+                            .child(header),
+                    )
+                    .child(
+                        part(Slot::MachineHero)
+                            .apply(div().w_full(), false)
+                            .child(hero),
+                    )
+                    .child(
+                        part(Slot::MachineBody)
+                            .apply(div().w_full(), false)
+                            .child(body),
+                    ),
             );
+        let surface = node.paint.apply(surface, false);
 
         let host = cx.weak_entity();
         BaseDialog::new(cx)
@@ -116,7 +154,6 @@ impl NewCloudMachine {
         h_flex()
             .w_full()
             .h(px(22.))
-            .px(px(18.))
             .items_center()
             .justify_between()
             .child(
@@ -215,8 +252,6 @@ impl NewCloudMachine {
 
         div()
             .w_full()
-            .pt(px(12.))
-            .pb(px(4.))
             .flex()
             .items_center()
             .justify_center()
@@ -319,9 +354,7 @@ impl NewCloudMachine {
                                 "ade-new-machine-shape-{}",
                                 shape.id()
                             )))
-                            .debug_selector(move || {
-                                format!("ade-new-machine-shape-{}", shape.id())
-                            })
+                            .debug_selector(move || format!("ade-new-machine-shape-{}", shape.id()))
                             .flex_1()
                             .min_w_0()
                             .h(px(34.))
@@ -340,11 +373,7 @@ impl NewCloudMachine {
                             .hover(move |s| s.bg(if selected { sel_bg } else { hover_bg }))
                             .tooltip(tooltip(tip))
                             .on_click(cx.listener(move |s, _, _, cx| s.select_shape(shape, cx)))
-                            .child(
-                                ComputerMark::new(shape, sheet.color)
-                                    .size(21.)
-                                    .still(true),
-                            ),
+                            .child(ComputerMark::new(shape, sheet.color).size(21.).still(true)),
                     );
                 }
                 for _ in chunk.len()..6 {
@@ -353,7 +382,11 @@ impl NewCloudMachine {
                 shape_grid = shape_grid.child(row);
             }
 
-            let mut color_row = h_flex().w_full().justify_center().gap(px(8.)).items_center();
+            let mut color_row = h_flex()
+                .w_full()
+                .justify_center()
+                .gap(px(8.))
+                .items_center();
             for (idx, &hex) in COMPUTER_COLORS.iter().enumerate() {
                 let selected = hex == sheet.color;
                 let ring_color = if selected {
@@ -651,13 +684,13 @@ impl NewCloudMachine {
                     for entry in &teams_list {
                         let id = entry.id.clone();
                         let host = host.clone();
-                        let mut item = MenuItem::new(entry.name.clone())
-                            .icon("users")
-                            .on_click(move |_, cx| {
+                        let mut item = MenuItem::new(entry.name.clone()).icon("users").on_click(
+                            move |_, cx| {
                                 let _ = host.update(cx, |s, cx| {
                                     s.select_owner(OwnerChoice::Team(id.clone()), cx);
                                 });
-                            });
+                            },
+                        );
                         if entry.id == active_id {
                             item = item.selected(true);
                         }
@@ -1036,7 +1069,9 @@ impl NewCloudMachine {
                                 .variant(ButtonVariant::Solid)
                                 .label(tr("ade.newMachine.retry"))
                                 .h(px(30.))
-                                .on_click(cx.listener(|s, _, window, cx| s.retry_connect(window, cx))),
+                                .on_click(
+                                    cx.listener(|s, _, window, cx| s.retry_connect(window, cx)),
+                                ),
                         )
                     })
                     .child(

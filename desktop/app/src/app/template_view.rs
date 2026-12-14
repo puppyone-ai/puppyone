@@ -45,9 +45,20 @@ impl Frame {
             && root.action.is_none()
             && root.style == ui::row().size_full().bg(input.canvas).style
             && (!input.sidebar
-                || columns.next() == Some(&ui::Kind::Sidebar.view().resizable(320.)))
+                || columns.next()
+                    == Some(
+                        &ui::Kind::Sidebar
+                            .view()
+                            .resizable(ui::official::panes::DEFAULT_EXPLORER_WIDTH),
+                    ))
             && columns.next() == Some(&ui::Kind::Workbench.view().flex_1())
-            && (!input.drawer || columns.next() == Some(&ui::Kind::Drawer.view().resizable(560.)))
+            && (!input.drawer
+                || columns.next()
+                    == Some(
+                        &ui::Kind::Drawer
+                            .view()
+                            .resizable(ui::official::panes::DEFAULT_RIGHT_SIDEBAR_WIDTH),
+                    ))
             && columns.next().is_none();
         Self {
             scene,
@@ -65,6 +76,12 @@ impl Frame {
     }
 }
 impl Live {
+    pub(super) fn displayed_module(&self) -> Option<&str> {
+        if self.running || self.displayed != self.generation || self.last.is_none() {
+            return None;
+        }
+        Some(self.applied.as_ref()?.program.as_ref()?.digest.as_str())
+    }
     #[cfg(test)]
     pub(super) fn override_for_test(&mut self, root: Option<ui::Root>) {
         self.custom = root;
@@ -265,6 +282,9 @@ impl AgentCore {
             live.local = 0;
         }
         input.local = live.local;
+        let resolved = crate::theme::resolved(input.dark);
+        input.colors =
+            ui::Colors::from_fn(|key| resolved.style.get(key).expect("shared style role").packed());
         project(sessions, win, &mut input);
         if let Some(root) = custom {
             let scene = Scene::render(

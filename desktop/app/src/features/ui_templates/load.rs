@@ -274,7 +274,10 @@ pub(super) fn load_bundle(
      -> Result<_, String> {
         let mut skin = super::Skin {
             program: program.clone(),
-            activity: manifest.activity.map(Arc::new),
+            activity: manifest
+                .activity
+                .map(Arc::new)
+                .or_else(|| super::official().activity.clone()),
             layouts: super::official().layouts.clone(),
             panels: manifest.panels,
             ..Default::default()

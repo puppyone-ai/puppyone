@@ -198,6 +198,7 @@ pub(super) fn attach_cloud_picker(
 
             let open_toggle = picker_open.clone();
             let conv_toggle = conv_weak.clone();
+            let menu_host = conv_weak.clone();
             let store_toggle = store.clone();
             let pid_toggle = project_id.clone();
 
@@ -218,6 +219,14 @@ pub(super) fn attach_cloud_picker(
                 })
                 .trigger(trigger)
                 .content(move |dismiss, _, cx| {
+                    let layout = menu_host
+                        .upgrade()
+                        .map(|host| host.read(cx).session_menu_layout())
+                        .unwrap_or_else(|| {
+                            crate::features::ui_templates::official()
+                                .layout(po_ui_templates::surface::Region::SessionMenu)
+                                .clone()
+                        });
                     let menu = Menu::new("cloud-chat-agent-menu")
                         .on_dismiss(move |window, cx| dismiss(window, cx));
                     let spec = if let Some((agent, model)) = pinned_choice.clone() {
@@ -255,7 +264,7 @@ pub(super) fn attach_cloud_picker(
                     };
                     div()
                         .debug_selector(|| "cloud-chat-agent-popover".into())
-                        .child(spec.build(menu, cx))
+                        .child(spec.build(menu, &layout, cx))
                 })
                 .into_any_element()
         })),

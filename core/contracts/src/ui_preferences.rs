@@ -6,11 +6,13 @@ use serde::{Deserialize, Serialize};
 /// The built-in Sub Theme used until preferences load (`default.neutral`).
 pub const DEFAULT_PACK: &str = "default.neutral";
 
+#[path = "../../../styles/default/panes.rs"]
+mod default_panes;
+
 /// Pane width defaults & minimums shared between persisted preferences and layout.
 pub mod pane {
-    pub const DEFAULT_EXPLORER_WIDTH: f32 = 320.;
+    pub use super::default_panes::{DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH};
     pub const MIN_EXPLORER_WIDTH: f32 = 220.;
-    pub const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 560.;
     pub const MIN_RIGHT_SIDEBAR_WIDTH: f32 = 320.;
 }
 

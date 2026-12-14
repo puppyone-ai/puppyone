@@ -28,17 +28,7 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
-/// Right column width: model list + reasoning slider (`356px` total with the
-/// `48px` agent rail, `308px` standalone in an open conversation).
-const MODELS_WIDTH: f32 = 308.;
-/// Left agent rail width (`8px` padding + `32px` icon button + `8px` padding).
-const RAIL_WIDTH: f32 = 48.;
-/// The card's one height: the rail of seven Agents, or about eight models
-/// above the reasoning bar.
-const MENU_HEIGHT: f32 = 340.;
-/// A rail button and the gap under it.
-const RAIL_BUTTON: f32 = 32.;
-const RAIL_GAP: f32 = 4.;
+use po_ui_templates::surface::{Layout, Slot};
 /// Every control in a composer's bottom row is this tall.
 pub const COMPOSER_ACTION: f32 = 28.;
 
@@ -371,15 +361,41 @@ impl SessionMenu {
 
     /// Fills `menu` (already wired to its popover's dismissal): the Agent rail
     /// as its leading column, the flat model list as its rows, and the reasoning
-    /// bar of the chosen model as its footer, in a card of [`menu_height`].
-    pub fn build(self, menu: Menu, cx: &mut App) -> Menu {
+    /// bar of the chosen model as its footer.
+    pub fn build(self, menu: Menu, layout: &Layout, cx: &mut App) -> Menu {
         let pal = cx.palette();
         let prefix = self.prefix;
-        let rail = (!self.agents.is_empty()).then(|| self.provider_rail(cx));
-        let width = MODELS_WIDTH + if rail.is_some() { RAIL_WIDTH } else { 0. };
-        let mut menu = menu
+        let root = &layout.root;
+        let rail_style = &root
+            .find(Slot::ProviderRail)
+            .expect("validated provider rail")
+            .paint;
+        let button = &root
+            .find(Slot::ProviderButton)
+            .expect("validated provider button")
+            .paint;
+        let rail = (!self.agents.is_empty()).then(|| self.provider_rail(layout, cx));
+        let width = f32::from(layout.metrics.width.expect("resolved models width"))
+            + if rail.is_some() {
+                f32::from(rail_style.width_px().expect("resolved rail width"))
+            } else {
+                0.
+            };
+        let n = self.agents.len();
+        let rail_height = f32::from(rail_style.vertical_inset())
+            + n as f32 * f32::from(button.height_px().expect("resolved button height"))
+            + n.saturating_sub(1) as f32 * f32::from(root.gap_px());
+        let height =
+            f32::from(layout.metrics.menu_height.expect("resolved menu height")).max(rail_height);
+        let mut menu = root
+            .paint
+            .apply(menu, false)
+            .when_some(root.paint.background, |m, bg| {
+                m.fill(theme::template_color(bg))
+            })
+            .when_some(root.paint.radius_px(), |m, r| m.radius(f32::from(r)))
             .w(px(width))
-            .h(px(menu_height(self.agents.len())))
+            .h(px(height))
             .keyboard_navigation()
             .absorb_mouse_down();
         if let Some(rail) = rail {
@@ -538,19 +554,27 @@ impl SessionMenu {
 
     /// The Agents as a 48px column of their 18px coloured brand marks, the
     /// chosen one tinted at full opacity, set off from the models by a hairline.
-    fn provider_rail(&self, cx: &mut App) -> AnyElement {
+    fn provider_rail(&self, layout: &Layout, cx: &mut App) -> AnyElement {
+        let root = &layout.root;
+        let rail_style = &root
+            .find(Slot::ProviderRail)
+            .expect("validated provider rail")
+            .paint;
+        let button = &root
+            .find(Slot::ProviderButton)
+            .expect("validated provider button")
+            .paint;
         let pal = cx.palette();
         let prefix = self.prefix;
         let rail_selector = format!("{prefix}-agents");
         let mut rail = v_flex()
             .id(SharedString::from(rail_selector.clone()))
             .debug_selector(move || rail_selector.clone())
-            .w(px(RAIL_WIDTH))
             .flex_shrink_0()
-            .p(px(8.))
-            .gap(px(RAIL_GAP))
+            .gap(px(root.gap_px().into()))
             .border_r_1()
-            .border_color(pal.divider);
+            .border_color(pal.divider)
+            .map(|el| rail_style.apply(el, false));
         for agent in &self.agents {
             let chosen = self.current_agent.as_deref() == Some(agent.id.as_str());
             let id = agent.id.clone();
@@ -571,9 +595,8 @@ impl SessionMenu {
                     .relative()
                     .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
                     .selected(chosen)
-                    .size(px(RAIL_BUTTON))
+                    .map(|el| button.apply(el, false))
                     .flex_shrink_0()
-                    .rounded(px(8.))
                     .when(chosen, |b| b.bg(pal.hover))
                     .disabled(!agent.available || self.on_agent.is_none())
                     .when(!agent.available, |b| b.opacity(0.4))
@@ -838,13 +861,6 @@ fn render_account_footer(
             },
         )
         .into_any_element()
-}
-
-/// The card's height for a rail of `agents`: [`MENU_HEIGHT`], or taller when
-/// the rail needs it. It depends on nothing the person picks inside the card.
-fn menu_height(agents: usize) -> f32 {
-    let rail = 2. * 8. + agents as f32 * (RAIL_BUTTON + RAIL_GAP) - RAIL_GAP;
-    MENU_HEIGHT.max(rail)
 }
 
 fn check(cx: &App) -> AnyElement {

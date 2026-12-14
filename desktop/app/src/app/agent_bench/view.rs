@@ -569,7 +569,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(history) = context.tab.and_then(|tab| self.render_history(tab)) {
+        if let Some(history) = context
+            .tab
+            .and_then(|tab| self.render_history(tab, &context.skin, cx))
+        {
             return history;
         }
         self.launcher(context, window, cx).into_any_element()

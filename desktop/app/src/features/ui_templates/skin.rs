@@ -223,19 +223,14 @@ impl Skin {
         self.turn_layout()?.find(&slot).map(|n| &n.style)
     }
     pub(crate) fn composer_width(&self) -> f32 {
-        self.chat_layout().map_or_else(
-            || match self.layout(Region::Layout).metrics.composer_width {
-                Some(0) => 8192.,
-                Some(w) => w as f32,
-                None => self.width(),
-            },
-            |scene| {
-                scene
-                    .find(&po_ui_templates::ui::Kind::Composer)
-                    .and_then(|c| c.style.max_w.or(c.style.w))
-                    .unwrap_or(8192.)
-            },
-        )
+        if let Some(width) = self.composer_style().and_then(|s| s.max_w.or(s.w)) {
+            return width;
+        }
+        match self.layout(Region::Layout).metrics.composer_width {
+            Some(0) => 8192.,
+            Some(w) => w as f32,
+            None => self.width(),
+        }
     }
     pub(crate) fn turn_layout(&self) -> Option<&po_ui_templates::ui::View> {
         let turn = &self.scene.as_ref()?.turn;

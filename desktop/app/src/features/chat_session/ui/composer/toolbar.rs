@@ -147,7 +147,16 @@ impl ComposerView {
             let icon_key = view.runtime_icon_key.clone();
             let disabled = view.configuration_disabled;
             let pill = self.pickers.update(cx, |p, cx| {
-                p.unified_picker(&controls, &runtime, icon_key.as_deref(), disabled, cx)
+                p.unified_picker(
+                    &controls,
+                    &runtime,
+                    icon_key.as_deref(),
+                    disabled,
+                    self.skin
+                        .layout(po_ui_templates::surface::Region::SessionMenu)
+                        .clone(),
+                    cx,
+                )
             });
             return Some(
                 div()

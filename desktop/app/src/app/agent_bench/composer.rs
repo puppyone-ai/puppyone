@@ -113,6 +113,9 @@ impl AgentBenchLauncher {
         let visible_cloned = visible.to_vec();
         let cloud_project_owned = cloud_project.map(str::to_owned);
         // The trigger sits beside send, so its menu hangs from its right edge.
+        let menu_layout = skin
+            .layout(po_ui_templates::surface::Region::SessionMenu)
+            .clone();
         let agent_pill = PopoverMenu::new(("launcher-agent-popover-menu", key_id))
             .anchor(Anchor::TopRight)
             .open(picker_open)
@@ -138,7 +141,7 @@ impl AgentBenchLauncher {
                         cx,
                     )
                 }) {
-                    Ok(spec) => spec.build(menu, cx),
+                    Ok(spec) => spec.build(menu, &menu_layout, cx),
                     Err(_) => menu,
                 };
                 div()

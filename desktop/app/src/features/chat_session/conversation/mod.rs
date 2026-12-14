@@ -144,6 +144,11 @@ pub struct UnifiedChatConversation {
 }
 
 impl UnifiedChatConversation {
+    pub(crate) fn session_menu_layout(&self) -> po_ui_templates::surface::Layout {
+        self.skin
+            .layout(po_ui_templates::surface::Region::SessionMenu)
+            .clone()
+    }
     pub(super) fn apply_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,

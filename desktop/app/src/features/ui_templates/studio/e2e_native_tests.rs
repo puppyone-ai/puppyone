@@ -54,11 +54,12 @@ pub fn view(cx: &Activity) -> View {
     fs::remove_file(activity).unwrap();
     // The leanest draft can replace just the dock without defining a root.
     let dock = src.join("chat/composer.rs");
-    fs::write(&dock, "use puppyone_ui::prelude::*; pub fn view(cx:&Ui, id:SessionId)->View {div().p(px(7.)).child(official::composer(cx,id))}").unwrap();
+    fs::write(&dock, "use puppyone_ui::prelude::*; pub fn view(cx:&Ui, id:SessionId)->View {div().bg(cx.colors().text_muted).p(px(7.)).child(official::composer(cx,id))}").unwrap();
     export().unwrap().unwrap();
     let catalog = scan(w.output().parent().unwrap(), &Catalog::default());
     let program = catalog.bundles[ID].skin.program.as_ref().unwrap();
-    let input = po_ui_templates::ui::Input::default();
+    let mut input = po_ui_templates::ui::Input::default();
+    input.colors.text_muted = 0x2877ccff;
     let scene = po_ui_templates::live::evaluate(
         super::super::scene::worker().unwrap(),
         &program.module,
@@ -129,6 +130,36 @@ pub fn view(cx: &Activity) -> View {
         .unwrap()
         .unwrap();
     assert_eq!(draft.catalog.packages["default"].len(), 5);
-    assert!(draft.catalog.bundles["default"].skin.program.is_some());
+    let public = &draft.catalog.bundles["default"];
+    let fallback = crate::features::ui_templates::official();
+    for (dark, skin) in [
+        (false, &public.skin),
+        (true, &public.dark.as_ref().unwrap().1),
+    ] {
+        assert_eq!(skin.layouts, fallback.layouts);
+        assert_eq!(skin.activity, fallback.activity);
+        let program = skin.program.as_ref().unwrap();
+        for (width, sidebar, drawer) in
+            [(900, true, false), (1280, false, false), (1480, true, true)]
+        {
+            let input = po_ui_templates::ui::Input {
+                dark,
+                width,
+                sidebar,
+                drawer,
+                ..Default::default()
+            };
+            let actual = po_ui_templates::live::evaluate(
+                super::super::scene::worker().unwrap(),
+                &program.module,
+                &input,
+            )
+            .unwrap();
+            assert_eq!(
+                actual,
+                po_ui_templates::ui::Scene::render(&input, Default::default())
+            );
+        }
+    }
     base.apply(&draft, &cancel).unwrap();
 }
