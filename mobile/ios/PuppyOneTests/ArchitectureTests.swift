@@ -87,6 +87,16 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(chat.turns, turnsBefore)
     }
 
+    func testAnOldActivityCannotResolveTheReplacementRequest() async {
+        let store = AppStore.sample()
+        let current = store.directory.chat("c3")?.approvalId
+        XCTAssertNotNil(current)
+        store.decide("c3", .once, requestId: "an-earlier-request")
+        await store.refreshChatAsync("c3")
+        XCTAssertEqual(store.directory.chat("c3")?.approvalId, current)
+        XCTAssertEqual(store.directory.chat("c3")?.st, .approval)
+    }
+
     func testSampleApprovalAllowsAndDeniesWithRealApprovalId() async {
         let storeAllow = AppStore.sample()
         XCTAssertNotNil(storeAllow.directory.chat("c3")?.approvalId)
@@ -143,6 +153,12 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(merged.map { $0.id }, ["new-1", "s1", "s3"])
         XCTAssertEqual(merged[1].turns.count, 1)
         XCTAssertEqual(merged[1].t, "Fetched Title")
+        let afterDeletion = ChatModel.mergeSessions(
+            computerId: "c1", rows: [], existing: merged,
+            byId: Dictionary(uniqueKeysWithValues: merged.map { ($0.id, $0) }),
+            openIds: ["s1"], computerName: "Box"
+        )
+        XCTAssertEqual(afterDeletion.map(\.id), ["s1"])
     }
 
     /// Undated chats (new drafts) all sort as "now" and must keep their order, merge after merge.

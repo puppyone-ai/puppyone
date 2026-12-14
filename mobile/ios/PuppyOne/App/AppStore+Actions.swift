@@ -7,7 +7,17 @@ extension AppStore {
     // MARK: Loading, files and agents
 
     func reload() {
+        guard signedIn else { return }
         backend.directory.refresh()
+        // A settled controller no longer polls. Re-read an open transcript
+        // when returning from another device without replaying a send.
+        if syncsRemoteHistory {
+            for id in Array(open.keys) {
+                guard let chat = directory.chat(id), chat.st == .done, chat.error == nil,
+                      chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
+                if (open[id] as? any ChatSelection)?.refreshHistory() != true { reopenChat(id) }
+            }
+        }
         for c in directory.computers {
             backend.directory.loadSessions(computerId: c.id)
         }
@@ -46,8 +56,22 @@ extension AppStore {
         backend.account.signIn()
     }
 
+    func registerPush(_ token: String? = nil) async {
+        if let token { pushToken = token }
+        guard signedIn, let token = pushToken, let service = backend as? any PushRegistration else { return }
+        _ = await service.updatePush(token: token, approvals: preferences.notifyNeedsMe, finished: preferences.notifyFinish)
+    }
+
     func signOut() {
-        backend.account.signOut()
+        guard let token = pushToken, let service = backend as? any PushRegistration else {
+            backend.account.signOut()
+            return
+        }
+        // The bridge bounds this best-effort request, including offline sign-out.
+        Task {
+            _ = await service.updatePush(token: token, approvals: false, finished: false)
+            backend.account.signOut()
+        }
     }
 
     // MARK: Chats

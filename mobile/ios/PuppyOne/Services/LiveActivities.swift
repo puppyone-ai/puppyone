@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 
 /// Keeps one Live Activity per chat that is working or waiting for you, and ends it when the chat is done.
-/// Started and updated locally while the app runs; a real backend would push updates through APNs.
+/// Local actions require the exact request the person saw. APNs only prompts reconciliation.
 @MainActor
 enum LiveActivities {
     private static var last: [String: AgentActivityAttributes.ContentState] = [:]
@@ -22,10 +22,11 @@ enum LiveActivities {
                     title: ch.t,
                     step: step,
                     startedAt: turn?.startedAt ?? .now,
-                    command: ch.st == .approval ? turn?.ask?.cmd : nil
+                    command: ch.st == .approval ? turn?.ask?.cmd : nil,
+                    requestId: ch.st == .approval ? ch.approvalId : nil
                 )
                 if last[ch.id] == state, existing != nil { continue }
-                let alert = ch.st == .approval && last[ch.id]?.state != "approval"
+                let alert = ch.st == .approval && last[ch.id]?.requestId != ch.approvalId
                 last[ch.id] = state
                 let relevanceScore: Double = ch.st == .approval ? 100 : 50
                 if let a = existing {

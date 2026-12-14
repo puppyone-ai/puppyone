@@ -9,6 +9,7 @@ struct ApprovalCard: View {
 
     var body: some View {
         let ask = chat.turns.last?.ask
+        let request = chat.approvalId
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 AgentMark(kind: chat.agent, size: 20)
@@ -28,16 +29,16 @@ struct ApprovalCard: View {
                 Text(d).font(PO.text).foregroundStyle(PO.muted).lineLimit(3).padding(.top, 10)
             }
             HStack(spacing: 10) {
-                Button("Don’t Allow") { store.decide(chat.id, .deny) }
+                Button("Don’t Allow") { store.decide(chat.id, .deny, requestId: request) }
                     .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
                     .accessibilityIdentifier("approval-deny")
-                Button("Allow") { store.decide(chat.id, .once) }
+                Button("Allow") { store.decide(chat.id, .once, requestId: request) }
                     .buttonStyle(InkButtonStyle(height: 50))
                     .accessibilityIdentifier("approval-allow")
             }
             .padding(.top, 16)
             if chat.canAllowAlways {
-                Button { store.decide(chat.id, .always) } label: {
+                Button { store.decide(chat.id, .always, requestId: request) } label: {
                     Text("Always allow \(Self.kind(of: ask?.cmd ?? "")) here")
                         .font(PO.text).foregroundStyle(PO.muted)
                         .frame(maxWidth: .infinity, minHeight: 40)

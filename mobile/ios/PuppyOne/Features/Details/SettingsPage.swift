@@ -71,7 +71,7 @@ private struct StatusLine: View {
             case .running, .online: Circle().fill(PO.ok).frame(width: 7, height: 7)
             case .waking, .restarting, .creating: Ring(size: 12, color: PO.muted)
             case .asleep: Image(systemName: "moon.zzz.fill").imageScale(.small)
-            case .offline: Circle().fill(PO.subtle.opacity(0.6)).frame(width: 7, height: 7)
+            case .offline, .unknown: Circle().fill(PO.subtle.opacity(0.6)).frame(width: 7, height: 7)
             }
             Text(c.statusText).lineLimit(1)
         }

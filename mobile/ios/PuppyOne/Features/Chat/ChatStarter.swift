@@ -263,10 +263,6 @@ struct ChatStarter: View {
                         }
                     }
                 }
-                Divider()
-                Button(role: .destructive) {
-                    if let cid = place?.cid { store.logoutCli(cid, cliId: cli.id) }
-                } label: { Label("Sign out \(cli.label)", systemImage: "rectangle.portrait.and.arrow.right") }
             } label: {
                 if agent == kind { Label(cli.label, systemImage: "checkmark") }
                 else { Text(cli.label) }

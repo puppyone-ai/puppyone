@@ -33,9 +33,10 @@ struct ShapeInfo: Decodable, Equatable {
 }
 
 enum ComputerStatus: String, Codable {
-    case running, online, asleep, offline, waking, restarting, creating
+    case unknown, running, online, asleep, offline, waking, restarting, creating
     var label: String {
         switch self {
+        case .unknown: "Status unavailable"
         case .running: "Running"
         case .online: "Online"
         case .asleep: "Asleep"

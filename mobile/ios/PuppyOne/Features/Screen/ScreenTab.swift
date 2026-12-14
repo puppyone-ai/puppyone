@@ -12,7 +12,11 @@ struct ExploreScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if c.status == .asleep {
+                // Core's screen service owns its own wake/retry controls. A
+                // directory observation is not permission to fake a wake.
+                if store.capabilities.liveScreen {
+                    live
+                } else if c.status == .asleep {
                     asleep
                 } else if !c.status.isUp {
                     starting

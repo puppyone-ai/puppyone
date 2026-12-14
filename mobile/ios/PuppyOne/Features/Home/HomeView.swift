@@ -172,8 +172,8 @@ struct ApprovalPin: View {
                         Text(hit.presence.approvalCommand ?? hit.presence.chatTitle ?? "").font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if hit.presence.canDecideApproval {
-                        Button { store.decide(chatId, .once) } label: { Text("Allow").frame(width: 62) }
+                    if hit.presence.canDecideApproval, let request = store.directory.chat(chatId)?.approvalId {
+                        Button { store.decide(chatId, .once, requestId: request) } label: { Text("Allow").frame(width: 62) }
                             .buttonStyle(.glassProminent)
                     } else {
                         Text("Review").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)

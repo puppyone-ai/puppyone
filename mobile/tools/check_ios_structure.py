@@ -33,7 +33,7 @@ BACKEND_PROTOCOL_EXT_RE = re.compile(
     r"TerminalService|LocalContent)\b"
 )
 EMPTY_FUNC_RE = re.compile(r"\bfunc\b[^{}]*\{\s*\}")
-LIVE_INFO_RE = re.compile(r"\blive\.info\(\)")
+LIVE_INFO_RE = re.compile(r"\blive\.(?:info|readUpdate)\(")
 ACTOR_DECL_RE = re.compile(r"^\s*(?:private\s+|internal\s+|public\s+)?actor\s+\w+")
 TYPE_DECL_RE = re.compile(r"^\s*(?:(?:private|internal|public|final)\s+)*(?:class|struct|enum|actor)\s+\w+")
 

@@ -191,7 +191,8 @@ final class ChatModel: Identifiable {
             state: st,
             title: t,
             lastStep: turns.last?.steps.last.map { "\($0.v) \($0.o)" },
-            approvalCmd: st == .approval ? turns.last?.ask?.cmd : nil
+            approvalCmd: st == .approval ? turns.last?.ask?.cmd : nil,
+            requestId: approvalId
         )
     }
 
@@ -240,7 +241,11 @@ final class ChatModel: Identifiable {
         computerName: String?
     ) -> [ChatModel] {
         let rowsById = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let local = existing.filter { $0.c == cid && ($0.sessionId != nil || $0.id.hasPrefix("new-")) }
+        let local = existing.filter { chat in
+            guard chat.c == cid, chat.id.hasPrefix("new-") else { return false }
+            guard let sid = chat.sessionId else { return true }
+            return rowsById[sid] != nil || openIds.contains(chat.id) || chat.st == .working || chat.st == .approval
+        }
         let claimed = Set(local.compactMap(\.sessionId))
         var fresh: [ChatModel] = []
         fresh.reserveCapacity(rows.count)
@@ -259,6 +264,11 @@ final class ChatModel: Identifiable {
                 if ch.updated != nextUpdated { ch.updated = nextUpdated }
                 if ch.tm != nextTm { ch.tm = nextTm }
             }
+        }
+        // A chat still on screen or following a live turn owns a handle. Keep
+        // it until close; the next reconciliation can then remove its row.
+        fresh += existing.filter {
+            $0.c == cid && !$0.id.hasPrefix("new-") && openIds.contains($0.id) && rowsById[$0.id] == nil
         }
         let others = existing.filter { $0.c != cid }
         // Undated chats (new drafts) sort as "now". Take the time once: reading `.now` inside the
@@ -281,6 +291,7 @@ struct ChatActivityDigest: Equatable {
     var title: String
     var lastStep: String?
     var approvalCmd: String?
+    var requestId: String?
 }
 
 private extension MdBlockInfo {

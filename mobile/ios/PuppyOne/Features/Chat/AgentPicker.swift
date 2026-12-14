@@ -2,13 +2,12 @@ import SwiftUI
 
 /// Who works on the chat and how, as the chat board draws it (frame 12): the Agents as rows with the chosen one
 /// on the control fill, the model as one segmented row, the reasoning as bars. Picking applies at once; the sheet
-/// goes with a swipe. Below: signing the Agent out, and asking before commands.
+/// goes with a swipe. Started chats are pinned to their original Agent.
 struct AgentPicker: View {
     @Environment(AppStore.self) private var store
     var chatId: String
 
     var body: some View {
-        @Bindable var preferences = store.preferences
         let ch = store.directory.chat(chatId)
         let cid = ch?.c
         let info = cid.flatMap { store.agentsInfo(for: $0) }
@@ -36,24 +35,9 @@ struct AgentPicker: View {
                             store.setAgent(chatId, ch.agent, model: model.id, effort: eff)
                         }
                     }
-                    if let cid, let cli, cli.loggedIn {
-                        Button(role: .destructive) { store.logoutCli(cid, cliId: cli.id) } label: {
-                            Text("Sign out \(cli.label)").font(PO.text).foregroundStyle(PO.danger)
-                                .frame(height: 44).padding(.horizontal, 16)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 6)
-                    }
                 }
-                Divider().overlay(PO.divider).padding(.vertical, 10)
-                Toggle(isOn: $preferences.askBeforeCommands) {
-                    Text("Ask before running commands").font(PO.text).foregroundStyle(PO.ink)
-                }
-                .padding(.horizontal, 16).frame(minHeight: 44)
-                Text("Commands that change things outside the folder (push, delete, install) wait for you.")
-                    .font(.system(size: 13)).foregroundStyle(PO.subtle)
-                    .padding(.horizontal, 16).padding(.top, 2)
             }
+            .disabled(ch?.st == .working || ch?.st == .approval)
             .padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -84,6 +68,9 @@ struct AgentPicker: View {
                     store.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
                 }
             }
+        }
+        if let ch, ch.sessionId != nil || !ch.id.hasPrefix("new-") || !ch.turns.isEmpty {
+            return all.filter(\.chosen)
         }
         return all
     }

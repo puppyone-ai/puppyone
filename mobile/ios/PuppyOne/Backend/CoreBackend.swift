@@ -63,7 +63,7 @@ private final class CoreAgentsListener: AgentsEvents, Sendable {
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
 final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents,
-                         ComputerProvisioning {
+                         ComputerProvisioning, PushRegistration {
     let initialState: BackendInitialState
     let syncsRemoteHistory = true
     /// `LiveChat.send` takes text only.
@@ -176,6 +176,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             notifyAgentsChanged(cid, copiedCode: nil)
             return
         }
+        // Restore may have completed before CoreEvents.bind or sink attachment.
+        handle(.account)
+        handle(.computers)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSignIn") {
             Task {
@@ -195,6 +198,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     func handle(_ change: Change) {
         guard let core else { return }
         switch change {
+        case .accountReset:
+            knownComputerIds.removeAll()
+            sink?.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
         case .account:
             let account = core.account()
             let signedIn = account.state == .signedIn || account.state == .offline
@@ -363,8 +369,12 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
-    func logoutCli(computerId: String, cliId: String) {
-        personalAgentsClient?.logout(computerId: computerId, cliId: cliId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
+    func updatePush(token: String, approvals: Bool, finished: Bool) async -> Bool {
+        #if DEBUG
+        let platform = "apns-sandbox"
+        #else
+        let platform = "apns"
+        #endif
+        return await core?.updatePush(platform: platform, token: token, approvals: approvals, finished: finished) ?? false
     }
 }

@@ -154,7 +154,7 @@ struct LiveScreenView: View {
         ZStack {
             Color.black
             if let feed {
-                if let image = feed.image {
+                if let image = feed.image ?? (compact ? feed.poster : nil) {
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
                         .opacity(isLive(feed.state) ? 1 : 0.35)
                 }
@@ -179,9 +179,10 @@ struct LiveScreenView: View {
             }
         }
         .onAppear {
-            store.attachScreen(cid)
+            // A glance consumes a cached frame; it never owns a compute lease.
+            if !compact { store.attachScreen(cid) }
         }
-        .onDisappear { store.screenFeed(cid)?.detach() }
+        .onDisappear { if !compact { store.screenFeed(cid)?.detach() } }
     }
 
     private func isLive(_ s: ScreenState) -> Bool { if case .live = s { true } else { false } }

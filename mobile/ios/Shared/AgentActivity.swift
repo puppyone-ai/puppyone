@@ -10,6 +10,7 @@ struct AgentActivityAttributes: ActivityAttributes {
         var step: String
         var startedAt: Date
         var command: String?
+        var requestId: String?
     }
     var chatId: String
     var agent: String              // puppy, claude, codex
@@ -21,16 +22,20 @@ struct AgentActivityAttributes: ActivityAttributes {
 
 /// The app sets this at launch; Allow / Deny on the island run it in the app's process.
 enum ApprovalBridge {
-    @MainActor static var handle: ((String, String) -> Void)?
+    @MainActor static var handle: ((String, String, String) -> Void)?
 }
 
 struct AllowIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Allow Once"
     @Parameter(title: "Chat") var chatId: String
+    @Parameter(title: "Request") var requestId: String
     init() {}
-    init(chatId: String) { self.chatId = chatId }
+    init(chatId: String, requestId: String) {
+        self.chatId = chatId
+        self.requestId = requestId
+    }
     func perform() async throws -> some IntentResult {
-        await MainActor.run { ApprovalBridge.handle?(chatId, "once") }
+        await MainActor.run { ApprovalBridge.handle?(chatId, requestId, "once") }
         return .result()
     }
 }
@@ -38,10 +43,14 @@ struct AllowIntent: LiveActivityIntent {
 struct DenyIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Deny"
     @Parameter(title: "Chat") var chatId: String
+    @Parameter(title: "Request") var requestId: String
     init() {}
-    init(chatId: String) { self.chatId = chatId }
+    init(chatId: String, requestId: String) {
+        self.chatId = chatId
+        self.requestId = requestId
+    }
     func perform() async throws -> some IntentResult {
-        await MainActor.run { ApprovalBridge.handle?(chatId, "deny") }
+        await MainActor.run { ApprovalBridge.handle?(chatId, requestId, "deny") }
         return .result()
     }
 }
