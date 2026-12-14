@@ -33,6 +33,19 @@ class PreflightMatchesTheRunners(unittest.TestCase):
         self.assertEqual(env.problems, [])
         run.assert_not_called()
 
+    def test_prepare_uses_only_the_current_checkout(self):
+        # A release rehearsal must never install or run an archived checkout.
+        env = Environment(setup=True)
+        with patch.object(env, 'toolchain'), patch.object(env, 'python'), \
+                patch.object(env, 'engines'), patch('preflight.output', return_value='') as output, \
+                patch.object(env, 'run', return_value=True) as run:
+            env.prepare()
+        output.assert_called_once_with(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=ROOT)
+        if run.called:
+            run.assert_called_once_with(['npm', 'ci'], cwd=ROOT)
+        self.assertFalse(env.problems)
+        self.assertTrue(any('tools/release/verify-electron-to-gpui-ota.py' in cmd for _, cmd, _ in steps(1)))
+
     def test_dry_run_resolves_a_valid_internal_identity(self):
         command = next(cmd for _, cmd, _ in steps(1) if 'tools/release/package-macos.py' in cmd)
         self.assertIn('--dry-run', command)

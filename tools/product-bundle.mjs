@@ -7,9 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-// Loaded on first use: product-source.mjs checks the pinned baseline checkout
-// as it loads, and importers that only need `root` (the Excalidraw pack reads
-// this repo's web-ui/) must run where that checkout is absent, as on CI.
+// Only historical asset importers resolve the pinned source.
 export async function productRoot(argument) {
   const { resolveProductRoot } = await import('./product-source.mjs');
   return resolveProductRoot(argument);

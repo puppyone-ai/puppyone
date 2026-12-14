@@ -1,5 +1,4 @@
-//! Process-wide single-flight wake coordinator for Cloud Compute sandboxes
-//! (`src/app/ARCHITECTURE.md` §1).
+//! Process-wide single-flight wake coordinator for Cloud Compute sandboxes.
 //!
 //! Ensures that concurrent wake attempts for the exact same Cloud Machine
 //! `(api_url, user, project_id)` — for example, a background `IntentWakeRouter`

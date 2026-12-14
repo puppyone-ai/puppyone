@@ -186,7 +186,7 @@ Workflow files live in `.github/workflows/`.
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits`, `main` or `release/**` | The fast gate checks architecture, layout and tooling. macOS native checks and workspace tests run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
+| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits` or `main` | The fast gate checks architecture, layout and tooling. macOS native checks and workspace tests run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
 | `rust-cross-platform.yml` | Called once by desktop acceptance or dispatched separately | One Windows job and one Linux job run workspace checks, strict Clippy and tests. Windows also runs Host and WebView2 probes. Full runs, standalone runs and PRs labelled `ci:packages` test NSIS and the two Linux distributions. |
 | `rust-editor-gates.yml` | Editor changes, full acceptance or manual dispatch | Measures frame costs for editor changes. During full acceptance the release section measures frames and the editor workflow runs the Markdown fuzz test. |
 | `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch after a successful push run for the same branch and commit | Validates the source receipt. Publishing requires the full plan and both platform builds. |
@@ -195,7 +195,7 @@ Workflow files live in `.github/workflows/`.
 
 ### Run a release candidate
 
-Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` and `release/**` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
+Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
 
 The full plan adds release compilation, frame budgets, Markdown fuzzing and package installation tests. Re-run a failed job in the same run to reuse successful sections. The Chat and Windows installer jobs validate the test executable against its digest, platform, commit and run before executing it. Their test binaries are retained for three days. If those artifacts expire, rerun the producer first. Workspace tests use plain Cargo with native probes and a separate debug dependency cache.
 
@@ -205,9 +205,9 @@ Only a successful join writes `rust-macos-acceptance`. It compares every section
 
 ```bash
 cargo run                                        # build and open PuppyOne
-python3 tools/verify.py --layer architecture     # fast gate: architecture, test layout, fmt, clippy
+python3 tools/verify.py --layer architecture     # architecture, test layout and tooling tests
 cargo test --locked --workspace -- unit_tests::  # unit tests; also component_tests:: and integration_tests::
-python3 tools/verify.py                          # full suite; CI's macOS acceptance runs this script
+python3 tools/verify.py                          # local suite; CI splits acceptance into sections
 python3 tools/preflight.py                       # for maintainers before a release: runs every release step that needs no secrets
 ```
 
@@ -264,11 +264,3 @@ None exist yet. These are done by hand:
 **Releases**
 
 - The stable release workflow does not yet check that the internal build's commit has been merged into `main`.
-
-**Leftovers**
-
-- `rust-tests.yml` and `desktop-internal-build.yml` still accept the old `release/*` branches. The old `release/0.3.x`–`release/0.5.0` branches are waiting to be cleaned up.
-- `rust-cross-platform.yml` and `rust-editor-gates.yml` still list the old `puppyone-rust` branch; the latter also lists `codex/rust-md-*`.
-- Step 4 of "Verification and Release Flow" in `AGENTS.md` (cutting a temporary release branch) is overridden by this document.
-
-`.github/CONTRIBUTING.md` now points to this document and uses the Rust commands. It used to describe the Electron-era `npm run dev`.

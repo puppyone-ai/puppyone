@@ -4,8 +4,8 @@
   python3 tools/compare-native-geometry.py native.json artifacts/probe/sample-dark.json
 
 Both files give per-character rects relative to the editor viewport
-(`PUPPYONE_EDITOR_GEOMETRY` from a `dev-capture` build; tools/probe-editor.mjs
-for Chromium). Prints block tops and the per-line x/y deltas of glyph boxes.
+(`PUPPYONE_EDITOR_GEOMETRY` from a `dev-capture` build and a reviewed
+Chromium reference with UTF-16 offsets). Prints block tops and the per-line x/y deltas of glyph boxes.
 """
 import json
 import sys

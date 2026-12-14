@@ -172,15 +172,22 @@ describe("macOS internal release workflow", () => {
     );
   });
 
-  it("rejects an Internal workflow that builds from any branch other than main, qubits or release/*", () => {
+  it("rejects an Internal workflow that still accepts temporary release branches", () => {
     const workflow = readFileSync(
       new URL("../../../.github/workflows/desktop-internal-build.yml", import.meta.url),
       "utf8",
-    ).replace("refs/heads/main | refs/heads/qubits | refs/heads/release/*) ;;", "refs/heads/*) ;;");
-
-    expect(inspectInternalReleaseWorkflow(workflow)).toContain(
-      "the Internal workflow must accept only main, qubits and release/* branches",
     );
+    const allowed = "refs/heads/main | refs/heads/qubits) ;;";
+    for (const widened of [
+      "refs/heads/main | refs/heads/qubits | refs/heads/release/*) ;;",
+      `refs/heads/release/* | ${allowed}`,
+      `refs/heads/release/*) ;;\n            ${allowed}`,
+      "refs/heads/*) ;;",
+    ]) {
+      expect(inspectInternalReleaseWorkflow(workflow.replace(allowed, widened))).toContain(
+        "the Internal workflow must accept only main and qubits",
+      );
+    }
   });
 
   it("rejects an Internal workflow without the Windows Rust GPUI builder", () => {

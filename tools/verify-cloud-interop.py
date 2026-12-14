@@ -58,7 +58,9 @@ def main():
         name = 'cloud-interop-rust-host' if direction == 'rust-host' else 'cloud-interop-ts-host'
         (ROOT / 'artifacts' / name / 'result.json').unlink(missing_ok=True)
     reference = json.loads((ROOT / 'fixtures/test-parity-reference.json').read_text())
-    ts = (ROOT / os.environ.get('PUPPYONE_PARITY_ROOT', reference['checkout'])).resolve()
+    if not os.environ.get('PUPPYONE_PARITY_ROOT'):
+        parser.error('Set PUPPYONE_PARITY_ROOT explicitly for this optional legacy Host interoperability drill')
+    ts = (ROOT / os.environ['PUPPYONE_PARITY_ROOT']).resolve()
     tree = reference_state(ts, reference['commit'])
     node = shutil.which('node')
     if not node:

@@ -124,7 +124,7 @@ class NativeFixtureEvidence(unittest.TestCase):
                 return 0, 'test real_native ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;'
             with patch('test_runner.ROOT', root), patch('test_runner.source_hashes', return_value={'fixture': 'identity'}), patch('test_runner.execute', side_effect=execute_fixture):
                 receipt = run_gate('native', [{
-                    'package': 'po-editor', 'target': 'native_integration',
+                    'package': 'po-file-bench', 'target': 'native_integration',
                     'features': ['dev-capture'], 'test': 'real_native',
                 }])
             self.assertTrue(receipt['passed'])
@@ -142,7 +142,7 @@ class NativeFixtureEvidence(unittest.TestCase):
             harness = root / 'integration'
             harness.write_bytes(b'libtest fixture')
             artifacts = json.dumps({'reason': 'compiler-artifact', 'profile': {'test': True},
-                                    'target': {'name': 'po_editor'}, 'executable': str(harness)})
+                                    'target': {'name': 'po_file_bench'}, 'executable': str(harness)})
             names = [f't{index}' for index in range(8)]
             running, alongside = set(), {}
             lock = threading.Lock()
@@ -163,7 +163,7 @@ class NativeFixtureEvidence(unittest.TestCase):
                 if name == 't5':
                     return 101, f'test {name} ... FAILED\n'
                 return 0, f'test {name} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;'
-            required = [{'package': 'po-editor', 'test': name, **({'exclusive': True} if name == 't2' else {})}
+            required = [{'package': 'po-file-bench', 'test': name, **({'exclusive': True} if name == 't2' else {})}
                         for name in names]
             with patch('test_runner.ROOT', root), patch('test_runner.source_hashes', return_value={'fixture': 'identity'}), patch('test_runner.execute', side_effect=execute_fixture):
                 receipt = run_gate('parallel', required, jobs=4)

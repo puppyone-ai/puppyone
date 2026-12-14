@@ -5,7 +5,7 @@
   python3 tools/capture-workbench.py chat-empty-dark # only the given cases
   python3 tools/capture-workbench.py --no-build --compare-only
 
-References come from tools/reference-workbench.mjs (real product components).
+Provide reviewed reference PNGs under artifacts/<suite>-reference/.
 Output: artifacts/workbench-native/<case>.png, <case>.diff.png and report.json.
 A pixel counts as different when any channel differs by more than --tolerance.
 """

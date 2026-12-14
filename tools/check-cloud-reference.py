@@ -2,14 +2,20 @@
 """Check reviewed live-file protocol inputs, without editing either reference."""
 import hashlib
 import json
+import os
 from pathlib import Path
+
+from product_source import product_root
 
 root = Path(__file__).resolve().parents[1]
 receipt = json.loads((root / 'fixtures/cloud/provider-reference.json').read_text())
 changed = []
 count = 0
+if not os.environ.get('PUPPYONE_CLOUD_ROOT'):
+    raise SystemExit('Set PUPPYONE_CLOUD_ROOT to the reviewed Cloud checkout and PUPPYONE_PRODUCT_ROOT to v0.4.4.')
+roots = {'desktop': product_root(), 'cloud': Path(os.environ['PUPPYONE_CLOUD_ROOT'])}
 for name, source in receipt['sources'].items():
-    reference = (root / source['checkout']).resolve()
+    reference = roots[name]
     for relative, expected in source['inputs'].items():
         path = reference / relative
         count += 1

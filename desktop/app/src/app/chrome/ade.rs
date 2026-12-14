@@ -1,6 +1,6 @@
 //! Dedicated ADE View (`WorkspaceView::Agent`) window chrome.
 //!
-//! Strict top-level shell boundary (`src/app/ARCHITECTURE.md` §1.5):
+//! Strict top-level shell boundary:
 //! `AdeChrome` renders ONLY ADE-native window controls:
 //! - Leading left-sidebar expand/collapse button (`toggle_sidebar_button`)
 //! - Pure traffic-light drag clearance & window drag strip

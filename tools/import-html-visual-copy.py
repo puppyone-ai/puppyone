@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = '../../puppyone-qubits'
+CHECKOUT = '.'
 COMMIT = '2d2cf6a629b2658750e80b536fd9d6999888ebef'
 LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'ja', 'ko', 'zh-Hans']
 KEYS = ['html.linkUrl', 'html.moveUp', 'html.moveDown', 'html.duplicateBlock', 'html.deleteBlock']

@@ -1,5 +1,4 @@
-//! PuppyOne Mobile: the phone apps' orchestration (Layer 3 in
-//! `desktop/app/src/app/ARCHITECTURE.md`) over the shared core, exported to
+//! PuppyOne Mobile: the phone apps' orchestration over the shared core, exported to
 //! Swift and Kotlin with UniFFI. The native views only draw what this hands
 //! them and send it commands; every rule lives in core, as on desktop.
 //!

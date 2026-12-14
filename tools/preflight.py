@@ -5,8 +5,8 @@
     python3 tools/preflight.py --check-env  # only report what the environment lacks
 
 It prepares the same environment Desktop Internal and Stable Release build on
-the runner (the pinned toolchain, the product baseline and the reviewed TS
-reference checkouts, the verification Python, the pinned native engines), then
+the runner (the pinned toolchain, local dependencies, verification Python
+and pinned native engines), then
 runs every release step that needs no signing or publishing credentials:
 
   1. the release workflows' own tooling tests (policy, release infra, packaging);
@@ -39,24 +39,11 @@ def output(command, cwd=ROOT, env=None):
         return ''
 
 
-def worktrees():
-    """Checkouts of this repository by commit, so an existing one is reused."""
-    found = {}
-    path = None
-    for line in output(['git', 'worktree', 'list', '--porcelain']).splitlines():
-        if line.startswith('worktree '):
-            path = Path(line.removeprefix('worktree '))
-        elif line.startswith('HEAD ') and path is not None:
-            found.setdefault(line.removeprefix('HEAD '), path)
-    return found
-
-
 class Environment:
     def __init__(self, setup):
         self.setup = setup
         self.problems = []
         self.dirty = []
-        self.notes = []
         self.env = dict(os.environ)
         # Rustup's default location, for shells that have not sourced it.
         cargo_bin = Path.home() / '.cargo/bin'
@@ -94,27 +81,6 @@ class Environment:
             self.problem('the verification Python packages are missing',
                          f'{sys.executable} -m venv {VENV} && {VENV}/bin/pip install -r tools/requirements-verification.txt')
 
-    def checkout(self, label, pin, variable, default_name):
-        """A checkout of the pinned commit: the configured one, any worktree at it, or a new one."""
-        config = json.loads((ROOT / pin).read_text())
-        commit = config['commit']
-        candidates = [Path(self.env[variable])] if self.env.get(variable) else []
-        candidates += [(ROOT / config['checkout']).resolve(), worktrees().get(commit)]
-        path = next((path for path in candidates
-                     if path and path.is_dir() and output(['git', 'rev-parse', 'HEAD'], cwd=path) == commit), None)
-        if path is None and self.setup:
-            path = REPO.parent / default_name
-            if path.exists() or not self.run(['git', 'worktree', 'add', '--detach', str(path), commit]):
-                path = None
-        if path is None:
-            self.problem(f'no {label} checkout at {commit[:9]} ({pin})',
-                         f'git worktree add --detach {REPO.parent / default_name} {commit}')
-            return
-        if not (path / 'node_modules').exists() and not (self.setup and self.run(['npm', 'ci'], cwd=path)):
-            self.problem(f'the {label} checkout {path} has no node_modules', f'npm --prefix {path} ci')
-        self.env[variable] = str(path)
-        self.notes.append(f'{label}: {path}')
-
     def repository(self):
         if not (REPO / 'node_modules').exists() and not (self.setup and self.run(['npm', 'ci'], cwd=REPO)):
             self.problem(f'{REPO} has no node_modules (the HTML editor bundle and the release tooling read it)',
@@ -132,10 +98,6 @@ class Environment:
     def prepare(self):
         self.toolchain()
         self.python()
-        self.checkout('product baseline', 'product-source.json', 'PUPPYONE_PRODUCT_ROOT',
-                      Path(json.loads((ROOT / 'product-source.json').read_text())['checkout']).name)
-        self.checkout('TS acceptance reference', 'fixtures/test-parity-reference.json', 'PUPPYONE_PARITY_ROOT',
-                      'puppyone-parity-reference')
         self.repository()
         self.engines()
 
@@ -160,8 +122,6 @@ def main():
     print('Preparing the release environment…', flush=True)
     environment = Environment(setup=not args.check_env)
     environment.prepare()
-    for note in environment.notes:
-        print(f'  {note}')
     if args.check_env or environment.problems:
         for problem in environment.problems:
             print(f'✗ {problem}')

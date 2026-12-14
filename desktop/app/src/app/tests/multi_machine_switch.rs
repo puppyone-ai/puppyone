@@ -1,5 +1,5 @@
 //! End-to-end GPUI integration tests for atomic multi-machine context
-//! switching (`src/app/ARCHITECTURE.md`):
+//! switching:
 //! - Phase 1: `ActiveContext` atomic navigation, zero ghost empty chat,
 //!   pending-card skeleton, deterministic Cloud session reopen by ID, and
 //!   frame-0 right drawer sync with auto-exit from stale local `Preview`.

@@ -43,37 +43,6 @@ import feed  # noqa: E402
 import icon  # noqa: E402
 import identity  # noqa: E402
 import sign  # noqa: E402
-from product_source import product_root  # noqa: E402
-
-
-def node_command_prefix(workspace: Path) -> list[str]:
-    """Build `node` argv, adding a temporary ESM resolution hook to
-    `product_root()/node_modules` when running in a git worktree without `npm ci`."""
-    if (REPO_ROOT / 'node_modules').is_dir():
-        return ['node']
-    fallback = product_root() / 'node_modules'
-    if not fallback.is_dir():
-        return ['node']
-    hook = workspace / 'fallback-node-modules.mjs'
-    if not hook.is_file():
-        hook.write_text(
-            'import { createRequire, registerHooks } from "node:module";\n'
-            'import { pathToFileURL } from "node:url";\n'
-            f'const fallbackRequire = createRequire({json.dumps(str(fallback / "index.js"))});\n'
-            'registerHooks({\n'
-            '  resolve(specifier, context, nextResolve) {\n'
-            '    try {\n'
-            '      return nextResolve(specifier, context);\n'
-            '    } catch (error) {\n'
-            '      if (!specifier.startsWith(".") && !specifier.startsWith("/") && !specifier.startsWith("node:") && !specifier.startsWith("file:")) {\n'
-            '        return { shortCircuit: true, url: pathToFileURL(fallbackRequire.resolve(specifier)).href };\n'
-            '      }\n'
-            '      throw error;\n'
-            '    }\n'
-            '  },\n'
-            '});\n'
-        )
-    return ['node', '--import', hook.as_uri()]
 
 COMMIT_OLD = '1' * 40
 COMMIT_NEW = '2' * 40
@@ -214,7 +183,7 @@ def main() -> None:
         metadata = feed.write(release_dir, 'stable', release['version'], [archive], released=BUILT_AT)
 
         # 1. Verify against TS's canonical packaged-build verifier.
-        node_cmd = node_command_prefix(workspace)
+        node_cmd = ['node']
         subprocess.run(node_cmd + [
             str(REPO_ROOT / 'scripts/verify-packaged-desktop-build.mjs'),
             '--build-info', str(build_info_file),

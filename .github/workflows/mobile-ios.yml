@@ -24,7 +24,7 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/mobile-ios.yml'
   push:
-    branches: [qubits, main, 'release/**']
+    branches: [qubits, main]
     paths:
       - 'mobile/ios/**'
       - 'mobile/bridge/**'

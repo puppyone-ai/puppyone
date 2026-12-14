@@ -19,7 +19,7 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/mobile-android.yml'
   push:
-    branches: [qubits, main, 'release/**']
+    branches: [qubits, main]
     paths:
       - 'mobile/android/**'
       - 'mobile/bridge/**'

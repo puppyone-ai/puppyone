@@ -31,6 +31,20 @@ class SourceIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'lib.rs'):
             verify_source_receipt(self.receipt, self.root)
 
+    def test_asset_sources_and_pins_are_part_of_the_verified_source(self):
+        for name in ('web-ui/app.ts', 'shared/registry.json', 'locales/en.json',
+                     'scripts/build.mjs', 'tools/product-source.json', 'package-lock.json'):
+            with self.subTest(name=name):
+                source = self.root / name
+                source.parent.mkdir(exist_ok=True)
+                source.write_text('changed')
+                with self.assertRaisesRegex(ValueError, name):
+                    verify_source_receipt(self.receipt, self.root)
+                if name in ROOT_FILES:
+                    source.write_text(name)
+                else:
+                    source.unlink()
+
     def test_style_modules_are_part_of_the_verified_source(self):
         style = self.root / 'styles/default/chat/layout.rs'
         style.parent.mkdir(parents=True)

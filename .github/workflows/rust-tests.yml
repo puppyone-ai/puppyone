@@ -5,7 +5,7 @@ name: Rust desktop acceptance
 on:
   pull_request:
   push:
-    branches: [qubits, main, 'release/**']
+    branches: [qubits, main]
   workflow_dispatch:
     inputs:
       full:
@@ -32,7 +32,7 @@ jobs:
       - name: Select the verification plan
         id: plan
         env:
-          FULL: ${{ inputs.full || (github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'release/') || contains(github.event.head_commit.message, '[full-ci]'))) }}
+          FULL: ${{ inputs.full || (github.event_name == 'push' && (github.ref_name == 'main' || contains(github.event.head_commit.message, '[full-ci]'))) }}
         run: |
           echo "full=$FULL" >> "$GITHUB_OUTPUT"
           if [[ "$FULL" == true ]]; then

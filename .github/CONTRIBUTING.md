@@ -21,9 +21,9 @@ cargo run            # builds and opens the desktop app (desktop/app)
 Run these before opening a pull request:
 
 ```bash
-python3 tools/verify.py --layer architecture     # architecture, test layout, fmt, clippy
+python3 tools/verify.py --layer architecture     # architecture, test layout and tooling tests
 cargo test --locked --workspace -- unit_tests::  # also component_tests:: and integration_tests::
-python3 tools/verify.py                          # full suite; CI's macOS acceptance runs this script
+python3 tools/verify.py                          # full local suite; CI splits acceptance into sections
 ```
 
 See [`TESTING.md`](../TESTING.md) for the test layers and what each may use.

@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = '../../puppyone-qubits'
+CHECKOUT = '.'
 COMMIT = '01dac7c02c2c9dd12fcc18c8efaab75cfdfbf06a'
 LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'ja', 'ko', 'zh-Hans']
 OUTPUT = ROOT / 'assets/sign-in-explainer.json'

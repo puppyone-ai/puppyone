@@ -3,8 +3,9 @@ import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOT_FILES = ('Cargo.toml', 'Cargo.lock', 'README.md', 'THIRD_PARTY.md', 'product-source.json')
-SOURCE_DIRS = ('core', 'desktop', 'styles', 'host', 'tools', 'assets', 'fixtures', 'vendor')
+ROOT_FILES = ('Cargo.toml', 'Cargo.lock', 'README.md', 'THIRD_PARTY.md', 'package.json', 'package-lock.json')
+SOURCE_DIRS = ('core', 'desktop', 'styles', 'host', 'tools', 'assets', 'fixtures', 'vendor',
+               'web-ui', 'shared', 'locales', 'scripts')
 
 
 def source_hashes(root=ROOT):

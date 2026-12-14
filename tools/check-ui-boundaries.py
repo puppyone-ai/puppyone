@@ -126,16 +126,17 @@ for path in (root / 'src/workspace/cloud').rglob('*.rs'):
 # The retired Markdown prototype must not come back.
 if (root / "src/native_editor").exists():
     errors.append("src/native_editor: retired prototype editor remains")
-for folder in [root / "src", root / "native-editor-probe/src"]:
-    for path in folder.rglob("*.rs"):
-        if re.search(r"\b(?:egui|eframe|wgpu)\s*::", path.read_text(encoding="utf-8")):
-            errors.append(f"{path.relative_to(root)}: retired UI framework import")
-for manifest in [root / "Cargo.toml", root / "native-editor-probe/Cargo.toml"]:
-    if "gpui-kit-markdown-editor" in manifest.read_text(encoding="utf-8"):
+for path in (root / "src").rglob("*.rs"):
+    if re.search(r"\b(?:egui|eframe|wgpu)\s*::", path.read_text(encoding="utf-8")):
+        errors.append(f"{path.relative_to(root)}: retired UI framework import")
+for manifest in [root / "Cargo.toml", *sorted((root / 'crates').glob('*/Cargo.toml'))]:
+    text = manifest.read_text(encoding="utf-8")
+    if "gpui-kit-markdown-editor" in text:
         errors.append(f"{manifest.relative_to(root)}: independent editor dependency is excluded")
-    if not re.search(r'^gpui-kit\s*=.*=0\.8\.0', manifest.read_text(encoding="utf-8"), re.M):
+    kit = re.findall(r'^gpui-kit\s*=([^\n]+)', text, re.M)
+    if (manifest == root / 'Cargo.toml' and not kit) or any('"=0.8.0"' not in dep for dep in kit):
         errors.append(f"{manifest.relative_to(root)}: public Kit dependency must stay pinned")
-    if re.search(r"^(?:egui|eframe|egui_extras|wgpu)\s*=", manifest.read_text(encoding="utf-8"), re.M):
+    if re.search(r"^(?:egui|eframe|egui_extras|wgpu)\s*=", text, re.M):
         errors.append(f"{manifest.relative_to(root)}: retired UI framework dependency")
 for path in (root / 'src/platform').rglob('*.rs'):
     if re.search(r'\b(?:gpui|wry|egui)\s*::|crate::features', path.read_text(encoding="utf-8")):

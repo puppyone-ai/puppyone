@@ -12,7 +12,7 @@ on:
       - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
   push:
-    branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
+    branches: [qubits, main]
     paths:
       - 'desktop/file-bench/src/file_bench/**'
       - 'desktop/file-bench/src/bench.rs'
@@ -87,10 +87,7 @@ jobs:
 
   pipeline-fuzz:
     name: Markdown pipeline random-input fuzz
-    if: >-
-      inputs.pipeline_only || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-       (github.ref_name == 'puppyone-rust' || startsWith(github.ref_name, 'codex/rust-md-')))
+    if: inputs.pipeline_only || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 45
     defaults:

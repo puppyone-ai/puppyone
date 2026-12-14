@@ -4,20 +4,19 @@ This file defines the default Git and delivery workflow for the entire PuppyOne 
 
 ## Documentation Authority
 
-- Current Desktop product, architecture, operations, privacy, release, and source-control documentation lives in [`puppy-issues/document/puppyone-desktop`](https://github.com/puppyone-ai/puppy-issues/tree/main/document/puppyone-desktop).
+- Start with [Desktop architecture](https://github.com/puppyone-ai/puppy-docs/tree/main/puppyone/architecture-new/desktop) and [Mobile architecture](https://github.com/puppyone-ai/puppy-docs/tree/main/puppyone/architecture-new/mobile). Detailed Rust contracts, decisions, and evidence live in [puppy-docs/puppyone/puppy-one-rust](https://github.com/puppyone-ai/puppy-docs/tree/main/puppyone/puppy-one-rust). Track acceptance work in `issues`, not in architecture documents.
 - This repository has no `docs/` directory. Do not add current specifications or runbooks to it.
 - Legacy Electron code, tests, and historical desktop docs have been retired from the working tree and preserved at git tag `archive/electron-eol-20261208`. Do not re-introduce Electron runtime dependencies or make code, tests, benchmarks, or quality gates depend on legacy snapshots.
-- [`puppy-issues/document/product-philosophy.md`](https://github.com/puppyone-ai/puppy-issues/blob/main/document/product-philosophy.md) is the authority for the concepts users face and for user-facing wording. Its Vocabulary table drives `scripts/user-vocabulary-rules.json` (regenerated via `node scripts/check-user-vocabulary.mjs --sync`), and the Rust app's copy (`assets/native-locales.json`) follows the same rules via `tools/check-native-vocabulary.mjs`; its baseline may only shrink.
-- When implementation changes affect documented behavior, update the canonical `puppy-issues` document in the same delivery window and include a source link using `repository@commit:path` provenance.
+- [`puppy-docs/puppyone/product-philosophy.md`](https://github.com/puppyone-ai/puppy-docs/blob/main/puppyone/product-philosophy.md) is the authority for the concepts users face and for user-facing wording. Its Vocabulary table drives `scripts/user-vocabulary-rules.json` (regenerated via `node scripts/check-user-vocabulary.mjs --sync`), and the Rust app's copy (`assets/native-locales/*.json`) follows the same rules via `tools/check-native-vocabulary.mjs`; its baseline may only shrink.
+- When implementation changes affect documented behavior, update the canonical `puppy-docs` document in the same delivery window and include a source link using `repository@commit:path` provenance.
 
 ## Canonical Branches
 
-- The branch model and release flow are defined in [`DEVELOPMENT.md`](DEVELOPMENT.md): `refactor/<name>` → `qubits` → `main`. It overrides anything in this file that conflicts, including the temporary release branch in step 4 of "Verification and Release Flow".
+- The branch model and release flow are defined in [`DEVELOPMENT.md`](DEVELOPMENT.md): `refactor/<name>` → `qubits` → `main`. It overrides anything in this file that conflicts.
 - `main` is the protected stable and release branch. It must always represent a published or release-ready state.
 - `qubits` is the single integration branch for the next desktop release.
 - Do not develop directly on `main`. Changes reach `main` only through the release and promotion workflow.
-- After every release, synchronize `qubits` to the released `main` commit before starting new feature work. Prefer a fast-forward; rebase only local, unpublished commits when necessary.
-- Release branches are temporary. Delete them after the release is verified and `qubits` has been synchronized.
+- After every release, synchronize `qubits` to the released `main` commit before starting new feature work. Fast-forward where possible; otherwise merge `main` back. Never rebase shared branches.
 
 ## Task Branches and Worktrees
 
@@ -47,7 +46,7 @@ This file defines the default Git and delivery workflow for the entire PuppyOne 
 1. Update the task branch from current `qubits` and review the complete diff.
 2. Run focused tests for changed behavior, then the repository-level checks appropriate to the affected surface.
 3. Integrate the verified task into `qubits` and confirm the integration worktree is clean.
-4. Prepare a temporary release branch from the verified integration commit, run the full release checks, and promote it to `main` through the repository's CI/CD workflow.
+4. For a release, run full checks on `qubits` and test the internal build. Only the owner can approve its promotion to `main`; do not cut a temporary release branch.
 5. Verify the published tag and artifacts, then synchronize `qubits` to the released `main` commit before accepting new work.
 
 Test or build failures must be reported and resolved before release. Do not describe a branch as clean, merged, or releasable without checking the actual Git state and relevant CI result.
