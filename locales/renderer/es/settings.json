@@ -234,6 +234,10 @@
   "account.error.oauthUnavailable": "El inicio de sesión web del escritorio no está disponible en esta compilación.",
   "account.error.signInStart": "No se pudo iniciar el acceso web.",
   "account.error.signOut": "No se pudo cerrar la sesión.",
+  "account.error.secureStorageUnavailable": "El almacenamiento seguro de credenciales no está disponible en este dispositivo. Desbloquea o activa el almacén de credenciales del sistema y vuelve a iniciar sesión.",
+  "account.error.secureStorageMac": "El almacenamiento seguro de credenciales no está disponible en este Mac. Abre Acceso a Llaveros para desbloquear tu llavero de inicio de sesión y permitir el acceso a PuppyOne, luego vuelve a iniciar sesión.",
+  "account.error.secureStorageWindows": "El almacenamiento seguro de credenciales no está disponible en Windows. Comprueba que el Administrador de credenciales de Windows esté habilitado para tu cuenta, reinicia PuppyOne y vuelve a iniciar sesión.",
+  "account.error.secureStorageLinux": "El almacenamiento seguro de credenciales no está disponible en Linux. Instala o desbloquea un servicio de llavero de escritorio (como GNOME Keyring o KWallet) en lugar del backend basic_text sin protección, reinicia PuppyOne y vuelve a iniciar sesión.",
   "account.message.finishInBrowser": "Completa el inicio de sesión en el navegador.",
   "account.message.signedOut": "Sesión cerrada.",
   "editor.aiAssist.title": "Asistencia de edición con IA",
@@ -694,5 +698,16 @@
   "experimental.computerMode.title": "Modo computadora",
   "experimental.computerMode.detail": "Muestra los espacios en la nube y en este equipo como pequeñas computadoras con pantalla, dejando las carpetas normales abajo.",
   "experimental.isolatedAgentSandboxes.title": "Sandboxes aislados para Agents",
-  "experimental.isolatedAgentSandboxes.detail": "Muestra un interruptor por proyecto en la configuración de Cloud Computer para ejecutar cada Agent externo en su propio sandbox aislado montado sobre el espacio compartido."
+  "experimental.isolatedAgentSandboxes.detail": "Muestra un interruptor por proyecto en la configuración de Cloud Computer para ejecutar cada Agent externo en su propio sandbox aislado montado sobre el espacio compartido.",
+  "space.livery.title": "Diseño",
+  "space.livery.description": "La barra superior del Cloud Computer muestra este patrón en la ventana de cada miembro.",
+  "space.livery.current": "Patrón actual",
+  "space.livery.currentHint": "Prueba otra variante de la misma familia; el número cambia con ella.",
+  "space.livery.reroll": "Cambiar patrón",
+  "space.livery.family.camo": "Camuflaje",
+  "space.livery.family.stars": "Carta estelar",
+  "space.livery.family.tartan": "Tartán",
+  "space.livery.family.topo": "Topográfico",
+  "space.livery.family.crackle": "Craquelado",
+  "space.livery.family.signal": "Señal"
 }

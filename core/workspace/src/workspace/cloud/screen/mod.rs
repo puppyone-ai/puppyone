@@ -1,0 +1,62 @@
+//! A Cloud Computer's live screen, as data: the wire-level RFB and WebRTC
+//! H.264 clients and the frames and input they exchange. Shared by desktop
+//! (which decodes H.264 via VideoToolbox and draws frames with GPUI) and the
+//! phone apps (which decode and draw natively); opening the stream itself is
+//! [`super::sandbox::SandboxTarget`].
+pub mod keys;
+pub mod rfb;
+#[cfg(feature = "screen-webrtc")]
+pub mod webrtc;
+
+/// A decoded CPU BGRA8 desktop frame (`[B, G, R, 0xff]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Live transport quality telemetry (bitrate, loss, encoder FPS) for HUD diagnostics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamStats {
+    pub bitrate_kbps: u32,
+    pub loss_permille: u32,
+    pub encoder_fps: u32,
+}
+
+/// Transport-agnostic user input and display control commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenCommand {
+    Pointer { mask: u8, x: u16, y: u16 },
+    Key { down: bool, keysym: u32 },
+    Resize { width: u16, height: u16 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportError {
+    Closed,
+    Protocol,
+    Auth,
+}
+
+/// Where a transport hands each finished frame (the latest one wins).
+pub trait FrameSink: Send {
+    fn publish(&self, frame: ScreenFrame);
+}
+
+/// Platform H.264 Annex-B decoder created for one WebRTC video track
+/// (VideoToolbox on macOS/iOS, MediaCodec on Android).
+pub trait H264Decoder: Send + 'static {
+    /// Decodes one Annex-B access unit and publishes the resulting frame.
+    /// Returns `true` when a frame was produced.
+    fn decode_annex_b(&mut self, annex_b: &[u8]) -> bool;
+}
+
+/// Platform display + telemetry target for the core WebRTC H.264 transport.
+pub trait H264Sink: Clone + Send + Sync + 'static {
+    type Decoder: H264Decoder;
+
+    fn create_decoder(&self) -> Self::Decoder;
+    fn stats(&self) -> StreamStats;
+    fn update_stats(&self, stats: StreamStats);
+}

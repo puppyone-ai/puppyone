@@ -1,0 +1,41 @@
+//! The person's cloud computer behind
+//! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort)
+//! (ADR-025 decision A).
+//!
+//! Every new cloud computer runs a PuppyOne Host: it enrolls itself as a
+//! device of the computer's owner and keeps the Agent CLIs the Cloud pins
+//! installed (Claude Code, Codex, GitHub Copilot). A chat with one of them is
+//! that computer's chat, like one on any other computer of the person's:
+//! Channel 1 through the Cloud's relay
+//! ([`LazyRemoteAgentSessionPort`](super::remote_host::LazyRemoteAgentSessionPort)).
+//! [`CloudComputerSessionPort`] first wakes the computer and finds its Host
+//! ([`reach()`]), then runs the chosen Agent there. A CLI signs in on the
+//! computer in a terminal there
+//! ([`sign_in_launcher`](crate::workspace::hosts::protocol::sign_in_launcher)).
+//! [`ComputerAgents`] keeps what the apps know of each computer's Agents
+//! (reached or not, what its Host runs, which sign-in is open) and
+//! [`status_row`] says it under the composer.
+mod agents;
+mod catalog;
+mod history;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod integration_tests;
+mod port;
+mod reach;
+mod status;
+mod wake;
+
+pub use agents::{
+    Access, Computer, ComputerAgents, ComputerState, Done, Job, Readiness, SignIn, Step,
+};
+pub use catalog::{
+    account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents,
+    cloud_computer_agent, is_built_in_agent, plan_name,
+};
+pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
+pub use reach::{CloudComputerHost, HOST_PHASE, Reach, is_no_host, reach, reach_with};
+pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};
+pub use wake::{
+    Pace, WakeError, format_api_error, format_wake_error, open_and_wait_until_running_detailed,
+};

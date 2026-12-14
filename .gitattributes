@@ -3,4 +3,4 @@
 # Terminal fixtures are raw PTY byte streams; their CRLFs are content.
 *.ansi binary
 # Product marks are imported byte for byte (tools/import-integration-marks.py).
-puppy-one-rust/assets/integrations/* binary
+assets/integrations/* binary

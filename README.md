@@ -18,7 +18,7 @@ puppyone started with a very simple question:
 
 You have a bunch of files on your computer. How do you let the agent on your phone edit them, or your teammates' agents edit them, or an agent on another computer edit them?
 So we built puppyone, a local & cloud folder for agents. Put your files in the cloud folder, and you and every agent in your organization can read and write them.
-![A folder open in puppyone](public/assets/media/screenshots/puppyone-editor-overview.png)
+![A folder open in puppyone](assets/readme/puppyone-editor-overview.png)
 
 ## Get started
 
@@ -61,11 +61,11 @@ It depends on which agent you use and where your folder is.
 
 ## What files can puppyone open?
 
-| | Formats |
-| --- | --- |
-| First-class support | Markdown, CSV, HTML |
-| Official support | DOCX, DOC, ODT, RTF, XLSX, XLS, XLSM, ODS, PPTX, PPSX, ODP, PDF, PNG, JPG, SVG, WEBP, GIF, MP3, WAV, MP4, WEBM, TXT, JSON, JSONL, YAML, TOML, CSS, JS, TS, TSX |
-| Community support | GLB, ZIP, TAR.GZ |
+|                     | Formats                                                                                                                                                        |     |
+| ---                 | ---                                                                                                                                                            | --- |
+| First-class support | Markdown, CSV, HTML                                                                                                                                            |     |
+| Official support    | DOCX, DOC, ODT, RTF, XLSX, XLS, XLSM, ODS, PPTX, PPSX, ODP, PDF, PNG, JPG, SVG, WEBP, GIF, MP3, WAV, MP4, WEBM, TXT, JSON, JSONL, YAML, TOML, CSS, JS, TS, TSX |     |
+| Community support   | GLB, ZIP, TAR.GZ                                                                                                                                               |     |
 
 ## What if an agent breaks something?
 

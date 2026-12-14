@@ -1,0 +1,15 @@
+[package]
+name = "po-provider-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Pure-data Agent product metadata catalog (ProviderSpec definitions without engine or adapter dependencies)"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-contracts = { path = "../contracts" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

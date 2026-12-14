@@ -3,25 +3,30 @@ name: Rust editor gates
 on:
   pull_request:
     paths:
-      - 'puppy-one-rust/src/editor/**'
-      - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-editor/**'
-      - 'puppy-one-rust/tools/bench-editor.py'
-      - 'puppy-one-rust/tools/editor-frame-budgets.json'
-      - 'puppy-one-rust/tools/check-editor-architecture.py'
-      - 'puppy-one-rust/tools/editor-architecture-baseline.json'
+      - 'desktop/file-bench/src/file_bench/**'
+      - 'desktop/file-bench/src/bench.rs'
+      - 'desktop/file-bench/**'
+      - 'tools/bench-editor.py'
+      - 'tools/editor-frame-budgets.json'
+      - 'tools/check-editor-architecture.py'
+      - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
   push:
     branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
     paths:
-      - 'puppy-one-rust/src/editor/**'
-      - 'puppy-one-rust/src/bench.rs'
-      - 'puppy-one-rust/crates/po-editor/**'
-      - 'puppy-one-rust/tools/bench-editor.py'
-      - 'puppy-one-rust/tools/editor-frame-budgets.json'
-      - 'puppy-one-rust/tools/check-editor-architecture.py'
-      - 'puppy-one-rust/tools/editor-architecture-baseline.json'
+      - 'desktop/file-bench/src/file_bench/**'
+      - 'desktop/file-bench/src/bench.rs'
+      - 'desktop/file-bench/**'
+      - 'tools/bench-editor.py'
+      - 'tools/editor-frame-budgets.json'
+      - 'tools/check-editor-architecture.py'
+      - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
+  workflow_call:
+    inputs:
+      pipeline_only:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       fuzz_iterations:
@@ -37,11 +42,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-editor-gates-${{ github.ref }}
+  group: rust-editor-gates-${{ inputs.pipeline_only && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   frame-budgets:
+    # The full desktop workflow already measures every frame budget.
+    if: >-
+      !inputs.pipeline_only &&
+      !(github.event_name == 'push' && (github.ref_name == 'main' ||
+        (github.ref_name == 'qubits' && contains(github.event.head_commit.message, '[full-ci]'))))
     name: Editor frame and scaling budgets
     runs-on: macos-15
     # Building the release test binaries alone takes about half an hour on
@@ -49,19 +59,11 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: dc8468ccca89a3f75a0ebadbbe0de5688e4dc2e2
-          path: puppyone-qubits
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 5e87974efcfae0c9a83801ccc9add2f2deceb395
-          path: puppyone-baseline-5e87974ef
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -80,20 +82,20 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: editor-bench-result
-          path: rust/puppy-one-rust/artifacts/editor-bench/
+          path: rust/artifacts/editor-bench/
           retention-days: 14
 
   pipeline-fuzz:
     name: Markdown pipeline random-input fuzz
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      inputs.pipeline_only || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' &&
        (github.ref_name == 'puppyone-rust' || startsWith(github.ref_name, 'codex/rust-md-')))
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
-        working-directory: rust/puppy-one-rust
+        working-directory: rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -121,7 +123,7 @@ jobs:
           else
             SEED="$(python3 -c 'import os; rid = int(os.environ["GH_RUN_ID"]); att = int(os.environ["GH_RUN_ATTEMPT"]); print(((rid * 6364136223846793005) + att) & ((1 << 64) - 1))')"
           fi
-          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-editor --lib editor::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
+          REPRO="PUPPYONE_PIPELINE_FUZZ_ITERATIONS=${ITERATIONS} PUPPYONE_PIPELINE_FUZZ_SEED=${SEED} cargo test --release --locked -p po-file-bench --lib file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline -- --exact --nocapture"
           echo "=== Markdown pipeline fuzz configuration ===" | tee artifacts/editor-fuzz/fuzz.log
           echo "Seed (u64 decimal): ${SEED}" | tee -a artifacts/editor-fuzz/fuzz.log
           echo "Iterations per dialect: ${ITERATIONS}" | tee -a artifacts/editor-fuzz/fuzz.log
@@ -131,13 +133,14 @@ jobs:
             python3 -c 'import json, os; open("artifacts/editor-fuzz/seed.json", "w").write(json.dumps({"seed": os.environ["SEED"], "iterations": int(os.environ["ITERATIONS"]), "reproduce": os.environ["REPRO"]}, indent=2) + "\n")'
           PUPPYONE_PIPELINE_FUZZ_ITERATIONS="${ITERATIONS}" \
           PUPPYONE_PIPELINE_FUZZ_SEED="${SEED}" \
-            cargo test --release --locked --offline -p po-editor --lib \
-              editor::markdown::tests::random_markdown_and_edits_never_panic_the_pipeline \
+            cargo test --release --locked --offline -p po-file-bench --lib \
+              file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline \
               -- --exact --nocapture 2>&1 | tee -a artifacts/editor-fuzz/fuzz.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/editor-fuzz/fuzz.log
       - name: Upload pipeline fuzz seed and log on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: editor-pipeline-fuzz-failure
-          path: rust/puppy-one-rust/artifacts/editor-fuzz/
+          path: rust/artifacts/editor-fuzz/
           retention-days: 14

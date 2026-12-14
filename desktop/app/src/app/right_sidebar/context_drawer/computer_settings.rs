@@ -1,0 +1,469 @@
+//! Inline Computer Settings overview and quick actions for `ContextDrawer`.
+use super::{ContextDrawer, ContextDrawerEvent};
+use crate::{
+    features::{cloud::ScreenState, settings::AdeFilesView},
+    localization::t as tr,
+    theme,
+    ui::{
+        appearance::ActiveAppearance,
+        components::{Button, ButtonVariant, ComputerBanner, ComputerMark, Icon},
+        livery::LiverySurface,
+    },
+    workspace::cloud::{livery::LiverySpec, sandbox::SandboxError},
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::{Disableable as _, Sizable as _},
+};
+
+impl ContextDrawer {
+    /// the active computer with a single `Appearance ›` row that drills down into
+    /// the dedicated computer icon & banner subview.
+    pub(super) fn render_computer_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let computer = self.resolve_computer(cx);
+        if self.settings_appearance_open {
+            return self.render_computer_appearance(&computer, cx);
+        }
+
+        let t = cx.palette();
+        let ty = theme::ty();
+        let a = crate::features::chat_session::AgentTheme::new(&t);
+        let zebra = theme::alpha(t.hover, if t.dark { 0.42 } else { 0.58 });
+        let screen = self.context.cloud_screen.read(cx);
+        let screen_plan_required = computer.hosted && screen.screen_plan_required();
+        let can_install_screen = computer.hosted && screen.can_install_screen(cx);
+        let installing_screen = computer.hosted && screen.is_installing_screen();
+        let install_error = computer
+            .hosted
+            .then(|| screen.last_install_error())
+            .flatten();
+        let screen_status = if screen.entry_available(cx) {
+            if screen.state(cx) == ScreenState::Running {
+                tr("puppytwo.inspector.statusRunning")
+            } else {
+                tr("puppytwo.inspector.screenReady")
+            }
+        } else if screen_plan_required {
+            tr("puppytwo.inspector.screenLocked")
+        } else if installing_screen {
+            tr("puppytwo.inspector.activatingScreen")
+        } else if can_install_screen {
+            tr("puppytwo.inspector.screenNotActivated")
+        } else {
+            tr("puppytwo.inspector.screenUnavailable")
+        };
+        let status_label = if computer.hosted {
+            tr("puppytwo.inspector.statusRunning")
+        } else {
+            tr("puppytwo.inspector.statusThisComputer")
+        };
+
+        let kv_row = |idx: usize, key_label: &str, value: AnyElement| {
+            h_flex()
+                .w_full()
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(10.))
+                .items_center()
+                .rounded(px(7.))
+                .when(idx % 2 == 1, |d| d.bg(zebra))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
+                        .text_color(t.text)
+                        .child(key_label.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(220.))
+                        .text_size(px(ty.left.meta))
+                        .line_height(px(ty.right.caption_line_height))
+                        .text_color(t.muted)
+                        .child(value),
+                )
+        };
+
+        let status_val = h_flex()
+            .gap(px(6.))
+            .items_center()
+            .when(computer.running, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(t.success))
+            })
+            .child(status_label.to_owned())
+            .into_any_element();
+
+        let can_customize = self
+            .sessions
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some();
+        let resolved_banner = computer
+            .identity
+            .resolved_banner(&computer.key, computer.hosted);
+
+        // A local computer has no Cloud action: files reach a Cloud
+        // computer only by uploading them there.
+        let cloud_action = computer.hosted.then(|| {
+            Button::new("inspector-settings-cloud")
+                .variant(ButtonVariant::Outline)
+                .icon(Icon::new("monitor").with_size(px(13.5)))
+                .label(tr("puppytwo.inspector.cloudComputerSettings"))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ContextDrawerEvent::OpenCloudComputerSettings);
+                }))
+        });
+
+        let project_action = Button::new("inspector-settings-project")
+            .variant(ButtonVariant::Outline)
+            .icon(Icon::new("sliders-horizontal").with_size(px(13.5)))
+            .label(tr("shell.navigation.projectSettings"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(ContextDrawerEvent::OpenProjectSettings);
+            }));
+
+        let current_view = self.files_browser.read(cx).view_mode(cx);
+        let seg_bg = if t.dark {
+            theme::alpha(t.hover, 0.72)
+        } else {
+            theme::mix(t.hover, t.sidebar, 0.5)
+        };
+        let mut files_view_control = h_flex()
+            .id("inspector-settings-files-view")
+            .p(px(2.))
+            .gap(px(1.))
+            .rounded(px(8.))
+            .bg(seg_bg)
+            .items_center();
+        for (mode, id, icon_name, label_key) in [
+            (
+                AdeFilesView::Grid,
+                "inspector-settings-view-grid",
+                "layout-grid",
+                "ade.files.view.icons",
+            ),
+            (
+                AdeFilesView::List,
+                "inspector-settings-view-list",
+                "list",
+                "ade.files.view.list",
+            ),
+            (
+                AdeFilesView::Tree,
+                "inspector-settings-view-tree",
+                "list-tree",
+                "ade.files.view.outline",
+            ),
+        ] {
+            let active = current_view == mode;
+            let active_bg = if t.dark { t.selected } else { t.canvas };
+            files_view_control = files_view_control.child(
+                h_flex()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .h(px(22.))
+                    .px(px(7.))
+                    .gap(px(4.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .when(active, |d| d.bg(active_bg))
+                    .cursor(theme::clickable_cursor())
+                    .text_size(px(ty.right.micro))
+                    .line_height(px(ty.right.micro_line_height))
+                    .text_color(if active { t.text } else { t.muted })
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.files_browser
+                            .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
+                        cx.notify();
+                    }))
+                    .child(
+                        Icon::new(icon_name)
+                            .with_size(px(13.))
+                            .stroke(1.5)
+                            .color(if active { t.text } else { t.muted }),
+                    )
+                    .child(tr(label_key)),
+            );
+        }
+
+        use po_ui_templates::surface::{Region, Slot};
+        let mut rows = v_flex()
+            .w_full()
+            .child(kv_row(
+                0,
+                tr("puppytwo.inspector.fieldName"),
+                div()
+                    .truncate()
+                    .child(computer.label.clone())
+                    .into_any_element(),
+            ))
+            .child(kv_row(1, tr("puppytwo.inspector.fieldStatus"), status_val))
+            .child(kv_row(
+                2,
+                tr("puppytwo.inspector.fieldWorkspace"),
+                div()
+                    .truncate()
+                    .child(computer.workspace_label)
+                    .into_any_element(),
+            ));
+        let mut next_idx = 3;
+        if computer.hosted {
+            let screen_val =
+                if screen_plan_required || install_error == Some(SandboxError::PlanRequired) {
+                    Button::new("inspector-upgrade-screen-inline")
+                        .variant(ButtonVariant::Outline)
+                        .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::OpenPlanSettings);
+                        }))
+                        .into_any_element()
+                } else if can_install_screen {
+                    Button::new("inspector-activate-screen-inline")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(installing_screen)
+                        .label(tr(if installing_screen {
+                            "puppytwo.inspector.activatingScreen"
+                        } else {
+                            "puppytwo.inspector.activateScreen"
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::ActivateScreen);
+                        }))
+                        .into_any_element()
+                } else {
+                    div().truncate().child(screen_status).into_any_element()
+                };
+            rows = rows.child(kv_row(
+                next_idx,
+                tr("puppytwo.inspector.screen"),
+                screen_val,
+            ));
+            next_idx += 1;
+            if let Some(err) = install_error {
+                let err_msg = match err {
+                    SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                    SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
+                    SandboxError::Failed => tr("cloud.settings.computer.failed"),
+                };
+                rows = rows.child(
+                    div()
+                        .id("inspector-screen-install-error")
+                        .debug_selector(|| "inspector-screen-install-error".into())
+                        .px(px(10.))
+                        .py(px(6.))
+                        .text_size(px(ty.right.caption))
+                        .line_height(px(ty.right.caption_line_height))
+                        .text_color(t.danger)
+                        .child(err_msg),
+                );
+            } else if installing_screen {
+                rows = rows.child(
+                    div()
+                        .id("inspector-screen-installing")
+                        .debug_selector(|| "inspector-screen-installing".into())
+                        .px(px(10.))
+                        .py(px(6.))
+                        .text_size(px(ty.right.caption))
+                        .line_height(px(ty.right.caption_line_height))
+                        .text_color(t.muted)
+                        .child(tr("cloud.settings.computer.installing")),
+                );
+            }
+        }
+        let mut sections = vec![(Slot::ComputerDetails, rows.into_any_element())];
+        sections.push((
+            Slot::FilePreferences,
+            kv_row(
+                next_idx,
+                tr("puppytwo.inspector.fieldFilesView"),
+                files_view_control.into_any_element(),
+            )
+            .into_any_element(),
+        ));
+        next_idx += 1;
+
+        if can_customize {
+            let banner_chip: AnyElement = match resolved_banner {
+                ComputerBanner::Livery { family, seed } => div()
+                    .w(px(28.))
+                    .h(px(14.))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .child(
+                        LiverySurface::new(LiverySpec { family, seed })
+                            .rounded(4.)
+                            .preview_mode(true),
+                    )
+                    .into_any_element(),
+                ComputerBanner::Color { color } => {
+                    let s = theme::computer_banner_surface(color, a.canvas, t.text, t.dark);
+                    div()
+                        .w(px(28.))
+                        .h(px(14.))
+                        .rounded(px(4.))
+                        .bg(s.bg)
+                        .into_any_element()
+                }
+                ComputerBanner::Neutral => div()
+                    .w(px(28.))
+                    .h(px(14.))
+                    .rounded(px(4.))
+                    .bg(theme::mix(
+                        a.text,
+                        a.canvas,
+                        if t.dark { 0.14 } else { 0.11 },
+                    ))
+                    .into_any_element(),
+            };
+            let hover_bg = t.hover;
+            sections.push((
+                Slot::AppearanceSettings,
+                h_flex()
+                    .id("inspector-settings-appearance")
+                    .debug_selector(|| "inspector-settings-appearance".into())
+                    .w_full()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(7.))
+                    .when(next_idx % 2 == 1, |d| d.bg(zebra))
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.set_appearance_open(true, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(ty.left.content))
+                            .line_height(px(ty.left.line_height))
+                            .text_color(t.text)
+                            .child(tr("settings.appearance.title")),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(px(7.))
+                            .items_center()
+                            .child(
+                                ComputerMark::from_identity(&computer.identity)
+                                    .size(15.)
+                                    .still(true),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(ty.left.meta))
+                                    .line_height(px(ty.right.caption_line_height))
+                                    .text_color(t.muted)
+                                    .child(tr(computer.identity.shape.label_key())),
+                            )
+                            .child(banner_chip)
+                            .child(
+                                Icon::new("chevron-right")
+                                    .with_size(px(13.))
+                                    .stroke(1.7)
+                                    .color(t.muted),
+                            ),
+                    )
+                    .into_any_element(),
+            ));
+        }
+
+        sections.push((
+            Slot::ComputerActions,
+            h_flex()
+                .w_full()
+                .pt(px(16.))
+                .px(px(10.))
+                .gap(px(8.))
+                .flex_wrap()
+                .children(cloud_action)
+                .child(project_action)
+                .into_any_element(),
+        ));
+
+        if computer.hosted && computer.can_delete {
+            let delete_id = computer.key.clone();
+            let delete_name = computer.label.clone();
+            let danger_hover = theme::alpha(t.danger, if t.dark { 0.14 } else { 0.08 });
+            sections.push((
+                Slot::DeleteComputer,
+                div()
+                    .w_full()
+                    .mt(px(16.))
+                    .pt(px(12.))
+                    .px(px(2.))
+                    .border_t_1()
+                    .border_color(t.divider)
+                    .child(
+                        h_flex()
+                            .id("inspector-settings-delete-computer")
+                            .debug_selector(|| "inspector-settings-delete-computer".into())
+                            .w_full()
+                            .h(px(32.))
+                            .px(px(10.))
+                            .gap(px(8.))
+                            .items_center()
+                            .rounded(px(7.))
+                            .text_size(px(ty.left.content))
+                            .line_height(px(ty.left.line_height))
+                            .text_color(t.danger)
+                            .cursor(theme::clickable_cursor())
+                            .hover(move |s| s.bg(danger_hover))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ContextDrawerEvent::DeleteCloudComputer {
+                                    project_id: delete_id.clone(),
+                                    name: delete_name.clone(),
+                                });
+                            }))
+                            .child(
+                                Icon::new("trash-2")
+                                    .with_size(px(13.5))
+                                    .stroke(1.7)
+                                    .color(t.danger),
+                            )
+                            .child(tr("puppytwo.computer.delete")),
+                    )
+                    .into_any_element(),
+            ));
+        }
+
+        let skin = self.files_browser.read(cx).skin.clone();
+        let content = if let Some(root) = skin.custom(Region::ComputerSettings) {
+            crate::features::ui_templates::group(root)
+                .w_full()
+                .flex_none()
+                .children(crate::features::ui_templates::controls(root, sections))
+        } else {
+            v_flex()
+                .w_full()
+                .px(px(8.))
+                .pt(px(8.))
+                .pb(px(16.))
+                .children(sections.into_iter().map(|(_, el)| el))
+        };
+        div()
+            .size_full()
+            .relative()
+            .when(!skin.has_background(Region::ComputerSettings), |d| {
+                d.bg(t.canvas)
+            })
+            .children(skin.background(Region::ComputerSettings))
+            .child(
+                div()
+                    .id("inspector-computer-settings")
+                    .debug_selector(|| "inspector-computer-settings".into())
+                    .relative()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
+            .into_any_element()
+    }
+}

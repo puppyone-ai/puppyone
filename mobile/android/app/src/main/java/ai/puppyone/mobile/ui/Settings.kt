@@ -1,0 +1,292 @@
+package ai.puppyone.mobile.ui
+
+import ai.puppyone.mobile.R
+import ai.puppyone.mobile.model.Appearance
+import ai.puppyone.mobile.model.Route
+import ai.puppyone.mobile.model.Store
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** A rounded group of rows on the grouped background. */
+@Composable
+fun Group(content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { Column { content() } }
+}
+
+@Composable
+fun GroupTitle(t: String) =
+    Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 32.dp, top = 20.dp, bottom = 8.dp))
+
+private val rowColors @Composable get() = ListItemDefaults.colors(containerColor = Color.Transparent)
+
+/** Account, plan, notifications, appearance, computers, sign out. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(store: Store) {
+    var signOut by remember { mutableStateOf(false) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            LargeTopAppBar(title = { Text("Settings") },
+                navigationIcon = { IconButton({ store.pop() }) { Sym(R.drawable.ms_arrow_back, tint = MaterialTheme.colorScheme.onSurface) } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+        },
+    ) { pad ->
+        Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+            Group {
+                ListItem(colors = rowColors, leadingContent = { Avatar(store.userName, 40.dp) },
+                    headlineContent = { Text(store.userName) }, supportingContent = { Text(store.userEmail) })
+            }
+            if (store.hasPlan) {
+                GroupTitle("Plan")
+                Group {
+                    Column(Modifier.padding(16.dp)) {
+                        Row { Text(store.planName, Modifier.weight(1f)); Text("Resets ${store.planResets}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        LinearProgressIndicator({ store.planUsed.toFloat() }, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp))
+                        Text("${(store.planUsed * 100).toInt()}% of this month’s credits used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (store.spaces.isNotEmpty()) {
+                GroupTitle("Spaces")
+                Group {
+                    store.spaces.forEach { sp ->
+                        ListItem(colors = rowColors, headlineContent = { Text(sp.name) },
+                            trailingContent = { Text("${store.computers.count { it.space == sp.name }}") })
+                    }
+                }
+            }
+            GroupTitle("Tell me when")
+            Group {
+                Toggle("An Agent finishes", store.notifyFinish) { store.notifyFinish = it }
+                Toggle("An Agent needs me", store.notifyNeedsMe) { store.notifyNeedsMe = it }
+                Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
+            }
+            Spacer(Modifier.height(16.dp))
+            Group {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
+                    Text("Appearance", Modifier.padding(bottom = 12.dp))
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        Appearance.entries.forEachIndexed { i, a ->
+                            SegmentedButton(store.appearance == a, { store.appearance = a }, SegmentedButtonDefaults.itemShape(i, Appearance.entries.size)) { Text(a.label) }
+                        }
+                    }
+                }
+                ListItem(colors = rowColors, headlineContent = { Text("Computers") },
+                    trailingContent = { Text("${store.computers.size}", style = MaterialTheme.typography.bodyMedium) },
+                    modifier = Modifier.clickable { store.push(Route.Computers) })
+            }
+            Spacer(Modifier.height(16.dp))
+            Group {
+                ListItem(colors = rowColors, leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
+                    headlineContent = { Text("Sign out", color = MaterialTheme.colorScheme.error) }, modifier = Modifier.clickable { signOut = true })
+            }
+        }
+    }
+    if (signOut) ConfirmDialog("Sign out?", "Agents on your computers keep working.", "Sign out", { signOut = false }) { store.signOut() }
+}
+
+@Composable
+private fun Toggle(t: String, on: Boolean, set: (Boolean) -> Unit) =
+    ListItem(colors = rowColors, headlineContent = { Text(t) }, trailingContent = { Switch(on, set) }, modifier = Modifier.clickable { set(!on) })
+
+/** All computers, and the two ways to add one. */
+@Composable
+fun ComputersScreen(store: Store) {
+    Scaffold(topBar = { BackBar(store, { Text("Computers") }) }) { pad ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp)) {
+            itemsIndexed(store.computers, key = { _, c -> c.id }) { _, c ->
+                ListItem(
+                    leadingContent = { ComputerMark(c, 32.dp, store.isBusy(c.id), store.shapes) },
+                    headlineContent = { Text(c.name) },
+                    supportingContent = { Text(if (c.isCloud) "Cloud · ${c.region ?: ""}" else c.hw ?: "Your computer") },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { StatusDot(c.status); Text(c.status.label) } },
+                    modifier = Modifier.clickable { store.push(Route.ComputerR(c.id)) },
+                )
+            }
+            item { GroupHeader("Add") }
+            item {
+                ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
+                    supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer) })
+                ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
+                    supportingContent = { Text("Open PuppyOne on your Mac or PC") }, modifier = Modifier.clickable { store.push(Route.UseOwnComputer) })
+            }
+        }
+    }
+}
+
+private val SIZES = listOf("Small · 2 vCPU · 4 GB", "Medium · 4 vCPU · 8 GB", "Large · 8 vCPU · 16 GB")
+private val REGIONS = listOf("Singapore", "Tokyo", "Frankfurt", "US West", "US East")
+
+/** A new cloud computer: how it looks, what it's called, how big, where. */
+@Composable
+fun NewComputerScreen(store: Store) {
+    val usedS = store.computers.map { it.shape }.toSet()
+    val usedC = store.computers.map { it.color }.toSet()
+    var shape by remember { mutableStateOf(store.shapeOrder.firstOrNull { it !in usedS } ?: store.shapeOrder.first()) }
+    var color by remember { mutableStateOf(store.quietColors.firstOrNull { it !in usedC } ?: store.quietColors.first()) }
+    var name by remember { mutableStateOf("") }
+    var size by remember { mutableStateOf(SIZES[0]) }
+    var region by remember { mutableStateOf(REGIONS[0]) }
+    Scaffold(topBar = {
+        BackBar(store, { Text("New cloud computer") }) {
+            Button({
+                val id = store.createComputer(name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }, shape, color, size, region)
+                store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
+                store.push(Route.ComputerR(id))
+            }, Modifier.padding(end = 8.dp)) { Text("Create") }
+        }
+    }) { pad ->
+        Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
+            LookPicker(store, shape, color, { shape = it }, { color = it })
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
+            Pick("Size", size, SIZES) { size = it }
+            Pick("Region", region, REGIONS) { region = it }
+            Text("Uses your plan’s credits while it’s awake; asleep it costs nothing.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+        }
+    }
+}
+
+@Composable
+private fun Pick(label: String, value: String, options: List<String>, set: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(top = 12.dp)) {
+        ListItem(headlineContent = { Text(label) }, supportingContent = { Text(value) }, trailingContent = { Sym(R.drawable.ms_arrow_drop_down) },
+            colors = rowColors, modifier = Modifier.clickable { open = true })
+        DropdownMenu(open, { open = false }) { options.forEach { o -> DropdownMenuItem({ Text(o) }, { set(o); open = false }) } }
+    }
+}
+
+/** Your own Mac or PC: install PuppyOne there and sign in with the same account. */
+@Composable
+fun UseOwnComputerScreen(store: Store) {
+    val ctx = LocalContext.current
+    Scaffold(topBar = { BackBar(store, { Text("Your own computer") }) }) { pad ->
+        Column(Modifier.padding(top = pad.calculateTopPadding()).padding(horizontal = 8.dp)) {
+            Step(1, "Open puppyone.ai on your Mac or PC", "Download PuppyOne and install it.")
+            Step(2, "Sign in as ${store.userEmail}", "The same account as on this phone.")
+            Step(3, "It shows up here", "Agents work in its folders while PuppyOne is open on it.")
+            OutlinedButton({
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://puppyone.ai/download"), null))
+            }, Modifier.padding(16.dp).fillMaxWidth().height(48.dp)) { Text("Send the link to my computer") }
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Spinner(18.dp); Text("Waiting for your computer…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Step(n: Int, title: String, sub: String) {
+    ListItem(
+        leadingContent = {
+            Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                Text("$n", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        headlineContent = { Text(title) }, supportingContent = { Text(sub) },
+    )
+}
+
+/** A shell on the computer, in the chat's folder. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TerminalScreen(store: Store, cid: String, folder: String?) {
+    val log = store.terminal[cid] ?: emptyList()
+    var line by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(log.size) { if (log.isNotEmpty()) list.animateScrollToItem(log.size) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val bg = Color(0xFF111214)
+    Column(Modifier.fillMaxSize().background(bg)) {
+        TopAppBar(
+            title = { Column { Text("Terminal", color = Color.White); Text("${store.computer(cid)?.name ?: ""} · ${folder ?: "~"}", style = MaterialTheme.typography.labelMedium, color = Color.Gray) } },
+            navigationIcon = { IconButton({ store.pop() }) { Sym(R.drawable.ms_arrow_back, tint = Color.White) } },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = bg),
+        )
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp), state = list) {
+            item { Text("Connected to ${store.computer(cid)?.name ?: ""}. Type help.", color = Color.Gray, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
+            itemsIndexed(log) { _, l ->
+                Text(l, color = if (" $ " in l) Color(0xFF7BD88F) else Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(Color(0xFF1B1C1F)).navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("$ ", color = Color(0xFF7BD88F), fontFamily = FontFamily.Monospace)
+            BasicTextField(line, { line = it }, singleLine = true, cursorBrush = SolidColor(Color.White),
+                textStyle = TextStyle(color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 15.sp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { store.runTerminal(cid, folder, line); line = "" }),
+                modifier = Modifier.weight(1f).focusRequester(focus))
+        }
+    }
+}

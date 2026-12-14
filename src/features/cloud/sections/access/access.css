@@ -1,7 +1,0 @@
-/* Access section stylesheet manifest. */
-@import "./styles/scope-settings.css" layer(features);
-@import "./styles/scope-detail.css" layer(features);
-@import "./styles/method-card.css" layer(features);
-@import "./styles/permissions.css" layer(features);
-@import "./styles/create-access-dialog.css" layer(features);
-@import "./styles/responsive.css" layer(features);

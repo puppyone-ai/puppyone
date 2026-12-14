@@ -1,0 +1,4 @@
+//! `connections/probes`: bounded, credential-free local CLI probes.
+pub mod bounded_probe_command;
+pub mod executable_candidates;
+pub mod versioned_local_agent_probe;

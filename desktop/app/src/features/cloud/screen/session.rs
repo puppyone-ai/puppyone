@@ -1,0 +1,641 @@
+//! Session lifecycle, 3× auto-reconnect, GPU surface swapping, and input
+//! forwarding for [`super::CloudScreen`].
+use super::{
+    ActiveTransport, CloudScreen, StreamPhase,
+    input::button_bit,
+    transport::{FramePayload, FrameSlot, ScreenCommand, rfb, webrtc},
+    video::ScreenSurface,
+};
+use crate::{
+    cloud::auth::{Cancellation, ScreenSocket},
+    workspace::cloud::sandbox::{
+        CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings, SandboxTarget,
+        ScreenConnectError,
+    },
+};
+use gpui::{
+    Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollWheelEvent, Window, px,
+};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// Where a session's display comes from: a Cloud Computer's screen
+/// session, or the loopback VNC port of a computer on this computer.
+#[derive(Clone)]
+enum Connector {
+    Cloud(SandboxTarget),
+    Local(u16),
+}
+impl Connector {
+    fn connect(
+        &self,
+        prefer_webrtc: bool,
+        cancel: &Cancellation,
+    ) -> Result<ConnectedScreen, ScreenConnectError> {
+        match self {
+            Self::Cloud(target) if prefer_webrtc => target.connect_screen_auto(cancel),
+            Self::Cloud(target) => target.connect_screen(cancel).map(ConnectedScreen::Vnc),
+            Self::Local(port) => {
+                cancel.check().map_err(|_| ScreenConnectError::Failed)?;
+                let address = std::net::SocketAddr::from(([127, 0, 0, 1], *port));
+                let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3))
+                    .map_err(|_| ScreenConnectError::Failed)?;
+                let _ = stream.set_nodelay(true);
+                ScreenSocket::tcp(stream)
+                    .map(ConnectedScreen::Vnc)
+                    .map_err(|_| ScreenConnectError::Failed)
+            }
+        }
+    }
+}
+
+impl CloudScreen {
+    pub(super) fn apply_setting(&mut self, patch: SandboxSettings, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        self.last_error = None;
+        cx.notify();
+        let project = target.project_id().to_owned();
+        let cancel = Cancellation::default();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { target.update(patch, &cancel) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.saving = false;
+                let auto_open = std::mem::take(&mut s.open_after_install);
+                match result {
+                    Ok(updated) => {
+                        s.last_error = None;
+                        s.sync_sandbox(&project, updated, cx);
+                        if auto_open && s.entry_available(cx) {
+                            s.show(cx);
+                        }
+                    }
+                    Err(err) => {
+                        s.last_error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn start_stream(&mut self, cx: &mut Context<Self>) {
+        let target = match (self.local_port(cx), self.target.clone()) {
+            (Some(port), _) => Connector::Local(port),
+            (None, Some(target)) if !self.is_local() => Connector::Cloud(target),
+            _ => return,
+        };
+        self.teardown_session(cx);
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        self.phase = StreamPhase::Connecting;
+        let delay = self.reconnect_delay;
+
+        self.session_task = Some(cx.spawn(async move |this, cx| {
+            let mut drops: u32 = 0;
+            let mut prefer_webrtc = cfg!(target_os = "macos");
+            loop {
+                let stream_cancel = Cancellation::default();
+                let current = this
+                    .update(cx, |s, _| {
+                        if s.generation != generation {
+                            return false;
+                        }
+                        if let Some(prev) = s.stream_cancel.replace(stream_cancel.clone()) {
+                            prev.cancel();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
+                let connect_target = target.clone();
+                let connect_cancel = stream_cancel.clone();
+                let try_webrtc = prefer_webrtc;
+                let opened = cx
+                    .background_executor()
+                    .spawn(async move { connect_target.connect(try_webrtc, &connect_cancel) })
+                    .await;
+                let connected_screen = match opened {
+                    Ok(screen) => screen,
+                    Err(ScreenConnectError::PlanRequired) => {
+                        let _ = this.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                let was_shown = s.is_shown(cx);
+                                s.teardown_active_handles(cx);
+                                s.sandbox.desktop_entitled = Some(false);
+                                s.last_error = Some(
+                                    crate::workspace::cloud::sandbox::SandboxError::PlanRequired,
+                                );
+                                s.phase = StreamPhase::Idle;
+                                s.settle_visibility(was_shown, cx);
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    Err(ScreenConnectError::Asleep) => {
+                        let _ = this.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                s.teardown_active_handles(cx);
+                                s.phase = StreamPhase::Asleep;
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    Err(ScreenConnectError::Failed) => {
+                        let _ = this.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                s.teardown_active_handles(cx);
+                                s.phase = StreamPhase::Failed;
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                let (cmd_tx, cmd_rx) = async_channel::bounded::<ScreenCommand>(256);
+                let (slot, wake_rx) = FrameSlot::pair();
+                let initial_size = this
+                    .update(cx, |s, _| {
+                        if s.generation != generation {
+                            return None;
+                        }
+                        s.command_tx = Some(cmd_tx.clone());
+                        s.phase = StreamPhase::Connecting;
+                        // Fixed until the user manually picks another preset.
+                        Some(s.requested_resolution)
+                    })
+                    .ok()
+                    .flatten();
+                if let Some((w, h)) = initial_size {
+                    let _ = cmd_tx.try_send(ScreenCommand::Resize {
+                        width: w,
+                        height: h,
+                    });
+                }
+
+                let is_local = matches!(target, Connector::Local(_));
+                let is_webrtc = matches!(connected_screen, ConnectedScreen::WebRtc { .. });
+                let active_transport = if is_local {
+                    ActiveTransport::LocalVnc
+                } else if is_webrtc {
+                    ActiveTransport::WebRtc
+                } else {
+                    ActiveTransport::Rfb
+                };
+                if !is_local && try_webrtc && !is_webrtc {
+                    crate::platform::diagnostics::note(
+                        "[cloud-screen] webrtc unavailable, using rfb",
+                        &[],
+                    );
+                    let _ = this.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.fallback_note = Some("Signal unavailable → RFB");
+                            cx.notify();
+                        }
+                    });
+                }
+                let _ = this.update(cx, |s, cx| {
+                    if s.generation == generation {
+                        s.transport = Some(active_transport);
+                        if is_webrtc {
+                            s.fallback_note = None;
+                        }
+                        cx.notify();
+                    }
+                });
+                let connected_flag = Arc::new(AtomicBool::new(false));
+                let connected_mark = connected_flag.clone();
+                let transport_slot = slot.clone();
+                let transport_job = cx.background_executor().spawn(async move {
+                    match connected_screen {
+                        ConnectedScreen::Vnc(socket) => {
+                            rfb::run_session(
+                                socket,
+                                cmd_rx,
+                                move || {
+                                    crate::platform::diagnostics::note(
+                                        "[cloud-screen] stream connected",
+                                        &[(
+                                            "transport",
+                                            if is_local { "local-vnc" } else { "rfb" },
+                                        )],
+                                    );
+                                    connected_mark.store(true, Ordering::Release);
+                                },
+                                transport_slot,
+                            )
+                            .await
+                        }
+                        ConnectedScreen::WebRtc {
+                            signal,
+                            ice_servers,
+                            region,
+                        } => {
+                            let ice_count = ice_servers.len().to_string();
+                            let has_turn = ice_servers.iter().any(|s| {
+                                s.urls
+                                    .iter()
+                                    .any(|u| u.starts_with("turn:") || u.starts_with("turns:"))
+                            });
+                            crate::platform::diagnostics::note(
+                                "[cloud-screen] starting webrtc h264",
+                                &[
+                                    ("region", region.as_deref().unwrap_or("unknown")),
+                                    ("ice_servers", &ice_count),
+                                    ("has_turn", if has_turn { "true" } else { "false" }),
+                                ],
+                            );
+                            webrtc::run_session(
+                                signal,
+                                ice_servers,
+                                cmd_rx,
+                                move || {
+                                    crate::platform::diagnostics::note(
+                                        "[cloud-screen] stream connected",
+                                        &[("transport", "webrtc-h264")],
+                                    );
+                                    connected_mark.store(true, Ordering::Release);
+                                },
+                                transport_slot,
+                            )
+                            .await
+                        }
+                    }
+                });
+
+                let ui_this = this.clone();
+                let ui_flag = connected_flag.clone();
+                let pump = cx.spawn(async move |cx| {
+                    while wake_rx.recv().await.is_ok() {
+                        let Some(payload) = slot.take() else {
+                            continue;
+                        };
+                        let stats = slot.stats();
+                        let ok = ui_this.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                if ui_flag.load(Ordering::Acquire) {
+                                    s.phase = StreamPhase::Connected;
+                                }
+                                s.stream_stats = stats;
+                                s.present_payload(payload, cx);
+                            }
+                        });
+                        if ok.is_err() {
+                            break;
+                        }
+                    }
+                });
+
+                let _ = transport_job.await;
+                drop(pump);
+
+                let still_current = this
+                    .update(cx, |s, _| s.generation == generation)
+                    .unwrap_or(false);
+                if !still_current {
+                    return;
+                }
+                if is_webrtc && !connected_flag.load(Ordering::Acquire) {
+                    // WebRTC failed before first frame (e.g. legacy image or blocked UDP
+                    // without TURN): seamlessly fall back to accelerated RFB immediately.
+                    crate::platform::diagnostics::note(
+                        "[cloud-screen] webrtc fallback to rfb",
+                        &[("reason", "no_first_frame")],
+                    );
+                    prefer_webrtc = false;
+                    let _ = this.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.command_tx = None;
+                            s.transport = None;
+                            s.fallback_note = Some("WebRTC timeout → RFB");
+                            s.phase = StreamPhase::Connecting;
+                            cx.notify();
+                        }
+                    });
+                    continue;
+                }
+                if connected_flag.load(Ordering::Acquire) {
+                    drops = 0;
+                    // If an RFB session disconnects (e.g. background lifecycle worker
+                    // upgraded a legacy VM in place), re-probe WebRTC on reconnect so
+                    // the live viewer automatically upgrades to WebRTC H.264.
+                    if !is_webrtc {
+                        prefer_webrtc = cfg!(target_os = "macos");
+                    }
+                }
+                if drops < CLOUD_SCREEN_RECONNECTS {
+                    drops += 1;
+                    let _ = this.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.command_tx = None;
+                            s.phase = StreamPhase::Connecting;
+                            cx.notify();
+                        }
+                    });
+                    cx.background_executor().timer(delay).await;
+                    let alive = this
+                        .update(cx, |s, _| s.generation == generation)
+                        .unwrap_or(false);
+                    if !alive {
+                        return;
+                    }
+                    continue;
+                }
+
+                let _ = this.update(cx, |s, cx| {
+                    if s.generation == generation {
+                        s.teardown_active_handles(cx);
+                        s.phase = StreamPhase::Failed;
+                        cx.notify();
+                    }
+                });
+                return;
+            }
+        }));
+    }
+
+    pub(super) fn present_payload(&mut self, payload: FramePayload, cx: &mut Context<Self>) {
+        self.fps_frames = self.fps_frames.saturating_add(1);
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(self.fps_window_start);
+        if elapsed >= Duration::from_secs(1) {
+            self.fps = ((self.fps_frames as f32) / elapsed.as_secs_f32()).round() as u32;
+            self.fps_frames = 0;
+            self.fps_window_start = now;
+        }
+        let Some(surface) = ScreenSurface::from_payload(payload) else {
+            return;
+        };
+        self.present_surface(surface, cx);
+    }
+
+    pub(super) fn present_surface(&mut self, surface: ScreenSurface, cx: &mut Context<Self>) {
+        let dims = surface.dims();
+        let old = self.surface.replace(surface);
+        self.last_frame_dims = Some(dims);
+        if let Some(old) = old {
+            old.drop_gpu_resources(cx);
+        }
+        cx.notify();
+    }
+
+    /// Encodes the latest live desktop frame into a standard RGBA PNG and copies
+    /// it to the system clipboard with a brief camera shutter flash and inline
+    /// confirmation.
+    pub fn copy_screenshot(&mut self, cx: &mut Context<Self>) {
+        if self.display_sleeping {
+            return;
+        }
+        let Some(png) = self.surface.as_ref().and_then(ScreenSurface::encode_png) else {
+            return;
+        };
+        let clip_img = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+        cx.write_to_clipboard(ClipboardItem::new_image(&clip_img));
+        self.screenshot_copied = true;
+        if !cfg!(test) && !cx.reduce_motion() {
+            self.shutter_flash = Some(Instant::now());
+        }
+        self.screenshot_feedback_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.screenshot_copied = false;
+                s.shutter_flash = None;
+                s.screenshot_feedback_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
+        self.release_inputs();
+        self.interactive = false;
+        self.command_tx = None;
+        self.transport = None;
+        self.fallback_note = None;
+        self.fps = 0;
+        self.fps_frames = 0;
+        self.fps_window_start = Instant::now();
+        if let Some(cancel) = self.stream_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(old) = self.surface.take() {
+            old.drop_gpu_resources(cx);
+        }
+    }
+
+    pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.session_task = None;
+        self.phase = StreamPhase::Idle;
+        self.teardown_active_handles(cx);
+    }
+
+    pub(super) fn send_cmd(&self, cmd: ScreenCommand) {
+        if let Some(tx) = &self.command_tx {
+            let _ = tx.try_send(cmd);
+        }
+    }
+
+    pub(super) fn release_inputs(&mut self) {
+        for cmd in self.input.release_all() {
+            self.send_cmd(cmd);
+        }
+    }
+
+    /// Where the main area is, so the pointer lands on the right desktop
+    /// pixel. The desktop never follows it: its size is [`ui::motion::DESKTOP`].
+    pub(super) fn update_viewport_bounds(&mut self, bounds: Bounds<Pixels>, _: &mut Context<Self>) {
+        self.viewport_bounds = Some(bounds);
+    }
+
+    pub(super) fn on_mouse_down(
+        &mut self,
+        e: &MouseDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        self.focus.focus(w, cx);
+        if let Some((x, y)) = self.pointer_at(e.position)
+            && let Some(bit) = button_bit(e.button)
+        {
+            self.input.buttons |= bit;
+            self.input.last_pos = (x, y);
+            self.input.last_move_sent = Some(Instant::now());
+            self.send_cmd(ScreenCommand::Pointer {
+                mask: self.input.buttons,
+                x,
+                y,
+            });
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn on_mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        // Only a press the desktop saw is released there (not one in the
+        // margin around it).
+        if let Some(bit) = button_bit(e.button)
+            && self.input.buttons & bit != 0
+        {
+            self.input.buttons &= !bit;
+            let (x, y) = self.pointer_at(e.position).unwrap_or(self.input.last_pos);
+            self.input.last_pos = (x, y);
+            self.input.last_move_sent = Some(Instant::now());
+            self.send_cmd(ScreenCommand::Pointer {
+                mask: self.input.buttons,
+                x,
+                y,
+            });
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn on_mouse_move(
+        &mut self,
+        e: &MouseMoveEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        if let Some((x, y)) = self.pointer_at(e.position)
+            && self.input.last_pos != (x, y)
+            && self.input.should_send_move(Instant::now())
+        {
+            self.input.last_pos = (x, y);
+            self.send_cmd(ScreenCommand::Pointer {
+                mask: self.input.buttons,
+                x,
+                y,
+            });
+        }
+    }
+
+    pub(super) fn on_scroll(
+        &mut self,
+        e: &ScrollWheelEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        if let Some((x, y)) = self.pointer_at(e.position) {
+            self.input.last_pos = (x, y);
+            let delta = e.delta.pixel_delta(px(24.));
+            self.input.scroll_accum_y += f32::from(delta.y);
+            self.input.scroll_accum_x += f32::from(delta.x);
+            let steps_y = (self.input.scroll_accum_y / 24.).trunc().clamp(-16., 16.) as i32;
+            self.input.scroll_accum_y -= (steps_y as f32) * 24.;
+            let bit_y = if steps_y > 0 { 1 << 3 } else { 1 << 4 };
+            for _ in 0..steps_y.unsigned_abs() {
+                self.send_cmd(ScreenCommand::Pointer {
+                    mask: self.input.buttons | bit_y,
+                    x,
+                    y,
+                });
+                self.send_cmd(ScreenCommand::Pointer {
+                    mask: self.input.buttons,
+                    x,
+                    y,
+                });
+            }
+            let steps_x = (self.input.scroll_accum_x / 24.).trunc().clamp(-16., 16.) as i32;
+            self.input.scroll_accum_x -= (steps_x as f32) * 24.;
+            let bit_x = if steps_x > 0 { 1 << 5 } else { 1 << 6 };
+            for _ in 0..steps_x.unsigned_abs() {
+                self.send_cmd(ScreenCommand::Pointer {
+                    mask: self.input.buttons | bit_x,
+                    x,
+                    y,
+                });
+                self.send_cmd(ScreenCommand::Pointer {
+                    mask: self.input.buttons,
+                    x,
+                    y,
+                });
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn on_key_down(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        if e.keystroke.modifiers.platform {
+            return;
+        }
+        if e.keystroke.key.eq_ignore_ascii_case("escape")
+            && !e.keystroke.modifiers.control
+            && !e.keystroke.modifiers.alt
+            && !e.keystroke.modifiers.shift
+        {
+            self.release_control(cx);
+            cx.stop_propagation();
+            return;
+        }
+        for cmd in self.input.key_down(&e.keystroke) {
+            self.send_cmd(cmd);
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn on_key_up(&mut self, e: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        if e.keystroke.modifiers.platform {
+            return;
+        }
+        for cmd in self.input.key_up(&e.keystroke) {
+            self.send_cmd(cmd);
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn on_modifiers(
+        &mut self,
+        e: &ModifiersChangedEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if !self.interactive || !self.shown {
+            return;
+        }
+        let mut cmds = Vec::new();
+        self.input.sync_modifiers(e.modifiers, &mut cmds);
+        for cmd in cmds {
+            self.send_cmd(cmd);
+        }
+    }
+}

@@ -1,0 +1,785 @@
+//! Access-side Channel 1 wire client (`RemoteAgentSessionClient` /
+//! `AgentSessionClient`) shared identically across Local Unix sockets and the
+//! `puppyone-agent-session` SSH subsystem.
+use super::protocol::{
+    AGENT_SESSION_PROTOCOL_VERSION, AgentSessionRequest, AgentSessionResponse,
+    MAX_AGENT_SESSION_LINE_BYTES, WirePush, WireRequest, WireResponse,
+};
+use crate::agent::contract::dto::DraftReference;
+use crate::agent::contract::session_port::{
+    BackgroundProcessInfo, BackgroundProcessOutput, DurableRun, MachineCapabilities,
+    ModelConnectionsRead, ProviderAccountStatus, RunEvent, RunEventKind, SessionControlAction,
+    SessionPortError, SessionPortErrorCode, SessionSummary, StageReferenceInput, SubmitTurn,
+};
+use std::collections::HashMap;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, oneshot};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Canonical alias for the unified Channel 1 client (local Unix socket or SSH).
+pub type AgentSessionClient = RemoteAgentSessionClient;
+
+/// Live run-event stream returned by [`RemoteAgentSessionClient::subscribe_events`]
+/// or [`RemoteAgentSessionClient::subscribe_run_events`].
+pub struct EventSubscription {
+    pub subscription_id: String,
+    pub events: mpsc::UnboundedReceiver<RunEvent>,
+    /// `true` when events are pushed by a Channel 1 v2 Host; `false` when
+    /// gracefully degraded to `poll_events` against a legacy v1 Host.
+    pub is_push: bool,
+}
+
+async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    loop {
+        let buffer = reader.fill_buf().await.ok()?;
+        if buffer.is_empty() {
+            return None;
+        }
+        match buffer.iter().position(|b| *b == b'\n') {
+            Some(end) => {
+                line.extend_from_slice(&buffer[..end]);
+                reader.consume(end + 1);
+                return (line.len() <= MAX_AGENT_SESSION_LINE_BYTES).then_some(line);
+            }
+            None => {
+                let n = buffer.len();
+                line.extend_from_slice(buffer);
+                reader.consume(n);
+                if line.len() > MAX_AGENT_SESSION_LINE_BYTES {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+fn spawn_writer<W: AsyncWrite + Unpin + Send + 'static>(
+    mut write: W,
+) -> mpsc::UnboundedSender<String> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(mut line) = rx.recv().await {
+            line.push('\n');
+            if write.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+        let _ = write.shutdown().await;
+    });
+    tx
+}
+
+/// Replies awaited by request id.
+type PendingReplies =
+    Arc<Mutex<HashMap<u64, oneshot::Sender<Result<AgentSessionResponse, SessionPortError>>>>>;
+
+type PendingSubscriptions = Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<RunEvent>>>>;
+type ActiveSubscriptions = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<RunEvent>>>>;
+type NegotiatedProtocol = Arc<Mutex<Option<(u32, Vec<String>)>>>;
+
+/// Async multiplexed client over one `puppyone-agent-session` stream (local
+/// Unix socket or SSH subsystem).
+#[derive(Clone)]
+pub struct RemoteAgentSessionClient {
+    send: mpsc::UnboundedSender<String>,
+    pending: PendingReplies,
+    pending_subscriptions: PendingSubscriptions,
+    subscriptions: ActiveSubscriptions,
+    negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
+    negotiated_protocol: NegotiatedProtocol,
+    next_id: Arc<AtomicU64>,
+    closed: Arc<AtomicBool>,
+}
+
+impl RemoteAgentSessionClient {
+    pub fn new<S>(stream: S) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (read, write) = tokio::io::split(stream);
+        let client = Self {
+            send: spawn_writer(write),
+            pending: Arc::default(),
+            pending_subscriptions: Arc::default(),
+            subscriptions: Arc::default(),
+            negotiated: Arc::default(),
+            negotiated_protocol: Arc::default(),
+            next_id: Arc::new(AtomicU64::new(1)),
+            closed: Arc::default(),
+        };
+        let pending = client.pending.clone();
+        let pending_subscriptions = client.pending_subscriptions.clone();
+        let subscriptions = client.subscriptions.clone();
+        let closed = client.closed.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(read);
+            while let Some(raw) = next_line(&mut reader).await {
+                let Ok(frame) = serde_json::from_slice::<WireResponse>(&raw) else {
+                    break;
+                };
+                if let Some(push) = frame.push {
+                    match push {
+                        WirePush::RunEvents {
+                            subscription_id,
+                            events,
+                        } => {
+                            let tx = subscriptions.lock().unwrap().get(&subscription_id).cloned();
+                            if let Some(tx) = tx {
+                                let mut receiver_dropped = false;
+                                for event in events {
+                                    if tx.send(event).is_err() {
+                                        receiver_dropped = true;
+                                        break;
+                                    }
+                                }
+                                if receiver_dropped {
+                                    subscriptions.lock().unwrap().remove(&subscription_id);
+                                }
+                            }
+                        }
+                        WirePush::SubscriptionClosed {
+                            subscription_id, ..
+                        } => {
+                            subscriptions.lock().unwrap().remove(&subscription_id);
+                        }
+                    }
+                    continue;
+                }
+
+                // Move pending push-subscription channel BEFORE delivering the
+                // RPC reply and BEFORE reading the next push frame so zero
+                // pushed events can race ahead of registration.
+                if let Some(AgentSessionResponse::Subscribed { subscription_id }) =
+                    frame.result.as_ref()
+                {
+                    if let Some(tx) = pending_subscriptions.lock().unwrap().remove(&frame.id) {
+                        subscriptions
+                            .lock()
+                            .unwrap()
+                            .insert(subscription_id.clone(), tx);
+                    }
+                } else {
+                    pending_subscriptions.lock().unwrap().remove(&frame.id);
+                }
+
+                let waiter = pending.lock().unwrap().remove(&frame.id);
+                if let Some(tx) = waiter {
+                    let outcome = match (frame.result, frame.error) {
+                        (Some(res), _) => Ok(res),
+                        (_, Some(err)) => Err(err),
+                        (None, None) => Err(SessionPortError::unavailable(
+                            "Remote host returned an empty Channel 1 reply.",
+                        )),
+                    };
+                    let _ = tx.send(outcome);
+                }
+            }
+            closed.store(true, Ordering::SeqCst);
+            // Drop the replies so the sender can distinguish an interrupted
+            // mutation from an explicit pre-admission refusal by the Host.
+            pending.lock().unwrap().clear();
+            pending_subscriptions.lock().unwrap().clear();
+            subscriptions.lock().unwrap().clear();
+        });
+        client
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Seeds the negotiated protocol version and supported op list learned from
+    /// an out-of-band handshake (e.g. local Unix socket `welcome` or in-process
+    /// Channel 1 v2 duplex service), avoiding a full provider-discovery
+    /// `Capabilities` round-trip before running v2 operations like staging.
+    pub fn with_negotiated_protocol(
+        self,
+        protocol_version: u32,
+        supported_ops: Vec<String>,
+    ) -> Self {
+        *self.negotiated_protocol.lock().unwrap() = Some((protocol_version, supported_ops));
+        self
+    }
+
+    /// Returns the cached negotiated Channel 1 protocol version if
+    /// [`Self::capabilities`] or [`Self::with_negotiated_protocol`] has been
+    /// recorded on this connection.
+    pub fn negotiated_protocol_version(&self) -> Option<u32> {
+        if let Some(version) = self
+            .negotiated
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|caps| caps.protocol_version)
+        {
+            return Some(version);
+        }
+        self.negotiated_protocol
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(version, _)| *version)
+    }
+
+    async fn ensure_op_supported(
+        &self,
+        op: &str,
+        min_version: u32,
+    ) -> Result<(), SessionPortError> {
+        if min_version <= 1 {
+            return Ok(());
+        }
+        if let Some((version, ops)) = self.negotiated_protocol.lock().unwrap().clone() {
+            if version < min_version || (!ops.is_empty() && !ops.iter().any(|item| item == op)) {
+                return Err(SessionPortError::unsupported(format!(
+                    "Host Channel 1 protocol v{version} does not support '{op}'."
+                )));
+            }
+            return Ok(());
+        }
+        let cached = self.negotiated.lock().unwrap().clone();
+        let caps = match cached {
+            Some(caps) => caps,
+            None => self.capabilities().await?,
+        };
+        if caps.protocol_version < min_version || !caps.supports_op(op) {
+            return Err(SessionPortError::unsupported(format!(
+                "Host Channel 1 protocol v{} does not support '{op}'.",
+                caps.protocol_version
+            )));
+        }
+        Ok(())
+    }
+
+    async fn send_request_with_id(
+        &self,
+        id: u64,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
+        if !self.is_open() {
+            return Err(SessionPortError::unavailable(
+                "Remote host Channel 1 channel is closed.",
+            ));
+        }
+        let mutation = matches!(
+            &request,
+            AgentSessionRequest::Submit { .. } | AgentSessionRequest::Control { .. }
+        );
+        let wire = serde_json::to_string(&WireRequest { id, request })
+            .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
+        if wire.len() > MAX_AGENT_SESSION_LINE_BYTES {
+            return Err(SessionPortError::payload_too_large(
+                "Channel 1 request exceeds wire frame limit.",
+            ));
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        if !self.is_open() || self.send.send(wire).is_err() {
+            self.pending.lock().unwrap().remove(&id);
+            self.closed.store(true, Ordering::SeqCst);
+            return Err(SessionPortError::unavailable(
+                "Remote host Channel 1 channel closed before send.",
+            ));
+        }
+
+        match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) if mutation => Err(SessionPortError::outcome_unknown(
+                "Channel 1 disconnected after dispatch and before the receipt.",
+            )),
+            Ok(Err(_)) => Err(SessionPortError::unavailable(
+                "Remote host Channel 1 channel disconnected.",
+            )),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(SessionPortError::outcome_unknown(
+                    "Timed out waiting for remote host Channel 1 reply.",
+                ))
+            }
+        }
+    }
+
+    pub async fn request(
+        &self,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.send_request_with_id(id, request).await
+    }
+
+    async fn request_negotiated(
+        &self,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
+        self.ensure_op_supported(request.op_name(), request.min_protocol_version())
+            .await?;
+        self.request(request).await
+    }
+
+    pub async fn capabilities(&self) -> Result<MachineCapabilities, SessionPortError> {
+        self.query_capabilities(None, false).await
+    }
+
+    /// The manifest for `runtime_id` alone: the Host inspects only that
+    /// runtime (`refresh` rereads it past the Host's caches). A Host that
+    /// predates the request's fields answers with every runtime instead.
+    pub async fn runtime_capabilities(
+        &self,
+        runtime_id: String,
+        refresh: bool,
+    ) -> Result<MachineCapabilities, SessionPortError> {
+        self.query_capabilities(Some(runtime_id), refresh).await
+    }
+
+    async fn query_capabilities(
+        &self,
+        runtime_id: Option<String>,
+        refresh: bool,
+    ) -> Result<MachineCapabilities, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::Capabilities {
+                runtime_id,
+                refresh,
+            })
+            .await?
+        {
+            AgentSessionResponse::Capabilities { capabilities } => {
+                *self.negotiated.lock().unwrap() = Some(capabilities.clone());
+                Ok(capabilities)
+            }
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected capabilities reply.",
+            )),
+        }
+    }
+
+    pub async fn list_sessions(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<SessionSummary>, SessionPortError> {
+        self.list_sessions_with_options(limit, false).await
+    }
+
+    pub async fn list_sessions_with_options(
+        &self,
+        limit: usize,
+        include_archived: bool,
+    ) -> Result<Vec<SessionSummary>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::ListSessions {
+                limit,
+                include_archived,
+            })
+            .await?
+        {
+            AgentSessionResponse::Sessions { sessions } => Ok(sessions),
+            _ => Err(SessionPortError::unavailable("Unexpected sessions reply.")),
+        }
+    }
+
+    pub async fn get_runs(&self, session_id: String) -> Result<Vec<DurableRun>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::GetRuns { session_id })
+            .await?
+        {
+            AgentSessionResponse::Runs { runs } => Ok(runs),
+            _ => Err(SessionPortError::unavailable("Unexpected runs reply.")),
+        }
+    }
+
+    pub async fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        match self.request(AgentSessionRequest::Submit { turn }).await? {
+            AgentSessionResponse::Run { run } => Ok(run),
+            _ => Err(SessionPortError::outcome_unknown(
+                "Unexpected submit reply.",
+            )),
+        }
+    }
+
+    pub async fn receipt(
+        &self,
+        request_id: String,
+    ) -> Result<Option<DurableRun>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::Receipt { request_id })
+            .await?
+        {
+            AgentSessionResponse::Receipt { run } => Ok(run),
+            _ => Err(SessionPortError::unavailable("Unexpected receipt reply.")),
+        }
+    }
+
+    pub async fn poll_events(
+        &self,
+        run_id: String,
+        after_seq: u64,
+    ) -> Result<Vec<RunEvent>, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::PollEvents { run_id, after_seq })
+            .await?
+        {
+            AgentSessionResponse::Events { events } => Ok(events),
+            _ => Err(SessionPortError::unavailable("Unexpected events reply.")),
+        }
+    }
+
+    pub async fn control(
+        &self,
+        run_id: String,
+        action: SessionControlAction,
+    ) -> Result<DurableRun, SessionPortError> {
+        match self
+            .request(AgentSessionRequest::Control { run_id, action })
+            .await?
+        {
+            AgentSessionResponse::Run { run } => Ok(run),
+            _ => Err(SessionPortError::unavailable("Unexpected control reply.")),
+        }
+    }
+
+    // --- Channel 1 v2 Session management ---
+
+    pub async fn fork_session(
+        &self,
+        session_id: String,
+        message_id: Option<String>,
+    ) -> Result<SessionSummary, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ForkSession {
+                session_id,
+                message_id,
+            })
+            .await?
+        {
+            AgentSessionResponse::Session { session } => Ok(session),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected fork_session reply.",
+            )),
+        }
+    }
+
+    pub async fn archive_session(
+        &self,
+        session_id: String,
+        archived: bool,
+        archive_native: bool,
+    ) -> Result<bool, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ArchiveSession {
+                session_id,
+                archived,
+                archive_native,
+            })
+            .await?
+        {
+            AgentSessionResponse::SessionArchived { archived, .. } => Ok(archived),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected archive_session reply.",
+            )),
+        }
+    }
+
+    pub async fn delete_session(
+        &self,
+        session_id: String,
+        delete_native: bool,
+    ) -> Result<(bool, bool), SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::DeleteSession {
+                session_id,
+                delete_native,
+            })
+            .await?
+        {
+            AgentSessionResponse::SessionDeleted {
+                deleted,
+                native_deleted,
+                ..
+            } => Ok((deleted, native_deleted)),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected delete_session reply.",
+            )),
+        }
+    }
+
+    pub async fn compact_session(&self, session_id: String) -> Result<bool, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::CompactSession { session_id })
+            .await?
+        {
+            AgentSessionResponse::SessionCompacted { compacted, .. } => Ok(compacted),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected compact_session reply.",
+            )),
+        }
+    }
+
+    // --- Channel 1 v2 File references ---
+
+    pub async fn stage_references(
+        &self,
+        epoch: String,
+        files: Vec<StageReferenceInput>,
+    ) -> Result<Vec<DraftReference>, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::StageReferences { epoch, files })
+            .await?
+        {
+            AgentSessionResponse::References { references } => Ok(references),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected stage_references reply.",
+            )),
+        }
+    }
+
+    pub async fn revoke_references(&self, tokens: Vec<String>) -> Result<usize, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::RevokeReferences { tokens })
+            .await?
+        {
+            AgentSessionResponse::Revoked { revoked_count } => Ok(revoked_count),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected revoke_references reply.",
+            )),
+        }
+    }
+
+    pub async fn resolve_workspace_references(
+        &self,
+        paths: Vec<String>,
+    ) -> Result<Vec<DraftReference>, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ResolveWorkspaceReferences { paths })
+            .await?
+        {
+            AgentSessionResponse::References { references } => Ok(references),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected resolve_workspace_references reply.",
+            )),
+        }
+    }
+
+    // --- Channel 1 v2 Model connections & compute account reads ---
+
+    pub async fn list_model_connections(
+        &self,
+        refresh: bool,
+    ) -> Result<ModelConnectionsRead, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ListModelConnections { refresh })
+            .await?
+        {
+            AgentSessionResponse::ModelConnections { snapshot } => Ok(snapshot),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected list_model_connections reply.",
+            )),
+        }
+    }
+
+    pub async fn read_account(
+        &self,
+        runtime_id: Option<String>,
+        refresh: bool,
+    ) -> Result<ProviderAccountStatus, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ReadAccount {
+                runtime_id,
+                refresh,
+            })
+            .await?
+        {
+            AgentSessionResponse::Account { status } => Ok(status),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected read_account reply.",
+            )),
+        }
+    }
+
+    // --- Channel 1 v2 Background process management ---
+
+    pub async fn list_background_processes(
+        &self,
+        session_id: Option<String>,
+    ) -> Result<Vec<BackgroundProcessInfo>, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ListBackgroundProcesses { session_id })
+            .await?
+        {
+            AgentSessionResponse::BackgroundProcesses { processes } => Ok(processes),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected list_background_processes reply.",
+            )),
+        }
+    }
+
+    pub async fn read_background_process_output(
+        &self,
+        process_id: String,
+        offset: u64,
+        max_bytes: usize,
+    ) -> Result<BackgroundProcessOutput, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::ReadBackgroundProcessOutput {
+                process_id,
+                offset,
+                max_bytes,
+            })
+            .await?
+        {
+            AgentSessionResponse::BackgroundProcessOutput { output } => Ok(output),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected read_background_process_output reply.",
+            )),
+        }
+    }
+
+    pub async fn stop_background_process(
+        &self,
+        process_id: String,
+        force: bool,
+    ) -> Result<BackgroundProcessInfo, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::StopBackgroundProcess { process_id, force })
+            .await?
+        {
+            AgentSessionResponse::BackgroundProcess { process } => Ok(process),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected stop_background_process reply.",
+            )),
+        }
+    }
+
+    // --- Channel 1 v2 Push event subscriptions & graceful v1 fallback ---
+
+    /// Subscribes to live pushed [`RunEvent`] frames on this multiplexed Channel 1
+    /// connection (requires Channel 1 v2).
+    pub async fn subscribe_events(
+        &self,
+        run_id: Option<String>,
+        session_id: Option<String>,
+        after_seq: u64,
+    ) -> Result<EventSubscription, SessionPortError> {
+        self.ensure_op_supported("subscribe_events", AGENT_SESSION_PROTOCOL_VERSION)
+            .await?;
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        self.pending_subscriptions
+            .lock()
+            .unwrap()
+            .insert(id, event_tx);
+        let reply = self
+            .send_request_with_id(
+                id,
+                AgentSessionRequest::SubscribeEvents {
+                    run_id,
+                    session_id,
+                    after_seq,
+                },
+            )
+            .await;
+        match reply {
+            Ok(AgentSessionResponse::Subscribed { subscription_id }) => Ok(EventSubscription {
+                subscription_id,
+                events: event_rx,
+                is_push: true,
+            }),
+            Ok(_) => {
+                self.pending_subscriptions.lock().unwrap().remove(&id);
+                Err(SessionPortError::unavailable(
+                    "Unexpected subscribe_events reply.",
+                ))
+            }
+            Err(err) => {
+                self.pending_subscriptions.lock().unwrap().remove(&id);
+                Err(err)
+            }
+        }
+    }
+
+    /// Cancels an active push subscription on the Host (or tears down a local
+    /// v1 polling fallback subscription).
+    pub async fn unsubscribe_events(
+        &self,
+        subscription_id: String,
+    ) -> Result<bool, SessionPortError> {
+        self.subscriptions.lock().unwrap().remove(&subscription_id);
+        if subscription_id.starts_with("poll-fallback-") {
+            return Ok(true);
+        }
+        match self
+            .request_negotiated(AgentSessionRequest::UnsubscribeEvents { subscription_id })
+            .await?
+        {
+            AgentSessionResponse::Unsubscribed { removed, .. } => Ok(removed),
+            _ => Err(SessionPortError::unavailable(
+                "Unexpected unsubscribe_events reply.",
+            )),
+        }
+    }
+
+    /// Subscribes to events for `run_id`, preferring zero-latency Channel 1 v2
+    /// push frames and automatically falling back to `poll_events` when talking
+    /// to an older Channel 1 v1 Host.
+    pub async fn subscribe_run_events(
+        &self,
+        run_id: String,
+        after_seq: u64,
+    ) -> Result<EventSubscription, SessionPortError> {
+        match self
+            .subscribe_events(Some(run_id.clone()), None, after_seq)
+            .await
+        {
+            Ok(sub) => Ok(sub),
+            Err(err) if err.code == SessionPortErrorCode::Unsupported => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                let sub_id = format!(
+                    "poll-fallback-{}",
+                    self.next_id.fetch_add(1, Ordering::SeqCst)
+                );
+                let client = self.clone();
+                tokio::spawn(async move {
+                    let mut cursor = after_seq;
+                    while !tx.is_closed() && client.is_open() {
+                        match client.poll_events(run_id.clone(), cursor).await {
+                            Ok(events) => {
+                                if events.is_empty() {
+                                    tokio::time::sleep(FALLBACK_POLL_INTERVAL).await;
+                                    continue;
+                                }
+                                let mut terminal = false;
+                                for ev in events {
+                                    cursor = cursor.max(ev.seq);
+                                    if matches!(ev.kind, RunEventKind::Terminal { .. }) {
+                                        terminal = true;
+                                    }
+                                    if tx.send(ev).is_err() {
+                                        return;
+                                    }
+                                }
+                                if terminal {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                });
+                Ok(EventSubscription {
+                    subscription_id: sub_id,
+                    events: rx,
+                    is_push: false,
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+}

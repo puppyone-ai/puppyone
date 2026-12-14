@@ -1,0 +1,105 @@
+name: PuppyOne Host (Linux)
+
+# The headless PuppyOne Host every new cloud computer carries (ADR-025
+# decision A). Built on Debian 12 (the cloud image's glibc) for x86_64 and
+# aarch64. The cloud image pins a published build by version and sha256
+# (puppyone-cloud backend/agent-worker/Dockerfile, stage `host-fetcher`);
+# publishing a build is a manual, reviewed release (draft only).
+
+on:
+  pull_request:
+    paths:
+      - 'host/**'
+      - 'core/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/host-linux.yml'
+  push:
+    branches: [qubits, main]
+    paths:
+      - 'host/**'
+      - 'core/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/host-linux.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Create a draft GitHub release host-v<version> with both builds'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Host (linux-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: rust:1.97.1-bookworm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install system libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libvulkan-dev libfontconfig1-dev libasound2-dev
+      - name: Test the Host
+        run: cargo test --locked -p puppyone-host
+      - name: Build the Host
+        run: cargo build --locked --release -p puppyone-host
+      - name: Package
+        run: |
+          asset="puppyone-host-linux-${{ matrix.arch }}.tar.gz"
+          tar -czf "$asset" -C target/release puppyone-host
+          sha256sum "$asset" | tee "$asset.sha256"
+          # The image runs it on Debian 12: no newer glibc than bookworm's.
+          ldd target/release/puppyone-host
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: puppyone-host-linux-${{ matrix.arch }}
+          path: |
+            puppyone-host-linux-${{ matrix.arch }}.tar.gz
+            puppyone-host-linux-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Draft release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: puppyone-host-linux-*
+          merge-multiple: true
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-host"))')"
+          gh release create "host-v${version}" --draft --target "${GITHUB_SHA}" \
+            --title "PuppyOne Host ${version} (Linux)" \
+            --notes "Headless PuppyOne Host for cloud computers. Pin each build in the cloud image by its sha256." \
+            puppyone-host-linux-*.tar.gz puppyone-host-linux-*.tar.gz.sha256

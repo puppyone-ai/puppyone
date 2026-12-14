@@ -1,0 +1,629 @@
+//! What the screen says about itself (its [`ScreenState`] and status line,
+//! which the Header's Computer button and its hover preview read), the
+//! live screen over the main area (`.shell`) as it grows in or fades out,
+//! and the main area's `Take control` / `Release control`, for
+//! [`super::super::CloudScreen`].
+use super::motion::{Place, STAGE_RADIUS, bezel_rect, modal_bezel_rect};
+use crate::{
+    features::{
+        cloud::screen::{CloudScreen, ScreenLayout, StreamPhase},
+        computer_mode,
+    },
+    localization::{t as tr, tf},
+    theme::{self, metric},
+    ui::components::Icon,
+    workspace::cloud::sandbox::{SandboxSettings, ScreenAvailability},
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{base::h_flex, component::Sizable as _};
+use std::time::Instant;
+
+/// A stage button: label key, icon, primary, and what it does.
+type StageAction = (&'static str, &'static str, bool, Box<dyn Fn(&mut App)>);
+
+/// Where the computer stands, as its status line says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenState {
+    Running,
+    Provisioning,
+    Asleep,
+    Disconnected,
+    Off,
+}
+
+impl CloudScreen {
+    /// Where the computer stands now.
+    pub fn state(&self, cx: &App) -> ScreenState {
+        if let Some(screen) = self.local_screen(cx) {
+            use crate::features::computer_mode::Screen;
+            return match screen {
+                Screen::Asleep => ScreenState::Asleep,
+                Screen::Starting => ScreenState::Provisioning,
+                Screen::Workspace { .. } => ScreenState::Running,
+                Screen::Desktop { .. } if self.phase == StreamPhase::Failed => {
+                    ScreenState::Disconnected
+                }
+                Screen::Desktop { .. } => ScreenState::Running,
+            };
+        }
+        if self.is_connecting_cloud(cx) {
+            return ScreenState::Provisioning;
+        }
+        match self.sandbox.availability() {
+            ScreenAvailability::Stream { .. } => match self.phase {
+                StreamPhase::Asleep => ScreenState::Asleep,
+                StreamPhase::Failed => ScreenState::Disconnected,
+                StreamPhase::Idle | StreamPhase::Connecting | StreamPhase::Connected => {
+                    ScreenState::Running
+                }
+            },
+            ScreenAvailability::Preview | ScreenAvailability::Install { pending: true } => {
+                ScreenState::Provisioning
+            }
+            ScreenAvailability::PlanRequired
+            | ScreenAvailability::Install { pending: false }
+            | ScreenAvailability::StreamOff
+            | ScreenAvailability::Unavailable => ScreenState::Off,
+        }
+    }
+
+    /// The status line under the computer's name: who works there, else
+    /// where it stands.
+    pub fn status_line(&self, cx: &App) -> SharedString {
+        match self.state(cx) {
+            ScreenState::Running => match &self.operator {
+                Some(name) => tf(
+                    "native.screen.operating",
+                    &[("name", name.to_string().into())],
+                )
+                .into(),
+                None => tr(if self.is_local() {
+                    "cloud.sandbox.screen.status.running-device"
+                } else {
+                    "cloud.sandbox.screen.status.running-cloud"
+                })
+                .into(),
+            },
+            ScreenState::Provisioning => tr("cloud.sandbox.screen.status.provisioning").into(),
+            ScreenState::Asleep => tr("cloud.sandbox.screen.status.asleep").into(),
+            ScreenState::Disconnected => tr("native.screen.disconnected").into(),
+            ScreenState::Off => tr("cloud.sandbox.screen.status.desktop-off").into(),
+        }
+    }
+
+    /// The Agent at work in this computer now, by name.
+    pub fn operator(&self) -> Option<&SharedString> {
+        self.operator.as_ref()
+    }
+
+    /// The latest picture of the desktop, whole and centred in its box, while
+    /// it streams.
+    pub fn preview_picture(&self, radius: f32, cx: &App) -> Option<AnyElement> {
+        if !self.live(cx) {
+            return None;
+        }
+        let surface = self.surface.as_ref()?;
+        Some(surface.paint_contained(radius).into_any_element())
+    }
+
+    /// The live screen (or powered-off sleeping monitor) where it is this frame:
+    /// over the main area, or growing in or fading out there.
+    pub fn render_live(
+        &self,
+        entity: &Entity<Self>,
+        layout: &ScreenLayout,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let shown = layout.shown?;
+        if !self.surface_ready(cx) {
+            return None;
+        }
+        if shown.place == Place::Away && !shown.moving {
+            return None;
+        }
+        let pose = shown.pose;
+        let stage = layout.stage;
+        let clip = stage;
+        if clip.w <= 0. {
+            return None;
+        }
+        let on_stage = shown.place == Place::Stage && !shown.moving;
+        let (rect, radius) = (pose.rect, pose.radius);
+        self.live_display_rect.set(Some(rect));
+        let inline = self.drawer_skin.is_some() && !self.expanded;
+        let custom = inline
+            && self
+                .drawer_skin
+                .as_ref()
+                .and_then(|skin| skin.custom(po_ui_templates::surface::Region::Screen))
+                .is_some();
+        let bezel = if self.expanded || custom {
+            modal_bezel_rect(rect)
+        } else {
+            bezel_rect(stage, rect)
+        };
+        let now = Instant::now();
+        let shutter_alpha = self.shutter_opacity(now);
+        let (veil_alpha, scanline_alpha) = self.display_transition_visual(now);
+        let local_screen = self.local_screen(cx);
+        let stream_off =
+            local_screen.is_none() && self.sandbox.availability() == ScreenAvailability::StreamOff;
+        let machine_asleep = matches!(local_screen, Some(computer_mode::Screen::Asleep))
+            || (local_screen.is_none() && !stream_off && self.phase == StreamPhase::Asleep);
+        let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
+        let failed =
+            !stream_off && !machine_asleep && !local_starting && self.phase == StreamPhase::Failed;
+        let has_live_picture =
+            !stream_off && !machine_asleep && !local_starting && !failed && self.surface.is_some();
+
+        let off_glass =
+            stream_off || machine_asleep || (self.display_sleeping && !has_live_picture);
+        let mut live_viewport = div()
+            .id("cloud-screen-live")
+            .debug_selector(|| "cloud-screen-live".into())
+            .group("cloud-screen-live")
+            .absolute()
+            .left(px(rect.x - bezel.x))
+            .top(px(rect.y - bezel.y))
+            .w(px(rect.w))
+            .h(px(rect.h))
+            .bg(if off_glass {
+                theme::screen_sleep_glass()
+            } else {
+                theme::screen_surface()
+            });
+
+        if has_live_picture
+            && let Some(surface) = self.surface.as_ref()
+            && let (fw, fh) = surface.dims()
+            && let Some(shot) = pose.picture(fw, fh)
+        {
+            live_viewport = live_viewport
+                .child(surface.paint(rect, shot, radius).absolute().inset_0())
+                .when(shutter_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgb(0xffffff), shutter_alpha)),
+                    )
+                })
+                .when(veil_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgb(0x000000), veil_alpha)),
+                    )
+                })
+                .when(scanline_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(2.))
+                                    .bg(theme::alpha(rgb(0xffffff), scanline_alpha)),
+                            ),
+                    )
+                })
+                .when(on_stage && !self.display_sleeping, |d| {
+                    d.children(self.stage_controls(entity))
+                });
+        } else if stream_off {
+            let enable = entity.clone();
+            let saving = self.saving;
+            live_viewport = live_viewport.child(monitor_notice(
+                "cloud-screen-stream-off-surface",
+                tr("cloud.sandbox.screen.stream-off").into(),
+                Some((
+                    "cloud-screen-stream-on",
+                    tr("cloud.sandbox.screen.stream-on"),
+                    saving,
+                    Box::new(move |cx| {
+                        enable.update(cx, |s, cx| {
+                            s.apply_setting(
+                                SandboxSettings {
+                                    screen_stream: Some(true),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+                )),
+            ));
+        } else if matches!(local_screen, Some(computer_mode::Screen::Asleep)) {
+            let wake = entity.clone();
+            live_viewport = live_viewport.child(monitor_notice(
+                "local-screen-asleep-surface",
+                tr("onboarding.computerMode.screen.asleepNote").into(),
+                Some((
+                    "local-screen-wake",
+                    tr("onboarding.computerMode.screen.wakeAction"),
+                    false,
+                    Box::new(move |cx| wake.update(cx, |s, cx| s.wake(cx))),
+                )),
+            ));
+        } else if local_starting {
+            live_viewport = live_viewport.child(monitor_notice(
+                "local-screen-starting-surface",
+                tr("onboarding.computerMode.screen.provisioningNote").into(),
+                None,
+            ));
+        } else if machine_asleep {
+            let wake = entity.clone();
+            live_viewport = live_viewport.child(monitor_notice(
+                "cloud-screen-asleep-surface",
+                tr("cloud.sandbox.screen.asleep").into(),
+                Some((
+                    "cloud-screen-wake",
+                    tr("cloud.sandbox.screen.wake"),
+                    false,
+                    Box::new(move |cx| wake.update(cx, |s, cx| s.wake(cx))),
+                )),
+            ));
+        } else if failed {
+            let retry = entity.clone();
+            live_viewport = live_viewport.child(monitor_notice(
+                "cloud-screen-failed-surface",
+                tr("cloud.sandbox.screen.disconnected").into(),
+                Some((
+                    "cloud-screen-retry",
+                    tr("cloud.sandbox.screen.retry"),
+                    false,
+                    Box::new(move |cx| retry.update(cx, |s, cx| s.retry(cx))),
+                )),
+            ));
+        } else if self.display_sleeping {
+            let wake_entity = entity.clone();
+            let caption: SharedString = match &self.operator {
+                Some(name) => tf(
+                    "cloud.sandbox.screen.asleepWorking",
+                    &[("name", name.to_string().into())],
+                )
+                .into(),
+                None => tr("cloud.sandbox.screen.displayAsleep").into(),
+            };
+            live_viewport = live_viewport.child(
+                div()
+                    .id("cloud-screen-sleep-surface")
+                    .debug_selector(|| "cloud-screen-sleep-surface".into())
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(theme::clickable_cursor())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        wake_entity.update(cx, |s, cx| s.wake_display(cx));
+                    })
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::alpha(rgb(0xffffff), 0.34))
+                            .group_hover("cloud-screen-live", |s| {
+                                s.text_color(theme::alpha(rgb(0xffffff), 0.62))
+                            })
+                            .child(caption),
+                    ),
+            );
+        } else {
+            live_viewport = live_viewport.child(monitor_notice(
+                "cloud-screen-connecting",
+                tr("puppytwo.inspector.connectingThisComputer").into(),
+                None,
+            ));
+        }
+
+        // Flush pure-black padding band directly from the sidebar edges around the
+        // remote screen (no floating rounded border, no shadow, 0px content loss),
+        // or a centered elevated dark bezel when opened in the fullscreen lightbox modal.
+        let mut screen = div()
+            .id("cloud-screen-bezel")
+            .debug_selector(|| "cloud-screen-bezel".into())
+            .absolute()
+            .left(px(bezel.x - clip.x))
+            .top(px(bezel.y - clip.y))
+            .w(px(bezel.w))
+            .h(px(bezel.h))
+            .opacity(pose.opacity)
+            .bg(theme::screen_bezel_surface())
+            .when(self.expanded, |d| {
+                let down_l = entity.clone();
+                let down_r = entity.clone();
+                let down_m = entity.clone();
+                let up_l = entity.clone();
+                let up_r = entity.clone();
+                let up_m = entity.clone();
+                let mv = entity.clone();
+                let sc = entity.clone();
+                let kd = entity.clone();
+                let ku = entity.clone();
+                let md = entity.clone();
+                d.track_focus(&self.focus)
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme::alpha(rgb(0xffffff), 0.12))
+                    .shadow(vec![BoxShadow {
+                        color: theme::alpha(rgb(0x000000), 0.55).into(),
+                        offset: point(px(0.), px(20.)),
+                        blur_radius: px(48.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                        cx.stop_propagation();
+                        down_l.update(cx, |s, cx| s.on_mouse_down(e, w, cx));
+                    })
+                    .on_mouse_down(MouseButton::Right, move |e, w, cx| {
+                        cx.stop_propagation();
+                        down_r.update(cx, |s, cx| s.on_mouse_down(e, w, cx));
+                    })
+                    .on_mouse_down(MouseButton::Middle, move |e, w, cx| {
+                        cx.stop_propagation();
+                        down_m.update(cx, |s, cx| s.on_mouse_down(e, w, cx));
+                    })
+                    .on_mouse_up(MouseButton::Left, move |e, w, cx| {
+                        up_l.update(cx, |s, cx| s.on_mouse_up(e, w, cx));
+                    })
+                    .on_mouse_up(MouseButton::Right, move |e, w, cx| {
+                        up_r.update(cx, |s, cx| s.on_mouse_up(e, w, cx));
+                    })
+                    .on_mouse_up(MouseButton::Middle, move |e, w, cx| {
+                        up_m.update(cx, |s, cx| s.on_mouse_up(e, w, cx));
+                    })
+                    .on_mouse_move(move |e, w, cx| {
+                        mv.update(cx, |s, cx| s.on_mouse_move(e, w, cx));
+                    })
+                    .on_scroll_wheel(move |e, w, cx| {
+                        sc.update(cx, |s, cx| s.on_scroll(e, w, cx));
+                    })
+                    .on_key_down(move |e, w, cx| {
+                        kd.update(cx, |s, cx| s.on_key_down(e, w, cx));
+                    })
+                    .on_key_up(move |e, w, cx| {
+                        ku.update(cx, |s, cx| s.on_key_up(e, w, cx));
+                    })
+                    .on_modifiers_changed(move |e, w, cx| {
+                        md.update(cx, |s, cx| s.on_modifiers(e, w, cx));
+                    })
+            });
+        screen = screen.child(live_viewport);
+        // Physical monitor controls stay mounted whenever the monitor chassis is
+        // visible — never disappearing while sleeping, off, waking, or connecting.
+        let toolbar =
+            (!custom).then(|| self.screen_toolbar(entity, bezel, clip, pose.opacity, now, cx));
+        let container = div()
+            .absolute()
+            .left(px(if inline { 0. } else { clip.x }))
+            .top(px(if inline { 0. } else { clip.y }))
+            .w(px(clip.w))
+            .h(px(clip.h))
+            .when(shown.moving || inline, |d| d.overflow_hidden());
+        if self.expanded {
+            let dismiss_bg = entity.clone();
+            let dismiss_btn = entity.clone();
+            Some(
+                container
+                    .id("cloud-screen-modal-backdrop")
+                    .debug_selector(|| "cloud-screen-modal-backdrop".into())
+                    .bg(theme::alpha(rgb(0x000000), 0.78 * pose.opacity))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        dismiss_bg.update(cx, |s, cx| s.set_expanded(false, cx));
+                    })
+                    .child(
+                        div()
+                            .id("cloud-screen-fullscreen-close")
+                            .debug_selector(|| "cloud-screen-fullscreen-close".into())
+                            .absolute()
+                            .top(px(16.))
+                            .right(px(20.))
+                            .size(px(34.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::alpha(rgb(0x18191d), 0.86))
+                            .border_1()
+                            .border_color(theme::alpha(rgb(0xffffff), 0.16))
+                            .cursor(theme::clickable_cursor())
+                            .hover(|s| {
+                                s.bg(theme::alpha(rgb(0xffffff), 0.16))
+                                    .border_color(theme::alpha(rgb(0xffffff), 0.30))
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                dismiss_btn.update(cx, |s, cx| s.set_expanded(false, cx));
+                            })
+                            .child(
+                                Icon::new("x")
+                                    .with_size(px(16.))
+                                    .stroke(2.)
+                                    .color(theme::alpha(rgb(0xffffff), 0.90)),
+                            ),
+                    )
+                    .child(screen)
+                    .children(toolbar)
+                    .into_any_element(),
+            )
+        } else {
+            Some(container.child(screen).children(toolbar).into_any_element())
+        }
+    }
+
+    /// Over the open screen: `Take control` on hover while view-only, or
+    /// Connecting while the stream comes back. Active control stays unobstructed
+    /// (`Release control` lives in the bottom toolbar).
+    fn stage_controls(&self, entity: &Entity<Self>) -> Option<AnyElement> {
+        let ty = theme::ty().ui;
+        if self.phase != StreamPhase::Connected {
+            return Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        pill()
+                            .h(px(30.))
+                            .px(px(12.))
+                            .text_size(px(ty.meta))
+                            .child(tr("puppytwo.inspector.connectingThisComputer")),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        if self.interactive {
+            return None;
+        }
+
+        let take = entity.clone();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(STAGE_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .group_hover("cloud-screen-live", |s| s.bg(theme::screen_veil()))
+                .child(
+                    pill()
+                        .id("cloud-screen-take-control")
+                        .debug_selector(|| "cloud-screen-take-control".into())
+                        .h(px(36.))
+                        .px(px(16.))
+                        .gap(px(7.))
+                        .text_size(px(ty.control))
+                        .opacity(0.)
+                        .group_hover("cloud-screen-live", |s| s.opacity(1.))
+                        .hover(|s| s.bg(theme::screen_overlay_hover()))
+                        .cursor(theme::clickable_cursor())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            take.update(cx, |s, cx| s.take_control(window, cx));
+                        })
+                        .child(Icon::new("mouse-pointer-2").with_size(px(14.)).stroke(2.))
+                        .child(tr("cloud.sandbox.screen.take-control")),
+                )
+                .when(self.is_local(), |d| {
+                    let sleep = entity.clone();
+                    d.child(
+                        pill()
+                            .id("local-screen-sleep")
+                            .debug_selector(|| "local-screen-sleep".into())
+                            .absolute()
+                            .top(px(12.))
+                            .right(px(12.))
+                            .h(px(30.))
+                            .px(px(12.))
+                            .gap(px(6.))
+                            .text_size(px(ty.meta))
+                            .opacity(0.)
+                            .group_hover("cloud-screen-live", |s| s.opacity(1.))
+                            .hover(|s| s.bg(theme::screen_overlay_hover()))
+                            .cursor(theme::clickable_cursor())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                sleep.update(cx, |s, cx| s.sleep_local(cx));
+                            })
+                            .child(Icon::new("moon").with_size(px(13.)).stroke(2.))
+                            .child(tr("onboarding.computerMode.screen.sleepAction")),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+/// Centered quiet status message (+ optional action button) rendered inside
+/// the dark monitor glass when the screen is off, asleep, connecting, or disconnected.
+fn monitor_notice(
+    id: &'static str,
+    message: SharedString,
+    action: Option<StageAction>,
+) -> AnyElement {
+    let mut inner = div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .absolute()
+        .inset_0()
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .max_w(px(300.))
+                .text_size(px(12.5))
+                .line_height(relative(1.45))
+                .text_color(theme::alpha(rgb(0xffffff), 0.48))
+                .text_center()
+                .child(message),
+        );
+    if let Some((btn_id, btn_label, disabled, on_click)) = action {
+        inner = inner.child(
+            div()
+                .id(btn_id)
+                .debug_selector(move || btn_id.to_string())
+                .px(px(12.))
+                .py(px(4.))
+                .rounded(px(metric::CONTROL_RADIUS))
+                .border_1()
+                .border_color(theme::alpha(rgb(0xffffff), 0.16))
+                .bg(theme::alpha(rgb(0xffffff), 0.06))
+                .text_size(px(12.))
+                .text_color(if disabled {
+                    theme::alpha(rgb(0xffffff), 0.35)
+                } else {
+                    theme::alpha(rgb(0xffffff), 0.88)
+                })
+                .when(!disabled, |d| {
+                    d.cursor(theme::clickable_cursor())
+                        .hover(|s| s.bg(theme::alpha(rgb(0xffffff), 0.12)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            on_click(cx);
+                        })
+                })
+                .child(btn_label),
+        );
+    }
+    inner.into_any_element()
+}
+
+/// `.pill`: a dark glass capsule over the live picture in either theme.
+fn pill() -> Div {
+    h_flex()
+        .items_center()
+        .rounded_full()
+        .bg(theme::screen_overlay_surface())
+        .border_1()
+        .border_color(theme::screen_overlay_border())
+        .shadow(vec![BoxShadow {
+            color: theme::screen_pill_shadow().into(),
+            offset: point(px(0.), px(10.)),
+            blur_radius: px(30.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::screen_overlay_ink())
+}

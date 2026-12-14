@@ -1175,5 +1175,12 @@
   "settings.computer.streamHelp": "在 App 里显示桌面。关闭后，屏幕画面不会传到这台电脑。",
   "settings.computer.failed": "云电脑设置没能保存，请重试。",
   "settings.computer.isolatedAgents": "外部 Agent 独立沙盒",
-  "settings.computer.isolatedAgentsHelp": "为每个外部 Agent 启动独立沙盒并挂载项目共享文件。开启后对后续外部 Agent 连接生效。"
+  "settings.computer.isolatedAgentsHelp": "为每个外部 Agent 启动独立沙盒并挂载项目共享文件。开启后对后续外部 Agent 连接生效。",
+  "livery.members.onSpaceNow": "当前在 {space}",
+  "livery.members.hereNow": "当前在线",
+  "livery.members.onlineNow": "当前在线",
+  "livery.members.runningAgent": "Agent 正在处理",
+  "livery.members.viewingPath": "正在查看 {path}",
+  "livery.members.you": "我",
+  "livery.members.awayCount": "另有 {count} 人离线"
 }

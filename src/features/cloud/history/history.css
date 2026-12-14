@@ -1,4 +1,0 @@
-/* Cloud History stylesheet manifest. */
-@import "../graph/graph.css" layer(features);
-@import "./styles/sidebar.css" layer(features);
-@import "./styles/detail.css" layer(features);

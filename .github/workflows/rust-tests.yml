@@ -1,11 +1,7 @@
 name: Rust desktop acceptance
 
-# Every pull request and every push to a release branch runs tools/verify.py,
-# the same checks the release workflows run, except the release build and the
-# editor frame budgets (Rust editor gates measure those when the editor
-# changes). `full` adds them back: a release rehearsal before dispatching a
-# release. Desktop Internal Release requires a successful push run of this
-# workflow for the exact commit it builds, so pushes are never cancelled.
+# One Build check owns the desktop gate. A release commit on qubits may
+# request the extra package, editor and release checks with [full-ci].
 on:
   pull_request:
   push:
@@ -25,115 +21,337 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  macos:
-    name: Rust desktop acceptance (macOS)
-    runs-on: macos-15
-    timeout-minutes: ${{ inputs.full && 240 || 150 }}
-    env:
-      CARGO_INCREMENTAL: "0"
-    defaults:
-      run:
-        working-directory: rust/puppy-one-rust
+  fast-gate:
+    name: Architecture, test layout & release infra
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      sections: ${{ steps.plan.outputs.sections }}
     steps:
+      - name: Select the verification plan
+        id: plan
+        env:
+          FULL: ${{ inputs.full || (github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'release/') || contains(github.event.head_commit.message, '[full-ci]'))) }}
+        run: |
+          echo "full=$FULL" >> "$GITHUB_OUTPUT"
+          if [[ "$FULL" == true ]]; then
+            echo 'sections=["native","coverage","release"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sections=["native","coverage"]' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          path: rust
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: dc8468ccca89a3f75a0ebadbbe0de5688e4dc2e2
-          path: puppyone-qubits
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 5e87974efcfae0c9a83801ccc9add2f2deceb395
-          path: puppyone-baseline-5e87974ef
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          # The Node.js whose ICU recorded the Rust Intl oracles (fixtures/ui/number-format-oracle.json).
           node-version: 22.22.3
           cache: npm
-          cache-dependency-path: rust/package-lock.json
-      - name: Cache Cargo registry, tools, and workspace target
+      - name: Install reviewed Rust toolchain for source-index
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
+      - name: Run L5 architecture, AST test-layout & tooling checks
+        run: |
+          python3 -B tools/check-test-layout.py --stats
+          python3 -B tools/check-platform-boundaries.py
+          python3 -B tools/check-ui-boundaries.py
+          python3 -B tools/check-editor-architecture.py
+          python3 -B tools/check-core-dependencies.py
+          python3 -B -m unittest discover -s tools -p 'test_*.py'
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+      - name: Check Cloud API contract against staging OpenAPI
+        run: |
+          python3 -B tools/check-cloud-api-contract.py \
+            --check-manifest \
+            --openapi https://qubits-api.puppyone.ai/openapi.json
+      - name: Run shared release-infrastructure & workflow policy checks (zero Electron)
+        run: |
+          node scripts/check-macos-release-config.mjs
+          node --test scripts/release-support/tests/*.test.mjs
+
+  phone-targets:
+    name: Shared core for phones (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android arm64
+            os: ubuntu-24.04
+            target: aarch64-linux-android
+          - name: iOS simulator arm64
+            os: macos-15
+            target: aarch64-apple-ios-sim
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Cargo registry and the phone target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cargo/bin/cargo-llvm-cov
-            rust/puppy-one-rust/target
-            rust/puppy-one-rust/tools/source-index/target
-          key: macos-arm64-rust-acceptance-v1-${{ hashFiles('rust/puppy-one-rust/Cargo.lock', 'rust/puppy-one-rust/tools/source-index/Cargo.lock') }}-${{ github.sha }}
+            target
+          key: ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            macos-arm64-rust-acceptance-v1-${{ hashFiles('rust/puppy-one-rust/Cargo.lock', 'rust/puppy-one-rust/tools/source-index/Cargo.lock') }}-
-            macos-arm64-rust-acceptance-v1-
-      - name: Cache pinned TS reference dependencies
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            puppyone-qubits/node_modules
-            puppyone-baseline-5e87974ef/node_modules
-          key: macos-arm64-ts-ref-npm-v1-${{ hashFiles('puppyone-qubits/package-lock.json', 'puppyone-baseline-5e87974ef/package-lock.json') }}
-      - name: Cache collected TS reference test cases
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: rust/puppy-one-rust/artifacts/test-parity/typescript-cases.json
-          key: macos-arm64-ts-parity-cases-v1-${{ hashFiles('rust/puppy-one-rust/fixtures/test-parity-reference.json', 'rust/puppy-one-rust/tools/collect-test-cases.mjs') }}
-      - name: Install reviewed toolchain and TS reference dependencies
+            ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.target }}-core-check-v1-
+      - name: Install reviewed Rust toolchain with the phone target
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
+          rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
-          # The repository's own TS sources feed the HTML editor bundle and the release tooling.
-          npm ci --prefix ..
-          if [ ! -d ../../puppyone-qubits/node_modules ]; then
-            npm ci --prefix ../../puppyone-qubits
-          fi
-          if [ ! -d ../../puppyone-baseline-5e87974ef/node_modules ]; then
-            npm ci --prefix ../../puppyone-baseline-5e87974ef
-          fi
+          rustup target add --toolchain 1.97.1 ${{ matrix.target }}
+          cargo fetch --locked
+      - name: Point the C toolchain at the Android NDK
+        if: ${{ matrix.target == 'aarch64-linux-android' }}
+        # The same compilers mobile/tools/build_bridge_android.sh uses (API 31).
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android31-clang"
+            echo "CXX_aarch64_linux_android=$BIN/aarch64-linux-android31-clang++"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android31-clang"
+          } >> "$GITHUB_ENV"
+      - name: Keep GPUI, desktop, and Agent engine out of the phone and client trees
+        # tools/check-core-dependencies.py reads the manifests; this reads the
+        # resolved tree, third-party crates included.
+        run: |
+          for pkg in po-mobile po-client; do
+            found=$(cargo tree --locked --offline -p "$pkg" --target ${{ matrix.target }} \
+              -e normal,build --prefix none --format '{p}' \
+              | grep -E '^(gpui[a-z0-9_-]*|po-app|po-ui|po-file-bench|po-agent|po-providers) v' | sort -u || true)
+            if [ -n "$found" ]; then
+              echo "The $pkg tree reaches GPUI, desktop, or Agent engine:"
+              echo "$found"
+              exit 1
+            fi
+          done
+      - name: Check the core and the phone bridge
+        run: cargo check --locked --offline -p po-mobile --target ${{ matrix.target }}
+
+  cross-platform:
+    needs: fast-gate
+    uses: ./.github/workflows/rust-cross-platform.yml
+    with:
+      packages: ${{ needs.fast-gate.outputs.full == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:packages') }}
+
+  editor-fuzz:
+    needs: fast-gate
+    if: needs.fast-gate.outputs.full == 'true'
+    uses: ./.github/workflows/rust-editor-gates.yml
+    with:
+      pipeline_only: true
+
+  macos:
+    name: Rust desktop acceptance (macOS, ${{ matrix.section }})
+    needs: fast-gate
+    runs-on: macos-15
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        section: ${{ fromJSON(needs.fast-gate.outputs.sections) }}
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - uses: ./.github/actions/rust-cache
+        with:
+          profile: ${{ matrix.section }}
+          directory: ${{ matrix.section == 'native' && 'target/debug' || matrix.section == 'release' && 'target/release' || '' }}
+      - name: Restore the pinned coverage driver
+        if: matrix.section == 'coverage'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: coverage-tool-${{ runner.os }}-${{ runner.arch }}-1.97.1-0.9.1
+      - name: Install reviewed Rust toolchain and Python verification deps
+        env:
+          SECTION: ${{ matrix.section }}
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component clippy
+          rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-          if ! cargo llvm-cov --version 2>/dev/null | grep -q '0.9.1'; then
-            cargo install cargo-llvm-cov --version 0.9.1 --locked
+          if [[ "$SECTION" == coverage ]]; then
+            rustup component add llvm-tools-preview
+            if ! cargo llvm-cov --version 2>/dev/null | grep -q '0.9.1'; then
+              cargo install cargo-llvm-cov --version 0.9.1 --locked
+            fi
           fi
           python3 -m venv "$RUNNER_TEMP/rust-verification-python"
           "$RUNNER_TEMP/rust-verification-python/bin/python" -m pip install -r tools/requirements-verification.txt
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"
-      - name: Install the pinned native engines
+      - name: Install pinned native engines and WebView dependencies
         run: |
-          python3 tools/fetch-pdfium.py
-          python3 tools/release/package-excalidraw-pack.py
-      - name: Run every verification check
-        env:
-          # The Cloud backend repository is not available to this runner.
-          PUPPYONE_VERIFY_SKIP: ${{ inputs.full && 'cloud-reference' || 'cloud-reference,release,editor-frames' }}
-        run: python3 tools/verify.py
-      - name: Check the release workflows' own tooling
-        if: ${{ !cancelled() }}
-        working-directory: rust
+          python3 -B tools/fetch-pdfium.py
+          npm ci
+      - name: Check macOS compilation without capture and with test features
+        if: matrix.section == 'native'
+        run: |
+          cargo check --locked --offline --workspace --all-targets
+          cargo check --locked --offline --workspace --all-targets --features native-probes,live-tests
+      - name: Build once and run unit and component suites
+        if: matrix.section == 'native'
+        run: |
+          FLAKY_SKIPS=()
+          while IFS= read -r arg; do
+            [ -n "$arg" ] && FLAKY_SKIPS+=("$arg")
+          done < <(python3 -B tools/flaky_tests.py --skip-args)
+          cargo test --locked --offline --workspace -- unit_tests:: ${FLAKY_SKIPS[@]+"${FLAKY_SKIPS[@]}"}
+          cargo test --locked --offline --workspace -- component_tests:: ${FLAKY_SKIPS[@]+"${FLAKY_SKIPS[@]}"}
+      - name: Compile native Chat tests with local-session capture
+        if: matrix.section == 'native'
+        run: python3 -B tools/ci_test_binary.py build chat
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.section == 'native'
+        with:
+          name: macos-chat-binary
+          path: target/ci-binaries/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - name: Run macOS release support tests
+        if: matrix.section == 'native'
         run: |
           node scripts/check-macos-release-config.mjs
-          npm run test:updater-p0
-          npm test -- \
-            tests/integration/terminal/startup/terminalPreviewLauncher.test.mjs \
-            tests/integration/release/build-identity/desktopReleaseMetadata.test.mjs \
-            tests/integration/release/packaging/packagedDesktopBuildVerifier.test.mjs \
-            tests/architecture/release/build-identity/macosReleasePolicy.test.mjs
-      - name: Retain native verification evidence
+          node --test scripts/release-support/tests/*.test.mjs
+      - name: Run isolated verification section
+        run: python3 -B tools/ci_sections.py ${{ matrix.section }}
+      - name: Print failed test names from verification artifacts
+        if: failure()
+        run: python3 -B tools/verify.py --summarize-failures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
+        with:
+          name: rust-section-${{ matrix.section }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  chat:
+    name: Native GPUI Chat interactions
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-chat-binary
+          path: target/ci-binaries
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+      - name: Run the verified binary without rebuilding the workspace
+        run: python3 -B tools/ci_test_binary.py run chat
+
+  receipt:
+    name: Assemble desktop verification receipt
+    needs: [fast-gate, macos, chat, cross-platform, editor-fuzz, phone-targets]
+    if: >-
+      always() && needs.fast-gate.result == 'success' && needs.macos.result == 'success' &&
+      needs.chat.result == 'success' && needs.cross-platform.result == 'success' &&
+      needs.phone-targets.result == 'success' &&
+      (needs.fast-gate.outputs.full != 'true' || needs.editor-fuzz.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: rust-section-*
+          merge-multiple: true
+          path: artifacts
+      - name: Validate every section against a fresh checkout and the macOS dependency snapshot
+        env:
+          FULL: ${{ needs.fast-gate.outputs.full }}
+        run: |
+          python3 -B tools/fetch-pdfium.py --target mac-arm64
+          if [[ "$FULL" == true ]]; then
+            python3 -B tools/ci_sections.py join --full
+          else
+            python3 -B tools/ci_sections.py join
+          fi
+      - name: Retain native verification evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rust-macos-acceptance
-          path: rust/puppy-one-rust/artifacts/
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # Non-blocking job for temporarily quarantined flaky tests (tests/config/flaky-tests.toml).
+  # Intentionally excluded from `build.needs` so quarantined flakes stay visible without
+  # blocking merges or forcing full-suite reruns.
+  flaky-quarantine:
+    name: Quarantined flaky tests (non-blocking)
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check quarantine registry
+        id: quarantine
+        run: |
+          python3 -B tools/flaky_tests.py --validate
+          count=$(python3 -B tools/flaky_tests.py --count)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = "0" ]; then
+            echo "Quarantine is empty (0 tests); skipping build."
+          fi
+      - name: Cache Cargo registry and workspace target
+        if: steps.quarantine.outputs.count != '0'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-arm64-flaky-quarantine-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            macos-arm64-flaky-quarantine-v1-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-flaky-quarantine-v1-
+      - name: Install reviewed Rust toolchain
+        if: steps.quarantine.outputs.count != '0'
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+      - name: Run quarantined flaky tests
+        if: steps.quarantine.outputs.count != '0'
+        run: python3 -B tools/verify.py --layer flaky
+      - name: Retain quarantine logs
+        if: always() && steps.quarantine.outputs.count != '0'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rust-flaky-quarantine
+          path: artifacts/flaky-quarantine/
           retention-days: 14
 
-  # The required status check on main.
   build:
     name: Build
-    needs: [macos]
+    needs: [fast-gate, receipt]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require Rust desktop acceptance
         env:
-          ACCEPTANCE_RESULT: ${{ needs.macos.result }}
-        run: test "$ACCEPTANCE_RESULT" = success
+          FAST_RESULT: ${{ needs.fast-gate.result }}
+          ACCEPTANCE_RESULT: ${{ needs.receipt.result }}
+        run: test "$FAST_RESULT" = success && test "$ACCEPTANCE_RESULT" = success

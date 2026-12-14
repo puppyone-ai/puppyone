@@ -1,0 +1,305 @@
+//! The Host process put together: the Agent engine with the installed
+//! products, the local Host socket for this computer's clients, and the
+//! Cloud's device connection whose Channel 1 drives the same engine.
+//!
+//! The Built-in Agent's model connections are this computer's: the ones
+//! saved in the Host's data directory (`model-connections.json`), read when
+//! the Host starts, and PuppyOne compute for whomever the Host bills (the
+//! App's signed-in person, or a cloud computer's owner), spent with
+//! short-lived model tokens, never a person's credential
+//! ([`super::model_access`]).
+//!
+//! A cloud computer's Host also keeps the Agent CLIs the Cloud pins
+//! installed ([`super::steward`]), once each time it starts.
+//!
+//! One engine per computer: a second Host for the same data directory
+//! finds the socket answered and leaves without starting anything.
+use super::agent_executor::{
+    HOST_VIRTUAL_WINDOW_ID, RemoteTurns, build_local_host_agent_executor_with_models,
+    build_remote_host_agent_executor_with_models,
+};
+use super::config::{HostConfig, KeyStorage, Records};
+use super::file_keys::{FileKeys, key_dir};
+use super::model_access::{HostSlot, host_access};
+use super::publish::install_cloud_publisher;
+use super::records::records_location;
+use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
+use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
+use crate::agent::host::agent_host::AgentHostHandle;
+use crate::agent::model_connections::ModelConnectionService;
+use super::channel1::HostAgentSessionService;
+use crate::workspace::hosts::agent_session::LocalChannel1Server;
+use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
+use crate::workspace::hosts::remote::runtime;
+use crate::workspace::hosts::service::{Gateways, HostService, ProcessMethods};
+use po_providers::{AgentHostOptions, start_production_host};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long quitting waits for sessions and Agent processes to drain.
+const QUIT_DRAIN: Duration = Duration::from_secs(10);
+
+/// What tests replace.
+#[derive(Default)]
+pub struct Seams {
+    /// The Cloud's device gateway.
+    pub gateways: Option<Gateways>,
+    /// Where and with what the CLI steward installs.
+    pub steward: Option<(InstallLayout, Arc<dyn Runner + Send + Sync>)>,
+}
+
+/// Runs the Host until it is asked to shut down (over its control socket).
+/// Returns the process's exit code.
+pub fn run(config: &HostConfig) -> i32 {
+    run_with(config, Seams::default())
+}
+
+/// [`run`] as this process's whole life: a stop request from the operating
+/// system (SIGTERM from `kill` or launchd, Ctrl-C) shuts the Host down the
+/// way a `shutdown` over its control socket does, so the Agent processes it
+/// started are stopped with it rather than left running on their own. The
+/// `puppyone-host` binary and the desktop's `--puppyone-host` branch run
+/// this; tests run [`run`], which leaves their process's signals alone.
+pub fn run_process(config: &HostConfig) -> i32 {
+    // Its log goes with the rest of its state, so a Host started with its
+    // own `--data-dir` (a cloud computer) is diagnosed from that folder.
+    crate::platform::diagnostics::keep_logs_in(config.data_dir.join("logs"));
+    serve(config, Seams::default(), true)
+}
+
+/// [`run`] with `seams` in place of the real Cloud.
+pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
+    serve(config, seams, false)
+}
+
+fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
+    let keys = match config.keys {
+        KeyStorage::System => keys(),
+        KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
+    };
+    // A new cloud computer keeps its chat records in the Cloud as its device:
+    // it enrolls before the engine that keeps them starts.
+    if config.records == Records::Cloud
+        && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
+        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
+    {
+        let enrolling = HostService::new(
+            state_dir(&config.data_dir),
+            vec![config.data_dir.clone()],
+            &config.version,
+            seams.gateways.clone(),
+            keys.clone(),
+            None,
+        );
+        if let Err(error) = enrolling.configure(api) {
+            po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
+            return 1;
+        }
+        super::enrollment::enroll_first(&enrolling, api, enrollment);
+    }
+    let records = match records_location(config, keys.clone()) {
+        Ok(records) => records,
+        Err(error) => {
+            po_platform::diagnosticln!("PuppyOne Host cannot keep chat records: {error}");
+            return 1;
+        }
+    };
+    let host: HostSlot = HostSlot::default();
+    let _publisher_guard = install_cloud_publisher(config, keys.clone());
+    let access = host_access(config, keys.clone(), host.clone());
+    let models = ModelConnectionService::for_host(config.data_dir.clone(), access);
+    let handle = match start_production_host(AgentHostOptions {
+        records,
+        model_connections: Some(models.clone()),
+        user_data_path: config.data_dir.clone(),
+        app_version: config.version.clone(),
+        executable_path: std::env::current_exe()
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned()),
+        ..AgentHostOptions::default()
+    }) {
+        Ok(handle) => handle,
+        Err(error) => {
+            po_platform::diagnosticln!("PuppyOne Host could not start its Agent engine: {error}");
+            return 1;
+        }
+    };
+    let local_executor =
+        build_local_host_agent_executor_with_models(handle.clone(), Some(models.clone()));
+    let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
+    let local_root_resolver = Arc::new(|folder_id: &str| {
+        let candidate = PathBuf::from(folder_id);
+        if !candidate.is_absolute() {
+            return None;
+        }
+        let canonical = crate::platform::paths::canonical_user_path(&candidate).ok()?;
+        canonical.is_dir().then_some(canonical)
+    });
+    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_with_version(
+        config.data_dir.clone(),
+        config.version.clone(),
+        local_service,
+        local_root_resolver,
+        Arc::new(|_| true),
+    )) {
+        Ok(server) => server,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            // Another Host already serves this data directory.
+            po_platform::diagnosticln!("PuppyOne Host not started: {error}");
+            drain(&handle);
+            return 0;
+        }
+        Err(error) => {
+            po_platform::diagnosticln!("PuppyOne Host local Channel 1 not started: {error}");
+            drain(&handle);
+            return 1;
+        }
+    };
+    if let Some(manifest) = config.cli_manifest.clone() {
+        let (layout, runner) = seams.steward.unwrap_or_else(|| {
+            let home = crate::platform::paths::home_dir();
+            let home = if home.as_os_str().is_empty() {
+                config.data_dir.clone()
+            } else {
+                home
+            };
+            (InstallLayout::under_home(&home), Arc::new(Npm))
+        });
+        tend_clis(handle.clone(), manifest, layout, runner);
+    }
+    let engine = handle.clone();
+    // A new cloud computer enrolls itself once its code arrives.
+    let enrolling = config.enrollment.clone().zip(config.deployment.clone());
+    let code = run_host(
+        &config.data_dir,
+        &config.version,
+        HostProcessOptions {
+            keys,
+            channel1: Some(Arc::new(HostAgentSessionService::new(build_remote_host_agent_executor_with_models(
+                handle.clone(),
+                Some(models.clone()),
+                remote_turns(&config.records),
+            )))),
+            deployment: config.deployment.clone(),
+            gateways: seams.gateways,
+            gated: config.gated,
+            stop_on_signals,
+            started: Some(Box::new(move |service| {
+                *host.lock().unwrap() = std::sync::Arc::downgrade(service);
+                if service.sharing_available() {
+                    super::session_statuses::forward(&engine, service);
+                }
+                service.add_methods(process_methods(models, engine));
+                if let Some((enrollment, api)) = enrolling
+                    && service.sharing_available()
+                {
+                    super::enrollment::watch(service, api, enrollment);
+                }
+            })),
+        },
+    );
+    runtime().block_on(local_channel1.stop());
+    drain(&handle);
+    code
+}
+
+/// A cloud computer (its records are the Cloud's) is its owner's alone and
+/// only its owner reaches it, so its Channel 1 turns run as the owner's; a
+/// person's computer answers other computers as a guest.
+fn remote_turns(records: &Records) -> RemoteTurns {
+    match records {
+        Records::Cloud => RemoteTurns::Owner,
+        Records::Local => RemoteTurns::Guest,
+    }
+}
+
+/// Installs the pinned CLIs this computer lacks, on a thread of its own,
+/// then has the engine look for its Agents again so they show at once.
+fn tend_clis(
+    engine: AgentHostHandle,
+    manifest: PathBuf,
+    layout: InstallLayout,
+    runner: Arc<dyn Runner + Send + Sync>,
+) {
+    let tend = move || {
+        let outcomes = match tend(&manifest, &layout, runner.as_ref()) {
+            Ok(outcomes) => outcomes,
+            Err(error) => {
+                po_platform::diagnosticln!("PuppyOne Host cannot install Agent CLIs: {error}");
+                return;
+            }
+        };
+        for outcome in &outcomes {
+            match outcome {
+                Outcome::Installed { product, version } => {
+                    po_platform::diagnosticln!("PuppyOne Host installed {product} {version}")
+                }
+                Outcome::Failed { product, reason } => {
+                    po_platform::diagnosticln!(
+                        "PuppyOne Host could not install {product}: {reason}"
+                    )
+                }
+            }
+        }
+        if outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Installed { .. }))
+        {
+            let look_again = AgentRequest::DiscoverRuntimes(RuntimeQuery {
+                refresh: Some(true),
+                ..RuntimeQuery::default()
+            });
+            let _ = runtime().block_on(engine.request(HOST_VIRTUAL_WINDOW_ID, look_again));
+        }
+    };
+    std::thread::Builder::new()
+        .name("puppyone-host-steward".into())
+        .spawn(tend)
+        .ok();
+}
+
+/// What the App may ask of this Host process beside sharing.
+fn process_methods(models: Arc<ModelConnectionService>, engine: AgentHostHandle) -> ProcessMethods {
+    Arc::new(move |method, _params| match method {
+        super::session_statuses::STATUSES_METHOD => {
+            Some(super::session_statuses::snapshot(&engine))
+        }
+        // The App saved, removed or verified a model connection, or
+        // switched Payments: read them again.
+        "modelConnectionsChanged" => Some(
+            models
+                .reread_blocking(Duration::from_secs(10))
+                .map(|()| serde_json::json!(true)),
+        ),
+        _ => None,
+    })
+}
+
+fn drain(handle: &AgentHostHandle) {
+    let done = handle.shutdown();
+    let (sender, drained) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() {
+            runtime.block_on(done);
+        }
+        let _ = sender.send(());
+    });
+    let _ = drained.recv_timeout(QUIT_DRAIN);
+}
+
+#[cfg(test)]
+#[path = "."]
+mod integration_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    #[path = "serve_tests.rs"]
+    mod serve;
+
+    #[path = "serve_agent_tests.rs"]
+    mod agent;
+
+    #[path = "channel1_parity_tests.rs"]
+    mod channel1_parity;
+}

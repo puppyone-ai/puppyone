@@ -1,6 +1,0 @@
-/* Sandboxed documents are never injected with Style CSS. */
-:root[data-interface-style="windows-xp"]
-  .po-viewer-surface-boundary[data-viewer-surface-family="embedded"] {
-  --po-panel: #ece9d8;
-  --po-border: #7697c5;
-}

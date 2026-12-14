@@ -1,0 +1,798 @@
+//! [`ComputerAgents`]: the Agent CLIs on each of the person's cloud computers
+//! as the apps know them, and the one place that decides what happens next:
+//! read whether the computer runs, reach it (wake it and find its PuppyOne
+//! Host), ask its Host which Agents it runs, and open a sign-in there.
+//!
+//! It never blocks and never spawns. Each call changes the state at once and
+//! hands back a [`Step`]: the [`Job`]s to run (network work that blocks) and
+//! the sign-in to open. A host runs each job off its UI thread
+//! ([`Job::run`]) and gives the [`Done`] back to [`ComputerAgents::finish`],
+//! which may ask for more. Desktop drives it from a GPUI entity; the phone
+//! bridge from plain threads. Both see the same states in the same order.
+//!
+//! The computer's Host installs the CLIs itself; nothing here installs one.
+//! A CLI signs in on the computer, in a terminal there running its own
+//! sign-in ([`SignIn`]); the apps that can show a terminal open it. Whether a
+//! CLI is signed in is what the Host says: it runs the ones that are, and a
+//! turn of one that is not comes back refused
+//! ([`ComputerAgents::signed_out`]).
+use super::catalog::{
+    agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents, cloud_computer_agent,
+    is_built_in_agent,
+};
+use super::history::session_record_to_summary;
+use super::reach::{CloudComputerHost, is_no_host, reach_with};
+use super::wake::format_api_error;
+use super::{AgentChoice, Pace};
+use crate::agent::contract::session_port::{
+    AgentSessionPort, ProviderCapability, SessionPortError, SessionSummary,
+};
+use crate::features::chat_session::domain::session_controls::{
+    AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
+};
+use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
+use crate::workspace::cloud::agent_compute_api::{CatalogAgent, Client, PersonalAgentWorkbench};
+use crate::workspace::cloud::services::Error as ServiceError;
+use crate::workspace::hosts::protocol::sign_in_launcher;
+use crate::workspace::hosts::remote::Hosts;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// The canonical id of one of the computer's Agents (`copilot` is
+/// `github-copilot`); anything else as given.
+fn canonical(agent: &str) -> String {
+    cloud_computer_agent(agent).unwrap_or_else(|| agent.to_owned())
+}
+
+/// What a job needs to reach the person's cloud computers: their Cloud
+/// status and the way to their computers' Hosts.
+#[derive(Clone)]
+pub struct Access {
+    pub client: Client,
+    pub hosts: Arc<Hosts>,
+}
+
+/// What a call asks of its host once the state has changed.
+#[must_use = "run its jobs and open its sign-in"]
+#[derive(Default)]
+pub struct Step {
+    /// Work to run off the UI thread; give each [`Done`] back to
+    /// [`ComputerAgents::finish`].
+    pub jobs: Vec<Job>,
+    /// A sign-in to open on the computer.
+    pub sign_in: Option<SignIn>,
+}
+
+impl Step {
+    fn job(project: &str, work: Work) -> Self {
+        Self {
+            jobs: vec![Job {
+                project: project.to_owned(),
+                work,
+            }],
+            sign_in: None,
+        }
+    }
+}
+
+/// A CLI signing in on a cloud computer: a terminal on the computer's Host
+/// running `launcher` (the CLI's own sign-in, without a browser there).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    pub project: String,
+    pub agent: String,
+    pub host: CloudComputerHost,
+    pub launcher: String,
+}
+
+/// Blocking work for one computer.
+pub struct Job {
+    project: String,
+    work: Work,
+}
+
+enum Work {
+    Probe {
+        client: Client,
+    },
+    Reach {
+        access: Access,
+        phase: Arc<Mutex<Option<String>>>,
+        pace: Pace,
+    },
+}
+
+/// A finished [`Job`], for [`ComputerAgents::finish`].
+pub struct Done {
+    project: String,
+    outcome: Outcome,
+}
+
+/// How many of the computer's chats a reach lists.
+const LISTED_CHATS: usize = 50;
+
+/// A reached computer: its Host, what it runs and its chats.
+struct Reached {
+    host: CloudComputerHost,
+    offered: Vec<ProviderCapability>,
+    chats: Option<Vec<SessionSummary>>,
+}
+
+enum Outcome {
+    Probe {
+        status: Result<Option<PersonalAgentWorkbench>, ServiceError>,
+        catalog: Option<Vec<CatalogAgent>>,
+        chats: Option<Vec<SessionSummary>>,
+    },
+    Reach(Result<Reached, SessionPortError>),
+}
+
+impl Job {
+    /// The cloud computer (Cloud Project) it works on.
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    /// Reaching the computer: a wait the person watches, so the host may
+    /// redraw its elapsed time while it runs.
+    pub fn is_long(&self) -> bool {
+        matches!(self.work, Work::Reach { .. })
+    }
+
+    /// Does the work. Blocks (network, polling); never call it on a UI thread.
+    pub fn run(self) -> Done {
+        let project = self.project;
+        let outcome = match self.work {
+            Work::Probe { client } => {
+                let status = client.status(&project);
+                let catalog = if status.is_ok() {
+                    client.catalog(&project).ok().filter(|list| !list.is_empty())
+                } else {
+                    None
+                };
+                // Step 17g: when the cloud computer is asleep but already has an
+                // enrolled Host device_id, list persisted sessions read-only
+                // from the Cloud DB without waking the VM.
+                let chats = match &status {
+                    Ok(Some(wb)) if !wb.is_running() && !wb.is_waking() => wb
+                        .host_device_id
+                        .as_deref()
+                        .and_then(|dev| client.list_host_chat_sessions(dev, LISTED_CHATS).ok())
+                        .map(|rows| rows.iter().map(session_record_to_summary).collect()),
+                    _ => None,
+                };
+                Outcome::Probe {
+                    status,
+                    catalog,
+                    chats,
+                }
+            }
+            Work::Reach {
+                access,
+                phase,
+                pace,
+            } => Outcome::Reach((|| {
+                let host = reach_with(&access.client, &access.hosts, &project, pace, |p| {
+                    *phase.lock().unwrap() = Some(p.to_owned());
+                })?;
+                let port = LazyRemoteAgentSessionPort::new(
+                    access.hosts.clone(),
+                    host.folder_id.clone(),
+                    host.name.clone(),
+                );
+                Ok(Reached {
+                    offered: port.capabilities().providers,
+                    chats: port.list_sessions(LISTED_CHATS).ok(),
+                    host,
+                })
+            })()),
+        };
+        Done { project, outcome }
+    }
+}
+
+/// Where a cloud computer stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ComputerState {
+    /// Nothing read yet.
+    #[default]
+    Unknown,
+    /// Reading whether it runs.
+    Checking,
+    /// Not running (or not made yet): reaching it wakes it.
+    Asleep,
+    /// Waking it and waiting for its Host.
+    Reaching,
+    /// Its Host answers.
+    Reached(CloudComputerHost),
+    /// Set up before Agents ran on it: it has no Host.
+    NoHost,
+    /// This server has no personal cloud computers (404/405).
+    Unsupported,
+    Failed(String),
+}
+
+/// One cloud computer's Agents as the apps know them.
+#[derive(Clone, Debug, Default)]
+pub struct Computer {
+    pub state: ComputerState,
+    /// What the computer is doing while it is reached (`queued`, `starting`,
+    /// ..., `host`).
+    pub phase: Arc<Mutex<Option<String>>>,
+    pub reach_started_at: Option<Instant>,
+    /// The computer's enrolled PuppyOne Host device id, once learned from
+    /// status or reach (used to read persisted history without waking).
+    pub host_device_id: Option<String>,
+    /// What its Host runs, once reached.
+    pub offered: Option<Vec<ProviderCapability>>,
+    /// The backend's pinned CLI catalog (`GET /projects/{id}/agent-compute/catalog`),
+    /// loaded without waking the cloud computer.
+    pub catalog: Option<Vec<CatalogAgent>>,
+    /// The chats its Host keeps (the Agents' records live there), newest
+    /// first, as of the last time it was reached.
+    pub chats: Vec<SessionSummary>,
+    /// Agents its Host said are not signed in there.
+    pub signed_out: HashSet<String>,
+    /// The Agent whose sign-in terminal is open on the computer.
+    pub signing_in: Option<String>,
+    /// The person asked to sign this Agent in; its terminal opens once the
+    /// computer is reached.
+    pub sign_in_requested: Option<String>,
+    /// The chosen Agent; `None` chooses the hosted PuppyOne Agent.
+    pub selected: Option<String>,
+    pub models: HashMap<String, String>,
+    pub efforts: HashMap<String, String>,
+}
+
+/// How ready one Agent is on one cloud computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    /// Not reached yet: choosing it (or its first turn) reaches it.
+    Unknown,
+    /// Waking the computer or waiting for its Host.
+    Preparing,
+    /// Its Host runs it.
+    Ready,
+    /// Not signed in on the computer.
+    NeedsSignIn,
+    /// Its sign-in terminal is open on the computer.
+    SigningIn,
+    NoHost,
+    Unsupported,
+    Failed(String),
+}
+
+impl Computer {
+    /// What the computer's Host offers for `agent`, once reached.
+    pub fn offered(&self, agent: &str) -> Option<&ProviderCapability> {
+        self.offered
+            .as_ref()?
+            .iter()
+            .find(|p| p.id == agent || (is_built_in_agent(agent) && is_built_in_agent(&p.id)))
+    }
+
+    /// The third-party Agent CLIs on this cloud computer: prefers the backend's
+    /// pinned catalog (`GET /agent-compute/catalog`), falling back to the
+    /// offline pure-data provider catalog before the server has answered.
+    pub fn cloud_cli_ids(&self) -> Vec<String> {
+        if let Some(catalog) = self.catalog.as_ref().filter(|list| !list.is_empty()) {
+            return catalog.iter().map(|entry| entry.id.clone()).collect();
+        }
+        cloud_agents()
+    }
+
+    /// Display name for `agent`: prefers Host's `ProviderCapability`, then the
+    /// backend catalog name, then the offline pure-data provider catalog.
+    pub fn cli_label(&self, agent: &str) -> String {
+        if let Some(offered) = self.offered(agent)
+            && !offered.display_name.is_empty()
+        {
+            return offered.display_name.clone();
+        }
+        if let Some(entry) = self
+            .catalog
+            .as_ref()
+            .and_then(|list| list.iter().find(|c| c.id == agent && !c.name.is_empty()))
+        {
+            return entry.name.clone();
+        }
+        agent_label(agent)
+    }
+
+    /// Icon key for `agent`: prefers Host's `ProviderCapability`, then the
+    /// offline pure-data provider catalog.
+    pub fn cli_icon_key(&self, agent: &str) -> String {
+        if let Some(icon) = self.offered(agent).and_then(|p| p.icon_key.as_deref())
+            && !icon.is_empty()
+        {
+            return icon.to_owned();
+        }
+        agent_icon_key(agent)
+    }
+
+    pub fn readiness(&self, agent: &str) -> Readiness {
+        match &self.state {
+            ComputerState::NoHost => return Readiness::NoHost,
+            ComputerState::Unsupported => return Readiness::Unsupported,
+            ComputerState::Failed(message) => return Readiness::Failed(message.clone()),
+            _ => {}
+        }
+        if is_built_in_agent(agent) {
+            return match self.state {
+                ComputerState::Checking | ComputerState::Reaching => Readiness::Preparing,
+                ComputerState::Reached(_) => Readiness::Ready,
+                _ => Readiness::Unknown,
+            };
+        }
+        if self.signing_in.as_deref() == Some(agent) {
+            return Readiness::SigningIn;
+        }
+        if matches!(
+            self.state,
+            ComputerState::Checking | ComputerState::Reaching
+        ) {
+            return Readiness::Preparing;
+        }
+        if self.signed_out.contains(agent) {
+            return Readiness::NeedsSignIn;
+        }
+        match (&self.state, &self.offered) {
+            (ComputerState::Reached(_), Some(_)) if self.offered(agent).is_some() => {
+                Readiness::Ready
+            }
+            // Installed by the Host but not runnable: not signed in there.
+            (ComputerState::Reached(_), Some(_)) => Readiness::NeedsSignIn,
+            _ => Readiness::Unknown,
+        }
+    }
+
+    /// The model and reasoning-effort controls for `agent`: its Host's models
+    /// (and per-model reasoning efforts) once reached, with a chat's own
+    /// `saved` model (or the computer's choice) selected.
+    pub fn controls_for(&self, agent: &str, saved: Option<&str>) -> Vec<AgentSessionControl> {
+        let Some(offered) = self.offered(agent) else {
+            return Vec::new();
+        };
+        let resolved = offered.resolved_models();
+        if resolved.is_empty() {
+            return Vec::new();
+        }
+        let known = |id: &&str| resolved.iter().any(|m| m.id == *id);
+        let selected_model = saved
+            .filter(known)
+            .or_else(|| self.models.get(agent).map(String::as_str).filter(known))
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|m| m.is_default)
+                    .map(|m| m.id.as_str())
+            })
+            .or_else(|| resolved.first().map(|m| m.id.as_str()))
+            .map(str::to_owned);
+        let mut controls = vec![AgentSessionControl {
+            id: AgentSessionControlId::Model,
+            value: selected_model.clone(),
+            options: resolved
+                .iter()
+                .map(|m| AgentSessionControlOption {
+                    value: m.id.clone(),
+                    label: m.display_label().to_owned(),
+                    description: m.description.clone(),
+                    efforts: m.reasoning_efforts.clone(),
+                    default_effort: m.effective_default_effort().map(str::to_owned),
+                    ..Default::default()
+                })
+                .collect(),
+        }];
+        if let Some(active_id) = selected_model.as_deref()
+            && let Some(active_model) = resolved.iter().find(|m| m.id == active_id)
+            && !active_model.reasoning_efforts.is_empty()
+        {
+            let known_effort =
+                |e: &&str| active_model.reasoning_efforts.iter().any(|opt| opt == *e);
+            let selected_effort = self
+                .efforts
+                .get(agent)
+                .map(String::as_str)
+                .filter(known_effort)
+                .or_else(|| active_model.effective_default_effort())
+                .map(str::to_owned);
+            controls.push(AgentSessionControl {
+                id: AgentSessionControlId::Effort,
+                value: selected_effort,
+                options: active_model
+                    .reasoning_efforts
+                    .iter()
+                    .map(|effort| AgentSessionControlOption {
+                        value: effort.clone(),
+                        label: effort.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            });
+        }
+        controls
+    }
+
+    /// The Agent chosen for new chats on this computer (`Some` when a CLI is
+    /// selected; `None` when the default built-in PuppyOne Agent is active).
+    pub fn active_selection(&self) -> Option<AgentChoice> {
+        let agent = self.selected.clone()?;
+        Some(self.choice_for(&agent))
+    }
+
+    /// The effective Agent choice for new chats on this computer: the chosen
+    /// CLI if one is selected, otherwise the built-in PuppyOne Agent.
+    pub fn effective_choice(&self) -> AgentChoice {
+        let agent = self.selected.clone().unwrap_or_else(built_in_agent);
+        self.choice_for(&agent)
+    }
+
+    fn choice_for(&self, agent: &str) -> AgentChoice {
+        let controls = self.controls_for(agent, None);
+        let model = controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Model)
+            .and_then(|c| c.value.clone())
+            .or_else(|| self.models.get(agent).cloned());
+        let effort = controls
+            .iter()
+            .find(|c| c.id == AgentSessionControlId::Effort)
+            .and_then(|c| c.value.clone())
+            .or_else(|| self.efforts.get(agent).cloned());
+        AgentChoice {
+            effort,
+            agent: agent.to_owned(),
+            model,
+        }
+    }
+
+    /// Reaching it is under way.
+    pub fn is_reaching(&self) -> bool {
+        matches!(
+            self.state,
+            ComputerState::Checking | ComputerState::Reaching
+        )
+    }
+}
+
+/// Every cloud computer's Agents, by Cloud Project.
+pub struct ComputerAgents {
+    projects: HashMap<String, Computer>,
+    pace: Pace,
+}
+
+impl ComputerAgents {
+    pub fn new(pace: Pace) -> Self {
+        Self {
+            projects: HashMap::new(),
+            pace,
+        }
+    }
+
+    pub fn pace(&self) -> Pace {
+        self.pace
+    }
+
+    /// Forgets everything (sign-out or another account).
+    pub fn clear_all(&mut self) {
+        self.projects.clear();
+    }
+
+    /// The cloud computers (Cloud Projects) known so far.
+    pub fn projects(&self) -> impl Iterator<Item = &str> {
+        self.projects.keys().map(String::as_str)
+    }
+
+    pub fn project(&self, project_id: &str) -> Option<&Computer> {
+        self.projects.get(project_id)
+    }
+
+    /// The Agent chosen on `project_id`'s computer (`None`: the hosted one).
+    pub fn selected_agent(&self, project_id: &str) -> Option<String> {
+        self.project(project_id)?.selected.clone()
+    }
+
+    pub fn active_selection(&self, project_id: &str) -> Option<AgentChoice> {
+        self.project(project_id)?.active_selection()
+    }
+
+    pub fn readiness(&self, project_id: &str, agent: &str) -> Readiness {
+        self.project(project_id)
+            .map_or(Readiness::Unknown, |p| p.readiness(&canonical(agent)))
+    }
+
+    /// Records a reached computer and what its Host runs (tests, captures).
+    pub fn seed_reached(
+        &mut self,
+        project_id: &str,
+        host: CloudComputerHost,
+        offered: Vec<ProviderCapability>,
+    ) {
+        let entry = self.entry(project_id);
+        entry.state = ComputerState::Reached(host);
+        entry.offered = Some(offered);
+    }
+
+    /// Dev captures: puts the computer at `state` (nothing runs).
+    #[doc(hidden)]
+    pub fn lab_set_state(&mut self, project_id: &str, state: ComputerState) {
+        self.entry(project_id).state = state;
+    }
+
+    fn entry(&mut self, project_id: &str) -> &mut Computer {
+        self.projects.entry(project_id.to_owned()).or_default()
+    }
+
+    /// Reads whether the computer runs (no wake); when it does, asks its Host
+    /// which Agents it runs.
+    pub fn probe_status(&mut self, project_id: &str, access: Option<Access>) -> Step {
+        let state = self.project(project_id).map(|p| p.state.clone());
+        if !matches!(
+            state,
+            None | Some(ComputerState::Unknown | ComputerState::Failed(_))
+        ) {
+            return Step::default();
+        }
+        let Some(access) = access else {
+            return Step::default();
+        };
+        self.entry(project_id).state = ComputerState::Checking;
+        Step::job(
+            project_id,
+            Work::Probe {
+                client: access.client,
+            },
+        )
+    }
+
+    /// Wakes the computer if it sleeps and asks its Host which Agents it
+    /// runs. Never twice at once; a computer without a Host stays so.
+    pub fn reach(&mut self, project_id: &str, access: Option<Access>) -> Step {
+        if self.project(project_id).is_some_and(|p| {
+            matches!(
+                p.state,
+                ComputerState::Reaching | ComputerState::NoHost | ComputerState::Unsupported
+            )
+        }) {
+            return Step::default();
+        }
+        let Some(access) = access else {
+            return Step::default();
+        };
+        let pace = self.pace;
+        let entry = self.entry(project_id);
+        entry.state = ComputerState::Reaching;
+        entry.reach_started_at = Some(Instant::now());
+        *entry.phase.lock().unwrap() = Some("queued".into());
+        Step::job(
+            project_id,
+            Work::Reach {
+                access,
+                phase: entry.phase.clone(),
+                pace,
+            },
+        )
+    }
+
+    /// `None` chooses the hosted PuppyOne Agent; `Some(agent)` one of the
+    /// computer's CLIs, whose computer starts getting ready.
+    pub fn select_agent(
+        &mut self,
+        project_id: &str,
+        agent: Option<String>,
+        access: Option<Access>,
+    ) -> Step {
+        let agent = agent.and_then(|a| cloud_agent(&a));
+        let entry = self.entry(project_id);
+        entry.selected = agent.clone();
+        if agent.is_none() || matches!(entry.state, ComputerState::Reached(_)) {
+            return Step::default();
+        }
+        self.reach(project_id, access)
+    }
+
+    /// Picks a model or reasoning effort for the computer's chosen Agent (or
+    /// the built-in Agent when no CLI is selected).
+    pub fn select_control(&mut self, project_id: &str, id: AgentSessionControlId, value: String) {
+        let agent = self
+            .selected_agent(project_id)
+            .unwrap_or_else(built_in_agent);
+        self.select_control_for(project_id, &agent, id, value);
+    }
+
+    /// Picks a model or reasoning effort for a chat of `agent`.
+    pub fn select_control_for(
+        &mut self,
+        project_id: &str,
+        agent: &str,
+        id: AgentSessionControlId,
+        value: String,
+    ) {
+        let agent = canonical(agent);
+        let entry = self.entry(project_id);
+        match id {
+            AgentSessionControlId::Model => {
+                entry.models.insert(agent, value);
+            }
+            AgentSessionControlId::Effort => {
+                entry.efforts.insert(agent, value);
+            }
+            AgentSessionControlId::Mode => {}
+        }
+    }
+
+    /// The person signs `agent` in on the computer: its terminal opens there
+    /// now, or once the computer is reached.
+    pub fn request_sign_in(
+        &mut self,
+        project_id: &str,
+        agent: &str,
+        access: Option<Access>,
+    ) -> Step {
+        let Some(agent) = cloud_agent(agent) else {
+            return Step::default();
+        };
+        let entry = self.entry(project_id);
+        entry.sign_in_requested = Some(agent);
+        if matches!(entry.state, ComputerState::Reached(_)) {
+            return Step {
+                jobs: Vec::new(),
+                sign_in: self.take_sign_in(project_id),
+            };
+        }
+        self.reach(project_id, access)
+    }
+
+    /// The asked-for sign-in, once the computer is reached.
+    fn take_sign_in(&mut self, project_id: &str) -> Option<SignIn> {
+        let entry = self.projects.get_mut(project_id)?;
+        let ComputerState::Reached(host) = &entry.state else {
+            return None;
+        };
+        let agent = entry.sign_in_requested.take()?;
+        entry.signing_in = Some(agent.clone());
+        Some(SignIn {
+            project: project_id.to_owned(),
+            launcher: sign_in_launcher(&agent),
+            host: host.clone(),
+            agent,
+        })
+    }
+
+    /// The computer's Host refused a turn of `agent`: nobody signed it in
+    /// there.
+    pub fn signed_out(&mut self, project_id: &str, agent: &str) {
+        let agent = canonical(agent);
+        let entry = self.entry(project_id);
+        if entry.signing_in == Some(agent.clone()) {
+            entry.signing_in = None;
+        }
+        entry.signed_out.insert(agent);
+    }
+
+    /// `agent`'s sign-in terminal ended (or the person says it is done):
+    /// ask its Host again.
+    pub fn sign_in_ended(&mut self, project_id: &str, agent: &str, access: Option<Access>) -> Step {
+        let agent = canonical(agent);
+        let entry = self.entry(project_id);
+        if entry.signing_in == Some(agent.clone()) {
+            entry.signing_in = None;
+        }
+        entry.signed_out.remove(&agent);
+        self.check_again(project_id, access)
+    }
+
+    /// The status row's Retry / Check again: forget what failed and reach
+    /// the computer again (a new computer's Host may have enrolled since).
+    pub fn check_again(&mut self, project_id: &str, access: Option<Access>) -> Step {
+        let entry = self.entry(project_id);
+        if let Some(agent) = entry.selected.clone() {
+            entry.signed_out.remove(&agent);
+        }
+        if matches!(
+            entry.state,
+            ComputerState::Failed(_) | ComputerState::Reached(_) | ComputerState::NoHost
+        ) {
+            entry.state = ComputerState::Unknown;
+        }
+        self.reach(project_id, access)
+    }
+
+    /// Takes in a finished job and decides what comes next.
+    pub fn finish(&mut self, done: Done, access: Option<Access>) -> Step {
+        let project = done.project;
+        match done.outcome {
+            Outcome::Probe {
+                status,
+                catalog,
+                chats,
+            } => self.finish_probe(&project, status, catalog, chats, access),
+            Outcome::Reach(result) => self.finish_reach(&project, result),
+        }
+    }
+
+    fn finish_probe(
+        &mut self,
+        project: &str,
+        result: Result<Option<PersonalAgentWorkbench>, ServiceError>,
+        catalog: Option<Vec<CatalogAgent>>,
+        chats: Option<Vec<SessionSummary>>,
+        access: Option<Access>,
+    ) -> Step {
+        let entry = self.entry(project);
+        if let Some(catalog) = catalog {
+            entry.catalog = Some(catalog);
+        }
+        if let Ok(Some(computer)) = &result
+            && let Some(device_id) = computer.host_device_id.as_ref()
+        {
+            entry.host_device_id = Some(device_id.clone());
+        }
+        if let Some(chats) = chats {
+            entry.chats = chats;
+        }
+        if entry.state != ComputerState::Checking {
+            return Step::default();
+        }
+        match result {
+            Ok(Some(computer)) if computer.is_running() || computer.is_waking() => {
+                entry.state = ComputerState::Asleep;
+                self.reach(project, access)
+            }
+            Ok(_) => {
+                entry.state = ComputerState::Asleep;
+                if entry.selected.is_some() || entry.sign_in_requested.is_some() {
+                    return self.reach(project, access);
+                }
+                Step::default()
+            }
+            Err(error) if Client::is_route_missing(&error) => {
+                entry.state = ComputerState::Unsupported;
+                entry.selected = None;
+                Step::default()
+            }
+            Err(error) => {
+                entry.state = ComputerState::Failed(format_api_error(error));
+                Step::default()
+            }
+        }
+    }
+
+    fn finish_reach(&mut self, project: &str, result: Result<Reached, SessionPortError>) -> Step {
+        let entry = self.entry(project);
+        if entry.state != ComputerState::Reaching {
+            return Step::default();
+        }
+        entry.reach_started_at = None;
+        *entry.phase.lock().unwrap() = None;
+        match result {
+            Ok(Reached {
+                host,
+                offered,
+                chats,
+            }) => {
+                entry.host_device_id = Some(host.device_id.clone());
+                entry.state = ComputerState::Reached(host);
+                entry.offered = (!offered.is_empty()).then_some(offered);
+                if let Some(chats) = chats {
+                    entry.chats = chats;
+                }
+                Step {
+                    jobs: Vec::new(),
+                    sign_in: self.take_sign_in(project),
+                }
+            }
+            Err(error) => {
+                entry.sign_in_requested = None;
+                entry.state = if is_no_host(&error) {
+                    ComputerState::NoHost
+                } else {
+                    ComputerState::Failed(error.message)
+                };
+                Step::default()
+            }
+        }
+    }
+}

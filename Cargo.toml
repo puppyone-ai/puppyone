@@ -1,0 +1,53 @@
+[workspace]
+# PuppyOne's Rust. core/ has no UI and is what desktop and mobile share:
+# po-contracts ← po-platform ← po-workspace ← po-agent (the Agent engine:
+# sessions, turns, protocols, transports; it names no product) ←
+# po-providers (the Agent products: one folder per product, installed into
+# the engine's registries) ← po-client (the application layer: chats,
+# where they run, the Cloud stores, settings). desktop/ is the GPUI app: po-ui, po-file-bench
+# and po-app (the binary). tools/check-core-dependencies.py keeps GPUI and
+# desktop/ out of core/ and mobile/.
+# mobile/bridge (po-mobile) is the phone apps' orchestration over core;
+# mobile/bindgen writes its Swift / Kotlin bindings.
+members = ["core/*", "desktop/*", "host/*", "mobile/bridge", "mobile/bindgen"]
+# Plain `cargo run` / `cargo build` mean the app; CI and tools/verify.py
+# pass `--workspace` to test, lint and check every crate.
+default-members = ["desktop/app"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+# Every dependency (GPUI, taffy, text shaping, image codecs, hashing) is
+# built optimised in dev: a window frame costs ~3 ms instead of ~10 ms
+# (`perf-bench` `ade_and_ide_resize_frame_cost`), so the dev app keeps up
+# with the display. Workspace crates stay at opt-level 0, so rebuilding
+# after an edit is as fast as before; only the first build is slower.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[patch.crates-io]
+# Timed test waits must not invert the locks used by real worker wakeups.
+# See vendor/gpui-pre-scheduler/PUPPYONE_PATCH.md.
+gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
+# Chinese punctuation never starts a wrapped line, opening brackets never end
+# one; see vendor/gpui-pre/PUPPYONE_PATCH.md.
+gpui-pre = { path = "vendor/gpui-pre" }
+# The product code gutter (CodeMirror `.cm-lineNumbers` / `.cm-foldGutter`);
+# see vendor/gpui-base/PUPPYONE_PATCH.md.
+gpui-base = { path = "vendor/gpui-base" }
+# A TypeScript App's certificate signature; see vendor/russh/PUPPYONE_PATCH.md.
+russh = { path = "vendor/russh" }
+# OSC 8 hyperlinks and row places; see vendor/vt100/PUPPYONE_PATCH.md.
+vt100 = { path = "vendor/vt100" }

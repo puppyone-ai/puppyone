@@ -1,0 +1,11 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "version": "1.5.27",
+  "description": "Google Antigravity's command-line agent, run from the person's own agy installation as an ACP server.",
+  "authors": ["Google"],
+  "icon": "./icon.svg",
+  "distribution": {
+    "command": { "cmd": "agy", "args": ["acp"] }
+  }
+}

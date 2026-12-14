@@ -1,0 +1,26 @@
+[package]
+name = "po-ui-templates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "puppyone-template"
+path = "cli/main.rs"
+
+[dependencies]
+puppyone-ui = { path = "../puppyone-ui" }
+wasmi = { version = "0.46", default-features = false, features = ["std"] }
+syn = { version = "2", features = ["full", "parsing"] }
+po-theme = { path = "../../core/theme" }
+blake3 = "1.8"
+# Keep Styled and gpui_kit::base::StyledExt, without UI components and bundled assets.
+gpui-kit = { version = "=0.8.0", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[dev-dependencies]
+wat = "1"

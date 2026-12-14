@@ -1,0 +1,346 @@
+//! Unified 38px Row 2 breadcrumb path bar (`<` `>` `[… ›] root › dir › file`) and
+//! empty-preview placeholder for `ContextDrawer`.
+use super::{ContextDrawer, ContextDrawerEvent};
+use crate::{
+    app::right_sidebar::files_browser::{collapse_breadcrumbs, path_breadcrumbs, selector_path},
+    localization::t as tr,
+    theme::{self, metric},
+    ui::{
+        appearance::ActiveAppearance,
+        components::{
+            Button, ButtonVariant, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
+        },
+    },
+};
+use gpui::{prelude::*, *};
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::Sizable as _,
+};
+use std::path::PathBuf;
+
+impl ContextDrawer {
+    /// Unified Row 2 nav bar (`h(38.)`, `<` `>` + `›` breadcrumb path) matching
+    /// `FilesBrowser::render_toolbar` pixel-for-pixel so opening an MD, image, or
+    /// any file never morphs the header path format into a separate back bar.
+    pub(super) fn render_preview(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        use crate::documents::SaveStatus;
+        use po_ui_templates::surface::{Region, Slot};
+        let t = cx.palette();
+        let ty = theme::ty();
+        let hover_bg = if t.agent_stage {
+            theme::alpha(t.hover, 0.65)
+        } else {
+            t.hover
+        };
+        let sep_color = theme::mix(t.subtle, t.border, 0.45);
+        let disabled_fg = theme::mix(t.subtle, t.border, 0.5);
+
+        let back_target = relative.clone();
+        let back_btn = div()
+            .id("context-preview-back")
+            .debug_selector(|| "context-preview-back".into())
+            .w(px(26.))
+            .h(px(26.))
+            .flex_none()
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(hover_bg))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.preview_crumbs_menu_open = false;
+                let file = back_target.clone();
+                s.files_browser
+                    .update(cx, |fb, cx| fb.set_forward_file(Some(file), cx));
+                cx.emit(ContextDrawerEvent::OpenFiles);
+            }))
+            .child(
+                Icon::new("chevron-left")
+                    .with_size(px(15.))
+                    .stroke(1.5)
+                    .color(t.muted),
+            );
+
+        let fwd_btn = div()
+            .id("context-preview-forward")
+            .debug_selector(|| "context-preview-forward".into())
+            .w(px(26.))
+            .h(px(26.))
+            .flex_none()
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new("chevron-right")
+                    .with_size(px(15.))
+                    .stroke(1.5)
+                    .color(disabled_fg),
+            );
+
+        let root_name = self.files_browser.read(cx).root_display_name(cx);
+        let crumbs = path_breadcrumbs(&relative);
+        let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
+
+        let mut trail = h_flex()
+            .id("context-preview-crumbs")
+            .debug_selector(|| "context-preview-crumbs".into())
+            .flex_1()
+            .min_w_0()
+            .ml(px(4.))
+            .overflow_hidden()
+            .items_center()
+            .gap(px(3.));
+
+        if !collapsed.hidden.is_empty() {
+            let hidden_ancestors = collapsed.hidden;
+            let host = cx.weak_entity();
+            let ellipsis_trigger = gpui_kit::base::Button::new("context-preview-crumb-ellipsis")
+                .debug_selector(|| "context-preview-crumb-ellipsis".into())
+                .h(px(22.))
+                .px(px(5.))
+                .flex_none()
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(ty.left.content))
+                .line_height(px(ty.left.line_height))
+                .text_color(t.muted)
+                .cursor(theme::clickable_cursor())
+                .when(self.preview_crumbs_menu_open, |d| {
+                    d.bg(hover_bg).text_color(t.text)
+                })
+                .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                .child("…");
+            let ellipsis_menu = PopoverMenu::new("context-preview-crumb-ellipsis-menu")
+                .anchor(Anchor::TopLeft)
+                .offset(px(metric::MENU_PADDING))
+                .open(self.preview_crumbs_menu_open)
+                .on_open_change({
+                    let host = host.clone();
+                    move |opened, _, cx| {
+                        let _ = host.update(cx, |s, cx| {
+                            if s.preview_crumbs_menu_open != *opened {
+                                s.preview_crumbs_menu_open = *opened;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .trigger(ellipsis_trigger)
+                .menu(move |menu, _, _| {
+                    let mut menu = menu
+                        .variant(MenuVariant::SidebarAction)
+                        .min_w(px(164.))
+                        .keyboard_navigation();
+                    for (label, path) in &hidden_ancestors {
+                        let host = host.clone();
+                        let path = path.clone();
+                        let selector = if path.as_os_str().is_empty() {
+                            "ade-files-crumb-menu:root".to_owned()
+                        } else {
+                            format!("ade-files-crumb-menu:{}", selector_path(&path))
+                        };
+                        menu = menu.item(
+                            MenuItem::new(label.clone())
+                                .selector(selector)
+                                .product_icon(ProductIcon::Folder)
+                                .on_click(move |_, cx| {
+                                    let _ = host.update(cx, |s, cx| {
+                                        s.preview_crumbs_menu_open = false;
+                                        s.files_browser.update(cx, |fb, cx| {
+                                            fb.navigate_to_folder(path.clone(), cx);
+                                        });
+                                        cx.emit(ContextDrawerEvent::OpenFiles);
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                });
+            trail = trail.child(ellipsis_menu).child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(ty.left.content))
+                    .line_height(px(ty.left.line_height))
+                    .text_color(sep_color)
+                    .child("›"),
+            );
+        }
+
+        let last_idx = collapsed.visible.len().saturating_sub(1);
+        for (idx, (label, path)) in collapsed.visible.into_iter().enumerate() {
+            if idx > 0 {
+                trail = trail.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(ty.left.content))
+                        .line_height(px(ty.left.line_height))
+                        .text_color(sep_color)
+                        .child("›"),
+                );
+            }
+            let is_here = idx == last_idx;
+            let is_root = path.as_os_str().is_empty();
+            let selector = if is_root {
+                "ade-files-crumb:root".to_owned()
+            } else {
+                format!("ade-files-crumb:{}", selector_path(&path))
+            };
+            let id = if is_root {
+                ElementId::Name("context-preview-crumb-root".into())
+            } else {
+                ElementId::NamedInteger("context-preview-crumb".into(), idx as u64)
+            };
+            let mut seg = div()
+                .id(id)
+                .debug_selector(move || selector.clone())
+                .min_w(px(22.))
+                .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
+                .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
+                .truncate()
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(px(5.))
+                .text_size(px(ty.left.content))
+                .line_height(px(ty.left.line_height))
+                .font_weight(if is_here {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if is_here { t.text } else { t.muted });
+            if !is_here {
+                seg = seg
+                    .cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.preview_crumbs_menu_open = false;
+                        s.files_browser.update(cx, |fb, cx| {
+                            fb.navigate_to_folder(path.clone(), cx);
+                        });
+                        cx.emit(ContextDrawerEvent::OpenFiles);
+                    }));
+            }
+            trail = trail.child(seg.child(label));
+        }
+
+        let skin = self.files_browser.read(cx).skin.clone();
+        let editor = self.context.editor.clone().into_any_element();
+        if skin.custom(Region::Preview).is_some() {
+            let mut items = vec![
+                (Slot::Back, back_btn.into_any_element()),
+                (Slot::Forward, fwd_btn.into_any_element()),
+                (Slot::Breadcrumb, trail.into_any_element()),
+                (
+                    Slot::FileName,
+                    div()
+                        .truncate()
+                        .child(
+                            relative
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                        .into_any_element(),
+                ),
+                (Slot::EditorViewport, editor),
+            ];
+            let docs = self.context.docs.read(cx);
+            if docs.loading_active_pane().is_none()
+                && let Some(f) = docs.slot(docs.active_slot())
+            {
+                let key = match f.save_status() {
+                    SaveStatus::Clean => None,
+                    SaveStatus::Saving => Some("editor.save.saving"),
+                    SaveStatus::Saved => Some("editor.save.saved"),
+                    SaveStatus::Failed => Some("editor.save.failed"),
+                };
+                if let Some(key) = key {
+                    items.push((Slot::SaveStatus, div().child(tr(key)).into_any_element()));
+                }
+            }
+            return skin
+                .page(Region::Preview, items)
+                .debug_selector(|| "context-preview-bar".into())
+                .into_any_element();
+        }
+        let bar = h_flex()
+            .id("context-preview-bar")
+            .debug_selector(|| "context-preview-bar".into())
+            .w_full()
+            .h(px(38.))
+            .flex_shrink_0()
+            .px(px(6.))
+            .gap(px(2.))
+            .items_center()
+            .bg(t.canvas)
+            .child(back_btn)
+            .child(fwd_btn)
+            .child(trail);
+        v_flex()
+            .size_full()
+            .bg(t.canvas)
+            .child(bar)
+            .child(div().relative().flex_1().min_h_0().w_full().child(editor))
+            .into_any_element()
+    }
+
+    pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = cx.palette();
+        let ty = theme::ty();
+        let placeholder = v_flex()
+            .id("inspector-empty-preview")
+            .debug_selector(|| "inspector-empty-preview".into())
+            .size_full()
+            .bg(t.canvas)
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .gap(px(12.))
+            .child(
+                Icon::new("file-text")
+                    .with_size(px(24.))
+                    .stroke(1.4)
+                    .color(theme::alpha(t.subtle, 0.65)),
+            )
+            .child(
+                div()
+                    .max_w(px(260.))
+                    .text_center()
+                    .text_size(px(ty.right.meta))
+                    .line_height(px(ty.right.meta_line_height))
+                    .text_color(t.muted)
+                    .child(tr("puppytwo.inspector.noOpenFile")),
+            )
+            .child(
+                Button::new("inspector-browse-files")
+                    .variant(ButtonVariant::Outline)
+                    .icon(Icon::product(ProductIcon::Folder).with_size(px(13.5)))
+                    .label(tr("puppytwo.inspector.browseFiles"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles))),
+            )
+            .into_any_element();
+        let skin = self.files_browser.read(cx).skin.clone();
+        if skin
+            .custom(po_ui_templates::surface::Region::Preview)
+            .is_none()
+        {
+            return placeholder;
+        }
+        use po_ui_templates::surface::{Region, Slot};
+        let back = Button::new("context-preview-back")
+            .label(tr("puppytwo.inspector.files"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)))
+            .into_any_element();
+        skin.page(
+            Region::Preview,
+            [(Slot::Back, back), (Slot::EditorViewport, placeholder)],
+        )
+        .into_any_element()
+    }
+}

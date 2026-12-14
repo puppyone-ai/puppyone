@@ -1,0 +1,24 @@
+pub mod agent_presence;
+pub mod build_info;
+pub mod chat_session;
+pub mod cloud;
+pub mod computer_mode;
+pub mod create_new;
+pub mod desktop_agent;
+pub mod feedback;
+pub mod flags;
+pub mod hosts;
+pub mod local_agents;
+pub mod model_connections;
+pub mod project_import;
+pub mod session_ports;
+pub mod settings;
+pub mod source_control;
+pub mod sub_theme_catalog;
+pub mod telemetry;
+pub mod terminal;
+pub(crate) mod template_panel;
+pub mod ui_templates;
+pub mod updates;
+
+pub mod agent_bench;

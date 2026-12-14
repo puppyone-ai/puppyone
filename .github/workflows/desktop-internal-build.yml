@@ -12,42 +12,18 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build ad-hoc macOS release once
-    runs-on: macos-15
-    # verify.py runs the whole Rust gate (coverage, clippy, release build,
-    # editor frame budgets) before packaging.
-    timeout-minutes: 240
+  resolve:
+    name: Resolve shared Internal release identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: read
-      attestations: write
       contents: read
-      id-token: write
     outputs:
-      artifact_name: ${{ steps.release.outputs.artifact_name }}
-      release_name: ${{ steps.release.outputs.release_name }}
-      release_tag: ${{ steps.release.outputs.tag }}
-    env:
-      CARGO_INCREMENTAL: "0"
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
-      # Internal builds pair with the Qubits staging Cloud; Stable pairs with production.
-      VITE_DESKTOP_CLOUD_API_URL: https://qubits-api.puppyone.ai/api/v1
-      VITE_DESKTOP_CLOUD_WEB_URL: https://qubits-try.puppyone.ai
+      built_at: ${{ steps.identity.outputs.built_at }}
+      ci_run_id: ${{ steps.source_ci.outputs.ci_run_id }}
 
     steps:
-      - name: Checkout source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          # The Node.js whose ICU recorded the Rust Intl oracles (fixtures/ui/number-format-oracle.json).
-          node-version: 22.22.3
-          cache: npm
-
       - name: Verify green source branch
         id: source_ci
         env:
@@ -85,6 +61,48 @@ jobs:
           CI_RUN_ID="$(printf '%s' "${MATCHING_RUNS}" | jq -r 'last | .id')"
           echo "ci_run_id=${CI_RUN_ID}" >> "${GITHUB_OUTPUT}"
 
+      - name: Resolve one cross-platform build timestamp
+        id: identity
+        shell: bash
+        run: echo "built_at=$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build ad-hoc macOS release once
+    needs: resolve
+    runs-on: macos-15
+    # verify.py runs the whole Rust gate (coverage, clippy, release build,
+    # editor frame budgets) before packaging.
+    timeout-minutes: 240
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    outputs:
+      artifact_name: ${{ steps.release.outputs.artifact_name }}
+      release_name: ${{ steps.release.outputs.release_name }}
+      release_tag: ${{ steps.release.outputs.tag }}
+    env:
+      CARGO_INCREMENTAL: "0"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
+      # Internal builds pair with the Qubits staging Cloud; Stable pairs with production.
+      VITE_DESKTOP_CLOUD_API_URL: https://qubits-api.puppyone.ai/api/v1
+      VITE_DESKTOP_CLOUD_WEB_URL: https://qubits-try.puppyone.ai
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          # The Node.js whose ICU recorded the Rust Intl oracles (fixtures/ui/number-format-oracle.json).
+          node-version: 22.22.3
+          cache: npm
+
       - name: Resolve immutable release identity
         id: release
         shell: bash
@@ -93,6 +111,7 @@ jobs:
           node scripts/prepare-desktop-build.mjs \
             --channel internal \
             --build-number "${GITHUB_RUN_NUMBER}" \
+            --built-at "${{ needs.resolve.outputs.built_at }}" \
             --commit "${GITHUB_SHA}" \
             --target macos-arm64 \
             --github-output "${GITHUB_OUTPUT}"
@@ -100,49 +119,29 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Test updater monotonicity P0
-        run: npm run test:updater-p0
-
       - name: Verify Internal release version moves forward
         run: >-
           node scripts/verify-desktop-release-version.mjs
           --channel internal
           --candidate-version "${{ steps.release.outputs.version }}"
 
-      - name: Test release transaction and Terminal launcher
-        run: >-
-          npm test --
-          tests/integration/terminal/startup/terminalPreviewLauncher.test.mjs
-          tests/integration/release/build-identity/desktopReleaseMetadata.test.mjs
-          tests/integration/release/packaging/packagedDesktopBuildVerifier.test.mjs
-          tests/architecture/release/build-identity/macosReleasePolicy.test.mjs
-
-      - name: Checkout pinned product baseline worktree
-        id: baseline
-        shell: bash
+      - name: Test shared release-infrastructure and Rust release tooling
         run: |
-          set -euo pipefail
-          SIBLINGS="$(dirname "${GITHUB_WORKSPACE}")"
-          BASELINE_COMMIT="$(node -p "JSON.parse(require('fs').readFileSync('puppy-one-rust/product-source.json', 'utf8')).commit")"
-          BASELINE_NAME="$(basename "$(node -p "JSON.parse(require('fs').readFileSync('puppy-one-rust/product-source.json', 'utf8')).checkout")")"
-          BASELINE_DIR="${SIBLINGS}/${BASELINE_NAME}"
-          git worktree add --detach "${BASELINE_DIR}" "${BASELINE_COMMIT}"
-          echo "dir=${BASELINE_DIR}" >> "${GITHUB_OUTPUT}"
-          echo "PUPPYONE_PRODUCT_ROOT=${BASELINE_DIR}" >> "${GITHUB_ENV}"
+          npm run test:release-infra
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
 
-      - name: Cache Cargo release package build and baseline dependencies
+      - name: Cache Cargo release package build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            puppy-one-rust/target/package
-            ${{ steps.baseline.outputs.dir }}/node_modules
-          key: macos-arm64-release-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/product-source.json') }}-${{ github.sha }}
+            target/package
+          key: macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            macos-arm64-release-pkg-v1-${{ hashFiles('puppy-one-rust/Cargo.lock', 'puppy-one-rust/product-source.json') }}-
-            macos-arm64-release-pkg-v1-
+            macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-
+            macos-arm64-release-pkg-v2-
 
       - name: Setup Rust toolchain and native dependencies
         shell: bash
@@ -150,17 +149,15 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
-          if [ ! -d "${PUPPYONE_PRODUCT_ROOT}/node_modules" ]; then
-            npm --prefix "${PUPPYONE_PRODUCT_ROOT}" ci
-          fi
-          (cd puppy-one-rust && cargo fetch --locked)
-          python3 puppy-one-rust/tools/fetch-pdfium.py
-          python3 puppy-one-rust/tools/release/package-excalidraw-pack.py
+          cargo fetch --locked
+          python3 tools/fetch-pdfium.py
+          python3 tools/release/package-excalidraw-pack.py
 
       - name: Verify GPUI source and Electron-to-GPUI OTA contract
         env:
-          CI_RUN_ID: ${{ steps.source_ci.outputs.ci_run_id }}
+          CI_RUN_ID: ${{ needs.resolve.outputs.ci_run_id }}
           GH_TOKEN: ${{ github.token }}
+          REQUIRE_FULL: ${{ inputs.publish_release }}
         shell: bash
         run: |
           set -euo pipefail
@@ -171,13 +168,13 @@ jobs:
             -R "${GITHUB_REPOSITORY}" \
             -n rust-macos-acceptance \
             -D "${RUNNER_TEMP}/rust-acceptance-evidence"
-          mkdir -p puppy-one-rust/artifacts/gpui-verification
+          mkdir -p artifacts/gpui-verification
           cp "${RUNNER_TEMP}/rust-acceptance-evidence/gpui-verification/result.json" \
-            puppy-one-rust/artifacts/gpui-verification/result.json
+            artifacts/gpui-verification/result.json
           python3 - <<'PY'
           import json, os, sys
           from pathlib import Path
-          root = Path('puppy-one-rust').resolve()
+          root = Path('.').resolve()
           sys.path.insert(0, str(root / 'tools'))
           from source_identity import verify_source_receipt
           receipt = json.loads((root / 'artifacts/gpui-verification/result.json').read_text())
@@ -186,16 +183,19 @@ jobs:
                   f"Verification receipt commit {receipt.get('baseCommit')} != {os.environ['GITHUB_SHA']}"
               )
           verify_source_receipt(receipt, root)
+          if os.environ['REQUIRE_FULL'] == 'true':
+              from ci_sections import validate_candidate
+              validate_candidate(receipt, os.environ['CI_RUN_ID'])
           print(f"Verified Rust desktop acceptance receipt for {os.environ['GITHUB_SHA']} (run {os.environ['CI_RUN_ID']}).")
           PY
-          python3 puppy-one-rust/tools/release/verify-electron-to-gpui-ota.py
+          python3 tools/release/verify-electron-to-gpui-ota.py
 
       - name: Retain verification logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: internal-verification-logs
-          path: puppy-one-rust/artifacts/gpui-verification/
+          path: artifacts/gpui-verification/
           retention-days: 14
 
       - name: Build ad-hoc macOS package
@@ -204,14 +204,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 puppy-one-rust/tools/release/package-macos.py \
+          python3 tools/release/package-macos.py \
             --channel internal \
             --build-number "${GITHUB_RUN_NUMBER}" \
             --out release \
             --flat-out \
             --build-info-out generated/desktop-build-info.json
-          python3 puppy-one-rust/tools/release/verify-macos-release.py release --channel internal
-          python3 puppy-one-rust/tools/release/package-excalidraw-pack.py --out artifacts/viewer-packs
+          python3 tools/release/verify-macos-release.py release --channel internal
+          python3 tools/release/package-excalidraw-pack.py --out artifacts/viewer-packs
           node scripts/publish-viewer-packs-r2.mjs verify-local \
             --packs-dir artifacts/viewer-packs \
             --require-non-empty
@@ -344,9 +344,232 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-windows:
+    name: Build unsigned Windows x64 Rust release once
+    needs: resolve
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    outputs:
+      artifact_name: ${{ steps.release.outputs.artifact_name }}-windows-x64
+      release_name: ${{ steps.release.outputs.release_name }}
+      release_tag: ${{ steps.release.outputs.tag }}
+    env:
+      CARGO_INCREMENTAL: "0"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
+      PYTHONUTF8: "1"
+      # Internal builds pair with the Qubits staging Cloud; Stable pairs with production.
+      VITE_DESKTOP_CLOUD_API_URL: https://qubits-api.puppyone.ai/api/v1
+      VITE_DESKTOP_CLOUD_WEB_URL: https://qubits-try.puppyone.ai
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.3
+          cache: npm
+
+      - name: Resolve immutable Windows release identity
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/prepare-desktop-build.mjs \
+            --channel internal \
+            --build-number "${GITHUB_RUN_NUMBER}" \
+            --built-at "${{ needs.resolve.outputs.built_at }}" \
+            --commit "${GITHUB_SHA}" \
+            --target windows-x64 \
+            --github-output "${GITHUB_OUTPUT}"
+
+      - name: Install locked dependencies for Windows
+        run: npm ci
+
+      - name: Test Windows Internal release contracts
+        run: npm run test:release-infra
+
+      - name: Cache Cargo Windows Internal release build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/package-win
+          key: windows-x64-internal-pkg-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            windows-x64-internal-pkg-v1-${{ hashFiles('Cargo.lock') }}-
+            windows-x64-internal-pkg-v1-
+
+      - name: Locate makensis
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+              for ($attempt = 1; $attempt -le 3; $attempt++) {
+                choco install nsis -y --no-progress
+                if (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') { break }
+                Start-Sleep -Seconds (5 * $attempt)
+              }
+            }
+            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+              winget install --id NSIS.NSIS --exact --silent --accept-package-agreements --accept-source-agreements
+            }
+            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+              throw 'makensis.exe not found after installing NSIS'
+            }
+            'C:\Program Files (x86)\NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Setup Rust toolchain and Windows PDFium
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+          cargo fetch --locked
+          python3 tools/fetch-pdfium.py --target win-x64
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+
+      - name: Build unsigned Windows Rust Internal package
+        env:
+          PUPPYONE_BUILD_TIMESTAMP: ${{ steps.release.outputs.published_at }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/release/package.py \
+            --target windows \
+            --channel internal \
+            --build-number "${GITHUB_RUN_NUMBER}" \
+            --built-at "${PUPPYONE_BUILD_TIMESTAMP}" \
+            --out release \
+            --flat-out \
+            --build-info-out generated/desktop-build-info.json
+          node scripts/verify-packaged-desktop-build.mjs \
+            --target windows-x64 \
+            --windows-signing-mode unsigned
+
+      - name: Smoke-test Windows Internal NSIS installation
+        env:
+          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem "release/puppyone-*-x64-setup.exe" | Select-Object -First 1
+          $stagedApp = Get-ChildItem "release/stage/puppy-one-rust.exe" | Select-Object -First 1
+          if (-not $installer -or -not $stagedApp) { throw "Unsigned Windows Internal binaries are missing." }
+          foreach ($file in @($installer, $stagedApp)) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne "NotSigned") {
+              throw "$($file.Name) must remain unsigned for Internal builds; status is $($sig.Status)."
+            }
+          }
+          $installDirectory = Join-Path $env:RUNNER_TEMP "PuppyOneInternalInstall"
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDirectory") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS installer exited with $($process.ExitCode)." }
+          $installedApp = Join-Path $installDirectory "puppy-one-rust.exe"
+          $installedPdfium = Join-Path $installDirectory "pdfium.dll"
+          if (-not (Test-Path $installedApp)) { throw "Installed puppy-one-rust.exe was not found." }
+          if (-not (Test-Path $installedPdfium)) { throw "Installed pdfium.dll was not found." }
+          # A windows-subsystem app: the call operator neither waits for it nor
+          # sets $LASTEXITCODE, so wait for it and read its stdout from a file.
+          $identityFile = Join-Path $env:RUNNER_TEMP "internal-installed-identity.json"
+          $probe = Start-Process -FilePath $installedApp -ArgumentList "--puppyone-build-identity" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $identityFile
+          $identityJson = Get-Content -Raw -LiteralPath $identityFile
+          Write-Host "Installed build identity: $identityJson"
+          if ($probe.ExitCode -ne 0) { throw "Installed puppy-one-rust.exe --puppyone-build-identity exited with $($probe.ExitCode)." }
+          $identity = $identityJson | ConvertFrom-Json
+          if ($identity.runtime -ne "gpui") { throw "Expected gpui runtime, received $($identity.runtime)." }
+          if ($identity.channel -ne "internal") { throw "Expected internal channel, received $($identity.channel)." }
+          if ($identity.version -ne $env:EXPECTED_VERSION) {
+            throw "Expected version $($env:EXPECTED_VERSION), received $($identity.version)."
+          }
+
+      - name: Write Windows Internal release notes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "artifacts" | Out-Null
+          @"
+          Unsigned internal Windows x64 Rust GPUI build.
+
+          Commit: $env:GITHUB_SHA
+          R2 version prefix: ${{ steps.release.outputs.r2_prefix }}
+
+          This build is unsigned (Windows SmartScreen may warn, and automatic updates stay disabled). Use it for internal testing only.
+          "@ | Set-Content "artifacts/release-notes.md" -Encoding utf8
+
+      - name: Create self-describing Windows Internal release bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=()
+          for pattern in release/puppyone-*-x64-setup.exe release/puppyone-*-win-x64.zip release/internal.yml; do
+            for file in $pattern; do
+              [ -f "${file}" ] && assets+=(--asset "${file}")
+            done
+          done
+          node scripts/create-desktop-release-bundle.mjs create \
+            --bundle artifacts/desktop-release-bundle \
+            --build-info generated/desktop-build-info.json \
+            --channel internal \
+            --tag "${{ steps.release.outputs.tag }}" \
+            --version "${{ steps.release.outputs.version }}" \
+            --commit "${GITHUB_SHA}" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --r2-prefix "${{ steps.release.outputs.r2_prefix }}" \
+            --public-origin "${PUBLIC_DOWNLOAD_ORIGIN}" \
+            --published-at "${{ steps.release.outputs.published_at }}" \
+            --workflow-run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --target windows-x64 \
+            --arch x64 \
+            --prerelease true \
+            --provenance pipeline \
+            --authenticode-signed false \
+            --authenticode-timestamped false \
+            --notes-file artifacts/release-notes.md \
+            "${assets[@]}"
+
+      - name: Verify Windows Internal release bundle before handoff
+        run: >-
+          node scripts/create-desktop-release-bundle.mjs verify
+          --bundle artifacts/desktop-release-bundle
+          --channel internal
+          --tag "${{ steps.release.outputs.tag }}"
+          --commit "$env:GITHUB_SHA"
+          --target windows-x64
+
+      - name: Attest published Windows Internal binaries and checksums
+        if: ${{ inputs.publish_release }}
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-path: |
+            artifacts/desktop-release-bundle/assets/*
+            artifacts/desktop-release-bundle/release.json
+            artifacts/desktop-release-bundle/build-info.json
+            artifacts/desktop-release-bundle/SHA256SUMS
+
+      - name: Upload build-once Windows Internal release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-windows-x64
+          path: artifacts/desktop-release-bundle
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish GitHub and R2 release
-    needs: build
+    needs: [build, build-windows]
     if: ${{ inputs.publish_release }}
     permissions:
       contents: write
@@ -360,5 +583,26 @@ jobs:
       publish_github_release: false
       release_name: ${{ needs.build.outputs.release_name }}
       release_tag: ${{ needs.build.outputs.release_tag }}
+      verify_tag: false
+    secrets: inherit
+
+  publish-windows:
+    name: Publish Windows Internal release to GitHub draft and R2
+    needs: [build-windows, publish]
+    if: ${{ inputs.publish_release }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release-publish.yml
+    with:
+      append_github_assets: true
+      artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
+      channel: internal
+      deployment_environment: desktop-internal
+      generate_notes: false
+      prerelease: true
+      publish_github_release: false
+      release_name: ${{ needs.build-windows.outputs.release_name }}
+      release_tag: ${{ needs.build-windows.outputs.release_tag }}
+      target_id: windows-x64
       verify_tag: false
     secrets: inherit

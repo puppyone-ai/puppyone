@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Render bundled Agent View presets in isolated dev-capture profiles.
+
+Build with cargo build --locked -p po-app --bin puppy-one-rust --features dev-capture.
+The .json next to each PNG records the native geometry, including display scale.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PRESETS = ROOT / "assets/ui-templates/presets"
+
+
+def capture(options, task):
+    name, mode = task
+    drawer = options.drawer
+    base = f"{name}{'-drawer' if drawer else ''}-{mode}"
+    output = options.output / f"{base}.png"
+    preferences = {"workbench_template": name}
+    steps = ["view:agent", f"workbench-template:{name}"]
+    # Soda includes its own sidebar layout as well as the shared workbench.
+    if name == "soda":
+        preferences["left_sidebar_template"] = [name, name]
+        steps.append(f"sidebar-template:{name}/{name}")
+    steps.extend(["preset-fixture", "chat-fixture"])
+    if drawer:
+        steps.append("show-context-drawer")
+    steps.append("wait:1150")
+    with tempfile.TemporaryDirectory(prefix="puppyone-preset-") as tmp:
+        profile = Path(tmp)
+        screenshot = profile / f"{base}.png"
+        (profile / "preferences.json").write_text(json.dumps({
+            "version": 2, "theme_mode": mode, "dark": mode == "dark",
+            "workspace_view": "agent", "experimental": preferences,
+        }))
+        env = dict(os.environ, PUPPYONE_RUST_DATA_DIR=str(profile),
+                   PUPPYONE_SCREENSHOT=str(screenshot), PUPPYONE_SCREENSHOT_OFFSCREEN="1",
+                   PUPPYONE_THEME=mode, PUPPYONE_WIDTH=str(options.width),
+                   PUPPYONE_HEIGHT=str(options.height), PUPPYONE_CAPTURE_SCENARIO=";".join(steps))
+        run = subprocess.run([options.binary], cwd=ROOT, env=env, capture_output=True, timeout=120)
+        metadata = screenshot.with_suffix(".json")
+        if run.returncode or not screenshot.is_file() or not metadata.is_file():
+            raise RuntimeError(f"Capture failed for {base}. Check the dev-capture build. "
+                               + run.stderr.decode(errors="replace")[-1500:])
+        geometry = json.loads(metadata.read_bytes())
+        if geometry["framework"] != "GPUI" or (geometry["auxiliary"][2] > 0) != drawer:
+            raise RuntimeError(f"Unexpected layout for {base}: {geometry}")
+        output.write_bytes(screenshot.read_bytes())
+        output.with_suffix(".json").write_bytes(metadata.read_bytes())
+        print(output, flush=True)
+
+
+def main():
+    presets = sorted(path.parent.name for path in PRESETS.glob("*/manifest.json"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/puppy-one-rust")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--styles", nargs="+", choices=presets, default=presets)
+    parser.add_argument("--modes", nargs="+", choices=("light", "dark"), default=["dark", "light"])
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=800)
+    parser.add_argument("--drawer", action="store_true")
+    parser.add_argument("--jobs", type=int, default=2)
+    options = parser.parse_args()
+    options.binary = options.binary.resolve(strict=True)
+    options.output.mkdir(parents=True, exist_ok=True)
+    tasks = [(name, mode) for name in options.styles for mode in options.modes]
+    with ThreadPoolExecutor(options.jobs) as pool:
+        list(pool.map(lambda task: capture(options, task), tasks))
+
+
+if __name__ == "__main__":
+    main()
