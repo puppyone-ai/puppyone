@@ -1,7 +1,6 @@
 //! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
 use crate::features::ui_templates as parts;
-use po_ui_templates::surface::{Node,Slot};
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
     features::settings::AdeFilesView,
@@ -9,13 +8,12 @@ use crate::{
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
-        components::{
-            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu,
-        },
+        components::{ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu},
     },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
+use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
     /// Row 1 (`v3.html` Design B, streamlined):
@@ -49,10 +47,7 @@ impl ContextDrawer {
             t.hover
         };
 
-        let tab_pill = |id: &'static str,
-                        selector: &'static str,
-                        selected: bool,
-                        label: String| {
+        let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
             let fg = if selected { t.text } else { t.muted };
             let bg = if selected {
                 selected_bg
@@ -258,7 +253,8 @@ impl ContextDrawer {
                     .color(if more_highlighted { t.text } else { t.muted }),
             );
 
-        let can_install_screen = hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
+        let can_install_screen =
+            hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
         let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
         let host = cx.weak_entity();
         let history_title = history_label.clone();
@@ -519,11 +515,7 @@ impl ContextDrawer {
             .w_full()
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
-            .pl(px(10.))
-            .pr(px(8.))
             .items_center()
-            .gap(px(6.))
-            .border_b_1()
             .border_color(t.divider)
             .child(computer_chip)
             .child(
@@ -536,14 +528,17 @@ impl ContextDrawer {
                     .when_some(screen_tab, |d, tab| d.child(tab)),
             )
             .child(spacer)
-            .child(actions_menu)
-            .into_any_element();
+            .child(actions_menu);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
-            Slot::DrawerHeader => header.take(),
+            Slot::DrawerHeader => Some(
+                n.paint
+                    .apply(header.take()?, false)
+                    .gap(px(n.gap_px().into()))
+                    .into_any_element(),
+            ),
             Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
             _ => None,
         })
     }
-
 }

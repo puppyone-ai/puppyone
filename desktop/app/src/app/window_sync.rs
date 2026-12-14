@@ -52,6 +52,8 @@ pub(super) fn schedule_screenshot_capture(
     #[serde(rename_all = "camelCase")]
     struct Geometry {
         framework: &'static str,
+        palette: String,
+        dark: bool,
         header: [f32; 4],
         explorer: [f32; 4],
         footer: [f32; 4],
@@ -62,6 +64,8 @@ pub(super) fn schedule_screenshot_capture(
     let rect = |r: Rect| [r.x, r.y, r.w, r.h];
     let geometry = Geometry {
         framework: "GPUI",
+        palette: theme::pack_id(),
+        dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
         header: rect(layout.header),
         explorer: rect(layout.explorer),
         footer: rect(layout.footer),

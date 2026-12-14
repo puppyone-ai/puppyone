@@ -2,7 +2,7 @@
 pub use crate::is_dark;
 pub use gpui_kit::{Rgba, rgb, rgba};
 use po_theme::{Appearance, Color, Kind, Markdown, STYLE_KEYS, Table, Value, file::ThemeEntry};
-pub use po_theme::{Edges, Length};
+pub use po_theme::{Edges, Length, Overrides, Style};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -27,6 +27,12 @@ fn color(c: Rgba) -> Color {
         a: c.a,
     }
 }
+/// Mix two colours with the same premultiplied weights as the native palette.
+pub fn mix(a: Rgba, wa: f32, b: Rgba, wb: f32) -> Rgba {
+    let Color { r, g, b, a } = Color::mix(color(a), wa, color(b), wb);
+    Rgba { r, g, b, a }
+}
+
 fn valid_color(c: Color) -> bool {
     [c.r, c.g, c.b, c.a].iter().all(|v| (0.0..=1.0).contains(v))
 }
@@ -69,6 +75,34 @@ impl Snapshot {
         let mut t = Theme::default();
         apply(&mut t);
         let entry = t.into_entry(Appearance::from_dark(is_dark()), color);
+        Self::from_entry(entry, is_dark())
+    }
+
+    /// An exact copy of the shipped palette leaves colour variants selectable.
+    /// A change to either appearance makes the whole pair the author's.
+    pub fn is_neutral(&self, dark: bool) -> bool {
+        let Some(entry) = po_theme::Registry::builtin()
+            .family(po_theme::NEUTRAL)
+            .and_then(|f| f.theme(Appearance::from_dark(dark)))
+        else {
+            return false;
+        };
+        let mut reference = entry.clone();
+        // Support both earlier copies containing the base values and current
+        // copies that also include the editable derived roles.
+        if self.style.len() == STYLE_KEYS.len() {
+            let resolved = po_theme::resolve::resolve(&[entry], Appearance::from_dark(dark)).0;
+            reference.style = resolved
+                .entries()
+                .into_iter()
+                .enumerate()
+                .map(|(i, (_, c))| (i, c))
+                .collect();
+        }
+        Self::from_entry(reference, dark).is_ok_and(|v| v == *self)
+    }
+
+    fn from_entry(entry: ThemeEntry, dark: bool) -> Result<Self, String> {
         let mut style = BTreeMap::new();
         for (i, c) in entry.style {
             if !valid_color(c) {
@@ -87,7 +121,7 @@ impl Snapshot {
             markdown: pack(Markdown::KEYS, entry.markdown),
             table: pack(Table::KEYS, entry.table),
         };
-        snapshot.entry(is_dark())?;
+        snapshot.entry(dark)?;
         Ok(snapshot)
     }
 

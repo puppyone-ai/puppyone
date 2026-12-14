@@ -909,10 +909,12 @@ fn a_computer_tile_is_a_square_card_around_its_mark() {
     use crate::surface::*;
     use gpui_kit::{Styled, px, rgba};
     let tile = || computer_tile().w(px(40.)).h(px(40.)).rounded(px(10.));
-    assert!(tile()
-        .child(computer_icon().w(px(22.)).h(px(22.)))
-        .export(Region::ComputerTile)
-        .is_ok());
+    assert!(
+        tile()
+            .child(computer_icon().w(px(22.)).h(px(22.)))
+            .export(Region::ComputerTile)
+            .is_ok()
+    );
     assert!(
         tile()
             .bg(rgba(0x2d2b260a))
@@ -1125,4 +1127,181 @@ fn launcher_portrait_is_explicit_and_cannot_displace_the_composer() {
             .is_err()
     );
     assert!(crate::package::decode_portrait(b"invalid").is_err());
+}
+
+#[test]
+fn sparse_message_frames_replay_edges_and_explicit_zero_after_export() {
+    use crate::surface::*;
+    use gpui_kit::StyleRefinement;
+    let paint = |body| {
+        let layout = user_message()
+            .child(body)
+            .child(message_actions())
+            .export(Region::UserMessage)
+            .unwrap();
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let installed: Layout = serde_json::from_slice(&bytes).unwrap();
+        installed.root.find(Slot::Body).unwrap().paint.frame()
+    };
+    let native = || {
+        StyleRefinement::default()
+            .px(px(13.))
+            .py(px(7.))
+            .border_1()
+            .rounded(px(12.))
+    };
+    let apply = |b| paint(b).apply(native(), false);
+    assert_eq!(apply(message_body()), native());
+    assert_eq!(apply(message_body().p(px(0.))), native().p(px(0.)));
+    assert_eq!(apply(message_body().px(px(19.))), native().px(px(19.)));
+    assert_eq!(apply(message_body().pt(px(0.))), native().pt(px(0.)));
+    assert_eq!(
+        apply(message_body().border(px(0.))),
+        native().border(px(0.))
+    );
+    assert_eq!(
+        apply(message_body().border_l(px(0.))),
+        native().border_l(px(0.))
+    );
+    assert_eq!(
+        apply(message_body().rounded(px(0.))),
+        native().rounded(px(0.))
+    );
+}
+
+#[test]
+fn inherited_frames_are_validated_and_measured_after_slot_matching() {
+    use crate::{bundle::Bundle, surface::*};
+    let reference = Bundle::parse(
+        include_bytes!("../../../assets/ui-templates/official/workbench.json"),
+        "official",
+    )
+    .unwrap();
+    let inherit = |widget: Widget, region| -> Result<Layout, String> {
+        let exported = widget.export(region)?;
+        let mut layout: Layout =
+            serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
+        layout.inherit(&reference.templates[&region], region)?;
+        Ok(layout)
+    };
+    let message = |body| user_message().child(message_actions()).child(body);
+    let row = inherit(message(message_body().px(px(19.))), Region::UserMessage).unwrap();
+    let paint = &row.root.find(Slot::Body).unwrap().paint;
+    assert_eq!(
+        (
+            paint.horizontal_inset(),
+            paint.vertical_inset(),
+            paint.radius_px()
+        ),
+        (38, 14, Some(12))
+    );
+    assert_eq!(row.root.children[0].slot, Slot::Actions);
+    let card = inherit(
+        message(message_body().p(px(0.)).rounded(px(0.))),
+        Region::UserMessage,
+    )
+    .unwrap();
+    let paint = &card.root.find(Slot::Body).unwrap().paint;
+    assert_eq!(
+        (
+            paint.horizontal_inset(),
+            paint.vertical_inset(),
+            paint.radius_px()
+        ),
+        (0, 0, Some(0))
+    );
+
+    let compose = |editor| {
+        composer()
+            .border_l(px(0.))
+            .child(attachments())
+            .child(editor)
+            .child(
+                stack()
+                    .flex_row()
+                    .gap(px(0.))
+                    .child(leading_actions())
+                    .child(spacer())
+                    .child(model_picker())
+                    .child(primary_action()),
+            )
+    };
+    let page = inherit(compose(text_editor().pb(px(0.))), Region::Composer).unwrap();
+    assert_eq!(page.root.paint.horizontal_inset(), 1);
+    assert_eq!(page.root.paint.vertical_inset(), 2);
+    assert_eq!(page.root.find(Slot::Row).unwrap().gap_px(), 0);
+    assert_eq!(
+        page.root.find(Slot::Editor).unwrap().paint.vertical_inset(),
+        12
+    );
+    // A valid 20px top by itself exceeds the input budget after adding 6px below.
+    assert!(inherit(compose(text_editor().pt(px(20.))), Region::Composer).is_err());
+    let console = inherit(
+        terminal_page().child(terminal_grid().p(px(0.))),
+        Region::Terminal,
+    )
+    .unwrap();
+    let grid = &console.root.find(Slot::TerminalGrid).unwrap().paint;
+    assert_eq!((grid.horizontal_inset(), grid.vertical_inset()), (0, 0));
+}
+
+#[test]
+fn legacy_numeric_frames_decode_and_untrusted_overrides_stay_bounded() {
+    use crate::paint::Paint;
+    use gpui_kit::StyleRefinement;
+    let legacy: Paint = serde_json::from_str(r#"{"padding":[2,3,4,5],"border":1}"#).unwrap();
+    assert_eq!(
+        (legacy.horizontal_inset(), legacy.vertical_inset()),
+        (10, 8)
+    );
+    let mut custom: Paint =
+        serde_json::from_str(r#"{"padding":[null,0,null,null],"edges":[0,null,null,null]}"#)
+            .unwrap();
+    custom.inherit_frame(&legacy);
+    assert_eq!((custom.horizontal_inset(), custom.vertical_inset()), (7, 7));
+    let native = StyleRefinement::default();
+    assert_eq!(
+        custom.apply(native.clone(), false),
+        native
+            .pt(px(2.))
+            .pr(px(0.))
+            .pb(px(4.))
+            .pl(px(5.))
+            .border_1()
+            .border_t(px(0.))
+    );
+    for data in [
+        r#"{"border":0,"edges":[1,null,null,null]}"#,
+        r#"{"padding":[null,25,null,null]}"#,
+        r#"{"edges":[5,0,0,0]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Paint>(data)
+                .unwrap()
+                .height(false, 0)
+                .is_err()
+        );
+    }
+}
+
+#[path = "../../../styles/default/theme.rs"]
+mod reference_theme;
+
+#[test]
+fn the_published_default_matches_recovery_in_both_modes_and_keeps_one_mode_edits() {
+    use crate::theme::{Snapshot, rgba};
+    for dark in [false, true] {
+        crate::for_appearance(dark, || {
+            let reference = Snapshot::capture(reference_theme::theme).unwrap();
+            assert!(reference.is_neutral(dark));
+            let edited = Snapshot::capture(|theme| {
+                reference_theme::theme(theme);
+                if crate::is_dark() {
+                    theme.style.composer_focus = Some(rgba(0));
+                }
+            })
+            .unwrap();
+            assert_eq!(edited.is_neutral(dark), !dark);
+        });
+    }
 }

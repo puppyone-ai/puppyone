@@ -219,9 +219,6 @@ impl TranscriptModel {
             .min_w_0()
             .max_w(relative(0.82))
             .overflow_hidden()
-            .px(px(13.))
-            .py(px(7.))
-            .rounded(px(12.))
             .bg(if is_teammate {
                 a.control_surface
             } else {
@@ -234,6 +231,16 @@ impl TranscriptModel {
             })
             .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
             .when(!is_teammate, |d| face.frame().apply(d, false))
+            .when(is_teammate, |d| {
+                use po_ui_templates::surface::{Region, Slot};
+                let default = crate::features::ui_templates::official();
+                default
+                    .root(Region::UserMessage)
+                    .find(Slot::Body)
+                    .map(|n| n.paint.frame())
+                    .unwrap_or_default()
+                    .apply(d, false)
+            })
             .when(plain && !is_teammate, |d| {
                 d.max_w_full()
                     .px_0()

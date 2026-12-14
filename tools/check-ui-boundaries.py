@@ -14,6 +14,35 @@ import source_view  # noqa: E402
 real_root = Path(__file__).resolve().parents[1]
 root = source_view.view(real_root)
 errors = []
+
+# Guard migrated design choices without classifying layout bounds, animation
+# timing, minimum hit areas or viewport math as author-facing style values.
+def check_style_ownership():
+    app = real_root / "desktop/app/src"
+    chat = app / "features/chat_session/ui"
+    literal = r"\.(?:rounded|p[trblxy]?|gap)\s*\(\s*px\s*\(\s*\d|\.border_[124]\("
+    for path, start, end in [
+        (chat / "transcript/user_message.rs", "let bubble = v_flex()", ".bg(if is_teammate"),
+        (chat / "pickers/session_menu.rs", "pub fn composer_prompt(", "pub fn composer_action_well("),
+        (app / "app/right_sidebar/context_drawer/header.rs", 'id("inspector-drawer-header")', ".child(computer_chip)"),
+        (app / "app/right_sidebar/files_browser/views.rs", 'id("ade-files-toolbar")', ".items_center()"),
+    ]:
+        text = path.read_text(encoding="utf-8")
+        if start not in text or end not in text.split(start, 1)[-1]:
+            errors.append(f"{path.relative_to(real_root)}: review the style ownership guard after moving the view")
+        elif re.search(literal, text.split(start, 1)[1].split(end, 1)[0]):
+            errors.append(f"{path.relative_to(real_root)}: declare frame defaults in styles/default")
+    terminal = app / "features/terminal"
+    for path in (terminal / "model.rs", terminal / "view/input.rs", terminal / "view/mod.rs"):
+        if re.search(r"\bPAD_(LEFT|TOP|RIGHT|BOTTOM)\b", path.read_text(encoding="utf-8")):
+            errors.append(f"{path.relative_to(real_root)}: measure inside the terminal template frame")
+    theme = (real_root / "desktop/ui/src/theme.rs").read_text(encoding="utf-8")
+    for key in ("sidebar_divider", "shell_divider", "scrollbar_thumb", "scrollbar_thumb_hover"):
+        if re.search(rf"\b{key}\s*[:=]\s*(?:alpha|mix)\(", theme):
+            errors.append(f"desktop/ui/src/theme.rs: resolve {key} before projecting the palette")
+
+
+check_style_ownership()
 # Window::draw returns an explicit frame-arena cleanup token. Discarding it
 # retains the rendered element tree, invalidating teardown tests and excluding
 # cleanup from frame benchmarks. The production event loop clears this token.

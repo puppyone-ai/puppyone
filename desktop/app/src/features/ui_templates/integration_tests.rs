@@ -244,7 +244,7 @@ pub(crate) fn soda_skin() -> Arc<Skin> {
 
 pub(crate) fn studio_skin() -> Arc<Skin> {
     use po_ui_templates::surface::Region;
-    let mut layouts = official().layouts.clone();
+    let mut skin = official().as_ref().clone();
     macro_rules! mount {
         ($source:ident,$region:ident) => {
             mod $source {
@@ -255,10 +255,9 @@ pub(crate) fn studio_skin() -> Arc<Skin> {
                     ".rs"
                 ));
             }
-            layouts.insert(
-                Region::$region,
-                $source::view().export(Region::$region).unwrap(),
-            );
+            let region = Region::$region;
+            let layout = $source::view().export(region).unwrap();
+            skin.set_layout(region, layout).unwrap();
         };
     }
     mount!(layout, Layout);
@@ -267,16 +266,13 @@ pub(crate) fn studio_skin() -> Arc<Skin> {
     mount!(user_message, UserMessage);
     mount!(activity, Activity);
     mount!(markdown, Markdown);
-    Arc::new(Skin {
-        layouts,
-        ..Default::default()
-    })
+    Arc::new(skin)
 }
 
 /// Exercise the public examples with the same validation as installed packages.
 pub(crate) fn afterglow_skin() -> Arc<Skin> {
     use po_ui_templates::surface::Region;
-    let mut layouts = official().layouts.clone();
+    let mut skin = official().as_ref().clone();
     macro_rules! mount {
         ($source:literal,$region:ident) => {{
             mod source {
@@ -287,10 +283,9 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
                     ".rs"
                 ));
             }
-            layouts.insert(
-                Region::$region,
-                source::view().export(Region::$region).unwrap(),
-            );
+            let region = Region::$region;
+            let layout = source::view().export(region).unwrap();
+            skin.set_layout(region, layout).unwrap();
         }};
     }
     mount!("chat/composer", Composer);
@@ -316,10 +311,7 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
     mount!("context_drawer/layout", Drawer);
     mount!("context_drawer/files/layout", Files);
     mount!("context_drawer/files/card", FileCard);
-    Arc::new(Skin {
-        layouts,
-        ..Default::default()
-    })
+    Arc::new(skin)
 }
 
 pub(crate) fn install_afterglow(cx: &mut App) {

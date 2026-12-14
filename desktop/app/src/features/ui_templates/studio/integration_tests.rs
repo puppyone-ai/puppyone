@@ -321,6 +321,10 @@ fn sparse_draft_inherits_without_copying_and_tracks_rust_modules() {
         fs::read(w.theme_source().unwrap()).unwrap(),
         fs::read(reference.join("theme.rs")).unwrap()
     );
+    assert_eq!(
+        fs::read(src.join("palette.rs")).unwrap(),
+        fs::read(reference.join("palette.rs")).unwrap()
+    );
     let initial = w.signature().unwrap();
     fs::write(src.join("theme.rs"), "// manual theme").unwrap();
     w.prepare().unwrap();
@@ -344,11 +348,8 @@ fn sparse_draft_rejects_build_hooks_and_linked_modules() {
     }
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(
-            src.parent().unwrap().join("default"),
-            src.join("elsewhere"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(src.parent().unwrap().join("default"), src.join("elsewhere"))
+            .unwrap();
         assert!(w.signature().is_err());
     }
 }

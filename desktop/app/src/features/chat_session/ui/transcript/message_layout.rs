@@ -77,7 +77,7 @@ impl TranscriptModel {
                 ),
                 false,
             )
-            .gap(px(root.gap as f32))
+            .gap(px(root.gap_px() as f32))
             .children(children);
         frame.into_any_element()
     }

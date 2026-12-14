@@ -86,7 +86,15 @@
             "slot": "attachments"
           },
           {
-            "slot": "editor"
+            "slot": "editor",
+            "paint": {
+              "padding": [
+                12,
+                10,
+                6,
+                10
+              ]
+            }
           },
           {
             "slot": "row",
@@ -105,10 +113,21 @@
               }
             ],
             "paint": {
+              "padding": [
+                2,
+                6,
+                6,
+                6
+              ],
               "center": true
-            }
+            },
+            "gap": 2
           }
-        ]
+        ],
+        "paint": {
+          "radius": 8,
+          "border": 1
+        }
       }
     },
     "user_message": {
@@ -116,7 +135,16 @@
         "slot": "column",
         "children": [
           {
-            "slot": "body"
+            "slot": "body",
+            "paint": {
+              "padding": [
+                7,
+                13,
+                7,
+                13
+              ],
+              "radius": 12
+            }
           },
           {
             "slot": "actions"
@@ -161,7 +189,10 @@
             "slot": "quote"
           },
           {
-            "slot": "code_block"
+            "slot": "code_block",
+            "paint": {
+              "radius": 8
+            }
           },
           {
             "slot": "table"
@@ -176,7 +207,11 @@
           {
             "slot": "card_body"
           }
-        ]
+        ],
+        "paint": {
+          "radius": 6
+        },
+        "gap": 6
       }
     },
     "computer_tile": {
@@ -205,7 +240,15 @@
         "slot": "column",
         "children": [
           {
-            "slot": "terminal_grid"
+            "slot": "terminal_grid",
+            "paint": {
+              "padding": [
+                14,
+                null,
+                16,
+                16
+              ]
+            }
           }
         ]
       }
@@ -220,7 +263,22 @@
         "slot": "column",
         "children": [
           {
-            "slot": "drawer_header"
+            "slot": "drawer_header",
+            "paint": {
+              "padding": [
+                null,
+                8,
+                null,
+                10
+              ],
+              "edges": [
+                null,
+                null,
+                1,
+                null
+              ]
+            },
+            "gap": 6
           },
           {
             "slot": "active_surface"
@@ -233,7 +291,16 @@
         "slot": "column",
         "children": [
           {
-            "slot": "files_toolbar"
+            "slot": "files_toolbar",
+            "paint": {
+              "padding": [
+                null,
+                6,
+                null,
+                6
+              ]
+            },
+            "gap": 2
           },
           {
             "slot": "file_viewport"
@@ -248,7 +315,17 @@
           {
             "slot": "file_item_body"
           }
-        ]
+        ],
+        "paint": {
+          "padding": [
+            null,
+            10,
+            null,
+            10
+          ],
+          "radius": 7
+        },
+        "gap": 10
       }
     },
     "file_tree": {
@@ -308,9 +385,46 @@
         "slot": "column",
         "children": [
           {
-            "slot": "native_body"
+            "slot": "screen_viewport"
+          },
+          {
+            "slot": "row",
+            "children": [
+              {
+                "slot": "control_button"
+              },
+              {
+                "slot": "screenshot"
+              },
+              {
+                "slot": "spacer"
+              },
+              {
+                "slot": "screen_expand"
+              },
+              {
+                "slot": "display_options"
+              },
+              {
+                "slot": "status_led"
+              },
+              {
+                "slot": "power_button"
+              }
+            ],
+            "paint": {
+              "padding": [
+                null,
+                6,
+                null,
+                6
+              ],
+              "center": true
+            },
+            "gap": 4
           }
-        ]
+        ],
+        "gap": 8
       }
     },
     "screen_activation": {
@@ -318,9 +432,32 @@
         "slot": "column",
         "children": [
           {
-            "slot": "native_body"
+            "slot": "notice_icon"
+          },
+          {
+            "slot": "notice_title"
+          },
+          {
+            "slot": "notice_detail"
+          },
+          {
+            "slot": "notice_action"
+          },
+          {
+            "slot": "notice_error"
           }
-        ]
+        ],
+        "paint": {
+          "padding": [
+            24,
+            24,
+            24,
+            24
+          ],
+          "center": true,
+          "justify_center": true
+        },
+        "gap": 12
       }
     },
     "browser": {

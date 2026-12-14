@@ -19,7 +19,13 @@ fn golden_path() -> PathBuf {
 /// `"r g b a"`, each channel rounded to four decimals.
 fn channels(c: Rgba) -> Value {
     let round = |v: f32| (f64::from(v) * 10_000.).round() / 10_000.;
-    Value::String(format!("{} {} {} {}", round(c.r), round(c.g), round(c.b), round(c.a)))
+    Value::String(format!(
+        "{} {} {} {}",
+        round(c.r),
+        round(c.g),
+        round(c.b),
+        round(c.a)
+    ))
 }
 
 /// Every colour of `t` by field name. The destructuring lists each field,
@@ -32,6 +38,21 @@ fn fields(t: &Theme) -> Map<String, Value> {
         sidebar,
         agent_sidebar,
         user_bubble,
+        ink_tertiary,
+        ink_faint,
+        agent_sidebar_utility,
+        composer_edge,
+        composer_focus,
+        chat_control,
+        chat_placeholder,
+        chat_row_hover,
+        chat_tool_active,
+        chat_tool_action,
+        chat_tool_subject,
+        chat_tool_ok,
+        chat_tool_bad,
+        agent_terminal_bg,
+
         canvas,
         panel,
         panel_raised,
@@ -104,11 +125,25 @@ fn fields(t: &Theme) -> Map<String, Value> {
         presentation,
     } = file;
     let mut out = Map::new();
-    let named: [(&str, Rgba); 71] = [
+    let named: [(&str, Rgba); 85] = [
         ("header", header),
         ("sidebar", sidebar),
         ("agent_sidebar", agent_sidebar),
         ("user_bubble", user_bubble),
+        ("ink_tertiary", ink_tertiary),
+        ("ink_faint", ink_faint),
+        ("agent_sidebar_utility", agent_sidebar_utility),
+        ("composer_edge", composer_edge),
+        ("composer_focus", composer_focus),
+        ("chat_control", chat_control),
+        ("chat_placeholder", chat_placeholder),
+        ("chat_row_hover", chat_row_hover),
+        ("chat_tool_active", chat_tool_active),
+        ("chat_tool_action", chat_tool_action),
+        ("chat_tool_subject", chat_tool_subject),
+        ("chat_tool_ok", chat_tool_ok),
+        ("chat_tool_bad", chat_tool_bad),
+        ("agent_terminal_bg", agent_terminal_bg),
         ("canvas", canvas),
         ("panel", panel),
         ("panel_raised", panel_raised),
@@ -271,20 +306,28 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
         for (mode, sections) in objects(&modes) {
             for section in ["palette", "ade"] {
                 let want_s = objects(&sections[section]);
-                let got_s = got_modes.get(&mode).map(|m| objects(&m[section])).unwrap_or_default();
+                let got_s = got_modes
+                    .get(&mode)
+                    .map(|m| objects(&m[section]))
+                    .unwrap_or_default();
                 for name in got_s.keys().filter(|key| !want_s.contains_key(*key)) {
                     out.push(format!("{id} {mode} {section}.{name}: missing from sample"));
                 }
                 for (name, color) in &want_s {
                     match got_s.get(name) {
                         Some(g) if close(color, g) => {}
-                        Some(g) => out.push(format!("{id} {mode} {section}.{name}: {color} -> {g}")),
+                        Some(g) => {
+                            out.push(format!("{id} {mode} {section}.{name}: {color} -> {g}"))
+                        }
                         None => out.push(format!("{id} {mode} {section}.{name}: missing")),
                     }
                 }
             }
             let want_w = objects(&sections["webview"]);
-            let got_w = got_modes.get(&mode).map(|m| objects(&m["webview"])).unwrap_or_default();
+            let got_w = got_modes
+                .get(&mode)
+                .map(|m| objects(&m["webview"]))
+                .unwrap_or_default();
             for name in got_w.keys().filter(|key| !want_w.contains_key(*key)) {
                 out.push(format!("{id} {mode} webview.{name}: missing from sample"));
             }
@@ -310,9 +353,18 @@ fn built_in_palettes_match_the_golden_sample() {
         std::fs::write(&path, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
         return;
     }
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{}: {e} (PUPPYONE_UPDATE_THEME_GOLDEN=1 writes it)", path.display()));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e} (PUPPYONE_UPDATE_THEME_GOLDEN=1 writes it)",
+            path.display()
+        )
+    });
     let want: Value = serde_json::from_str(&text).unwrap();
     let diff = differences(&want, &got);
-    assert!(diff.is_empty(), "{} differences:\n{}", diff.len(), diff.join("\n"));
+    assert!(
+        diff.is_empty(),
+        "{} differences:\n{}",
+        diff.len(),
+        diff.join("\n")
+    );
 }

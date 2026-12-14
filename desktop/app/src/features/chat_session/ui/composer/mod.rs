@@ -322,7 +322,7 @@ impl ComposerView {
         // Change only presentation. Never replace the editor, IME state or draft on a live reload.
         if self.skin.composer_style() != skin.composer_style() {
             self.input.update(cx, |input, cx| {
-                use super::pickers::session_menu::{configure_prompt, PROMPT_ROWS};
+                use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt};
                 let style = skin.composer_style();
                 if let Some(font) = style.and_then(|s| s.font) {
                     let size = font.clamp(10., 32.);
@@ -583,7 +583,7 @@ impl ComposerView {
         let commands = self.render_commands(cx);
         let slots = ComposerSlots {
             visual,
-            editor: composer_prompt(has_visual)
+            editor: composer_prompt(has_visual, &self.skin)
                 .when(self.skin.compact_composer(), |d| d.px_0())
                 .debug_selector(|| "agent-composer-input".into())
                 .child(self.input.clone())

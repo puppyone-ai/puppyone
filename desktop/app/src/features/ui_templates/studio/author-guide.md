@@ -27,7 +27,9 @@ pub fn view(cx: &Ui, id: SessionId) -> View {
 
 ## 改配色
 
-在设置里打开配色文件时，新的 `theme.rs` 使用静态签名。也可以用下面的动态签名替换它，只改一个属性。
+在设置里打开配色文件时，应用会为新草稿准备 `theme.rs` 和 Default 的 `palette.rs`。要查看亮暗两套原始色值、Markdown 和表格的默认参数，请打开 `palette.rs`。手动复制 Default 的 `theme.rs` 时一起复制它引用的 `palette.rs`。只改几个字段时可以单独写下方的 `theme.rs`，无需复制默认值。
+
+新的 `theme.rs` 使用静态签名。也可以用下面的动态签名替换它，只改一个属性。
 
 ```rust
 use puppyone_ui::prelude::*;
@@ -48,12 +50,29 @@ pub fn theme(t: &mut Theme) {
     let dark = is_dark();
     t.style.agent_sidebar = Some(rgb(if dark { 0x162420 } else { 0xdce5e0 }));
     t.style.user_bubble = Some(rgb(if dark { 0x234037 } else { 0xd6e9e1 }));
+    t.style.sidebar_divider = Some(rgba(if dark { 0xffffff25 } else { 0x13281f24 }));
+    t.style.composer_focus = Some(rgb(if dark { 0x99debf } else { 0x237851 }));
     t.markdown.block_gap = Some(Length::Px(16.));
     t.table.radius = Some(Length::Px(8.));
 }
 ```
 
 ## 改布局
+
+例如把下方文件保存为 `chat/user_message.rs`。消息正文只取消左内边距和圆角，其他三边沿用 Default。要让四边都没有留白，改成 `.p(px(0.))`。省略的区域继承完整默认布局。已提供的区域按原生控件匹配外框，按钮和顺序使用自己写的结构。
+
+```rust
+use gpui_kit::{Styled, px};
+use po_ui_templates::surface::*;
+
+pub fn view() -> Widget {
+    user_message()
+        .child(message_body().pl(px(0.)).rounded(px(0.)))
+        .child(message_actions())
+}
+```
+
+- 终端留白改 `terminal/layout.rs` 里的 `terminal_grid()`。左栏会话卡片改 `agent_sidebar/components/chat_card.rs`。右侧文件和屏幕分别在 `context_drawer/files/` 和 `context_drawer/screen/`。
 
 - `agent_sidebar/` 管左栏，`agent_bench/` 管工作台，`chat/` 管聊天，`terminal/` 管终端，`context_drawer/` 管右栏，`panels/` 可以新增面板。
 - 组件用 Rust 函数和 GPUI Styled 编写。例子有 `.font_family("Georgia")`、`.italic()`、`.border_l(px(2.))`。保留原生控件和唯一视口。输入法、编辑、滚动、终端、发送与权限检查由应用维护。

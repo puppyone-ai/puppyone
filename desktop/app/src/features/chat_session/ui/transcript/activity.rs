@@ -10,14 +10,14 @@ use super::super::activity::agent_tool_steps::{
 };
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
-use super::super::markdown;
-use super::super::theme::AgentTheme;
 use super::super::elements::{
     GROUP_NEST_INDENT, OpenFile, STEP_OUTER_MARGIN, StepLine, TOOL_DETAIL_FONT_SIZE,
     TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
     context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
     prose_branch, step_icon, step_line, subject_element, work_summary_line,
 };
+use super::super::markdown;
+use super::super::theme::AgentTheme;
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::theme;
@@ -191,7 +191,7 @@ impl TranscriptModel {
                 .id(SharedString::from(format!("tool-step-{key}")))
                 .w_full()
                 .min_w_0()
-                .gap(px(root.gap as f32))
+                .gap(px(root.gap_px() as f32))
                 .when(has_detail, |d| {
                     d.cursor(theme::clickable_cursor())
                         .hover(move |d| d.bg(a.row_hover))
@@ -292,12 +292,11 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: CopyHandler =
-                    Rc::new(move |copied_id, _, cx| {
-                        let _ = copy_weak.update(cx, |s, cx| {
-                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
-                        });
+                let on_copy: CopyHandler = Rc::new(move |copied_id, _, cx| {
+                    let _ = copy_weak.update(cx, |s, cx| {
+                        s.mark_part_copied(copied_id, copy_row.clone(), cx);
                     });
+                });
                 command_card(
                     &key,
                     cmd,
@@ -326,13 +325,15 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: CopyHandler =
-                    Rc::new(move |copied_id, _, cx| {
-                        let _ = copy_weak.update(cx, |s, cx| {
-                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
-                        });
+                let on_copy: CopyHandler = Rc::new(move |copied_id, _, cx| {
+                    let _ = copy_weak.update(cx, |s, cx| {
+                        s.mark_part_copied(copied_id, copy_row.clone(), cx);
                     });
-                let hint_path = crate::features::chat_session::domain::activity_presentation::path_for_activity(part);
+                });
+                let hint_path =
+                    crate::features::chat_session::domain::activity_presentation::path_for_activity(
+                        part,
+                    );
                 evidence_detail(
                     &key,
                     nodes,
@@ -429,7 +430,7 @@ impl TranscriptModel {
                 n.paint.apply(d, false)
             })
         });
-        let frame = frame.gap(px(root.gap as f32));
+        let frame = frame.gap(px(root.gap_px() as f32));
         if root
             .children
             .first()

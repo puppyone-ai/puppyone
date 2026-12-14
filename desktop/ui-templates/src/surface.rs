@@ -264,7 +264,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub paint: Paint,
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
-    pub gap: u8,
+    pub gap: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
@@ -289,6 +289,9 @@ impl Slot {
 }
 
 impl Node {
+    pub fn gap_px(&self) -> u8 {
+        self.gap.unwrap_or_default()
+    }
     pub fn find(&self, slot: Slot) -> Option<&Self> {
         if self.slot == slot {
             Some(self)
@@ -305,6 +308,48 @@ pub struct Layout {
     pub metrics: Metrics,
 }
 impl Layout {
+    /// Resolve only matching semantic slots. Never merge children by position:
+    /// a user can move the toolbar or replace a native card with a custom tree.
+    /// Validate the composite too, before sizing a native control from it.
+    pub fn inherit(&mut self, base: &Layout, region: Region) -> Result<(), String> {
+        use Slot::*;
+        fn merge(node: &mut Node, base: &Node) {
+            node.paint.inherit_frame(&base.paint);
+            node.gap = node.gap.or(base.gap);
+        }
+        if region == Region::Layout {
+            self.metrics.width = self.metrics.width.or(base.metrics.width);
+            self.metrics.gutter = self.metrics.gutter.or(base.metrics.gutter);
+        }
+        let root = &base.root;
+        let same_card = match region {
+            Region::ChatCard => self.root.find(CardBody).is_some(),
+            Region::FileCard => self.root.find(FileItemBody).is_some(),
+            _ => true,
+        };
+        if same_card {
+            merge(&mut self.root, root);
+        }
+        fn inherit_children(node: &mut Node, root: &Node, region: Region) {
+            for child in &mut node.children {
+                let reference = match child.slot {
+                    Row if region == Region::Composer && child.find(Picker).is_some() => root
+                        .children
+                        .iter()
+                        .find(|n| n.slot == Row && n.find(Picker).is_some()),
+                    Row | Column | Text | Spacer => None,
+                    _ => root.find(child.slot),
+                };
+                if let Some(base) = reference {
+                    merge(child, base);
+                }
+                inherit_children(child, root, region);
+            }
+        }
+        inherit_children(&mut self.root, root, region);
+        self.validate(region)
+    }
+
     pub fn wallpaper(&self) -> bool {
         self.root.find(Slot::Wallpaper).is_some()
     }
@@ -492,7 +537,7 @@ impl Node {
             if !matches!(
                 slots.as_slice(),
                 [TaskBar, Transcript] | [Transcript, TaskBar]
-            ) || self.gap > 24
+            ) || self.gap_px() > 24
                 || !self.value.is_empty()
                 || self.paint != Paint::default()
             {
@@ -511,7 +556,7 @@ impl Node {
             header.validate(Region::Activity, d + 1, count, &mut parts)?;
             if d != 1
                 || !matches!(header.slot, Row | Column)
-                || self.gap != 0
+                || self.gap_px() != 0
                 || self.paint.has_size()
                 || !self.value.is_empty()
                 || parts
@@ -558,7 +603,7 @@ impl Node {
         };
         if d > bound
             || *count > 96
-            || self.gap > 24
+            || self.gap_px() > 24
             || (self.slot == Wallpaper
                 && (d != 1 || !matches!(r, Region::Workbench | Region::Layout | Region::Panel)))
             || (self.slot == Text
@@ -572,7 +617,7 @@ impl Node {
                     || self.value.chars().any(char::is_control)))
             || (!matches!(self.slot, Text | Portrait | Greeting) && !self.value.is_empty())
             || (d > 0 && group && !panel)
-            || (!group && (!self.children.is_empty() || self.gap != 0))
+            || (!group && (!self.children.is_empty() || self.gap_px() != 0))
             || (self.slot == Details
                 && (d != 1
                     || self
@@ -605,7 +650,7 @@ impl Node {
                         || r == Region::Workbench
                             && !self.paint.has_size()
                             && !self.paint.has_alignment())
-                        || (self.gap != 0 && r != Region::PaneHeader))
+                        || (self.gap_px() != 0 && r != Region::PaneHeader))
                 || !root
                     && !ink
                     && !matches!(self.slot, Row | CodeBlock | Table | EmptyState)
@@ -882,9 +927,9 @@ impl Widget {
         }
         let gap = if let Some(DefiniteLength::Absolute(p)) = self.style.gap.width {
             allowed = allowed.gap(p);
-            pixels(p.to_pixels(DESIGN_REM))?
+            Some(pixels(p.to_pixels(DESIGN_REM))?)
         } else {
-            0
+            None
         };
         let mut paint = Paint::default();
         if self.style != allowed {

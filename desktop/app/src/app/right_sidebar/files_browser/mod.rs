@@ -585,7 +585,7 @@ impl Render for FilesBrowser {
             .when(!self.search_open && root.slot == Slot::Row, |d| {
                 d.flex_row()
             })
-            .gap(px(root.gap as f32))
+            .gap(px(root.gap_px() as f32))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && s.search_open {
                     cx.stop_propagation();

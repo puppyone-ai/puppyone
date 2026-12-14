@@ -30,21 +30,21 @@ macro_rules! style_tokens {
             }
         }
 
-        impl Style {
+        impl<C: Copy> Style<C> {
             /// From one colour per key, in table order.
-            pub(crate) fn from_slots(slots: &[Color; STYLE_KEYS.len()]) -> Self {
+            pub(crate) fn from_slots(slots: &[C; STYLE_KEYS.len()]) -> Self {
                 let mut next = slots.iter();
                 $(let $field = *next.next().expect("one colour per key");)*
                 Self { $($field,)* }
             }
 
             /// `(key, colour)` in table order.
-            pub fn entries(&self) -> [(&'static str, Color); STYLE_KEYS.len()] {
+            pub fn entries(&self) -> [(&'static str, C); STYLE_KEYS.len()] {
                 [$(($key, self.$field),)*]
             }
 
             /// The colour of theme-file key `key`.
-            pub fn get(&self, key: &str) -> Option<Color> {
+            pub fn get(&self, key: &str) -> Option<C> {
                 match key {
                     $($key => Some(self.$field),)*
                     _ => None,
@@ -80,6 +80,26 @@ style_tokens! {
     sidebar: "sidebar",
     agent_sidebar: "agent.sidebar",
     user_bubble: "user.bubble",
+    sidebar_text: "sidebar.text",
+    sidebar_utility: "sidebar.utility",
+    agent_sidebar_utility: "agent.sidebar.utility",
+    ink_tertiary: "ink.tertiary",
+    ink_faint: "ink.faint",
+    terminal_fg: "terminal.fg",
+    composer_edge: "composer.edge",
+    composer_focus: "composer.focus",
+    chat_row_hover: "chat.row.hover",
+    chat_tool_action: "chat.tool.action",
+    chat_tool_active: "chat.tool.active",
+    chat_tool_subject: "chat.tool.subject",
+    chat_tool_ok: "chat.tool.ok",
+    chat_tool_bad: "chat.tool.bad",
+    chat_control: "chat.control",
+    chat_placeholder: "chat.placeholder",
+    pane_resizer: "pane.resizer",
+    pane_resizer_hover: "pane.resizer.hover",
+    pane_resizer_active: "pane.resizer.active",
+
     control: "control",
     control_hover: "control.hover",
     text: "text",
