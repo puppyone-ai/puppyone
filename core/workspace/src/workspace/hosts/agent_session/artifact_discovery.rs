@@ -43,7 +43,8 @@ fn scannable(root: &Path, home: &Path) -> bool {
     let Ok(root) = crate::platform::paths::canonical_user_path(root) else {
         return false;
     };
-    if !root.is_dir() {
+    // A drive or share root need not contain the user's home (e.g. D:\ vs C:\).
+    if root.parent().is_none() || !root.is_dir() {
         return false;
     }
     let Ok(home) = crate::platform::paths::canonical_user_path(home) else {

@@ -1393,7 +1393,7 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
     let temp = tempfile::tempdir().unwrap();
     let shared_root = temp.path().join("granted-repo");
     std::fs::create_dir_all(&shared_root).unwrap();
-    let root = shared_root.canonicalize().unwrap();
+    let root = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
     let sandboxes = Sandboxes::default();
     let host = start_observed_host(
         temp.path().join("records/chats.sqlite"),
