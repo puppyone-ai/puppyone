@@ -294,6 +294,12 @@ fn failed_recent_project_persistence_retains_publication_and_retry_opens_only_af
         std::fs::read_to_string(project.join("note.md")).unwrap(),
         "edited after publication"
     );
+    // The published path was durable when the project opened (checked
+    // above). Home can then learn the folder's filesystem identity and
+    // enqueue a second write. Wait for its acknowledgement independently.
+    crate::app::integration_tests::settle_cloud(&shell, cx, "post-open preferences", &|_, cx| {
+        preferences.read(cx).drained()
+    });
     preferences.read_with(cx, |p, _| assert!(p.drained()));
 }
 
