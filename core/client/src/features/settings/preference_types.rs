@@ -285,9 +285,8 @@ pub struct Experimental {
     pub payments: bool,
     pub puppy_flow_files: bool,
 }
-/// `VITE_HOST_DEVICES_ENABLED`: whether a build offers the owner's other
-/// computers out of the box (the Settings switch can still turn them on).
-pub const HOST_DEVICES_BUILD: bool = option_env!("PUPPYONE_HOST_DEVICES_ENABLED").is_some();
+/// A missing preference follows the same build gate as the Host and window.
+pub const HOST_DEVICES_BUILD: bool = po_workspace::workspace::hosts::AVAILABLE;
 
 impl Default for Experimental {
     fn default() -> Self {

@@ -215,6 +215,7 @@ fn supported_experiments_remain_off_until_opted_in_and_retired_keys_cannot_resto
         assert!(!p.project_switcher_rail);
     }
     for key in [
+        "enableHostDevices",
         "enableCloudWorkspace",
         "enableIsolatedAgentSandboxes",
         "enableAlwaysShowOnboardingCoachmarks",
@@ -232,6 +233,7 @@ fn supported_experiments_remain_off_until_opted_in_and_retired_keys_cannot_resto
             let enabled = value == json!(true);
             let mut expected = Experimental::default();
             match key {
+                "enableHostDevices" => expected.host_devices = enabled,
                 "enableCloudWorkspace" => expected.cloud_workspace = enabled,
                 "enableIsolatedAgentSandboxes" => expected.isolated_agent_sandboxes = enabled,
                 "enableAlwaysShowOnboardingCoachmarks" => {
