@@ -64,6 +64,24 @@ class CheckProviderNamesTests(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_only_modules_reached_through_the_test_gate_are_exempt(self) -> None:
+        names = 'const ID: &str = "codex";\n'
+        found = self.scan(
+            {
+                "src/host/mod.rs": "#[cfg(test)]\nmod integration_tests;\nmod live;\n",
+                "src/host/integration_tests/mod.rs": "mod local;\nmod remote;\n",
+                "src/host/integration_tests/local.rs": names,
+                "src/host/integration_tests/remote.rs": "mod harness;\n",
+                "src/host/integration_tests/remote/harness.rs": names,
+                "src/host/integration_tests/undeclared.rs": names,
+                "src/host/live.rs": names,
+            }
+        )
+        self.assertEqual(found, [
+            "src/host/integration_tests/undeclared.rs:1: codex",
+            "src/host/live.rs:1: codex",
+        ])
+
     def test_a_listed_non_product_word_is_not_reported(self) -> None:
         self.assertEqual(
             self.scan({"src/workspace/cloud/history.rs": 'pub const PAGE: &str = "cursor";\n'}),

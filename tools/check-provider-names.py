@@ -105,9 +105,15 @@ def is_test_name(path: Path, root: Path) -> bool:
     return "tests" in parts or "parity_tests" in parts or "dev" in parts
 
 
+# A test module may be split over several files. Follow only its declared
+# out-of-line children, never every Rust file under the same directory.
+CHILD_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", re.M)
+
+
 def gated_files(root: Path) -> set[Path]:
     """Files compiled only for tests or `dev-capture` (their `mod` is gated)."""
     out: set[Path] = set()
+    pending = []
     for mod_file in (root / "src").rglob("*.rs"):
         text = mod_file.read_text(encoding="utf-8")
         parent = mod_file.parent if mod_file.name in ("mod.rs", "main.rs", "lib.rs") else mod_file.with_suffix("")
@@ -119,7 +125,18 @@ def gated_files(root: Path) -> set[Path]:
                 candidates.insert(0, (mod_file.parent / path_attr.group(1)).resolve())
             for candidate in candidates:
                 if candidate.exists():
-                    out.add(candidate.resolve())
+                    pending.append(candidate)
+                    break
+    while pending:
+        path = pending.pop()
+        if path.resolve() in out:
+            continue
+        out.add(path.resolve())
+        parent = path.parent if path.name == "mod.rs" else path.with_suffix("")
+        for name in CHILD_MOD.findall(strip_comments(path.read_text(encoding="utf-8"))):
+            for child in (parent / f"{name}.rs", parent / name / "mod.rs"):
+                if child.is_file():
+                    pending.append(child)
                     break
     return out
 
