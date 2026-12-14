@@ -60,12 +60,14 @@ final class ChatUITests: XCTestCase {
         app.buttons["Send"].tap()
 
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: \(text)")).firstMatch
-        XCTAssertTrue(mine.waitForExistence(timeout: 1.5), "What you sent did not show at once")
+        // XCTest waits before its first poll. Query immediately so successive waits
+        // do not consume the sample's four-second wake and two-second connection.
+        XCTAssertTrue(mine.exists || mine.waitForExistence(timeout: 1.5), "What you sent did not show at once")
         let waking = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Waking")).firstMatch
-        XCTAssertTrue(waking.waitForExistence(timeout: 2), "The chat does not say it is waking the computer")
+        XCTAssertTrue(waking.exists || waking.waitForExistence(timeout: 2), "The chat does not say it is waking the computer")
         attach("1 waking", after: 0.4)
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
-        XCTAssertTrue(connecting.waitForExistence(timeout: 5), "The chat does not say it is connecting")
+        XCTAssertTrue(connecting.exists || connecting.waitForExistence(timeout: 5), "The chat does not say it is connecting")
         attach("2 connecting")
 
         let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "set up before Agents")).firstMatch
