@@ -78,25 +78,44 @@ impl Identity {
     }
 }
 
-/// This build: the channel and release coordinates a release build stamped
-/// (`PUPPYONE_BUILD_CHANNEL`, `_VERSION`, `_ID`, `_COMMIT`, `_TIME`,
-/// `_DIRTY`; a development build of the crate version otherwise), and
-/// whether the executable lives in `*.app/Contents/MacOS`.
+/// Coordinates that change with every package, captured by the final
+/// executable. Channel and update policy stay compiled into the platform.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuildCoordinates {
+    pub version: Option<&'static str>,
+    pub build_id: Option<&'static str>,
+    pub commit: Option<&'static str>,
+    pub built_at: Option<&'static str>,
+    pub source_dirty: bool,
+}
+
+static COORDINATES: std::sync::OnceLock<BuildCoordinates> = std::sync::OnceLock::new();
+
+/// Called once at process entry, before any host, CLI or UI dispatch.
+pub fn install_coordinates(build: BuildCoordinates) {
+    COORDINATES
+        .set(build)
+        .expect("build coordinates already installed");
+}
+
 pub fn current() -> Identity {
+    identity_for(COORDINATES.get().copied().unwrap_or_default())
+}
+
+fn identity_for(build: BuildCoordinates) -> Identity {
     let stamp = |value: Option<&'static str>| value.filter(|v| !v.is_empty()).map(str::to_owned);
     Identity {
         channel: option_env!("PUPPYONE_BUILD_CHANNEL")
             .and_then(Channel::parse)
             .unwrap_or(Channel::Dev),
-        version: stamp(option_env!("PUPPYONE_BUILD_VERSION"))
-            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: stamp(build.version).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
         packaged: std::env::current_exe()
             .ok()
             .is_some_and(|exe| bundled(&exe)),
-        build_id: stamp(option_env!("PUPPYONE_BUILD_ID")),
-        commit: stamp(option_env!("PUPPYONE_BUILD_COMMIT")),
-        built_at: stamp(option_env!("PUPPYONE_BUILD_TIME")),
-        source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
+        build_id: stamp(build.build_id),
+        commit: stamp(build.commit),
+        built_at: stamp(build.built_at),
+        source_dirty: build.source_dirty,
     }
 }
 
@@ -228,6 +247,25 @@ mod unit_tests {
                 .next()
                 .is_some_and(|major| major.parse::<u32>().is_ok())
         );
+    }
+
+    #[test]
+    fn package_coordinates_follow_the_executable_without_changing_update_policy() {
+        let dev = identity_for(BuildCoordinates::default());
+        assert_eq!(dev.version, env!("CARGO_PKG_VERSION"));
+        let build = identity_for(BuildCoordinates {
+            version: Some("0.6.0-internal.77"),
+            build_id: Some("77"),
+            commit: Some("abc"),
+            built_at: Some("2026-12-14T00:00:00Z"),
+            source_dirty: true,
+        });
+        assert_eq!(build.channel, dev.channel);
+        assert_eq!(build.version, "0.6.0-internal.77");
+        assert_eq!(build.build_id.as_deref(), Some("77"));
+        assert_eq!(build.commit.as_deref(), Some("abc"));
+        assert_eq!(build.built_at.as_deref(), Some("2026-12-14T00:00:00Z"));
+        assert!(build.source_dirty);
     }
 
     /// `formatDesktopBuildDiagnostics`: every coordinate on its own line.

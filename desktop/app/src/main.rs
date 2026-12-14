@@ -74,6 +74,15 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
+    // Stamp the executable only. Repackaging a second version should not
+    // invalidate po-platform and every crate that depends on it.
+    platform::build_identity::install_coordinates(platform::build_identity::BuildCoordinates {
+        version: option_env!("PUPPYONE_BUILD_VERSION"),
+        build_id: option_env!("PUPPYONE_BUILD_ID"),
+        commit: option_env!("PUPPYONE_BUILD_COMMIT"),
+        built_at: option_env!("PUPPYONE_BUILD_TIME"),
+        source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
+    });
     if po_ui_templates::live::worker_requested() {
         po_ui_templates::live::worker_main()
     }
