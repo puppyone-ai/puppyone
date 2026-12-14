@@ -39,7 +39,7 @@ pub fn cloud_visible_installations(
     list
 }
 
-/// Active installation for a Cloud Computer's composer (`Puppyone Agent` by
+/// Active installation for a Cloud Computer's composer (`PuppyOne Agent` by
 /// default, or the chosen CLI).
 pub fn cloud_active_installation(store: &ComputerAgentStore, project_id: &str) -> Installation {
     store
@@ -223,7 +223,7 @@ pub(super) fn build_cloud_menu_notice(
     cx: &App,
 ) -> Option<SessionMenuNotice> {
     let Some(agent) = selected else {
-        // Hosted Puppyone Agent: billed to PuppyOne credits, nothing to set up.
+        // Hosted PuppyOne Agent: billed to PuppyOne credits, nothing to set up.
         return Some(SessionMenuNotice {
             heading: Some(t("cloud.agentCompute.billing.hosted").into()),
             selector: "cloud-hosted-notice",

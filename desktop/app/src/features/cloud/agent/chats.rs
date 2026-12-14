@@ -28,7 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Display label of the default built-in Agent on a Cloud Computer.
-pub const CLOUD_AGENT_LABEL: &str = "Puppyone Agent";
+pub const CLOUD_AGENT_LABEL: &str = "PuppyOne Agent";
 /// Icon key of the default built-in Agent on a Cloud Computer.
 pub const CLOUD_AGENT_ICON_KEY: &str = "puppyone-agent";
 /// Synthetic installation id of the default built-in Agent in Cloud pickers.
