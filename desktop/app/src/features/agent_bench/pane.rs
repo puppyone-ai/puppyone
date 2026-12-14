@@ -468,7 +468,7 @@ impl AgentBench {
                     h_flex()
                         .flex_shrink_0()
                         .items_center()
-                        .gap(px(f32::from(header.gap).min(6.))),
+                        .gap(px(f32::from(header.gap_px()).min(6.))),
                     false,
                 );
                 for node in &header.children {

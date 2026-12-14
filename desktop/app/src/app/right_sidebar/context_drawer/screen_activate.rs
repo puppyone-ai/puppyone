@@ -10,10 +10,7 @@ use crate::{
     workspace::cloud::sandbox::SandboxError,
 };
 use gpui::{prelude::*, *};
-use gpui_kit::{
-    base::v_flex,
-    component::{Disableable as _, Sizable as _},
-};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 
 impl ContextDrawer {
     /// whose desktop screen has not been activated yet. Clicking "Activate Screen"
@@ -58,7 +55,6 @@ impl ContextDrawer {
 
         use po_ui_templates::surface::{Region, Slot};
         let skin = self.files_browser.read(cx).skin.clone();
-        let custom = skin.custom(Region::ScreenActivation);
         let icon = div()
             .size(px(48.))
             .rounded(px(12.))
@@ -154,17 +150,11 @@ impl ContextDrawer {
             ));
         }
 
-        let view = if custom.is_some() {
+        // Legacy NativeBody packages get the same public layout as an omitted region.
+        let view = if skin.custom(Region::ScreenActivation).is_some() {
             skin.page(Region::ScreenActivation, items)
         } else {
-            v_flex()
-                .size_full()
-                .bg(t.canvas)
-                .items_center()
-                .justify_center()
-                .p(px(28.))
-                .gap(px(12.))
-                .children(items.into_iter().map(|(_, e)| e))
+            crate::features::ui_templates::official().page(Region::ScreenActivation, items)
         };
         view.id("inspector-screen-activate")
             .debug_selector(|| "inspector-screen-activate".into())

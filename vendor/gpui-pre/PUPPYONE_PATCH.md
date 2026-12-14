@@ -24,6 +24,14 @@ and checks no line starts with closing punctuation or ends with an opening
 bracket; it fails on the unpatched crate. Remove this patch once upstream wrapping follows the CJK
 line-start rules.
 
+# Stale line cache ranges
+
+A font generation can survive a changed view or a truncated prepaint. A retained
+view may then refer to more line keys than the last frame used. Validate the four
+slices before transferring any cached layouts. An unavailable range is a cache
+miss, and the next text layout can be shaped normally. Covered by
+`stale_line_ranges_miss_instead_of_indexing_a_shorter_frame`.
+
 # Cached `TextLayout` reuse (`StyledText::with_layout`)
 
 In virtualized chat transcripts (`list()`), scrolling rebuilds visible `RichText`

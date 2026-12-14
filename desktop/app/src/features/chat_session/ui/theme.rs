@@ -83,8 +83,7 @@ impl AgentTheme {
         let text = t.text;
         let text_muted = t.ink_secondary();
         let border_subtle = t.divider;
-        let control_surface = mix(t.header, t.panel_raised, 0.82);
-        let ade_composer_edge = alpha(text, if t.dark { 0.26 } else { 0.42 });
+        let control_surface = t.chat_control;
         Self {
             dark: t.dark,
             canvas,
@@ -100,35 +99,35 @@ impl AgentTheme {
             // its border across both light and dark themes.
             composer_surface: canvas,
             composer_border: if t.agent_stage {
-                ade_composer_edge
+                t.composer_edge
             } else {
                 t.border
             },
             composer_border_focus: if t.agent_stage {
-                ade_composer_edge
+                t.composer_focus
             } else {
                 t.border_strong
             },
             // The faint ink ([`Theme::ink_faint`]): clearly softer than the
             // controls around it, so an empty prompt recedes calmly.
-            composer_placeholder: t.ink_faint(),
+            composer_placeholder: t.chat_placeholder,
             // Distinct neutral pill for the person's own sent messages so
             // self-authored turns stand out immediately from assistant prose
             // and quieter code/tool blocks across light and dark themes.
             user_message_surface: Self::user_bubble_surface(t, canvas),
             inline_code_surface: Self::chat_tint(t, canvas, text),
-            row_hover: alpha(t.hover, 0.86),
+            row_hover: t.chat_row_hover,
             // Tool steps are quiet process logs beneath the conversation:
             // one uniform quiet gray across icon, verb, subject, and context
             // on resting step lines, and contained mini-terminal cards for
             // expanded commands.
-            tool_action: mix(text_muted, t.subtle, 0.22),
-            tool_active: mix(text, text_muted, 0.65),
+            tool_action: t.chat_tool_action,
+            tool_active: t.chat_tool_active,
             tool_step: t.ink_tertiary(),
-            tool_subject: mix(text_muted, t.subtle, 0.58),
+            tool_subject: t.chat_tool_subject,
             tool_card_surface: Self::chat_tint(t, canvas, text),
-            tool_ok: mix(t.success, text, 0.78),
-            tool_bad: mix(t.danger, text, 0.78),
+            tool_ok: t.chat_tool_ok,
+            tool_bad: t.chat_tool_bad,
             code_surface: Self::chat_tint(t, canvas, text),
             empty_brand: t.ink_tertiary(),
             diff_added_text: mix(t.success, text, 0.74),

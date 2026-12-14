@@ -154,10 +154,12 @@ fn export_bundle(dir: &Path, id: &str) -> Result<(), ExportError> {
     let mut files = Assets::new();
     let mut light = for_appearance(false, || render_bundle(id, &mut files))?;
     let mut dark = for_appearance(true, || render_bundle(id, &mut files))?;
-    // Official's starter is a no-op. Preserve byte-for-byte export parity.
+    // Keep the user's selected variant when a layout uses the unchanged
+    // reference palette. Never discard an override in just one mode.
     if !light.templates.is_empty()
-        && light.theme == Some(Default::default())
-        && dark.theme == light.theme
+        && ((light.theme == Some(Default::default()) && dark.theme == light.theme)
+            || (light.theme.as_ref().is_some_and(|t| t.is_neutral(false))
+                && dark.theme.as_ref().is_some_and(|t| t.is_neutral(true))))
     {
         light.theme = None;
         dark.theme = None;

@@ -175,7 +175,7 @@ impl Layout {
     // styles one existing element type. Order never changes the document.
     pub(super) fn reading_style_valid(&self, slots: &[Slot]) -> bool {
         use Slot::*;
-        self.root.gap == 0
+        self.root.gap_px() == 0
             && self.root.paint.background_only()
             && self.root.children.iter().all(|n| {
                 let p = &n.paint;
@@ -202,7 +202,7 @@ impl Layout {
         if n.slot != Slot::Column
             || !n.children.is_empty()
             || !n.value.is_empty()
-            || n.gap != 0
+            || n.gap_px() != 0
             || !p.text_only()
             || n.states != ButtonColors::default()
             || self.metrics.width.is_some()
@@ -269,9 +269,10 @@ impl Layout {
         self.root.slot == Slot::Column
             && self.root.children.len() == 1
             && self.root.children[0].slot == slot
-            && self.root.paint == Paint::default()
-            && self.root.states == ButtonColors::default()
-            && self.root.gap == 0
+            && (matches!(slot, Slot::CardBody | Slot::FileItemBody) && !self.root.paint.has_size()
+                || self.root.paint == Paint::default()
+                    && self.root.states == ButtonColors::default()
+                    && self.root.gap_px() == 0)
     }
     pub(super) fn parts_valid(&self, r: Region, s: &[Slot]) -> bool {
         use Slot::*;
@@ -503,10 +504,12 @@ impl Node {
         let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator | Body);
         let p = &self.paint;
         p.height(ink, 0)?;
+        let toolbar = matches!(self.slot, DrawerHeader | FilesToolbar);
         if d > 4
             || *count > 48
-            || self.gap > 24
-            || !group && (!self.children.is_empty() || self.gap != 0)
+            || self.gap_px() > 24
+            || !group && (!self.children.is_empty() || !toolbar && self.gap_px() != 0)
+            || toolbar && (p.has_size() || p.vertical_inset() > 8 || p.horizontal_inset() > 40 || self.gap_px() > 12)
             || self.slot == Wallpaper
                 && (d != 1
                     || !matches!(
@@ -554,20 +557,18 @@ impl Node {
             || matches!(
                 self.slot,
                 Attachments
-                    | Editor
                     | Leading
                     | Spacer
                     | Actions
                     | CardBody
                     | FileItemBody
                     | NativeBody
-                    | DrawerHeader
-                    | FilesToolbar
             ) && p != &Paint::default()
+            || self.slot == Editor && !p.padding_only()
             || r == Region::Composer
                 && (p.horizontal_inset() > 24
                     || p.vertical_inset() > 24
-                    || self.gap > 12
+                    || self.gap_px() > 12
                     || p.width_px().is_some_and(|w| w > 64)
                     || p.height_px().is_some_and(|h| h > 64))
             || matches!(self.slot, Primary | Attach | Copy)

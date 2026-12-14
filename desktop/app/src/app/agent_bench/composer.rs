@@ -167,7 +167,7 @@ impl AgentBenchLauncher {
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         let slots = crate::features::chat_session::ComposerSlots {
             visual,
-            editor: composer_prompt(has_visual)
+            editor: composer_prompt(has_visual, skin)
                 .debug_selector(|| "launcher-composer-input".into())
                 .child(input)
                 .into_any_element(),

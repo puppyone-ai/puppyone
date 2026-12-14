@@ -579,7 +579,7 @@ impl Render for ContextDrawer {
             .relative()
             .overflow_hidden()
             .when(root.slot == Slot::Row, |d| d.flex_row())
-            .gap(px(root.gap as f32))
+            .gap(px(root.gap_px() as f32))
             .children(skin.background(Region::Drawer));
         root.paint
             .without_background()

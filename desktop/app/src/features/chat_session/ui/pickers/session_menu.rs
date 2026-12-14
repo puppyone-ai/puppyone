@@ -316,27 +316,24 @@ pub fn configure_prompt(input: &mut TextInput, cx: &mut App) {
 
 /// The prompt's block inside the card, with the same insets in every
 /// composer (tighter on top when attachments sit above it).
-pub fn composer_prompt(below_media: bool) -> Div {
+pub fn composer_prompt(below_media: bool, skin: &crate::features::ui_templates::Skin) -> Div {
+    use po_ui_templates::surface::{Region, Slot};
+    let editor = skin.root(Region::Composer).find(Slot::Editor);
+    let mut prompt = div().w_full().min_w_0();
+    if let Some(node) = editor {
+        prompt = node.paint.apply(prompt, false);
+        // With attachments, keep the compact gap between fields.
+        if below_media && let Some(bottom) = prompt.style().padding.bottom {
+            prompt = prompt.pt(bottom);
+        }
+    }
     let size = theme::ty().left.content;
-    div()
-        .w_full()
-        .min_w_0()
-        .pt(px(if below_media { 6. } else { 12. }))
-        .pb(px(6.))
-        .px(px(10.))
-        .text_size(px(size))
-        .line_height(px(size * 1.5))
+    prompt.text_size(px(size)).line_height(px(size * 1.5))
 }
 
 /// The card's bottom row: `[+] … [session trigger][send]`.
 pub fn composer_toolbar() -> Div {
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(2.))
-        .pt(px(2.))
-        .pb(px(6.))
-        .px(px(6.))
+    h_flex().w_full().items_center()
 }
 
 /// The composer card around the prompt: the product's card radius, the chat
@@ -346,8 +343,6 @@ pub fn composer_frame(a: &AgentTheme, focused: bool) -> Div {
     v_flex()
         .w_full()
         .min_w_0()
-        .rounded(px(metric::CARD_RADIUS))
-        .border_1()
         .border_color(if focused {
             a.composer_border_focus
         } else {

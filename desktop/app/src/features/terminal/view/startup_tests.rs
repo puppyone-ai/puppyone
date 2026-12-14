@@ -513,19 +513,14 @@ fn afterglow_terminal_preserves_the_bridge_and_wide_cells_across_skin_changes(
         .outlet
         .send(Event::Data("中文 abc".as_bytes().to_vec()));
     cx.run_until_parked();
-    let mut color_only = official().layouts.clone();
-    color_only.insert(
-        Region::Terminal,
-        po_ui_templates::surface::terminal_page()
-            .bg(rgb(0x131420))
-            .child(po_ui_templates::surface::terminal_grid())
-            .export(Region::Terminal)
-            .unwrap(),
-    );
-    let color_only = std::sync::Arc::new(Skin {
-        layouts: color_only,
-        ..Default::default()
-    });
+    let mut color_only = official().as_ref().clone();
+    let layout = po_ui_templates::surface::terminal_page()
+        .bg(rgb(0x131420))
+        .child(po_ui_templates::surface::terminal_grid())
+        .export(Region::Terminal)
+        .unwrap();
+    color_only.set_layout(Region::Terminal, layout).unwrap();
+    let color_only = std::sync::Arc::new(color_only);
     view.update(cx, |s, cx| s.apply_skin(color_only, "scratch", false, cx));
     draw(cx);
     assert_eq!(resized(&bridge), 0);

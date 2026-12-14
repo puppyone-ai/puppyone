@@ -13,7 +13,7 @@ use crate::{
     markdown::{self, Markdown},
     section,
     table::{self, Table},
-    tokens::{STYLE_KEYS, Style, style_index},
+    tokens::{STYLE_KEYS, Style},
     value::Value,
 };
 
@@ -77,37 +77,15 @@ pub fn resolve(layers: &[&ThemeEntry], appearance: Appearance) -> (Style, Vec<&'
             set[*index] = Some(*color);
         }
     }
-    let mut done: [Option<Color>; COUNT] = set;
-    let mut visiting = [false; COUNT];
-    let mut slots = [Color::TRANSPARENT; COUNT];
-    let mut missing = Vec::new();
-    for (index, slot) in slots.iter_mut().enumerate() {
-        match value(index, appearance, &mut done, &mut visiting) {
-            Some(color) => *slot = color,
-            None => missing.push(STYLE_KEYS[index]),
-        }
-    }
-    (Style::from_slots(&slots), missing)
-}
-
-fn value(
-    index: usize,
-    appearance: Appearance,
-    done: &mut [Option<Color>; COUNT],
-    visiting: &mut [bool; COUNT],
-) -> Option<Color> {
-    if let Some(color) = done[index] {
-        return Some(color);
-    }
-    if visiting[index] {
-        return None;
-    }
-    let rule = derive::rule(STYLE_KEYS[index], appearance)?;
-    visiting[index] = true;
-    let color = derive::apply(rule, &mut |key| {
-        style_index(key).and_then(|i| value(i, appearance, done, visiting))
-    });
-    visiting[index] = false;
-    done[index] = color;
-    color
+    let mut fields = Style::from_slots(&set);
+    derive::fill(&mut fields, appearance);
+    let missing = fields
+        .entries()
+        .into_iter()
+        .filter_map(|(key, value)| value.is_none().then_some(key))
+        .collect();
+    (
+        fields.map(|value| value.unwrap_or(Color::TRANSPARENT)),
+        missing,
+    )
 }

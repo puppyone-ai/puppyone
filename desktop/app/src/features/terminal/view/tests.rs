@@ -48,7 +48,17 @@ fn the_grid_fits_inside_the_session_padding_like_fit_addon() {
         ..Grid::default()
     };
     // 420 − 16 left − 14 scrollbar = 390 → 52 columns; 464 − 30 → 23 rows.
-    assert_eq!(fit(420., 464., &grid), (23, 52));
+    use po_ui_templates::surface::{Region, Slot};
+    let default = crate::features::ui_templates::official();
+    let frame = &default
+        .root(Region::Terminal)
+        .find(Slot::TerminalGrid)
+        .unwrap()
+        .paint;
+    let width = 420. - f32::from(frame.horizontal_inset());
+    let height = 464. - f32::from(frame.vertical_inset());
+    assert_eq!(fit(width, height, &grid), (23, 52));
+    assert_eq!(fit(420., 464., &grid), (25, 54), "zero padding");
     assert_eq!(fit(10., 10., &grid), (1, 2), "FitAddon's minimum");
 }
 
@@ -78,12 +88,11 @@ fn a_click_on_a_link_opens_it_and_a_selection_does_not(cx: &mut TestAppContext) 
         w.draw(cx).clear(cx);
     });
     let (origin, grid) = view.read_with(cx, |s, _| (s.bounds.origin, s.grid.clone()));
+    // Hit testing, IME and selection use the canvas origin inside the frame.
+    assert_eq!(origin.x, px(16.));
+    assert_eq!(origin.y, px(14.));
     let at = |row: f32, col: f32| {
-        origin
-            + point(
-                px(PAD_LEFT + (col + 0.5) * grid.cell_w),
-                px(PAD_TOP + (row + 0.5) * grid.cell_h),
-            )
+        origin + point(px((col + 0.5) * grid.cell_w), px((row + 0.5) * grid.cell_h))
     };
     // Hovering underlines the link and points.
     cx.simulate_mouse_move(at(0., 6.), None, Modifiers::none());
@@ -132,7 +141,7 @@ fn native_pointer_selection_copy_and_shift_override(cx: &mut TestAppContext) {
         w.draw(cx).clear(cx);
     });
     let cell_w = view.read_with(cx, |s, _| s.grid.cell_w);
-    let start = origin + point(px(PAD_LEFT), px(PAD_TOP + 4.));
+    let start = origin + point(px(0.), px(4.));
     let end = start + point(px(5. * cell_w), px(0.));
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
@@ -187,7 +196,9 @@ fn dragged_entries_resolve_through_their_own_workspace() {
     let resolved = local.local_paths().unwrap();
     assert_eq!(
         resolved,
-        [crate::platform::paths::canonical_user_path(source.path()).unwrap().join("README.md")]
+        [crate::platform::paths::canonical_user_path(source.path())
+            .unwrap()
+            .join("README.md")]
     );
     assert!(!resolved[0].starts_with(receiver.path()));
     let hosted = drag(Some(

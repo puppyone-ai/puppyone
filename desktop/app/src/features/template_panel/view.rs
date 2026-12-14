@@ -59,7 +59,7 @@ impl PanelView {
                 if root {
                     group = group.min_h_full().w_full();
                 }
-                group = group.min_w_0().gap(px(n.gap as f32));
+                group = group.min_w_0().gap(px(n.gap_px() as f32));
                 if root {
                     group = n.paint.without_background().apply(group, false)
                 } else {

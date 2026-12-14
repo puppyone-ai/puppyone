@@ -3,7 +3,9 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
+use crate::features::chat_session::{
+    AgentTheme, create_agent_chat_history_target, format_history_date,
+};
 use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -906,7 +908,10 @@ impl AgentBenchLauncher {
         let mut hero = Some(hero_card);
         let card = style
             .paint
-            .apply(v_flex().min_w_0().w_full().gap(px(style.gap as f32)), false)
+            .apply(
+                v_flex().min_w_0().w_full().gap(px(style.gap_px() as f32)),
+                false,
+            )
             .children(style.children.iter().filter_map(|node| {
                 match node.slot {
                     Slot::Text => Some(

@@ -49,8 +49,21 @@ pub fn sync_menu(prefs: &Preferences, dark: bool, cx: &App) -> bool {
     })
 }
 pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
+    let mut title = label("native.menu.theme.pack");
     let (items, custom) = MENU.with(|menu| {
         let (themes, pack) = &*menu.borrow();
+        if let Some(id) = pack.strip_prefix("style:") {
+            // The disabled submenu cannot be opened on macOS. Name the
+            // active package on the visible row as well as inside it.
+            title = format!("{title} · {id}").into();
+            return (
+                vec![
+                    MenuItem::action(id.to_owned(), SelectSubTheme { id: pack.clone() })
+                        .checked(true),
+                ],
+                true,
+            );
+        }
         let items = themes
             .iter()
             .map(|(id, name)| {
@@ -58,14 +71,14 @@ pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
                     .checked(id == pack)
             })
             .collect();
-        (items, pack.starts_with("style:"))
+        (items, false)
     });
     Menu {
         name: label("native.menu.theme"),
         disabled: false,
         items: vec![
             MenuItem::submenu(Menu {
-                name: label("native.menu.theme.pack"),
+                name: title,
                 // A package that supplies colours owns them as a unit.
                 disabled: custom,
                 items,

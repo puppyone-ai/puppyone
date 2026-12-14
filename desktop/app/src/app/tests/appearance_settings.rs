@@ -405,7 +405,14 @@ fn template_studio_switches_existing_views_when_the_window_appearance_changes(
         assert_eq!(paper, Some(expected));
         assert_eq!(crate::theme::pack_id(), "style:ink");
         let menu = crate::features::sub_theme_catalog::theme_menu(|key| key.to_owned().into());
-        assert!(matches!(&menu.items[0], gpui::MenuItem::Submenu(group) if group.disabled));
+        let gpui::MenuItem::Submenu(group) = &menu.items[0] else {
+            panic!("missing theme submenu")
+        };
+        assert!(group.disabled);
+        assert!(group.name.ends_with(" · ink"));
+        assert!(matches!(group.items.as_slice(),
+            [gpui::MenuItem::Action { name, checked: true, .. }] if name.as_ref() == "ink"
+        ));
         let palette = cx.update(|_, cx| cx.palette());
         assert_eq!(palette.sidebar, gpui::rgba(expected));
     }

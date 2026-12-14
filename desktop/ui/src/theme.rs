@@ -913,6 +913,20 @@ pub struct Theme {
     pub sidebar: Rgba,
     pub agent_sidebar: Rgba,
     pub user_bubble: Rgba,
+    pub ink_tertiary: Rgba,
+    pub ink_faint: Rgba,
+    pub agent_sidebar_utility: Rgba,
+    pub composer_edge: Rgba,
+    pub composer_focus: Rgba,
+    pub chat_control: Rgba,
+    pub chat_placeholder: Rgba,
+    pub chat_row_hover: Rgba,
+    pub chat_tool_active: Rgba,
+    pub chat_tool_action: Rgba,
+    pub chat_tool_subject: Rgba,
+    pub chat_tool_ok: Rgba,
+    pub chat_tool_bad: Rgba,
+
     /// Editor/content material (`--po-canvas`).
     pub canvas: Rgba,
     pub panel: Rgba,
@@ -983,6 +997,7 @@ pub struct Theme {
     pub file_icon_body: Rgba,
     /// `--po-terminal-bg` (= `--po-surface-terminal` = `--po-surface-editor`).
     pub terminal_bg: Rgba,
+    pub agent_terminal_bg: Rgba,
     pub terminal_fg: Rgba,
     pub terminal_cursor: Rgba,
     /// `--po-terminal-selection`, else the text selection: a selection in
@@ -1019,7 +1034,12 @@ impl Pack {
                 .resolve(&family.id, po_theme::Appearance::from_dark(dark))
                 .0
         };
-        Self::new(family.id.clone(), family.name.clone(), resolve(false), resolve(true))
+        Self::new(
+            family.id.clone(),
+            family.name.clone(),
+            resolve(false),
+            resolve(true),
+        )
     }
 }
 /// The built-in themes (`core/theme/src/themes/builtin/*.rs`, resolved by
@@ -1459,8 +1479,7 @@ impl Theme {
         let scrollbar = c(s.scrollbar_thumb);
         let scrollbar_hover = c(s.scrollbar_thumb_hover);
         let divider = c(s.divider);
-        // --po-pane-resizer-blue: light-dark(#3b82f6, #60a5fa)
-        let resizer = if dark { rgb(0x60a5fa) } else { rgb(0x3b82f6) };
+        let resizer = c(s.pane_resizer);
         let ansi = [
             s.terminal_black,
             s.terminal_red,
@@ -1487,33 +1506,47 @@ impl Theme {
             sidebar,
             agent_sidebar: c(s.agent_sidebar),
             user_bubble: c(s.user_bubble),
+            ink_tertiary: c(s.ink_tertiary),
+            ink_faint: c(s.ink_faint),
+            agent_sidebar_utility: c(s.agent_sidebar_utility),
+            composer_edge: c(s.composer_edge),
+            composer_focus: c(s.composer_focus),
+            chat_control: c(s.chat_control),
+            chat_placeholder: c(s.chat_placeholder),
+            chat_row_hover: c(s.chat_row_hover),
+            chat_tool_active: c(s.chat_tool_active),
+            chat_tool_action: c(s.chat_tool_action),
+            chat_tool_subject: c(s.chat_tool_subject),
+            chat_tool_ok: c(s.chat_tool_ok),
+            chat_tool_bad: c(s.chat_tool_bad),
+
             canvas: c(s.canvas),
-            panel: c(s.surface_panel),
-            panel_raised: c(s.surface_panel_raised),
-            overlay: c(s.surface_overlay),
-            inset: c(s.surface_inset),
+            panel: c(s.panel),
+            panel_raised: c(s.panel_raised),
+            overlay: c(s.overlay),
+            inset: c(s.inset),
             // --po-surface-menu: var(--po-header)
             menu_bg: header,
             // --po-input falls back to the raised panel.
-            input: c(s.surface_panel_raised),
+            input: c(s.panel_raised),
             text,
             muted,
             subtle,
             text_disabled: c(s.text_disabled),
             text_inverse: c(s.text_inverse),
             // --desktop-sidebar-text-color
-            sidebar_text: mix(muted, text, 0.84),
+            sidebar_text: c(s.sidebar_text),
             // --desktop-titlebar-text-muted
             utility: muted,
             // color-mix(in srgb, var(--po-text-muted) 80%, var(--po-sidebar))
-            sidebar_utility: mix(muted, sidebar, 0.8),
+            sidebar_utility: c(s.sidebar_utility),
             border: c(s.border),
             border_subtle: c(s.border_subtle),
             border_strong: c(s.border_strong),
             divider,
-            shell_divider: alpha(text, 0.10),
+            shell_divider: c(s.shell_divider),
             skeleton: c(s.skeleton_base),
-            sidebar_divider: alpha(text, 0.075),
+            sidebar_divider: c(s.sidebar_divider),
             guide: c(s.tree_guide),
             hover: c(s.hover),
             active: c(s.active),
@@ -1525,8 +1558,8 @@ impl Theme {
             focus_ring: c(s.focus_ring),
             selection,
             // color-mix(in srgb, var(--po-pane-resizer-blue) 55%, var(--po-divider))
-            pane_resizer_hover: mix(resizer, divider, 0.55),
-            pane_resizer_active: resizer,
+            pane_resizer_hover: c(s.pane_resizer_hover),
+            pane_resizer_active: c(s.pane_resizer_active),
             // color-mix(in srgb, var(--po-pane-resizer-blue) 24%, transparent)
             pane_resizer_ring: alpha(resizer, 0.24),
             accent: c(s.accent),
@@ -1541,8 +1574,8 @@ impl Theme {
             brand_blue: rgb(0x4599df),
             shadow: c(s.shadow),
             backdrop: c(s.backdrop),
-            scrollbar_thumb: alpha(scrollbar, 0.76),
-            scrollbar_thumb_hover: alpha(scrollbar_hover, 0.88),
+            scrollbar_thumb: scrollbar,
+            scrollbar_thumb_hover: scrollbar_hover,
             file: FileAccents {
                 default: c(s.file_accent_default),
                 markdown: c(s.file_accent_markdown),
@@ -1558,11 +1591,9 @@ impl Theme {
                 presentation: c(s.file_accent_presentation),
             },
             file_icon_body: c(s.file_icon_body),
-            // Terminals live only in the right sidebar, where layout.css sets
-            // --po-surface-terminal (and so --po-terminal-bg) to the auxiliary surface.
-            terminal_bg: c(s.sidebar),
-            // --po-terminal-fg
-            terminal_fg: mix(text, muted, 0.70),
+            terminal_bg: sidebar,
+            agent_terminal_bg: c(s.surface_terminal),
+            terminal_fg: c(s.terminal_fg),
             terminal_cursor: c(s.terminal_cursor),
             // Unless the theme names its own: the text selection, and that
             // at 55% while inactive (po-theme's rules).
@@ -1598,11 +1629,11 @@ impl Theme {
         self.agent_stage = enabled;
         if enabled {
             self.sidebar = self.agent_sidebar;
+            self.terminal_bg = self.agent_terminal_bg;
             if !self.dark {
                 self.menu_bg = self.panel_raised;
-                self.sidebar_utility = mix(self.muted, self.sidebar, 0.8);
+                self.sidebar_utility = self.agent_sidebar_utility;
             }
-            self.sidebar_divider = alpha(self.text, if self.dark { 0.04 } else { 0.045 });
         }
         self
     }
@@ -1640,11 +1671,11 @@ impl Theme {
     /// Quiet facts beside the content: step lines, counts, timestamps,
     /// captions, pane actions, the account row.
     pub fn ink_tertiary(&self) -> Rgba {
-        alpha(self.subtle, 0.78)
+        self.ink_tertiary
     }
     /// What is barely there: placeholders, inactive actions, separators.
     pub fn ink_faint(&self) -> Rgba {
-        alpha(self.subtle, 0.45)
+        self.ink_faint
     }
 }
 
@@ -1789,6 +1820,43 @@ mod unit_tests {
             }
         }
     }
+    #[test]
+    fn explicit_colours_survive_both_native_and_agent_projection() {
+        for dark in [false, true] {
+            let mode = po_theme::Appearance::from_dark(dark);
+            let neutral = po_theme::Registry::builtin()
+                .family(po_theme::NEUTRAL)
+                .unwrap()
+                .theme(mode)
+                .unwrap();
+            let mut own = po_theme::Overrides::default();
+            let ink = po_theme::Color::from_packed(0xab682855);
+            let accent = po_theme::Color::from_packed(0x26897bff);
+            own.style.sidebar_divider = Some(ink);
+            own.style.shell_divider = Some(accent);
+            own.style.scrollbar_thumb = Some(ink);
+            own.style.scrollbar_thumb_hover = Some(accent);
+            own.style.panel = Some(ink);
+            own.style.surface_terminal = Some(accent);
+            own.style.hover = Some(ink);
+            let entry = own.into_entry(mode, std::convert::identity);
+            let (s, missing) = po_theme::resolve::resolve(&[neutral, &entry], mode);
+            assert!(missing.is_empty());
+            for agent in [false, true] {
+                let view = Theme::from_style(&s, dark).with_agent_stage(agent);
+                assert_eq!(view.sidebar_divider, rgba(ink.packed()));
+                assert_eq!(view.shell_divider, rgba(accent.packed()));
+                assert_eq!(view.scrollbar_thumb, rgba(ink.packed()));
+                assert_eq!(view.scrollbar_thumb_hover, rgba(accent.packed()));
+                assert_eq!(view.panel, rgba(ink.packed()));
+                if agent {
+                    assert_eq!(view.terminal_bg, rgba(accent.packed()));
+                }
+                assert_eq!(view.hover, rgba(ink.packed()));
+            }
+        }
+    }
+
     /// `readTerminalTheme`: a terminal selects with the product's pair, the
     /// text selection and the same at 55% while inactive, unless the theme
     /// names an inactive text selection or a terminal pair of its own.
@@ -1806,7 +1874,15 @@ mod unit_tests {
                 .map(|(name, value)| {
                     let c = parse_color(value);
                     let index = po_theme::tokens::style_index(&name.replace('-', ".")).unwrap();
-                    (index, po_theme::Color { r: c.r, g: c.g, b: c.b, a: c.a })
+                    (
+                        index,
+                        po_theme::Color {
+                            r: c.r,
+                            g: c.g,
+                            b: c.b,
+                            a: c.a,
+                        },
+                    )
                 })
                 .collect();
             let own = po_theme::file::ThemeEntry {
@@ -1816,7 +1892,10 @@ mod unit_tests {
                 markdown: Vec::new(),
                 table: Vec::new(),
             };
-            Theme::from_style(&po_theme::resolve::resolve(&[neutral, &own], appearance).0, false)
+            Theme::from_style(
+                &po_theme::resolve::resolve(&[neutral, &own], appearance).0,
+                false,
+            )
         };
         let near = |a: Rgba, b: Rgba| {
             [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)]
