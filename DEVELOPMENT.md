@@ -186,7 +186,7 @@ Workflow files live in `.github/workflows/`.
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits`, `main` or `release/**` | The fast gate checks architecture, layout and tooling. macOS native checks and LLVM coverage run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
+| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits`, `main` or `release/**` | The fast gate checks architecture, layout and tooling. macOS native checks and workspace tests run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
 | `rust-cross-platform.yml` | Called once by desktop acceptance or dispatched separately | One Windows job and one Linux job run workspace checks, strict Clippy and tests. Windows also runs Host and WebView2 probes. Full runs, standalone runs and PRs labelled `ci:packages` test NSIS and the two Linux distributions. |
 | `rust-editor-gates.yml` | Editor changes, full acceptance or manual dispatch | Measures frame costs for editor changes. During full acceptance the release section measures frames and the editor workflow runs the Markdown fuzz test. |
 | `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch after a successful push run for the same branch and commit | Validates the source receipt. Publishing requires the full plan and both platform builds. |
@@ -197,9 +197,9 @@ Workflow files live in `.github/workflows/`.
 
 Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` and `release/**` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
 
-The full plan adds release compilation, frame budgets, Markdown fuzzing and package installation tests. Re-run a failed job in the same run to reuse successful sections. The Chat and Windows installer jobs validate the test executable against its digest, platform, commit and run before executing it. Their test binaries are retained for three days. If those artifacts expire, rerun the producer first. Coverage and release builds have different compiler inputs and keep separate outputs.
+The full plan adds release compilation, frame budgets, Markdown fuzzing and package installation tests. Re-run a failed job in the same run to reuse successful sections. The Chat and Windows installer jobs validate the test executable against its digest, platform, commit and run before executing it. Their test binaries are retained for three days. If those artifacts expire, rerun the producer first. Workspace tests use plain Cargo with native probes and a separate debug dependency cache.
 
-Only a successful join writes `rust-macos-acceptance`. It compares every section against the fresh source checkout, checks the complete test inventory and verifies coverage. The original thresholds and local `python3 tools/verify.py` entry point still apply.
+Only a successful join writes `rust-macos-acceptance`. It compares every section against the fresh source checkout, checks the complete test inventory and verifies every workspace shard and exact native test. Regular CI, release CI and local `python3 tools/verify.py` skip coverage measurement and thresholds. See [TESTING.md](TESTING.md) for the optional report.
 
 ### Run the checks locally first
 

@@ -34,7 +34,7 @@ Every test file maps deterministically to one of 15 canonical domains declared i
 2. **Never widen visibility solely for tests.** Keep crate-private white-box tests inside their owning crate under the canonical layer module (`unit_tests`, `component_tests`, `integration_tests`) so `pub(crate)` encapsulation holds and Cargo links only one binary per crate.
 3. **Zero bare `#[ignore]`.** Expensive, native-engine, or live-environment tests must use Cargo feature gates (`native-probes`, `live-tests`, `perf-bench`) rather than `#[ignore]`.
 4. **Zero orphan test files.** Every dedicated test module under a crate's `src/` must be mounted by an active `mod` declaration; unreachable test files fail `tools/check-test-layout.py`.
-5. **Production coverage excludes all verification code via AST.** `tools/source-index` automatically strips `#[cfg(test)]`, `test-support`, `dev-capture`, `native-probes`, `live-tests`, `perf-bench`, and `perf-fuzz` spans before computing line/branch coverage against [`fixtures/coverage-baseline.json`](fixtures/coverage-baseline.json).
+5. **Coverage is opt-in.** Default verification and release checks run the workspace tests without instrumentation or percentage thresholds. To measure production coverage separately, install `llvm-tools-preview` and `cargo-llvm-cov` 0.9.1, then run `python3 -B tools/verify-coverage.py`. `tools/source-index` automatically strips `#[cfg(test)]`, `test-support`, `dev-capture`, `native-probes`, `live-tests`, `perf-bench`, and `perf-fuzz` spans before computing line/branch coverage against [`fixtures/coverage-baseline.json`](fixtures/coverage-baseline.json).
 
 ## Common Commands
 

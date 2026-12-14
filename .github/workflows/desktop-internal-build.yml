@@ -70,7 +70,7 @@ jobs:
     name: Build ad-hoc macOS release once
     needs: resolve
     runs-on: macos-15
-    # verify.py runs the whole Rust gate (coverage, clippy, release build,
+    # verify.py runs the whole Rust gate (workspace tests, clippy, release build,
     # editor frame budgets) before packaging.
     timeout-minutes: 240
     permissions:

@@ -53,7 +53,7 @@ CHECKS = [
     ('viewer-pack', [PYTHON, '-B', 'tools/verify-viewer-pack.py'], 'cargo', ()),
     ('filesystem-case-sensitivity', [PYTHON, '-B', 'tools/verify-filesystem-case-sensitivity.py'], 'cargo', ()),
     ('native-editor', [PYTHON, '-B', 'tools/verify-native-editor.py'], 'cargo', ()),
-    ('coverage', [PYTHON, '-B', 'tools/verify-coverage.py'], 'cargo', ()),
+    ('workspace-tests', [PYTHON, '-B', 'tools/workspace_tests.py'], 'cargo', ()),
     ('release', [CARGO, 'build', '--locked', '--release'], 'cargo', ()),
     ('editor-frames', [PYTHON, '-B', 'tools/bench-editor.py', '--check', '--repeat', '3'], 'alone', ()),
 ]
@@ -90,7 +90,7 @@ CARGO_ORDER = [
     'viewer-pack',
     'filesystem-case-sensitivity',
     'native-editor',
-    'coverage',
+    'workspace-tests',
     'release',
 ]
 
@@ -201,10 +201,10 @@ def collect_failed_tests(check_names=None, *, artifacts_dir=None, out_dir=None):
             seen.add(key)
             found.append(key)
 
-    scan_coverage = check_names is None or 'coverage' in check_names
-    cov_dir = artifacts / 'coverage'
-    if scan_coverage and cov_dir.is_dir():
-        receipt_path = cov_dir / 'result.json'
+    scan_workspace = check_names is None or 'workspace-tests' in check_names
+    workspace_dir = artifacts / 'workspace-tests'
+    if scan_workspace and workspace_dir.is_dir():
+        receipt_path = workspace_dir / 'result.json'
         scanned_logs = set()
         if receipt_path.is_file():
             try:
@@ -214,23 +214,23 @@ def collect_failed_tests(check_names=None, *, artifacts_dir=None, out_dir=None):
             for entry in receipt.get('checks', []):
                 if entry.get('passed', True):
                     continue
-                shard = entry.get('name', 'coverage')
+                shard = entry.get('name', 'workspace-tests')
                 if entry.get('package'):
-                    add(f'coverage/{entry["package"]}', shard)
+                    add(f'workspace-tests/{entry["package"]}', shard)
                     continue
                 if entry.get('failedTests'):
                     for test_name in entry['failedTests']:
-                        add(f'coverage/{shard}', test_name)
-                shard_log = cov_dir / f'{shard}.log'
+                        add(f'workspace-tests/{shard}', test_name)
+                shard_log = workspace_dir / f'{shard}.log'
                 if shard_log.is_file():
                     scanned_logs.add(shard_log.name)
                     for test_name in _extract_failed_from_log(shard_log.read_text(errors='replace')):
-                        add(f'coverage/{shard}', test_name)
-        for log_path in sorted(cov_dir.glob('*.log')):
+                        add(f'workspace-tests/{shard}', test_name)
+        for log_path in sorted(workspace_dir.glob('*.log')):
             if log_path.name in scanned_logs:
                 continue
             for test_name in _extract_failed_from_log(log_path.read_text(errors='replace')):
-                add(f'coverage/{log_path.stem}', test_name)
+                add(f'workspace-tests/{log_path.stem}', test_name)
 
     if check_names is None:
         log_names = [p.stem for p in sorted(out.glob('*.log'))] if out.is_dir() else []
@@ -241,7 +241,7 @@ def collect_failed_tests(check_names=None, *, artifacts_dir=None, out_dir=None):
         if not log_path.is_file():
             continue
         for test_name in _extract_failed_from_log(log_path.read_text(errors='replace')):
-            if name == 'coverage' and any(src.startswith('coverage/') and t == test_name for src, t in found):
+            if name == 'workspace-tests' and any(src.startswith('workspace-tests/') and t == test_name for src, t in found):
                 continue
             add(name, test_name)
     return found

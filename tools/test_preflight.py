@@ -1,6 +1,7 @@
 import json
 import unittest
-from preflight import LLVM_COV, ROOT, RUST, steps
+from unittest.mock import patch
+from preflight import Environment, ROOT, RUST, steps
 from release.identity import release_identity
 
 WORKFLOWS = ROOT / '.github/workflows'
@@ -15,10 +16,22 @@ class PreflightMatchesTheRunners(unittest.TestCase):
         workflow = (WORKFLOWS / 'rust-tests.yml').read_text()
         self.assertIn('tools/verify.py', workflow)
         self.assertIn(f'rustup toolchain install {RUST} ', workflow)
-        self.assertIn(f'cargo-llvm-cov --version {LLVM_COV} ', workflow)
+        self.assertNotIn('coverage', workflow)
+        self.assertNotIn('llvm-cov', workflow)
+        self.assertNotIn('llvm-tools', workflow)
+        self.assertIn('sections=["native","workspace","release"]', workflow)
+        self.assertIn('sections=["native","workspace"]', workflow)
         # The Node.js whose ICU recorded the number-format oracle.
         self.assertIn('node-version: 22.22.3', workflow)
         self.assertIn('tools/requirements-verification.txt', workflow)
+
+    def test_preflight_needs_no_coverage_driver(self):
+        oracle = json.loads((ROOT / 'fixtures/ui/number-format-oracle.json').read_text())
+        env = Environment(setup=True)
+        with patch('preflight.output', side_effect=[f'rustc {RUST}', oracle['icu']]), patch.object(env, 'run') as run:
+            env.toolchain()
+        self.assertEqual(env.problems, [])
+        run.assert_not_called()
 
     def test_dry_run_resolves_a_valid_internal_identity(self):
         command = next(cmd for _, cmd, _ in steps(1) if 'tools/release/package-macos.py' in cmd)
