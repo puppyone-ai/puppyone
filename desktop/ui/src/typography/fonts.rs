@@ -309,8 +309,10 @@ pub const EMOJI: [&str; 3] = ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color
 
 /// CSS `:lang(range)`: the tag itself or any subtag extension of it.
 fn lang_matches(locale: &str, range: &str) -> bool {
-    let (locale, range) = (locale.to_ascii_lowercase(), range.to_ascii_lowercase());
-    locale == range || locale.starts_with(&format!("{range}-"))
+    let Some((prefix, rest)) = locale.split_at_checked(range.len()) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(range) && (rest.is_empty() || rest.starts_with('-'))
 }
 
 /// `--po-font-locale-{sans,serif,mono}` for the content language.
@@ -619,6 +621,15 @@ mod unit_tests {
             serde_json::from_str::<Selection>("{}").unwrap(),
             Selection::default()
         );
+    }
+
+    #[test]
+    fn locale_matching_respects_case_and_subtag_boundaries() {
+        assert!(lang_matches("ZH-hAnS-cn", "zh-Hans"));
+        assert!(lang_matches("JA", "ja"));
+        assert!(!lang_matches("java", "ja"));
+        assert!(!lang_matches("zh", "zh-Hans"));
+        assert!(!lang_matches("中文", "zh"));
     }
 
     #[test]
