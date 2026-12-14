@@ -6,19 +6,19 @@
 //! repository's code. Run explicitly:
 //!
 //! ```text
-//! cargo test -p po-workspace --features test-support -- hosts::acceptance --ignored --nocapture
+//! cargo test -p po-workspace --features live-tests -- two_computers_share_a_folder_through_the_real_cloud
 //! ```
 //!
 //! Needs `ACCEPT_ACCOUNT_FILE` (`{"email","password"}`) and
 //! `ACCEPT_SUPABASE_FILE` (`{"SUPABASE_URL","SUPABASE_ANON_KEY"}`); the API is
-//! `ACCEPT_API` (qubits by default). The device it registers is removed at
+//! `ACCEPT_API` (qubits by default). The devices it registers are removed at
 //! the end.
 #![cfg(test)]
 use super::{
     connector::State,
     exec::Mechanism,
     git::GitRequest,
-    identity::{KeyStore, MemoryKeys},
+    identity::{DeviceIdentity, KeyStore, MemoryKeys, Owner},
     lines::HostError,
     protocol::Request,
     registry::Execution,
@@ -81,17 +81,21 @@ impl Account {
             http,
         }
     }
-    async fn call(
+    async fn call_with_headers(
         &self,
         method: &str,
         route: &str,
         body: Option<Value>,
+        headers: &[(String, String)],
     ) -> Result<Value, (u16, String)> {
         let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut request = self
             .http
             .request(method, format!("{}{route}", self.api))
             .bearer_auth(&self.token);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -110,7 +114,16 @@ impl Account {
         route: &str,
         body: Option<Value>,
     ) -> Result<Value, (u16, String)> {
-        let call = self.call(method, route, body);
+        self.blocking_with_headers(method, route, body, &[])
+    }
+    fn blocking_with_headers(
+        &self,
+        method: &str,
+        route: &str,
+        body: Option<Value>,
+        headers: &[(String, String)],
+    ) -> Result<Value, (u16, String)> {
+        let call = self.call_with_headers(method, route, body, headers);
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => tokio::task::block_in_place(|| handle.block_on(call)),
             Err(_) => runtime().block_on(call),
@@ -134,11 +147,83 @@ impl Person for App {
             .map_err(|(status, text)| format!("{status} {text}"))
     }
 }
-/// Computer B's access side, as the App's broker would do it.
-struct Access(Arc<Account>);
+/// Computer B has its own disposable device, as required by the certificate
+/// and tunnel endpoints. Keep its key in memory, away from the OS keychain.
+struct Access {
+    account: Arc<Account>,
+    identity: DeviceIdentity,
+    owner: Owner,
+}
+
+struct TestDevice {
+    account: Arc<Account>,
+    device_id: String,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for TestDevice {
+    fn drop(&mut self) {
+        let path = format!("/hosts/devices/{}", self.device_id);
+        if self.account.blocking("DELETE", &path, None).is_err() {
+            eprintln!("Access device {} cleanup failed", self.device_id);
+            assert!(std::thread::panicking(), "access device cleanup failed");
+        }
+    }
+}
+
+impl Access {
+    fn registered() -> (Self, TestDevice) {
+        // Revoking a device retires its session. Each computer signs in separately.
+        let account = Arc::new(Account::sign_in());
+        let directory = tempfile::tempdir().unwrap();
+        let identity = DeviceIdentity::new(
+            directory.path().join("access.json"),
+            Box::new(MemoryKeys::default()),
+            &account.api,
+        );
+        let owner = identity
+            .register(&account.user, |public_key| {
+                let registration = account
+                    .blocking(
+                        "POST",
+                        "/hosts/devices",
+                        Some(json!({
+                            "name": "Rust acceptance B",
+                            "public_key": public_key,
+                            "platform": super::service::platform(),
+                        })),
+                    )
+                    .map_err(|(status, _)| format!("register access device: HTTP {status}"))?;
+                registration["device_id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "missing access device id".to_owned())
+            })
+            .unwrap();
+        let guard = TestDevice {
+            account: account.clone(),
+            device_id: owner.device_id.clone(),
+            _directory: directory,
+        };
+        (
+            Self {
+                account,
+                identity,
+                owner,
+            },
+            guard,
+        )
+    }
+    fn headers(&self, scope: &str, target: &str) -> Vec<(String, String)> {
+        self.identity
+            .caller_proof_headers(&self.owner, scope, target)
+            .unwrap()
+    }
+}
+
 impl Cloud for Access {
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
-        self.0
+        self.account
             .blocking("DELETE", &format!("/hosts/devices/{device}"), None)
             .map_err(|(s, _)| HostError {
                 status: s,
@@ -146,7 +231,7 @@ impl Cloud for Access {
             })
     }
     fn catalog(&self) -> Result<Value, HostError> {
-        self.0
+        self.account
             .blocking("GET", "/hosts", None)
             .map_err(|(s, _)| HostError {
                 status: s,
@@ -154,22 +239,22 @@ impl Cloud for Access {
             })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
-        self.0
-            .blocking(
+        let path = format!("/hosts/devices/{device}/ssh-certificate");
+        let headers = self.headers("ssh-certificate", device);
+        self.account
+            .blocking_with_headers(
                 "POST",
-                &format!("/hosts/devices/{device}/ssh-certificate"),
+                &path,
                 Some(json!({"public_key": public_key})),
+                &headers,
             )
-            .map_err(|(s, text)| {
-                eprintln!("certificate refused: {s} {text}");
-                HostError {
-                    status: s,
-                    ..HostError::new("folder_unavailable")
-                }
+            .map_err(|(status, _)| HostError {
+                status,
+                ..HostError::new("folder_unavailable")
             })
     }
     fn origin(&self) -> url::Url {
-        let api = url::Url::parse(&self.0.api).unwrap();
+        let api = url::Url::parse(&self.account.api).unwrap();
         url::Url::parse(&api.origin().ascii_serialization()).unwrap()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
@@ -177,8 +262,25 @@ impl Cloud for Access {
         let mut request = url.as_str().into_client_request().unwrap();
         request.headers_mut().insert(
             "Sec-WebSocket-Protocol",
-            HeaderValue::from_str(&format!("version.v1, version.bearer.{}", self.0.token)).unwrap(),
+            HeaderValue::from_str(&format!(
+                "version.v1, version.bearer.{}",
+                self.account.token
+            ))
+            .unwrap(),
         );
+        let folder = url
+            .path()
+            .strip_prefix("/api/v1/hosts/folders/")
+            .and_then(|suffix| suffix.strip_suffix("/tunnel"))
+            .expect("tunnel folder");
+        for (name, value) in self.headers("tunnel", folder) {
+            let name =
+                tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(name.as_bytes())
+                    .unwrap();
+            request
+                .headers_mut()
+                .insert(name, HeaderValue::from_str(&value).unwrap());
+        }
         let connect = tokio_tungstenite::connect_async(request);
         let connected = match tokio::runtime::Handle::try_current() {
             Ok(handle) => tokio::task::block_in_place(|| handle.block_on(connect)),
@@ -268,7 +370,8 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         });
         step("A online", started);
         // Computer B: the access side.
-        let hosts = Hosts::new(Arc::new(Access(account.clone())));
+        let (access, _device) = Access::registered();
+        let hosts = Hosts::new(Arc::new(access));
         let devices = runtime().block_on(hosts.catalog()).unwrap();
         let device = devices
             .iter()
@@ -448,8 +551,8 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
 #[test]
 fn a_folder_a_typescript_host_shares_opens_here() {
     let folder = std::env::var("ACCEPT_INTEROP_FOLDER").expect("the TypeScript host's folder id");
-    let account = Arc::new(Account::sign_in());
-    let hosts = Hosts::new(Arc::new(Access(account)));
+    let (access, _device) = Access::registered();
+    let hosts = Hosts::new(Arc::new(access));
     let request = |request: Request| runtime().block_on(hosts.request(&folder, &request));
     let read = request(Request::Read {
         path: "note.md".into(),
