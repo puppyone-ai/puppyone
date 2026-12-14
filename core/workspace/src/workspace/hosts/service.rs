@@ -6,6 +6,7 @@
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the host.
 use super::{
+    access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
     exec::{FolderSandbox, Mechanism},
     git::{GitService, SandboxedGit},
@@ -157,6 +158,7 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
+    supported: FolderAccess,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
     /// `status` and `revoked`, for whoever watches the host.
@@ -186,6 +188,27 @@ impl HostService {
         keys: Keys,
         sandbox: Option<Mechanism>,
     ) -> Arc<Self> {
+        let supported = FolderAccess::personal(true, sandbox.is_some());
+        Self::with_access(
+            dir,
+            app_data,
+            app_version,
+            gateways,
+            keys,
+            sandbox,
+            supported,
+        )
+    }
+
+    pub(super) fn with_access(
+        dir: PathBuf,
+        app_data: Vec<PathBuf>,
+        app_version: &str,
+        gateways: Option<Gateways>,
+        keys: Keys,
+        sandbox: Option<Mechanism>,
+        supported: FolderAccess,
+    ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox =
                 FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
@@ -204,6 +227,7 @@ impl HostService {
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
+            supported,
             channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
@@ -367,6 +391,9 @@ impl HostService {
             let _ = self.save(|s| s.active = None);
         }
         *services.owner.lock().unwrap() = None;
+        if let Some(ssh) = services.ssh.lock().unwrap().take() {
+            ssh.close_all();
+        }
         let roots = services.registry.forget_device(owner);
         services.identity.forget(owner);
         self.emit(
@@ -400,6 +427,7 @@ impl HostService {
             }),
             services.authorities.clone(),
             Arc::new(Shared {
+                supported: self.supported,
                 registry: services.registry.clone(),
                 owner: services.owner.clone(),
             }),
@@ -450,6 +478,9 @@ impl HostService {
         if current.as_ref().map(|s| &s.deployment) != Some(&deployment) {
             if let Some(previous) = current {
                 previous.connector.stop();
+                if let Some(ssh) = previous.ssh.lock().unwrap().take() {
+                    ssh.close_all();
+                }
             }
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
@@ -484,6 +515,7 @@ impl HostService {
                 .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
+            "supported": self.supported,
             "sandbox": self.sandbox.as_ref().and_then(|s| s.mechanism.as_ref()).map(|m| m.name()),
         });
         if folders {
@@ -578,6 +610,9 @@ impl HostService {
             account_id: session.user_id,
             device_id: device.to_owned(),
         };
+        if !self.supported.read || (writable && !self.supported.write) {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let (folder, root) =
             services
                 .registry
@@ -604,6 +639,9 @@ impl HostService {
         writable: bool,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if writable && !self.supported.write {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let changed = services
             .registry
             .set_access(owner, folder, name, writable)?;
@@ -619,6 +657,9 @@ impl HostService {
         execution: Execution,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if !self.supported.permits_execution(execution) {
+            return Err("sandbox_unavailable".into());
+        }
         services.registry.set_execution(owner, folder, execution)?;
         self.enforce(&services, folder);
         Ok(true)
@@ -633,6 +674,9 @@ impl HostService {
             device_id: device.to_owned(),
         };
         let removed = services.registry.remove(&owner, folder, || {
+            // Local denial is durable now. Interrupt guests before waiting
+            // for a possibly offline control plane.
+            self.enforce(&services, folder);
             person
                 .api(
                     "DELETE",
@@ -641,7 +685,6 @@ impl HostService {
                 )
                 .map(|_| ())
         });
-        self.enforce(&services, folder);
         if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
             services.connector.stop();
         }
@@ -654,6 +697,9 @@ impl HostService {
         let services = self.services()?;
         if self.sharing().active.as_ref() != Some(owner) {
             services.connector.stop();
+            if let Some(ssh) = services.ssh.lock().unwrap().take() {
+                ssh.close_all();
+            }
             self.save(|s| s.active = Some(owner.clone()))?;
         }
         if self.sharing().paused {
@@ -862,7 +908,15 @@ mod integration_tests {
                 Box::new(Same(shared)) as Box<dyn KeyStore>
             })
         };
-        let host = HostService::new(temp.path().join("host"), vec![], "0.4.0", None, keys, None);
+        let gateways: Gateways = Arc::new(|_| Arc::new(Unreachable));
+        let host = HostService::new(
+            temp.path().join("host"),
+            vec![],
+            "0.4.0",
+            Some(gateways),
+            keys,
+            None,
+        );
         assert!(
             host.identity_register("Mac", "darwin").is_err(),
             "not configured"
@@ -893,12 +947,14 @@ mod integration_tests {
         assert_eq!(status["paused"], true);
         assert_eq!(status["folders"][0]["folderId"], folder.as_str());
         assert_eq!(status["folders"][0]["execution"]["terminal"], false);
-        host.call(
+        assert_eq!(status["supported"]["write"], true);
+        assert_eq!(status["supported"]["execution"]["terminal"], false);
+        let denied = host.call(
             "registrySetExecution",
             &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-        )
-        .unwrap();
-        assert_eq!(host.status()["folders"][0]["execution"]["terminal"], true);
+        ).unwrap_err();
+        assert_eq!(denied, "sandbox_unavailable");
+        assert_eq!(host.status()["folders"][0]["execution"]["terminal"], false);
         assert_eq!(
             host.call(
                 "registryRemove",

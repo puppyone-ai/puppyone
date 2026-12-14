@@ -47,6 +47,9 @@ pub struct HostProcessOptions {
     /// Whether the release gate ([`super::AVAILABLE`]) decides: the desktop's
     /// Host obeys it; a headless Host is started on purpose.
     pub gated: bool,
+    /// Only the cloud owner's execution mode can serve Agent requests without
+    /// a guest sandbox. Independent of feature rollout and headless startup.
+    pub cloud_owner: bool,
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
     pub started: Option<HostStartedCallback>,
@@ -65,6 +68,7 @@ impl Default for HostProcessOptions {
             deployment: None,
             gateways: None,
             gated: true,
+            cloud_owner: false,
             started: None,
             stop_on_signals: false,
         }
@@ -93,13 +97,23 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         if probe.is_ok() {
             return 0;
         }
-        let host = HostService::new(
+        let sandbox = Mechanism::detect();
+        let supported = super::access::FolderAccess::for_host(
+            crate::platform::capabilities::Capabilities::probe()
+                .host_sharing
+                .is_available(),
+            sandbox.is_some(),
+            options.cloud_owner,
+            options.channel1.is_some(),
+        );
+        let host = HostService::with_access(
             dir.clone(),
             vec![app_data.to_path_buf()],
             app_version,
             options.gateways,
             options.keys,
-            Mechanism::detect(),
+            sandbox,
+            supported,
         );
         host.set_sharing_available(sharing);
         if let Some(executor) = options.channel1 {
@@ -196,48 +210,125 @@ pub fn launch_agent(program: &Path) -> String {
         xml(&program.to_string_lossy())
     )
 }
-/// The login entry of this installation.
+/// Login entries are constructed for one installation. Never remove or
+/// replace a different installation's entry from this application's settings.
 pub struct Autostart {
-    pub entry: Option<PathBuf>,
-    pub contents: String,
+    entry: Option<PathBuf>,
+    contents: String,
+    windows: bool,
 }
 impl Autostart {
     pub fn new(home: &Path, program: &Path) -> Self {
         use crate::platform::conventions::{Conventions, StartAtLoginMechanism};
-        let entry = match Conventions::current().start_at_login_mechanism {
-            StartAtLoginMechanism::LaunchAgent => Some(
+        match Conventions::current().start_at_login_mechanism {
+            StartAtLoginMechanism::LaunchAgent => Self::mac(home, program),
+            StartAtLoginMechanism::Xdg => {
+                let config = std::env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_absolute())
+                    .unwrap_or_else(|| home.join(".config"));
+                Self::xdg(&config, program)
+            }
+            StartAtLoginMechanism::WindowsRun => Self::windows(program),
+            StartAtLoginMechanism::Unsupported => Self::unsupported(),
+        }
+    }
+
+    fn unsupported() -> Self {
+        Self {
+            entry: None,
+            contents: String::new(),
+            windows: false,
+        }
+    }
+
+    fn mac(home: &Path, program: &Path) -> Self {
+        Self {
+            entry: Some(
                 home.join("Library/LaunchAgents")
                     .join(format!("{LAUNCH_AGENT_LABEL}.plist")),
             ),
-            StartAtLoginMechanism::Unsupported => None,
-        };
-        Self {
-            entry,
             contents: launch_agent(program),
+            windows: false,
         }
     }
-    pub fn supported(&self) -> bool {
-        self.entry.is_some()
+
+    fn xdg(config: &Path, program: &Path) -> Self {
+        let Some(path) = program
+            .to_str()
+            .filter(|p| p.starts_with('/') && !p.chars().any(char::is_control))
+        else {
+            return Self::unsupported();
+        };
+        // Exec quoting precedes the desktop entry's string escaping.
+        let mut escaped = String::new();
+        for c in path.chars() {
+            match c {
+                '%' => escaped.push('%'),
+                '"' | '`' | '$' | '\\' => escaped.push_str("\\\\"),
+                _ => {}
+            }
+            if c == '\\' {
+                escaped.push_str("\\\\");
+            } else {
+                escaped.push(c);
+            }
+        }
+        Self {
+            entry: Some(
+                config
+                    .join("autostart")
+                    .join(format!("{LAUNCH_AGENT_LABEL}.desktop")),
+            ),
+            contents: format!(
+                "[Desktop Entry]\nType=Application\nName=PuppyOne Host\nExec=\"{escaped}\" {HOST_ARGUMENT}\nTerminal=false\n"
+            ),
+            windows: false,
+        }
     }
-    /// On only when the entry is this installation's, unchanged.
+
+    fn windows(program: &Path) -> Self {
+        let Some(path) = program
+            .to_str()
+            .filter(|p| !p.contains('"') && !p.chars().any(char::is_control))
+        else {
+            return Self::unsupported();
+        };
+        let contents = format!("\"{path}\" {HOST_ARGUMENT}");
+        if contents.encode_utf16().count() >= 260 {
+            return Self::unsupported();
+        }
+        Self {
+            entry: None,
+            contents,
+            windows: true,
+        }
+    }
+
+    pub fn supported(&self) -> bool {
+        self.entry.is_some() || self.windows
+    }
+
     pub fn enabled(&self) -> bool {
+        if self.windows {
+            return crate::platform::host_login::enabled(&self.contents);
+        }
         self.entry
             .as_ref()
             .and_then(|e| std::fs::read_to_string(e).ok())
             .is_some_and(|text| text == self.contents)
     }
-    /// Turning it off only removes the login entry; a running host keeps
-    /// sharing until it is stopped from the App.
+
     pub fn set(&self, on: bool) -> bool {
+        if self.windows {
+            return crate::platform::host_login::set(&self.contents, on);
+        }
         let Some(entry) = &self.entry else {
             return false;
         };
-        if on {
-            if let Some(dir) = entry.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(entry, &self.contents);
-        } else {
+        if on && !entry.exists() {
+            let _ = super::identity::save_private(entry, self.contents.as_bytes());
+        } else if !on && self.enabled() {
             let _ = std::fs::remove_file(entry);
         }
         self.enabled()
@@ -251,7 +342,7 @@ mod integration_tests {
     #[test]
     fn the_login_entry_runs_this_program_as_the_host() {
         let temp = tempfile::tempdir().unwrap();
-        let start = Autostart::new(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
+        let start = Autostart::mac(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
         let plist = &start.contents;
         assert!(plist.contains("<string>--puppyone-host</string>"));
         assert!(plist.contains("Puppy &lt;One&gt;"));
@@ -262,6 +353,30 @@ mod integration_tests {
             assert!(!start.set(false));
         }
         assert_eq!(state_dir(Path::new("/d")), Path::new("/d/host-service"));
+    }
+
+    #[test]
+    fn desktop_login_entries_quote_paths_and_preserve_other_installations() {
+        let temp = tempfile::tempdir().unwrap();
+        let linux = Autostart::xdg(temp.path(), Path::new("/opt/Puppy One/100%/app"));
+        assert!(
+            linux
+                .contents
+                .contains(r#"Exec="/opt/Puppy One/100%%/app" --puppyone-host"#)
+        );
+        assert!(linux.set(true));
+        let other = Autostart::xdg(temp.path(), Path::new("/other/app"));
+        assert!(!other.set(false));
+        assert!(!other.set(true));
+        assert!(linux.enabled());
+        assert!(!linux.set(false));
+        assert!(!Autostart::xdg(temp.path(), Path::new("/bin/foo\nBar")).supported());
+        let win = Autostart::windows(Path::new(r"C:\Program Files\PuppyOne\App.exe"));
+        assert_eq!(
+            win.contents,
+            r#""C:\Program Files\PuppyOne\App.exe" --puppyone-host"#
+        );
+        assert!(!Autostart::windows(Path::new("bad\"path")).supported());
     }
 
     fn memory_keys() -> super::super::service::Keys {

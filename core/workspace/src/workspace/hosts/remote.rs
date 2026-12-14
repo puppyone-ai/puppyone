@@ -87,16 +87,39 @@ impl Device {
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
+
+    /// Resolve once for the file tree, tools and Agent. Explicit requests never
+    /// drift to a sibling folder when an earlier grant disappears.
+    pub fn resolve_folder(&self, requested: Option<&str>, need: Capability) -> Option<&Folder> {
+        if !self.online || self.state != "active" {
+            return None;
+        }
+        let mut eligible = self
+            .folders
+            .iter()
+            .filter(|f| f.state == "active" && f.access().allows(need));
+        match requested {
+            Some(id) => eligible.find(|f| !id.is_empty() && f.id.eq_ignore_ascii_case(id)),
+            None => eligible
+                .clone()
+                .find(|f| f.access().execution.agent)
+                .or_else(|| eligible.next()),
+        }
+    }
 }
+
 impl Folder {
+    pub fn access(&self) -> super::access::FolderAccess {
+        super::access::FolderAccess::from_grants(&self.capabilities)
+    }
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
     pub fn writable(&self) -> bool {
-        self.capabilities.contains(&Capability::Write)
+        self.access().write
     }
     pub fn agent(&self) -> bool {
-        self.capabilities.contains(&Capability::Agent)
+        self.access().execution.agent
     }
 }
 /// The catalog's computers with valid identities; names are display text.
@@ -366,6 +389,9 @@ type Slot = Arc<tokio::sync::Mutex<Option<SlotEntry>>>;
 pub struct Hosts {
     cloud: Arc<dyn Cloud>,
     slots: Mutex<HashMap<String, Slot>>,
+    // Folder UUIDs are immutable within a deployment and account. Keep the
+    // binding across tunnel eviction, for both the file and Agent channels.
+    devices_by_folder: Mutex<HashMap<String, String>>,
     retry_delays: Vec<Duration>,
 }
 impl Hosts {
@@ -373,6 +399,7 @@ impl Hosts {
         let hosts = Arc::new(Self {
             cloud,
             slots: Mutex::default(),
+            devices_by_folder: Mutex::default(),
             retry_delays: vec![Duration::from_millis(250), Duration::from_secs(1)],
         });
         Self::spawn_idle_reaper(Arc::downgrade(&hosts));
@@ -442,15 +469,41 @@ impl Hosts {
             .await
             .map(|_| ())
     }
+    /// Bind the exact target before passing a folder-only handle to a client.
+    /// A new login uses a new pool. Reconnection must never change devices.
+    pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), HostError> {
+        if !uuid(device) || !uuid(folder) {
+            return Err(HostError::new("invalid_request"));
+        }
+        let mut bindings = self.devices_by_folder.lock().unwrap();
+        let owner = bindings
+            .entry(folder.to_ascii_lowercase())
+            .or_insert_with(|| device.to_ascii_lowercase());
+        if !owner.eq_ignore_ascii_case(device) {
+            return Err(HostError::new("folder_unavailable"));
+        }
+        Ok(())
+    }
+
     async fn connect(&self, folder: &str) -> Result<Access, HostError> {
         let devices = self.catalog().await?;
-        let device = devices
+        let mut owners = devices
             .iter()
-            .find(|d| d.folders.iter().any(|f| f.id == folder))
+            .filter(|d| d.folders.iter().any(|f| f.id == folder));
+        let device = owners
+            .next()
             .ok_or_else(|| HostError::new("folder_unavailable"))?;
         if !device.online {
             return Err(HostError::new("device_offline"));
         }
+        if owners.next().is_some()
+            || device
+                .resolve_folder(Some(folder), Capability::Read)
+                .is_none()
+        {
+            return Err(HostError::new("folder_unavailable"));
+        }
+        self.bind_folder(&device.id, folder)?;
         let key = new_key();
         let (id, line) = (device.id.clone(), public_line(&key));
         let issued = self
@@ -609,6 +662,27 @@ impl Hosts {
 mod integration_tests {
     use super::super::testing::{FOLDER, fake};
     use super::*;
+
+    #[test]
+    fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
+        use super::super::testing::DEVICE;
+        let other = "81470e89-f28e-46de-a978-60e7b9938c64";
+        let temp = tempfile::tempdir().unwrap();
+        let cloud = fake(temp.path().to_owned());
+        let hosts = Hosts::new(cloud.clone());
+        hosts.bind_folder(other, FOLDER).unwrap();
+        hosts
+            .bind_folder(&other.to_uppercase(), &FOLDER.to_uppercase())
+            .unwrap();
+        assert!(hosts.bind_folder(DEVICE, FOLDER).is_err());
+        assert!(runtime().block_on(hosts.access(FOLDER)).is_err());
+        assert!(cloud.tunnels.lock().unwrap().is_empty());
+        let fresh = Hosts::new(cloud);
+        runtime().block_on(fresh.access(FOLDER)).unwrap();
+        assert!(fresh.bind_folder(other, FOLDER).is_err());
+        fresh.close(FOLDER);
+        assert!(fresh.bind_folder(other, FOLDER).is_err());
+    }
 
     /// Opening a folder on another computer end to end, in memory: catalog,
     /// certificate, tunnel and SSH; one connection serves every request, and

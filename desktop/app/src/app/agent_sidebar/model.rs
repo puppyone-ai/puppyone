@@ -228,12 +228,7 @@ impl AgentSidebar {
                     let feed_dev = feed.and_then(|f| f.device(&dev_id));
                     let online = feed_dev.map(|d| d.online).unwrap_or(dev.online);
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
-                    let can_chat = online
-                        && !dev.paused()
-                        && dev
-                            .folders
-                            .iter()
-                            .any(|f| f.state == "active" && !f.paused() && f.agent());
+                    let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
                     let machine = Machine::Remote(dev_id.clone());
                     let name = if dev.name.trim().is_empty() {
                         tr("hosts.settings.others").to_owned()

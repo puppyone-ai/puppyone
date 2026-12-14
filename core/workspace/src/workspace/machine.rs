@@ -42,6 +42,61 @@ pub enum MachineId {
     Remote(String),
 }
 
+/// Navigation identity shared by the Agent and file channels. Account,
+/// deployment and operation grants stay on the admitted provider lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceTarget {
+    Local(PathBuf),
+    Cloud(String),
+    Remote {
+        device_id: String,
+        folder_id: String,
+    },
+}
+
+impl WorkspaceTarget {
+    pub fn cloud_project(&self) -> Option<&str> {
+        match self {
+            Self::Cloud(id) => Some(id.as_str()),
+            Self::Local(_) | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn local_root(&self) -> Option<&Path> {
+        match self {
+            Self::Local(path) => Some(path.as_path()),
+            Self::Cloud(_) | Self::Remote { .. } => None,
+        }
+    }
+
+    pub fn remote_target(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Remote {
+                device_id,
+                folder_id,
+            } => Some((device_id.as_str(), folder_id.as_str())),
+            Self::Local(_) | Self::Cloud(_) => None,
+        }
+    }
+
+    /// UUID spelling is case-insensitive. A device alone cannot identify a folder.
+    pub fn matches_remote(&self, device: &str, folder: &str) -> bool {
+        !device.is_empty()
+            && !folder.is_empty()
+            && self.remote_target().is_some_and(|(d, f)| {
+                d.eq_ignore_ascii_case(device) && f.eq_ignore_ascii_case(folder)
+            })
+    }
+
+    pub fn machine(&self) -> MachineId {
+        match self {
+            Self::Local(_) => MachineId::Local,
+            Self::Cloud(id) => MachineId::cloud(id.clone()),
+            Self::Remote { device_id, .. } => MachineId::remote(device_id.clone()),
+        }
+    }
+}
+
 /// Product-level category of a [`MachineId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MachineKind {

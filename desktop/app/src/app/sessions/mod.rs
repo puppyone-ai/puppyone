@@ -64,25 +64,18 @@ use std::{
     sync::mpsc,
 };
 
-/// The Machine (and optional local folder / remote shared folder) of the
-/// session that just came to the front in ADE View, so the right ContextDrawer
-/// follows passively.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app) enum ActivationTarget {
-    Local(Option<PathBuf>),
-    Cloud(String),
-    Remote {
-        device_id: String,
-        folder_id: Option<String>,
-    },
-}
+use crate::workspace::machine::WorkspaceTarget;
+
+/// The same thread ID on a different machine or in another folder is unrelated.
+type RemoteSessionKey = (String, String, String);
 
 /// What the store tells the window.
 pub(in crate::app) enum SessionsEvent {
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
     Activated {
-        target: ActivationTarget,
+        /// Only a local session with no chosen folder may leave this unset.
+        target: Option<WorkspaceTarget>,
         card_id: Option<String>,
         is_draft: bool,
     },
@@ -143,11 +136,14 @@ pub(in crate::app) struct Sessions {
     /// Monotonic navigation epoch incremented on every user card activation so
     /// late completions never steal `shown` or wake an abandoned Cloud Card.
     nav_generation: u64,
-    /// Latest coarse P3 status per remote `(device_id_lower, remote_session_id)`.
+    /// Non-owning reference to the file channel. Only its admitted identity
+    /// is used to select the corresponding remote conversation.
+    workspace: std::sync::Weak<crate::workspace::Workspace>,
+    /// Latest status for the original device, folder and thread.
     remote_states:
-        HashMap<(String, String), crate::workspace::hosts::status_client::RemoteSessionState>,
+        HashMap<RemoteSessionKey, crate::workspace::hosts::status_client::RemoteSessionState>,
     /// Unread markers for remote sessions (`Finished` while not shown).
-    remote_unread: HashSet<(String, String)>,
+    remote_unread: HashSet<RemoteSessionKey>,
     /// Cloud Machine looks being saved in the cloud, and their retry clock.
     appearance_outbox: appearance_sync::AppearanceOutbox,
     /// Dev captures: sessions shown as running, waiting or unread.
@@ -236,6 +232,7 @@ impl Sessions {
             focus: HashMap::new(),
             pending_cloud_card: None,
             nav_generation: 0,
+            workspace: Default::default(),
             remote_states: HashMap::new(),
             remote_unread: HashSet::new(),
             appearance_outbox: Default::default(),
@@ -259,7 +256,11 @@ impl Sessions {
             active_devices.insert(dev_id.to_lowercase());
             let entries: Vec<_> = dev.sessions.values().cloned().collect();
             for entry in &entries {
-                let key = (dev_id.to_lowercase(), entry.session_id.clone());
+                let key = (
+                    dev_id.to_lowercase(),
+                    entry.folder_id.to_lowercase(),
+                    entry.session_id.clone(),
+                );
                 next_states.insert(key.clone(), entry.state);
                 if store.is_unread(dev_id, &entry.session_id) {
                     next_unread.insert(key);
@@ -588,7 +589,7 @@ impl Sessions {
                 .update(cx, |w, cx| w.set_pending_card(None, cx));
             self.new_hosted_team_chat(Some(&project_id), window, cx);
             cx.emit(SessionsEvent::Activated {
-                target: ActivationTarget::Cloud(project_id),
+                target: Some(WorkspaceTarget::Cloud(project_id)),
                 card_id: self.shown.clone(),
                 is_draft: true,
             });
@@ -771,7 +772,11 @@ impl Sessions {
         let device = front.remote_device.as_deref()?;
         let thread = front.thread_id()?;
         self.remote_states
-            .get(&(device.to_lowercase(), thread.to_owned()))
+            .get(&(
+                device.to_lowercase(),
+                front.remote_folder.as_ref()?.to_lowercase(),
+                thread.to_owned(),
+            ))
             .copied()
     }
 
@@ -794,7 +799,11 @@ impl Sessions {
         let s = self.library.session(session)?;
         let device = s.remote_device.as_deref()?;
         let thread = s.thread_id()?;
-        let key = (device.to_lowercase(), thread.to_owned());
+        let key = (
+            device.to_lowercase(),
+            s.remote_folder.as_ref()?.to_lowercase(),
+            thread.to_owned(),
+        );
         use crate::workspace::hosts::status_client::RemoteSessionState;
         match self.remote_states.get(&key).copied() {
             Some(RemoteSessionState::NeedsApproval | RemoteSessionState::NeedsAnswer) => {
@@ -1252,6 +1261,28 @@ impl Sessions {
     ) {
         self.nav_generation = self.nav_generation.wrapping_add(1).max(1);
         let nav_gen = self.nav_generation;
+        // Never reopen an incomplete remote record as a local conversation.
+        if let Some(card) = self.library.card(id)
+            && card.sessions.iter().any(|session| {
+                match (
+                    &card.machine,
+                    &session.remote_device,
+                    &session.remote_folder,
+                ) {
+                    (Machine::Remote(device), Some(id), Some(folder)) => {
+                        id.is_empty()
+                            || folder.is_empty()
+                            || !device.eq_ignore_ascii_case(id)
+                            || session.cloud_project.is_some()
+                    }
+                    (Machine::Remote(_), _, _) => true,
+                    (_, None, None) => false,
+                    _ => true,
+                }
+            })
+        {
+            return;
+        }
         if let Some(left) = self.shown.clone().filter(|c| c != id) {
             self.close_untouched(&left, cx);
         }
@@ -1369,11 +1400,7 @@ impl Sessions {
             self.workbench
                 .update(cx, |w, cx| w.focus_active(window, cx));
         }
-        let focused_session = self
-            .focus
-            .get(&card.id)
-            .and_then(|c| self.library.session(c))
-            .or(card.sessions.first());
+        let focused_session = self.focused(&card).or(card.sessions.first());
         let active_remote = focused_session.and_then(|s| {
             let dev = s.remote_device.clone()?;
             let tid = s.thread_id()?.to_owned();
@@ -1386,25 +1413,20 @@ impl Sessions {
             }
             f.set_active_session(active_remote, cx);
         });
-        let target = if let Some(project_id) = focused_session.and_then(|s| s.cloud_project.clone())
-        {
-            ActivationTarget::Cloud(project_id)
-        } else if let Some(device_id) = focused_session.and_then(|s| s.remote_device.clone()) {
-            ActivationTarget::Remote {
-                device_id,
-                folder_id: focused_session.and_then(|s| s.remote_folder.clone()),
-            }
-        } else {
-            match &card.machine {
-                Machine::Cloud(project_id) => ActivationTarget::Cloud(project_id.clone()),
-                Machine::Remote(device_id) => ActivationTarget::Remote {
+        let target = match &card.machine {
+            Machine::Remote(device_id) => {
+                let Some(folder_id) = focused_session.and_then(|s| s.remote_folder.clone()) else {
+                    return;
+                };
+                Some(WorkspaceTarget::Remote {
                     device_id: device_id.clone(),
-                    folder_id: focused_session.and_then(|s| s.remote_folder.clone()),
-                },
-                Machine::Local => {
-                    ActivationTarget::Local(focused_session.and_then(|s| s.folder.clone()))
-                }
+                    folder_id,
+                })
             }
+            Machine::Cloud(project_id) => Some(WorkspaceTarget::Cloud(project_id.clone())),
+            Machine::Local => focused_session
+                .and_then(|s| s.folder.clone())
+                .map(WorkspaceTarget::Local),
         };
         cx.emit(SessionsEvent::Activated {
             target,
@@ -1461,6 +1483,33 @@ impl Sessions {
         true
     }
 
+    pub fn bind_workspace(
+        &mut self,
+        ws: &std::sync::Arc<crate::workspace::Workspace>,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace = std::sync::Arc::downgrade(ws);
+        cx.notify();
+    }
+
+    /// Once a folder has been selected, a missing Agent grant must disable
+    /// the action rather than starting a chat in a different folder.
+    pub fn selected_remote_folder(&self, device_id: &str) -> Option<String> {
+        let ws = self.workspace.upgrade()?;
+        let target = ws.target()?;
+        let (device, folder) = target.remote_target()?;
+        device
+            .eq_ignore_ascii_case(device_id)
+            .then(|| folder.to_owned())
+    }
+
+    pub fn remote_chat_folder(&self, device_id: &str, cx: &App) -> Option<String> {
+        let selected = self.selected_remote_folder(device_id);
+        let catalog = crate::features::hosts::current(cx)?;
+        let (_, folder) = catalog.remote_agent_for(device_id, selected.as_deref())?;
+        Some(folder.id.clone())
+    }
+
     /// A new conversation on `This Mac`, as a card of its own in `space`.
     pub fn new_session(
         &mut self,
@@ -1485,16 +1534,7 @@ impl Sessions {
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
         if let Machine::Remote(ref device_id) = machine {
-            let folder_id = crate::features::hosts::read(cx).and_then(|c| {
-                let dev = c
-                    .devices()
-                    .iter()
-                    .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
-                dev.folders
-                    .iter()
-                    .find(|f| f.state == "active" && f.agent())
-                    .map(|f| f.id.clone())
-            });
+            let folder_id = self.remote_chat_folder(device_id, cx);
             let Some(folder_id) = folder_id else {
                 return;
             };

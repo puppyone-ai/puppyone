@@ -4,6 +4,7 @@ use super::wake::{format_wake_error, open_and_wait_until_running_detailed};
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::Client;
+use crate::workspace::hosts::protocol::Capability;
 use crate::workspace::hosts::remote::{Device, Hosts, runtime};
 use std::sync::Arc;
 use std::time::Instant;
@@ -60,6 +61,15 @@ pub fn reach_with(
             match blocking(hosts.catalog()) {
                 Ok(devices) => {
                     if let Some(found) = answering(&devices, id) {
+                        hosts
+                            .bind_folder(&found.device_id, &found.folder_id)
+                            .map_err(|_| {
+                                SessionPortError::new(
+                                    SessionPortErrorCode::PermissionDenied,
+                                    t("hosts.folder.denied"),
+                                    false,
+                                )
+                            })?;
                         return Ok(found);
                     }
                 }
@@ -102,8 +112,8 @@ pub fn is_no_host(error: &SessionPortError) -> bool {
 
 /// The device `id` once it is online with a folder to share.
 fn answering(devices: &[Device], id: &str) -> Option<CloudComputerHost> {
-    let device = devices.iter().find(|d| d.id == id && d.online)?;
-    let folder = device.folders.first()?;
+    let device = devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))?;
+    let folder = device.resolve_folder(None, Capability::Agent)?;
     Some(CloudComputerHost {
         device_id: device.id.clone(),
         folder_id: folder.id.clone(),

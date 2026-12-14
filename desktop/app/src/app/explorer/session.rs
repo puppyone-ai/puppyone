@@ -414,13 +414,7 @@ impl ExplorerSession {
                 device_id,
                 folder_id,
                 ..
-            } => ws.resource_id(Path::new("")).is_ok_and(|id| {
-                id.storage.as_str().ends_with(&format!(
-                    "/{}/{}/",
-                    device_id.to_lowercase(),
-                    folder_id.to_lowercase()
-                ))
-            }),
+            } => ws.matches_remote(device_id, folder_id),
         }
     }
 

@@ -873,6 +873,7 @@ mod integration_tests {
             }),
             Arc::new(Ca(ca.public_key().clone())),
             Arc::new(super::super::registry::Shared {
+                supported: super::super::access::FolderAccess::personal(true, true),
                 registry: registry.clone(),
                 owner: Arc::new(Mutex::new(Some(owner.clone()))),
             }),
@@ -1096,6 +1097,7 @@ mod integration_tests {
             }),
             Arc::new(Ca(new_key().public_key().clone())),
             Arc::new(super::super::registry::Shared {
+                supported: super::super::access::FolderAccess::personal(true, true),
                 registry: registry.clone(),
                 owner: Arc::new(Mutex::new(Some(owner.clone()))),
             }),

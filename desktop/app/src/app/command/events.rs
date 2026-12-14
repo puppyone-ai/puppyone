@@ -348,9 +348,9 @@ impl Shell {
             home::HomeEvent::ShowCreatingMachineStatus => {
                 self.show_creating_cloud_machine_status(window, cx);
             }
-            home::HomeEvent::OpenDevice(remote, name) => {
+            home::HomeEvent::OpenDevice(device_id, folder_id) => {
                 self.set_popover(None, cx);
-                self.open_device(remote.clone(), name.clone(), cx);
+                self.open_device(device_id, folder_id, cx);
             }
             home::HomeEvent::OpenCreated {
                 path,
@@ -809,15 +809,11 @@ impl Shell {
                     device_id,
                     folder_id,
                     ..
-                } => self.files(cx).workspace.as_ref().is_some_and(|ws| {
-                    ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
-                        id.storage.as_str().ends_with(&format!(
-                            "/{}/{}/",
-                            device_id.to_lowercase(),
-                            folder_id.to_lowercase()
-                        ))
-                    })
-                }),
+                } => self
+                    .files(cx)
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.matches_remote(device_id, folder_id)),
             };
             if !already_active {
                 self.session.project.update(cx, |p, _| {
@@ -950,9 +946,12 @@ impl Shell {
         if self.file_mode() {
             return;
         }
-        let resolved = crate::features::hosts::read(cx)
+        let resolved = crate::features::hosts::current(cx)
             .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
         let Some((remote, name)) = resolved else {
+            self.session
+                .project
+                .update(cx, |p, _| p.record.pending_create = None);
             // Ensure catalog refreshes in case the remote folder list was not yet loaded.
             let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
             crate::features::hosts::global(cx)
@@ -986,22 +985,17 @@ impl Shell {
             self.sidebar
                 .update(cx, |s, cx| s.begin_context_switch(None, cx));
         }
-        let already_bound = self.files(cx).workspace.as_ref().is_some_and(|ws| {
-            ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
-                id.storage.as_str().ends_with(&format!(
-                    "/{}/{}/",
-                    device_id.to_lowercase(),
-                    resolved_folder.to_lowercase()
-                ))
-            })
-        });
+        let already_bound = self
+            .files(cx)
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.matches_remote(&device_id, &resolved_folder));
         if already_bound {
             return;
         }
-        let _ = self
-            .session
-            .project
-            .update(cx, |p, cx| p.open_device(remote, name, cx));
+        let _ = self.session.project.update(cx, |p, cx| {
+            p.open_device(&remote.device, &remote.folder, cx)
+        });
         self.receive(window, cx);
     }
 
@@ -1226,7 +1220,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use super::super::active_context::WorkspaceTarget;
-        use sessions::{ActivationTarget, SessionsEvent};
+        use sessions::SessionsEvent;
         match event {
             SessionsEvent::Activated {
                 target,
@@ -1235,30 +1229,12 @@ impl Shell {
             } => {
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                let ws_target = match target {
-                    ActivationTarget::Local(Some(folder)) => WorkspaceTarget::Local(folder.clone()),
-                    ActivationTarget::Local(None) => WorkspaceTarget::Local(
+                let ws_target = target.clone().unwrap_or_else(|| {
+                    WorkspaceTarget::Local(
                         self.workspace_root(cx)
                             .unwrap_or_else(crate::platform::paths::home_dir),
-                    ),
-                    ActivationTarget::Cloud(project_id) => {
-                        WorkspaceTarget::Cloud(project_id.clone())
-                    }
-                    ActivationTarget::Remote {
-                        device_id,
-                        folder_id,
-                    } => {
-                        let resolved_folder = folder_id.clone().or_else(|| {
-                            crate::features::hosts::read(cx)
-                                .and_then(|c| c.remote_folder_for(device_id, None))
-                                .map(|(r, _)| r.folder)
-                        });
-                        WorkspaceTarget::Remote {
-                            device_id: device_id.clone(),
-                            folder_id: resolved_folder.unwrap_or_default(),
-                        }
-                    }
-                };
+                    )
+                });
                 if *is_draft {
                     self.session
                         .active_context
@@ -1271,11 +1247,12 @@ impl Shell {
                     self.session.active_context.browse_workspace(ws_target);
                 }
                 match target {
-                    ActivationTarget::Local(Some(folder)) => {
+                    Some(WorkspaceTarget::Local(folder)) => {
                         self.sync_local_workspace_silently(folder.clone(), window, cx);
                     }
-                    ActivationTarget::Local(None) => {
-                        if self.hosted_project(cx).is_some()
+                    None => {
+                        if self.session.project.read(cx).device(cx).is_some()
+                            || self.hosted_project(cx).is_some()
                             || self.sidebar.read(cx).hosted_project(cx).is_some()
                             || self.files(cx).cloud_opening().is_some()
                             || self.session.project.read(cx).awaiting_session.is_some()
@@ -1286,7 +1263,7 @@ impl Shell {
                             self.sync_local_workspace_silently(root, window, cx);
                         }
                     }
-                    ActivationTarget::Cloud(project_id) => {
+                    Some(WorkspaceTarget::Cloud(project_id)) => {
                         self.sync_cloud_workspace_silently(
                             project_id.clone(),
                             is_draft.then_some(WakeReason::NewChat),
@@ -1294,13 +1271,13 @@ impl Shell {
                             cx,
                         );
                     }
-                    ActivationTarget::Remote {
+                    Some(WorkspaceTarget::Remote {
                         device_id,
                         folder_id,
-                    } => {
+                    }) => {
                         self.sync_remote_workspace_silently(
                             device_id.clone(),
-                            folder_id.clone(),
+                            Some(folder_id.clone()),
                             window,
                             cx,
                         );
@@ -1527,7 +1504,12 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
-                        self.sync_remote_workspace_silently(device_id.clone(), None, window, cx);
+                        let folder = self
+                            .agent
+                            .sessions
+                            .read(cx)
+                            .selected_remote_folder(device_id);
+                        self.sync_remote_workspace_silently(device_id.clone(), folder, window, cx);
                         self.sidebar.update(cx, |s, cx| match surface {
                             InspectComputerSurface::Files | InspectComputerSurface::Screen => {
                                 s.open_files(cx)
@@ -2185,16 +2167,23 @@ impl Shell {
     /// Another of my computers' folder, in this window.
     pub(in crate::app) fn open_device(
         &mut self,
-        remote: crate::workspace::cloud::catalog::RemoteFolder,
-        name: String,
+        device_id: &str,
+        folder_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self
+        let target = super::super::active_context::WorkspaceTarget::Remote {
+            device_id: device_id.to_owned(),
+            folder_id: folder_id.to_owned(),
+        };
+        match self
             .session
             .project
-            .update(cx, |p, cx| p.open_device(remote, name, cx))
+            .update(cx, |p, cx| p.open_device(device_id, folder_id, cx))
         {
-            self.show_error(error, cx);
+            Ok(()) => {
+                self.session.active_context.browse_workspace(target);
+            }
+            Err(error) => self.show_error(error, cx),
         }
         // What the folder allows can change on its computer at any time.
         crate::features::hosts::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));

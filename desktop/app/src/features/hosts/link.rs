@@ -46,10 +46,23 @@ pub struct HostStatus {
     pub active: Option<crate::workspace::hosts::identity::Owner>,
     pub sandbox: Option<String>,
     #[serde(default)]
+    pub supported: Option<crate::workspace::hosts::access::FolderAccess>,
+    #[serde(default)]
     pub folders: Vec<SharedFolder>,
     /// Terminals and Agents other computers run here now.
     #[serde(default)]
     pub running: Vec<Value>,
+}
+
+impl HostStatus {
+    /// Older Hosts only reported the sandbox. Unknown sandbox names must
+    /// never enable guest programs.
+    pub fn access(&self) -> crate::workspace::hosts::access::FolderAccess {
+        self.supported.unwrap_or_else(|| {
+            let sandbox = matches!(self.sandbox.as_deref(), Some("seatbelt" | "bubblewrap"));
+            crate::workspace::hosts::access::FolderAccess::personal(true, sandbox)
+        })
+    }
 }
 
 type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
@@ -668,6 +681,16 @@ impl HostLink {
         } else {
             Execution::default()
         };
+        if let Some(status) = self.status.as_ref() {
+            let access = status.access();
+            if (writable && !access.write) || !access.permits_execution(execution) {
+                return done(
+                    self,
+                    Err(crate::localization::t("hosts.folder.denied").into()),
+                    cx,
+                );
+            }
+        }
         let widening = (writable && !folder.writable)
             || (execution.terminal && !folder.execution.terminal)
             || (execution.git && !folder.execution.git)
@@ -819,6 +842,22 @@ fn hostname() -> String {
 mod integration_tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn host_status_distinguishes_explicit_support_from_legacy_sandbox_detection() {
+        let status = |value| {
+            serde_json::from_value::<HostStatus>(value)
+                .unwrap()
+                .access()
+        };
+        assert!(!status(json!({})).execution.agent);
+        assert!(!status(json!({"sandbox": "unknown"})).execution.terminal);
+        assert!(status(json!({"sandbox": "seatbelt"})).execution.git);
+        let files = status(json!({"sandbox": "seatbelt", "supported": {"read": true}}));
+        assert!(files.read);
+        assert!(!files.write);
+        assert_eq!(files.execution, Execution::default());
+    }
 
     /// Starting at login says so when the setting cannot be changed.
     #[cfg(target_os = "macos")]

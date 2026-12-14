@@ -42,20 +42,12 @@ pub struct Row {
 impl Row {
     /// `capabilitiesOf`: what this computer itself grants for the folder.
     pub fn capabilities(&self) -> Vec<Capability> {
-        let mut capabilities = vec![Capability::Read];
-        if self.writable {
-            capabilities.push(Capability::Write);
-            for (on, capability) in [
-                (self.execution.terminal, Capability::Shell),
-                (self.execution.git, Capability::Git),
-                (self.execution.agent, Capability::Agent),
-            ] {
-                if on {
-                    capabilities.push(capability);
-                }
-            }
+        super::access::FolderAccess {
+            read: true,
+            write: self.writable,
+            execution: self.execution,
         }
-        capabilities
+        .capabilities()
     }
 }
 
@@ -134,7 +126,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -199,7 +191,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -320,6 +312,7 @@ impl Registry {
 /// The folders an active owner shares, as the file service and SSH server
 /// admit them.
 pub struct Shared {
+    pub supported: super::access::FolderAccess,
     pub registry: std::sync::Arc<Registry>,
     pub owner: std::sync::Arc<Mutex<Option<Owner>>>,
 }
@@ -327,8 +320,13 @@ impl Folders for Shared {
     fn resolve(&self, folder: &str) -> Option<Grant> {
         let owner = self.owner.lock().unwrap().clone()?;
         let row = self.registry.resolve(&owner, folder)?;
+        let mut capabilities = row.capabilities();
+        capabilities.retain(|cap| self.supported.allows(*cap));
+        if !capabilities.contains(&Capability::Read) {
+            return None;
+        }
         Some(Grant {
-            capabilities: row.capabilities(),
+            capabilities,
             root: row.root_path,
             active: true,
         })
@@ -344,6 +342,54 @@ mod integration_tests {
             account_id: "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f".into(),
             device_id: "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f".into(),
         }
+    }
+
+    #[test]
+    fn restored_grants_are_limited_by_this_hosts_runtime_and_current_consent() {
+        use super::super::access::FolderAccess;
+        use std::sync::Arc;
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path())
+            .unwrap()
+            .join("code");
+        std::fs::create_dir(&root).unwrap();
+        let registry = Arc::new(Registry::new(temp.path().join("reg.json"), "deployment"));
+        let owner = owner();
+        let (folder, _) = registry
+            .register(&owner, &root, "code", true, |id, _, _| Ok(id.to_owned()))
+            .unwrap();
+        registry
+            .set_execution(
+                &owner,
+                &folder,
+                Execution {
+                    agent: true,
+                    git: true,
+                    terminal: true,
+                },
+            )
+            .unwrap();
+        let mut shared = Shared {
+            owner: Arc::new(Mutex::new(Some(owner.clone()))),
+            registry,
+            supported: FolderAccess::personal(true, false),
+        };
+        assert_eq!(
+            shared.resolve(&folder).unwrap().capabilities,
+            [Capability::Read, Capability::Write]
+        );
+        shared.supported = FolderAccess::personal(true, true);
+        assert_eq!(shared.resolve(&folder).unwrap().capabilities.len(), 5);
+        shared
+            .registry
+            .set_access(&owner, &folder, "code", false)
+            .unwrap();
+        assert_eq!(
+            shared.resolve(&folder).unwrap().capabilities,
+            [Capability::Read]
+        );
+        shared.supported = FolderAccess::default();
+        assert!(shared.resolve(&folder).is_none());
     }
 
     /// A folder is shared once under one ID, runs nothing until allowed,

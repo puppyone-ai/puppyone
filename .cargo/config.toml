@@ -1,0 +1,6 @@
+# qubits-dev only. Keep these defaults out of qubits and release branches.
+# Explicit environment variables still take precedence (set the flag to 0 to opt out).
+[env]
+PUPPYONE_HOST_DEVICES_ENABLED = "1"
+VITE_DESKTOP_CLOUD_API_URL = "https://qubits-api.puppyone.ai/api/v1"
+VITE_DESKTOP_CLOUD_WEB_URL = "https://qubits-try.puppyone.ai"

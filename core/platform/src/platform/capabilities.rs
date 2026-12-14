@@ -78,11 +78,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: unavail(
                     "local_vm",
                     "native.localVm.windowsUnavailable",
@@ -124,11 +120,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: Availability::Available,
             },
             Os::Other => Self {
@@ -253,6 +245,10 @@ mod unit_tests {
         assert!(linux.file_open.is_available());
         assert!(!linux.office_conversion.is_available());
 
+        for caps in [mac, win, linux] {
+            assert!(caps.host_sharing.is_available());
+        }
+        assert!(!Capabilities::for_os(Os::Other).host_sharing.is_available());
         assert_eq!(Capabilities::probe().os, Os::current());
     }
 }

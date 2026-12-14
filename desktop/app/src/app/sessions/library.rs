@@ -710,9 +710,12 @@ impl Library {
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
-        let present: HashSet<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
-
+        let mut present = HashSet::new();
         for remote in sessions {
+            if !remote.device_id.eq_ignore_ascii_case(device_id) || remote.folder_id.is_empty() {
+                continue;
+            }
+            present.insert(remote.session_id.as_str());
             let remote_title = remote
                 .title
                 .as_deref()
@@ -733,7 +736,12 @@ impl Library {
                         && s.thread_id() == Some(remote.session_id.as_str())
                 })
             {
-                if existing.remote_folder.as_deref() != Some(remote.folder_id.as_str()) {
+                // Status may fill a missing legacy ID, never move a conversation.
+                if let Some(folder) = &existing.remote_folder {
+                    if !folder.eq_ignore_ascii_case(&remote.folder_id) {
+                        continue;
+                    }
+                } else {
                     existing.remote_folder = Some(remote.folder_id.clone());
                     changed = true;
                 }
@@ -1429,6 +1437,33 @@ mod unit_tests {
             .iter()
             .map(|c| c.title.clone())
             .collect()
+    }
+
+    #[test]
+    fn status_updates_cannot_retarget_an_existing_conversation() {
+        use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+        let mut library = Library::default();
+        let mut entry = RemoteSessionEntry {
+            device_id: "studio".into(),
+            folder_id: "notes".into(),
+            session_id: "one".into(),
+            state: RemoteSessionState::Running,
+            generation: 1,
+            revision: 1,
+            occurred_at: String::new(),
+            title: Some("Original".into()),
+        };
+        assert!(
+            library
+                .reconcile_remote_host_sessions("studio", &[entry.clone()])
+                .0
+        );
+        entry.folder_id = "other".into();
+        entry.title = Some("Unrelated".into());
+        assert!(!library.reconcile_remote_host_sessions("studio", &[entry]).0);
+        let session = &library.cards[0].sessions[0];
+        assert_eq!(session.remote_folder.as_deref(), Some("notes"));
+        assert_eq!(session.title, "Original");
     }
 
     #[test]

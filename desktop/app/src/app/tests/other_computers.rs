@@ -10,9 +10,8 @@ use crate::workspace::hosts::{
 };
 use core::prelude::v1::test;
 
-/// HX-1 (`otherComputersExperience.test.tsx`, a0eff5ea4): v0.4.4 ships with
-/// the release gate closed, so a saved choice to show other computers turns
-/// nothing on and Settings offers no switch for it.
+/// A saved choice cannot override a closed release gate, even when running
+/// this suite in a developer build with sharing available by default.
 #[gpui::test]
 fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
@@ -30,6 +29,11 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
     });
     view.update(cx, |s, cx| {
         assert!(crate::features::flags::account_available(cx));
+        assert_eq!(
+            crate::features::flags::host_devices_available(cx),
+            crate::workspace::hosts::AVAILABLE
+        );
+        crate::features::flags::close_host_devices_rollout(cx);
         assert!(!crate::features::flags::host_devices_available(cx));
         assert!(!crate::features::flags::host_devices_enabled(
             &s.prefs.store,
@@ -104,7 +108,9 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
         (folder.host.as_str(), folder.writable),
         ("Studio Mac", true)
     );
-    view.update(cx, |s, cx| s.open_device(folder, remote.label.clone(), cx));
+    view.update(cx, |s, cx| {
+        s.open_device(&folder.device, &folder.folder, cx)
+    });
     settle_cloud(&view, cx, "the folder", &|s, cx| {
         s.session.project.read(cx).device(cx).is_some() && !s.files(cx).busy()
     });
@@ -201,6 +207,117 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     terminal.read_with(cx, |t, _| t.type_text(command_text));
     settle_cloud(&view, cx, "the terminal's output", &|_, cx| {
         terminal.read(cx).screen_text().contains("42")
+    });
+    // A second, identically named folder may allow Agent. A new chat must
+    // never leave the folder shown by the file tree just to get permission.
+    cx.update(|_, cx| {
+        use crate::workspace::hosts::protocol::Capability;
+        let catalog = crate::features::hosts::global(cx);
+        catalog.update(cx, |c, cx| {
+            let mut devices = c.devices().to_vec();
+            let mut sibling = devices[0].folders[0].clone();
+            sibling.id = "9f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f".into();
+            sibling.capabilities.push(Capability::Agent);
+            devices[0].folders.push(sibling);
+            c.install(c.hosts().unwrap(), devices, cx);
+        });
+    });
+    view.read_with(cx, |s, cx| {
+        let sessions = s.agent.sessions.read(cx);
+        assert_eq!(
+            sessions.selected_remote_folder(&folder.device).as_deref(),
+            Some(folder.folder.as_str())
+        );
+        assert!(sessions.remote_chat_folder(&folder.device, cx).is_none());
+        let catalog = crate::features::hosts::current(cx).unwrap();
+        assert!(catalog.remote_agent_for(&folder.device, None).is_some());
+        assert!(
+            catalog
+                .remote_folder_for("another-device", Some(&folder.folder))
+                .is_none()
+        );
+    });
+    if !custom {
+        command(&view, cx, Command::NewThread);
+        view.read_with(cx, |s, cx| assert!(!s.is_agent_view(cx)));
+        command(&view, cx, Command::Escape);
+    }
+    // Grant Agent on the selected folder, then put its sibling first.
+    cx.update(|_, cx| {
+        crate::features::hosts::global(cx).update(cx, |c, cx| {
+            let mut devices = c.devices().to_vec();
+            devices[0].folders[0]
+                .capabilities
+                .push(crate::workspace::hosts::protocol::Capability::Agent);
+            devices[0].folders.swap(0, 1);
+            c.install(c.hosts().unwrap(), devices, cx);
+        });
+    });
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent
+                .sessions
+                .read(cx)
+                .remote_chat_folder(&folder.device, cx)
+                .as_deref(),
+            Some(folder.folder.as_str())
+        );
+    });
+    if !custom {
+        command(&view, cx, Command::NewThread);
+        view.read_with(cx, |s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            let card = sessions.library().card(sessions.shown().unwrap()).unwrap();
+            assert_eq!(
+                card.sessions[0].remote_device.as_deref(),
+                Some(folder.device.as_str())
+            );
+            assert_eq!(
+                card.sessions[0].remote_folder.as_deref(),
+                Some(folder.folder.as_str())
+            );
+        });
+    }
+    // A revoked recent cannot inherit a sibling's grant or reopen as writable.
+    cx.update(|_, cx| {
+        crate::features::hosts::global(cx).update(cx, |c, cx| {
+            let mut devices = c.devices().to_vec();
+            devices[0].folders.remove(1);
+            c.install(c.hosts().unwrap(), devices, cx);
+        });
+    });
+    view.update(cx, |s, cx| {
+        assert!(
+            crate::features::hosts::current(cx)
+                .unwrap()
+                .tools_target(&folder)
+                .is_none()
+        );
+        assert!(s.context.host_tools.read(cx).tools().is_empty());
+        assert!(
+            s.context
+                .host_tools
+                .read(cx)
+                .session(Tool::Terminal)
+                .is_none()
+        );
+        assert!(
+            s.session
+                .project
+                .update(cx, |p, cx| p.open_device(
+                    &folder.device,
+                    &folder.folder,
+                    cx
+                ))
+                .is_err()
+        );
+        assert!(
+            s.agent
+                .sessions
+                .read(cx)
+                .remote_chat_folder(&folder.device, cx)
+                .is_none()
+        );
     });
     // Home over it; the folder stays behind, like any project here.
     command(&view, cx, Command::Home);

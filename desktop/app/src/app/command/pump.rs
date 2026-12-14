@@ -115,16 +115,13 @@ impl Shell {
             }
         }
         if let Some((ws, nodes)) = pumped.entered {
-            if self.session.active_context.workspace().is_none() {
-                if let Some(target) = ws.agent_target() {
-                    self.session
-                        .active_context
-                        .browse_workspace(active_context::WorkspaceTarget::Cloud(target.project));
-                } else if let Some(root) = ws.local_root() {
-                    self.session.active_context.browse_workspace(
-                        active_context::WorkspaceTarget::Local(root.to_path_buf()),
-                    );
-                }
+            self.agent
+                .sessions
+                .update(cx, |s, cx| s.bind_workspace(&ws, cx));
+            if self.session.active_context.workspace().is_none()
+                && let Some(target) = ws.target()
+            {
+                self.session.active_context.browse_workspace(target);
             }
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
@@ -375,15 +372,16 @@ impl Shell {
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
         self.file = Some(file);
     }
-    /// What the window's features read of the session, handed over when it
-    /// changed.
     /// The other computer's folder on screen hands its tools what that
     /// computer allows now; leaving it closes them.
-    fn sync_host_tools(&mut self, view: &session::SessionView, cx: &mut Context<Self>) {
-        let target = view
-            .device
+    pub(in crate::app) fn sync_host_tools(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .session
+            .project
+            .read(cx)
+            .device(cx)
             .as_ref()
-            .and_then(|remote| crate::features::hosts::read(cx)?.tools_target(remote));
+            .and_then(|remote| crate::features::hosts::current(cx)?.tools_target(remote));
         let gone = target.is_none();
         if gone {
             self.sidebar.update(cx, |s, cx| s.leave_host_tools(cx));
@@ -419,7 +417,7 @@ impl Shell {
             entries: self.session.project.read(cx).record.entries,
             fixture: self.session.project.read(cx).record.fixture,
         };
-        self.sync_host_tools(&view, cx);
+        self.sync_host_tools(cx);
         self.home
             .update(cx, |h, cx| h.set_session(view.clone(), cx));
         self.chrome

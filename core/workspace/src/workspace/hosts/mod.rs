@@ -19,6 +19,7 @@ const fn build_flag_on(value: Option<&str>) -> bool {
     }
 }
 
+pub mod access;
 pub mod agent_session;
 pub mod connector;
 pub mod control;

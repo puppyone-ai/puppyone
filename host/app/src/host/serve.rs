@@ -184,6 +184,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
+            cloud_owner: matches!(config.records, Records::Cloud),
             stop_on_signals,
             started: Some(Box::new(move |service| {
                 *host.lock().unwrap() = std::sync::Arc::downgrade(service);

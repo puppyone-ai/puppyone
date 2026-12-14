@@ -58,6 +58,24 @@ pub fn forget_last_active(api: &str, account: &str) {
 }
 
 use crate::workspace::cloud::catalog::{Item, RemoteFolder};
+use crate::workspace::hosts::{protocol::Capability, remote::Folder};
+
+fn project_folder(device: &Device, folder: &Folder) -> RemoteFolder {
+    let access = folder.access();
+    RemoteFolder {
+        device: device.id.clone(),
+        host: device.name.clone(),
+        folder: folder.id.clone(),
+        writable: access.write,
+        capabilities: access
+            .capabilities()
+            .into_iter()
+            .filter_map(|c| serde_json::to_value(c).ok()?.as_str().map(str::to_owned))
+            .collect(),
+        online: device.online,
+        paused: device.state != "active" || folder.state != "active" || !access.read,
+    }
+}
 use crate::workspace::hosts::remote::{BrokerCloud, Device, Hosts, runtime};
 use gpui::*;
 use std::{
@@ -77,11 +95,23 @@ struct AccountHosts {
 }
 impl Global for AccountHosts {}
 
+fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
+    serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string()
+}
+
+/// Use this for actions. Catalog refresh is asynchronous, so a previously
+/// installed list can outlive the login that produced it.
+pub fn current(cx: &App) -> Option<&HostCatalog> {
+    let catalog = read(cx)?;
+    let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    (catalog.loaded && catalog.authority.as_ref() == Some(&account_key(&binding)))
+        .then_some(catalog)
+}
+
 /// The signed-in account's Hosts pool, or `None` when signed out.
 pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    let authority =
-        serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string();
+    let authority = account_key(&binding);
     if let Some(current) = cx.try_global::<AccountHosts>() {
         if current.authority == authority {
             return Some(current.hosts.clone());
@@ -167,8 +197,7 @@ impl HostCatalog {
             }
             return;
         };
-        let authority =
-            serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string();
+        let authority = account_key(&binding);
         if self.authority.as_ref() != Some(&authority) {
             self.reset();
             self.authority = Some(authority.clone());
@@ -282,9 +311,11 @@ impl HostCatalog {
     }
     /// Every computer of the owner's but this one.
     pub fn others(&self) -> impl Iterator<Item = &Device> {
-        self.devices
-            .iter()
-            .filter(|d| Some(&d.id) != self.this_device.as_ref())
+        self.devices.iter().filter(|d| {
+            self.this_device
+                .as_ref()
+                .is_none_or(|id| !id.eq_ignore_ascii_case(&d.id))
+        })
     }
     /// The folders this computer offers right now, when it is known.
     pub fn offered_here(&self) -> Option<HashSet<String>> {
@@ -304,120 +335,73 @@ impl HostCatalog {
                 .filter(|f| !local.contains(&f.id))
                 .collect();
             folders.sort_by_key(|f| f.name.to_lowercase());
-            items.extend(folders.into_iter().map(|folder| {
-                Item {
-                    id: format!("device-folder:{}", folder.id),
-                    label: folder.name.clone(),
-                    local_path: None,
-                    cloud_project: None,
-                    linked: None,
-                    actions: None,
-                    modified: None,
-                    cloud_organization: None,
-                    host_folder: None,
-                    remote: Some(RemoteFolder {
-                        device: device.id.clone(),
-                        host: device.name.clone(),
-                        folder: folder.id.clone(),
-                        writable: folder.writable(),
-                        capabilities: folder
-                            .capabilities
-                            .iter()
-                            .filter_map(|c| serde_json::to_value(c).ok())
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect(),
-                        online: device.online,
-                        paused: device.paused() || folder.paused(),
-                    }),
-                }
+            items.extend(folders.into_iter().map(|folder| Item {
+                id: format!("device-folder:{}", folder.id),
+                label: folder.name.clone(),
+                local_path: None,
+                cloud_project: None,
+                linked: None,
+                actions: None,
+                modified: None,
+                cloud_organization: None,
+                host_folder: None,
+                remote: Some(project_folder(device, folder)),
             }));
         }
         items
     }
-    /// The tools for `remote` on screen: what its computer allows now, else
-    /// what it allowed when it was opened.
+    /// A stale recent entry cannot authorize tools. A missing explicit folder
+    /// never falls back to another workspace on the same machine.
     pub fn tools_target(&self, remote: &RemoteFolder) -> Option<Target> {
-        let capabilities = self
-            .folder(&remote.folder)
-            .map(|(_, folder)| {
-                folder
-                    .capabilities
-                    .iter()
-                    .filter_map(|c| serde_json::to_value(c).ok()?.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_else(|| remote.capabilities.clone());
+        let (current, _) = self.remote_folder_for(&remote.device, Some(&remote.folder))?;
         Some(Target {
             hosts: self.hosts()?,
-            folder: remote.folder.clone(),
-            host: remote.host.clone(),
-            capabilities,
+            device: current.device,
+            folder: current.folder,
+            host: current.host,
+            capabilities: current.capabilities,
         })
     }
-    /// Resolves `(RemoteFolder, display_name)` for `device_id` (picking
-    /// `folder_id` if provided, otherwise the first active `folder.agent`-enabled
-    /// folder, otherwise the first active folder).
+
+    fn resolve(
+        &self,
+        device_id: &str,
+        folder_id: Option<&str>,
+        need: Capability,
+    ) -> Option<(&Device, &Folder)> {
+        let device = self
+            .others()
+            .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
+        Some((device, device.resolve_folder(folder_id, need)?))
+    }
+
+    pub fn remote_agent_for(
+        &self,
+        device_id: &str,
+        folder_id: Option<&str>,
+    ) -> Option<(&Device, &Folder)> {
+        self.resolve(device_id, folder_id, Capability::Agent)
+    }
+
     pub fn remote_folder_for(
         &self,
         device_id: &str,
         folder_id: Option<&str>,
     ) -> Option<(RemoteFolder, String)> {
-        let device = self
-            .devices
-            .iter()
-            .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
-        let folder = folder_id
-            .and_then(|fid| {
-                device
-                    .folders
-                    .iter()
-                    .find(|f| f.id.eq_ignore_ascii_case(fid))
-            })
-            .or_else(|| {
-                device
-                    .folders
-                    .iter()
-                    .find(|f| f.state == "active" && f.agent())
-            })
-            .or_else(|| device.folders.iter().find(|f| f.state == "active"))
-            .or_else(|| device.folders.first())?;
-        let remote = RemoteFolder {
-            device: device.id.clone(),
-            host: device.name.clone(),
-            folder: folder.id.clone(),
-            writable: folder.writable(),
-            capabilities: folder
-                .capabilities
-                .iter()
-                .filter_map(|c| serde_json::to_value(c).ok())
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect(),
-            online: device.online,
-            paused: device.paused() || folder.paused(),
-        };
-        Some((remote, folder.name.clone()))
+        let (device, folder) = self.resolve(device_id, folder_id, Capability::Read)?;
+        Some((project_folder(device, folder), folder.name.clone()))
     }
 
-    /// What `folder` allows now, if the catalog lists it.
-    pub fn folder(
-        &self,
-        folder: &str,
-    ) -> Option<(&Device, &crate::workspace::hosts::remote::Folder)> {
-        self.devices
-            .iter()
-            .find_map(|d| d.folders.iter().find(|f| f.id == folder).map(|f| (d, f)))
-    }
     /// Tests: stand in an answer for the signed-in account.
     #[cfg(test)]
     pub fn install(&mut self, hosts: Arc<Hosts>, devices: Vec<Device>, cx: &mut Context<Self>) {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
-        self.authority = Some(
-            serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string(),
-        );
+        self.authority = Some(account_key(&binding));
         self.hosts = Some(hosts);
         self.devices = devices;
         self.loaded = true;
         self.read_at = Some(Instant::now());
+        cx.notify();
     }
 }
 

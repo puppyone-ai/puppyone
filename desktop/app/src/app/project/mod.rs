@@ -223,15 +223,17 @@ impl ProjectLifecycle {
             .and(self.record.cloud.clone())
     }
     fn on_device(ws: &Workspace) -> bool {
-        ws.resource_id(std::path::Path::new(""))
-            .is_ok_and(|id| id.storage.as_str().starts_with("puppyone-device://"))
+        matches!(
+            ws.target(),
+            Some(crate::workspace::machine::WorkspaceTarget::Remote { .. })
+        )
     }
     /// The other computer's folder this window shows.
     pub fn device(&self, cx: &App) -> Option<crate::workspace::cloud::catalog::RemoteFolder> {
         let ws = self.files(cx).workspace.as_ref()?;
         let (remote, _) = self.record.device.as_ref()?;
-        let storage = ws.resource_id(std::path::Path::new("")).ok()?.storage;
-        (Self::on_device(ws) && storage.as_str().contains(&remote.folder)).then(|| remote.clone())
+        ws.matches_remote(&remote.device, &remote.folder)
+            .then(|| remote.clone())
     }
     /// A project is on its way into this window.
     pub fn opening(&self, cx: &App) -> bool {
@@ -322,8 +324,8 @@ impl ProjectLifecycle {
             // Another computer's folder is remembered as that computer's, for
             // the account (`recordRecentHostFolder`).
             if !cfg!(test)
-                && Self::on_device(&ws)
                 && let Some((remote, name)) = self.record.device.clone()
+                && ws.matches_remote(&remote.device, &remote.folder)
                 && let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
             {
                 crate::features::hosts::remember(crate::features::hosts::Recent {
@@ -597,20 +599,29 @@ impl ProjectLifecycle {
     /// reached from this account.
     pub fn open_device(
         &mut self,
-        remote: crate::workspace::cloud::catalog::RemoteFolder,
-        name: String,
+        device_id: &str,
+        folder_id: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.awaiting_session = None;
         let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
-        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
-            return Err(crate::localization::t("hosts.folder.denied").into());
-        };
-        if self.files(cx).preparing_device() == Some(remote.folder.as_str()) {
+        let denied = || crate::localization::t("hosts.folder.denied").to_string();
+        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let (remote, name) = catalog
+            .remote_folder_for(device_id, Some(folder_id))
+            .ok_or_else(denied)?;
+        let hosts = catalog.hosts().ok_or_else(denied)?;
+        if self.files(cx).preparing_device() == Some(remote.folder.as_str())
+            && self
+                .record
+                .device
+                .as_ref()
+                .is_some_and(|(d, _)| d.device == remote.device)
+        {
             return Ok(());
         }
+        self.awaiting_session = None;
         let opened = crate::workspace::hosts::device::Opened {
             api: binding.environment.api().to_owned(),
             account: binding.user.clone(),
@@ -681,9 +692,8 @@ impl ProjectLifecycle {
             self.device_restore = !self.file_window;
         }
     }
-    /// The account's last open folder on another computer, once its account
-    /// and access side are known; an offline computer shows as offline
-    /// inside the folder, never as a stale copy.
+    /// Recents remember identity only. Wait for this login's catalog and
+    /// resolve permissions again before opening the saved folder.
     pub fn restore_device(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.device_restore {
             return false;
@@ -696,9 +706,7 @@ impl ProjectLifecycle {
             return false;
         };
         if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
-            || crate::features::hosts::read(cx)
-                .and_then(|c| c.hosts())
-                .is_none()
+            || crate::features::hosts::current(cx).is_none()
         {
             return false;
         }
@@ -708,16 +716,8 @@ impl ProjectLifecycle {
         else {
             return false;
         };
-        let remote = crate::workspace::cloud::catalog::RemoteFolder {
-            device: last.device_id,
-            host: last.host_name,
-            folder: last.folder_id,
-            writable: last.writable,
-            capabilities: vec![],
-            online: true,
-            paused: false,
-        };
-        self.open_device(remote, last.name, cx).is_ok()
+        self.open_device(&last.device_id, &last.folder_id, cx)
+            .is_ok()
     }
     /// Leaving the other computer's folder for the Homepage: it is no longer
     /// what a new window reopens.

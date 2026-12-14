@@ -11,52 +11,11 @@
 //! - Pure Rust with zero GPUI or I/O dependencies so state transitions are
 //!   deterministically unit-tested.
 use crate::workspace::machine::MachineId;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
-/// The target workspace backing the right Context Drawer / Explorer / Editor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app) enum WorkspaceTarget {
-    Local(PathBuf),
-    Cloud(String),
-    Remote {
-        device_id: String,
-        folder_id: String,
-    },
-}
-
-impl WorkspaceTarget {
-    pub fn cloud_project(&self) -> Option<&str> {
-        match self {
-            Self::Cloud(id) => Some(id.as_str()),
-            Self::Local(_) | Self::Remote { .. } => None,
-        }
-    }
-
-    pub fn local_root(&self) -> Option<&Path> {
-        match self {
-            Self::Local(path) => Some(path.as_path()),
-            Self::Cloud(_) | Self::Remote { .. } => None,
-        }
-    }
-
-    pub fn remote_target(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Remote {
-                device_id,
-                folder_id,
-            } => Some((device_id.as_str(), folder_id.as_str())),
-            Self::Local(_) | Self::Cloud(_) => None,
-        }
-    }
-
-    pub fn machine(&self) -> MachineId {
-        match self {
-            Self::Local(_) => MachineId::Local,
-            Self::Cloud(id) => MachineId::cloud(id.clone()),
-            Self::Remote { device_id, .. } => MachineId::remote(device_id.clone()),
-        }
-    }
-}
+pub(in crate::app) use crate::workspace::machine::WorkspaceTarget;
 
 /// High-level user intent of the current active context.
 ///
@@ -181,8 +140,7 @@ impl ActiveContext {
     pub fn matches_remote(&self, device_id: &str, folder_id: &str) -> bool {
         self.workspace
             .as_ref()
-            .and_then(WorkspaceTarget::remote_target)
-            == Some((device_id, folder_id))
+            .is_some_and(|target| target.matches_remote(device_id, folder_id))
     }
 }
 
