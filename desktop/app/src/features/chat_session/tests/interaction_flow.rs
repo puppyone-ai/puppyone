@@ -483,10 +483,12 @@ fn stop_during_a_question_restores_send_without_losing_partial_output(cx: &mut T
     assert!(cx.debug_bounds(SKIP).is_none());
     click(cx, ACTION);
     release.send(()).unwrap();
-    chat.until(cx, |_| {
-        !chat.ctrl.snapshot().running() && !chat.ctrl.snapshot().stopping
+    // The stop receipt can arrive between a draw and the controller read.
+    // Wait for the rendered turn to catch up within the same deadline.
+    chat.until(cx, |cx| {
+        let state = chat.ctrl.snapshot();
+        !state.running() && !state.stopping && cx.debug_bounds(INITIAL_TURN_HEADER).is_none()
     });
-    assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_none());
     assert!(cx.debug_bounds(LIVE).is_none() && cx.debug_bounds(SKIP).is_none());
     assert_eq!(shown_turns(&chat.ctrl)[0].answer, "retained answer");
     assert_eq!(chat.text(cx), "follow up");
