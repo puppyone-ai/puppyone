@@ -80,7 +80,10 @@ def verify(args, env):
     checks = []
     for name, command in commands:
         print(f'Coverage: {name}', flush=True)
-        code, output = execute(command, env=env, timeout=1800)
+        # The first shard also builds the full instrumented workspace.
+        # On a cold macOS runner compilation alone can take over 20 minutes.
+        timeout = 3600 if name == 'workspace-rest' else 1800
+        code, output = execute(command, env=env, timeout=timeout)
         (out / f'{name}.log').write_text(output, encoding='utf-8')
         failed_tests = failed_test_names(output)
         entry = {'name': name, 'exit': code, 'passed': code == 0}
