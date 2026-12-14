@@ -251,6 +251,7 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
 
     let data_dir = tempfile::tempdir().unwrap();
     let mut saved = Preferences {
+        workspace_view: WorkspaceView::Files,
         sidebar_collapsed: true,
         explorer_width: 260.,
         right_sidebar_width: 400.,
@@ -318,14 +319,10 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
     });
 }
 
-/// When saved preferences exist on disk without any valid remembered project,
-/// a launch with `restore_last = true` leaves `RestoringWorkspaceScreen`
-/// immediately and shows the Homepage (and a fresh profile without saved
-/// preferences transitions once the worker delivers `Event::Fresh`).
+/// An empty Files profile returns to the Homepage. On a new profile the
+/// default ADE opens its computer grid when the worker delivers Event::Fresh.
 #[gpui::test]
-fn restore_last_releases_to_homepage_for_both_preloaded_and_fresh_profiles(
-    cx: &mut TestAppContext,
-) {
+fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppContext) {
     use crate::features::settings::{Preferences, PreferencesStore};
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -340,7 +337,11 @@ fn restore_last_releases_to_homepage_for_both_preloaded_and_fresh_profiles(
     let preloaded_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         preloaded_dir.path().join("preferences.json"),
-        serde_json::to_string(&Preferences::default()).unwrap(),
+        serde_json::to_string(&Preferences {
+            workspace_view: WorkspaceView::Files,
+            ..Default::default()
+        })
+        .unwrap(),
     )
     .unwrap();
     let mut preloaded_view = None;
@@ -391,6 +392,9 @@ fn restore_last_releases_to_homepage_for_both_preloaded_and_fresh_profiles(
     }
     fresh_view.read_with(vcx2, |s, cx| {
         assert!(!s.restoring(cx));
-        assert!(s.home_visible(cx));
+        assert!(s.is_agent_view(cx));
+        assert!(!s.home_visible(cx));
     });
+    draw(vcx2);
+    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
 }

@@ -45,6 +45,20 @@ mod sign_in_dialog;
 mod source_companion;
 mod window_chrome;
 
+// The editor and sidebar read their initial view when the shell is built.
+// Switching only the preference afterwards leaves ADE's input routing active.
+fn files_shell(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
+    let preferences = windows::shared_preferences(true, cx);
+    preferences.update(cx, |p, _| {
+        p.state.locale = "en".into();
+        p.state.workspace_view = WorkspaceView::Files;
+        p.state.experimental.left_sidebar_layout =
+            crate::features::settings::LeftSidebarLayout::Tree;
+    });
+    let plan = windows::take_launch(cx).plan(true);
+    Shell::build(true, preferences, plan, window, cx)
+}
+
 pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     // Shell integration tests exercise real filesystem workers.
     cx.executor().allow_parking();
@@ -57,24 +71,11 @@ pub(in crate::app) fn setup(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Vis
     });
     let mut content = None;
     let (_, cx) = cx.add_window_view(|w, cx| {
-        let view = cx.new(|cx| Shell::new(w, cx));
+        let view = cx.new(|cx| files_shell(w, cx));
         content = Some(view.clone());
         gpui_kit::base::Root::new(view, w, cx)
     });
     let view = content.unwrap();
-    // Pin test shells to deterministic English regardless of the developer's
-    // host OS language (tests verifying non-English copy switch explicitly).
-    // Legacy workspace tests assume the Files shell and Tree sidebar; the ADE
-    // default and computer grid the app opens on have their own tests.
-    view.update_in(cx, |s, w, cx| {
-        s.prefs.store.update(cx, |p, _| {
-            p.state.locale = "en".into();
-            p.state.workspace_view = crate::features::settings::WorkspaceView::Files;
-            p.state.experimental.left_sidebar_layout =
-                crate::features::settings::LeftSidebarLayout::Tree;
-        });
-        s.apply_appearance(w, cx);
-    });
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
