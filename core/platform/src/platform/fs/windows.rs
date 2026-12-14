@@ -20,12 +20,24 @@ use windows::{
             FILE_SHARE_WRITE, GetFileInformationByHandle, GetFinalPathNameByHandleW,
             MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING,
         },
+        System::SystemInformation::GetSystemTimeAsFileTime,
     },
     core::PCWSTR,
 };
 
 const ERROR_SHARING_VIOLATION: i32 = 32;
 const ERROR_ACCESS_DENIED: i32 = 5;
+
+pub(super) fn coarse_realtime() -> Option<std::time::SystemTime> {
+    // FILETIME counts 100 ns intervals since 1601-01-01 UTC. Use the
+    // tick-based clock here, not the precise counter used by SystemTime::now.
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    // SAFETY: the wrapper returns the system time by value, with no preconditions.
+    let time = unsafe { GetSystemTimeAsFileTime() };
+    let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let nanos = ticks.checked_sub(UNIX_EPOCH_TICKS)?.checked_mul(100)?;
+    std::time::UNIX_EPOCH.checked_add(Duration::from_nanos(nanos))
+}
 
 pub(super) fn sync_dir(_dir: &Dir) -> io::Result<()> {
     // Windows does not expose POSIX directory fsync on handle-confined dirs;

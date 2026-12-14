@@ -17,12 +17,16 @@ mod windows;
 #[path = "tests.rs"]
 mod integration_tests;
 
-/// Lower bound for a file stamped by a write starting now. Linux can
-/// stamp files with the current coarse clock tick, even on nanosecond
-/// filesystems. Sample that clock instead of assuming a fixed tick length.
+/// Lower bound for a file stamped by a write starting now. On Linux and
+/// Windows file timestamps can reflect the current coarse clock tick.
+/// Sample that clock instead of assuming a fixed tick length.
 pub fn file_timestamp_now() -> std::time::SystemTime {
     #[cfg(target_os = "linux")]
     if let Some(time) = unix::coarse_realtime() {
+        return time;
+    }
+    #[cfg(windows)]
+    if let Some(time) = windows::coarse_realtime() {
         return time;
     }
     std::time::SystemTime::now()

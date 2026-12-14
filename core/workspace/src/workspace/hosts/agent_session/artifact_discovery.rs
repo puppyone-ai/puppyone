@@ -136,7 +136,7 @@ impl PendingArtifactSnapshot {
             slot: Arc::default(),
         };
         // A write can beat the background walk. Compare its mtime against
-        // the filesystem clock, which can trail wall time on Linux.
+        // the filesystem clock, which can trail wall time on Linux and Windows.
         let since_ns = crate::platform::fs::file_timestamp_now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());

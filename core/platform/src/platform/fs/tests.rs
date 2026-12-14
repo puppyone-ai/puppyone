@@ -1,7 +1,7 @@
 use super::*;
 use core::prelude::v1::test;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn an_immediate_write_is_not_older_than_the_filesystem_clock_sample() {
     let dir = tempfile::tempdir().unwrap();
