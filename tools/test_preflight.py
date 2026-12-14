@@ -1,6 +1,7 @@
 import json
 import unittest
-from preflight import LLVM_COV, ROOT, RUST
+from preflight import LLVM_COV, ROOT, RUST, steps
+from release.identity import release_identity
 
 WORKFLOWS = ROOT / '.github/workflows'
 
@@ -18,6 +19,14 @@ class PreflightMatchesTheRunners(unittest.TestCase):
         # The Node.js whose ICU recorded the number-format oracle.
         self.assertIn('node-version: 22.22.3', workflow)
         self.assertIn('tools/requirements-verification.txt', workflow)
+
+    def test_dry_run_resolves_a_valid_internal_identity(self):
+        command = next(cmd for _, cmd, _ in steps(1) if 'tools/release/package-macos.py' in cmd)
+        self.assertIn('--dry-run', command)
+        channel = command[command.index('--channel') + 1]
+        build = command[command.index('--build-number') + 1]
+        self.assertEqual(channel, 'internal')
+        release_identity('0.6.0', channel, 'a' * 40, build)
 
     def test_release_workflows_pin_toolchain_and_verify_acceptance_receipt(self):
         for name in ['desktop-internal-build.yml', 'desktop-stable-release.yml']:

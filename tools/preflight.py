@@ -153,7 +153,7 @@ def steps(jobs):
         ('verify.py', ['python3', 'tools/verify.py', '--jobs', str(jobs)], ROOT),
         ('Electron-to-GPUI update drill', ['python3', 'tools/release/verify-electron-to-gpui-ota.py'], ROOT),
         ('Internal package dry run', ['python3', 'tools/release/package-macos.py', '--channel', 'internal',
-                                      '--build-number', '0', '--dry-run'], ROOT),
+                                      '--build-number', '1', '--dry-run'], ROOT),
     ]
 
 
