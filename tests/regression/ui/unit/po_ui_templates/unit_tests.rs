@@ -363,7 +363,10 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     compare!("chat", session_menu, SessionMenu);
     compare!("chat", history, SessionHistory);
     mod activity {
-        include!("../../../styles/default/chat/activity.rs");
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/chat/activity.rs"
+        ));
     }
     let expected = puppyone_ui::ActivityLayouts::compile(false, activity::view).unwrap();
     assert_eq!(embedded.activity.as_ref(), Some(&expected));
@@ -1379,16 +1382,28 @@ fn agent_dialogs_preserve_native_controls_and_reject_unusable_geometry() {
 mod editable_variants {
     use crate::theme::*;
     mod warm {
-        include!("../../../styles/default/variants/warm.rs");
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/warm.rs"
+        ));
     }
     mod github {
-        include!("../../../styles/default/variants/github.rs");
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/github.rs"
+        ));
     }
     mod graphite {
-        include!("../../../styles/default/variants/graphite.rs");
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/graphite.rs"
+        ));
     }
     mod newspaper {
-        include!("../../../styles/default/variants/newspaper.rs");
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/newspaper.rs"
+        ));
     }
 
     #[test]
