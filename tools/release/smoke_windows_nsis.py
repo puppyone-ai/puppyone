@@ -349,22 +349,19 @@ def main() -> None:
                 "PUPPYONE_SMOKE_EXPECTED_VERSION": "0.4.91",
                 "PUPPYONE_SMOKE_EXPECTED_PUBLISHERS": "PuppyOne",
             }
-            smoke = run(
-                [
-                    "cargo",
-                    "test",
-                    "--locked",
-                    "-p",
-                    "po-platform",
-                    "--features",
-                    "native-probes",
-                    "--lib",
-                    "platform::updates::installer::windows::e2e_native_tests::"
+            # CI has already built po-platform with native-probes for PDFium.
+            # Use that exact test program, including the local-feed installer test.
+            if os.environ.get("PUPPYONE_CI_UPDATE_PROBE") == "1":
+                command = [sys.executable, "-B", "tools/ci_test_binary.py", "run", "windows-update"]
+            else:
+                command = [
+                    "cargo", "test", "--locked", "-p", "po-platform", "--features", "native-probes",
+                    "--lib", "platform::updates::installer::windows::e2e_native_tests::"
                     "windows_local_feed_update_smoke_installs_signed_nsis_installer",
-                    "--",
-                    "--exact",
-                    "--nocapture",
-                ],
+                    "--", "--exact", "--nocapture",
+                ]
+            smoke = run(
+                command,
                 env=smoke_env,
                 capture=True,
             )

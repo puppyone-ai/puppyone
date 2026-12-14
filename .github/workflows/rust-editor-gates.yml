@@ -22,6 +22,11 @@ on:
       - 'tools/check-editor-architecture.py'
       - 'tools/editor-architecture-baseline.json'
       - '.github/workflows/rust-editor-gates.yml'
+  workflow_call:
+    inputs:
+      pipeline_only:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       fuzz_iterations:
@@ -37,11 +42,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-editor-gates-${{ github.ref }}
+  group: rust-editor-gates-${{ inputs.pipeline_only && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   frame-budgets:
+    # The full desktop workflow already measures every frame budget.
+    if: >-
+      !inputs.pipeline_only &&
+      !(github.event_name == 'push' && (github.ref_name == 'main' ||
+        (github.ref_name == 'qubits' && contains(github.event.head_commit.message, '[full-ci]'))))
     name: Editor frame and scaling budgets
     runs-on: macos-15
     # Building the release test binaries alone takes about half an hour on
@@ -78,11 +88,11 @@ jobs:
   pipeline-fuzz:
     name: Markdown pipeline random-input fuzz
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      inputs.pipeline_only || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' &&
        (github.ref_name == 'puppyone-rust' || startsWith(github.ref_name, 'codex/rust-md-')))
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: rust
@@ -126,6 +136,7 @@ jobs:
             cargo test --release --locked --offline -p po-file-bench --lib \
               file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline \
               -- --exact --nocapture 2>&1 | tee -a artifacts/editor-fuzz/fuzz.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/editor-fuzz/fuzz.log
       - name: Upload pipeline fuzz seed and log on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

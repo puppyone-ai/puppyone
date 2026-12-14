@@ -186,12 +186,20 @@ Workflow files live in `.github/workflows/`.
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `rust-tests.yml` (Rust desktop acceptance) | Every PR; pushes to `qubits` and `main` | Five jobs:<br>① Linux fast gate, at most 20 minutes: architecture & platform boundaries, test layout, the release scripts' own tests.<br>② The shared core compiles for phones.<br>③ macOS acceptance: unit and component tests, then `tools/verify.py`. Usually 25–50 minutes, at most 2 hours.<br>④ Windows gate: full workspace compilation, strict clippy (`-D warnings`), unit/component tests, and `puppyone-host` tests.<br>⑤ `Build`: green only when ①, ③ and ④ pass. **This is the only check `main` requires** |
-| `rust-cross-platform.yml` | PRs and pushes that change `core/`, `desktop/`, `host/`, `tools/` or other code | Compiles on Windows, Linux and macOS and runs strict clippy; tests WebView on Windows. Only PRs labelled `ci:packages` also install the Windows installer and the Linux packages |
-| `rust-editor-gates.yml` | Changes to editor code | Editor frame-time budgets; random Markdown edit testing |
-| `desktop-internal-build.yml` (Desktop Internal Release) | Run by hand by a maintainer | Confirms the commit is green in `rust-tests.yml`, then builds the macOS and Windows internal builds |
+| `rust-tests.yml` (Rust desktop acceptance) | Every PR and push to `qubits`, `main` or `release/**` | The fast gate checks architecture, layout and tooling. macOS native checks and LLVM coverage run in parallel with Windows, Linux and the phone targets. The required `Build` check waits for the verified receipt. |
+| `rust-cross-platform.yml` | Called once by desktop acceptance or dispatched separately | One Windows job and one Linux job run workspace checks, strict Clippy and tests. Windows also runs Host and WebView2 probes. Full runs, standalone runs and PRs labelled `ci:packages` test NSIS and the two Linux distributions. |
+| `rust-editor-gates.yml` | Editor changes, full acceptance or manual dispatch | Measures frame costs for editor changes. During full acceptance the release section measures frames and the editor workflow runs the Markdown fuzz test. |
+| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch after a successful push run for the same branch and commit | Validates the source receipt. Publishing requires the full plan and both platform builds. |
 | `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promotes the given internal build to a stable release: macOS signing and notarization, Windows packaging, upload to the update feed. Signing runs in the `desktop-signing` environment and needs the owner's approval |
 | `desktop-update-feed-monitor.yml` | Every 6 hours | Checks that the update feed is correct, so users can get the latest stable release |
+
+### Run a release candidate
+
+Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` and `release/**` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
+
+The full plan adds release compilation, frame budgets, Markdown fuzzing and package installation tests. Re-run a failed job in the same run to reuse successful sections. The Chat and Windows installer jobs validate the test executable against its digest, platform, commit and run before executing it. Their test binaries are retained for three days. If those artifacts expire, rerun the producer first. Coverage and release builds have different compiler inputs and keep separate outputs.
+
+Only a successful join writes `rust-macos-acceptance`. It compares every section against the fresh source checkout, checks the complete test inventory and verifies coverage. The original thresholds and local `python3 tools/verify.py` entry point still apply.
 
 ### Run the checks locally first
 
