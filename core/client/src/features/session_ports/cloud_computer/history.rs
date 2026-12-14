@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 /// Maps one persisted cloud chat-history session record to [`SessionSummary`].
-pub(crate) fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
+pub fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
     let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
     SessionSummary {
         id: record.id.clone(),
@@ -66,6 +66,7 @@ struct TurnBuilder {
 #[derive(Default)]
 pub(crate) struct CloudHistoryFold {
     pub loaded: bool,
+    pub refresh_requested: bool,
     pub last_sequence: u64,
     turn_order: Vec<String>,
     turns: HashMap<String, TurnBuilder>,

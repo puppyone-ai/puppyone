@@ -65,9 +65,10 @@ pub struct Step {
 }
 
 impl Step {
-    fn job(project: &str, work: Work) -> Self {
+    fn job(project: &str, epoch: u64, work: Work) -> Self {
         Self {
             jobs: vec![Job {
+                epoch,
                 project: project.to_owned(),
                 work,
             }],
@@ -88,6 +89,7 @@ pub struct SignIn {
 
 /// Blocking work for one computer.
 pub struct Job {
+    epoch: u64,
     project: String,
     work: Work,
 }
@@ -105,6 +107,7 @@ enum Work {
 
 /// A finished [`Job`], for [`ComputerAgents::finish`].
 pub struct Done {
+    epoch: u64,
     project: String,
     outcome: Outcome,
 }
@@ -188,7 +191,7 @@ impl Job {
                 })
             })()),
         };
-        Done { project, outcome }
+        Done { epoch: self.epoch, project, outcome }
     }
 }
 
@@ -459,6 +462,7 @@ impl Computer {
 
 /// Every cloud computer's Agents, by Cloud Project.
 pub struct ComputerAgents {
+    epoch: u64,
     projects: HashMap<String, Computer>,
     pace: Pace,
 }
@@ -466,6 +470,7 @@ pub struct ComputerAgents {
 impl ComputerAgents {
     pub fn new(pace: Pace) -> Self {
         Self {
+            epoch: 0,
             projects: HashMap::new(),
             pace,
         }
@@ -477,6 +482,7 @@ impl ComputerAgents {
 
     /// Forgets everything (sign-out or another account).
     pub fn clear_all(&mut self) {
+        self.epoch += 1;
         self.projects.clear();
     }
 
@@ -541,6 +547,7 @@ impl ComputerAgents {
         self.entry(project_id).state = ComputerState::Checking;
         Step::job(
             project_id,
+            self.epoch,
             Work::Probe {
                 client: access.client,
             },
@@ -562,12 +569,14 @@ impl ComputerAgents {
             return Step::default();
         };
         let pace = self.pace;
+        let epoch = self.epoch;
         let entry = self.entry(project_id);
         entry.state = ComputerState::Reaching;
         entry.reach_started_at = Some(Instant::now());
         *entry.phase.lock().unwrap() = Some("queued".into());
         Step::job(
             project_id,
+            epoch,
             Work::Reach {
                 access,
                 phase: entry.phase.clone(),
@@ -702,6 +711,11 @@ impl ComputerAgents {
 
     /// Takes in a finished job and decides what comes next.
     pub fn finish(&mut self, done: Done, access: Option<Access>) -> Step {
+        // Even a successful reply may have been queued before logout. Do not
+        // recreate a project or start a follow-up job under a new identity.
+        if done.epoch != self.epoch {
+            return Step::default();
+        }
         let project = done.project;
         match done.outcome {
             Outcome::Probe {
@@ -721,7 +735,12 @@ impl ComputerAgents {
         chats: Option<Vec<SessionSummary>>,
         access: Option<Access>,
     ) -> Step {
-        let entry = self.entry(project);
+        // Discovery can finish after an explicit reach already supplied newer
+        // information. Never recreate a removed project from an old probe.
+        let Some(entry) = self.projects.get_mut(project) else { return Step::default() };
+        if entry.state != ComputerState::Checking {
+            return Step::default();
+        }
         if let Some(catalog) = catalog {
             entry.catalog = Some(catalog);
         }
@@ -732,9 +751,6 @@ impl ComputerAgents {
         }
         if let Some(chats) = chats {
             entry.chats = chats;
-        }
-        if entry.state != ComputerState::Checking {
-            return Step::default();
         }
         match result {
             Ok(Some(computer)) if computer.is_running() || computer.is_waking() => {

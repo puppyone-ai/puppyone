@@ -995,6 +995,27 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     );
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "incremental poll must not wake");
 
+    // A foreground refresh resumes a settled transcript at its cursor,
+    // not at zero, without starting a continuous poll.
+    assert!(port.invalidate_history("sess-sleep-1"));
+    for _ in 0..2 {
+        assert!(matches!(port.read_display(Some("sess-sleep-1"), followed.revision).unwrap(), DisplayRead::Unchanged));
+    }
+    assert_eq!(*cloud.event_after_queries.lock().unwrap(), ["0", "3", "5"]);
+
+    // Missing or deleted history is never a reason to start compute.
+    assert!(port.read_display(Some("deleted"), 0).is_err());
+    assert_eq!(*cloud.opened.lock().unwrap(), 0);
+
+    // Even when the new account has an identically named job outstanding,
+    // a pre-logout answer cannot populate its directory.
+    let late = agents.probe_status("p2", Some(access.clone())).jobs.remove(0).run();
+    agents.clear_all();
+    let _new = agents.probe_status("p2", Some(access.clone()));
+    let _ = agents.finish(late, Some(access.clone()));
+    assert!(agents.project("p2").unwrap().chats.is_empty());
+    assert_eq!(agents.project("p2").unwrap().state, ComputerState::Checking);
+
     // 4. Forbidden/revoked device fails closed without waking.
     *cloud.forbidden.lock().unwrap() = true;
     let denied = port.read_display(Some("sess-other"), 0).unwrap_err();

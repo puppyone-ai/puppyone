@@ -256,6 +256,12 @@ impl UnifiedSessionController {
         self.core.current_port().capabilities()
     }
 
+    /// Resume a settled reader after its data source was invalidated. The
+    /// existing single-flight worker keeps its display revision and cursor.
+    pub fn refresh_display(&self) {
+        self.core.follow();
+    }
+
     pub fn has_live_compute(&self) -> bool {
         self.core.current_port().has_live_compute()
     }

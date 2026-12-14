@@ -840,7 +840,8 @@ def extract_usage_manifest(
             and all(ref.rsplit(":", 1)[0] == "core/workspace/src/workspace/cloud/presence.rs"
                     for ref in sources)
         )
-        (optional_endpoints if optional_presence else endpoints).append(entry)
+        optional_push = method == "PUT" and path == "/api/v1/hosts/mobile-push"
+        (optional_endpoints if optional_presence or optional_push else endpoints).append(entry)
     websockets = [
         {
             "path": path,

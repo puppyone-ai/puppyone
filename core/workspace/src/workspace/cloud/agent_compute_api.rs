@@ -195,6 +195,18 @@ impl Client {
         matches!(error.status_code(), Some(404 | 405))
     }
 
+    /// Best-effort hint channel. Never carries command text or authorization.
+    pub fn mobile_push(&self, platform: &str, token: &str, approvals: bool, finished: bool) -> Result<()> {
+        self.transport.request(ApiRequest {
+            method: Method::PUT,
+            path: "/hosts/mobile-push".into(),
+            query: Vec::new(),
+            body: Some(serde_json::json!({"platform":platform, "token":token, "approvals":approvals, "finished":finished})),
+            idempotency_key: None,
+        })?;
+        Ok(())
+    }
+
     /// Zero-allocation status of the caller's cloud computer in `project_id`.
     pub fn status(&self, project_id: &str) -> Result<Option<PersonalAgentWorkbench>> {
         let path = format!(
@@ -269,6 +281,12 @@ impl Client {
         device_id: &str,
         limit: usize,
     ) -> Result<Vec<HostChatSessionRecord>> {
+        self.host_chat_page(device_id, limit, 0)
+    }
+
+    pub fn host_chat_page(&self, device_id: &str, limit: usize, offset: usize) -> Result<Vec<HostChatSessionRecord>> {
+        let mut query = vec![("limit".into(), limit.to_string())];
+        if offset > 0 { query.push(("offset".into(), offset.to_string())); }
         let path = format!(
             "/hosts/devices/{}/chat-history/sessions",
             services::segment(device_id)?
@@ -276,7 +294,7 @@ impl Client {
         let value = self.transport.request(ApiRequest {
             method: Method::GET,
             path,
-            query: vec![("limit".into(), limit.to_string())],
+            query,
             body: None,
             idempotency_key: None,
         })?;
@@ -293,19 +311,42 @@ impl Client {
         session_id: &str,
         after: u64,
     ) -> Result<HostChatEventsPage> {
-        let path = format!(
-            "/hosts/devices/{}/chat-history/sessions/{}/events",
-            services::segment(device_id)?,
-            services::segment(session_id)?
-        );
-        let value = self.transport.request(ApiRequest {
-            method: Method::GET,
-            path,
-            query: vec![("after".into(), after.to_string())],
-            body: None,
-            idempotency_key: None,
-        })?;
-        services::decode(value, "host chat history events")
+        // The current endpoint returns the entire suffix. Also accept bounded
+        // pages when advertised, but never expose a partial transcript.
+        let mut cursor = after;
+        let mut events = Vec::new();
+        loop {
+            let value = self.transport.request(ApiRequest {
+                method: Method::GET,
+                path: format!(
+                    "/hosts/devices/{}/chat-history/sessions/{}/events",
+                    services::segment(device_id)?,
+                    services::segment(session_id)?
+                ),
+                query: vec![("after".into(), cursor.to_string()), ("limit".into(), "500".into())],
+                body: None,
+                idempotency_key: None,
+            })?;
+            let more = value.get("has_more").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            let mut page: HostChatEventsPage = services::decode(value, "host chat history events")?;
+            if page.session.id != session_id {
+                return Err(Error::Invalid("host chat session"));
+            }
+            let mut last = cursor;
+            for event in &page.events {
+                if event.sequence <= last {
+                    return Err(Error::Invalid("host chat history order"));
+                }
+                last = event.sequence;
+            }
+            events.append(&mut page.events);
+            if !more {
+                page.events = events;
+                return Ok(page);
+            }
+            if last <= cursor { return Err(Error::Invalid("host chat history cursor")); }
+            cursor = last;
+        }
     }
 }
 
@@ -424,6 +465,23 @@ mod unit_tests {
     }
 
     #[test]
+    fn history_pages_are_atomic_and_cannot_repeat_a_cursor_or_switch_sessions() {
+        let first = json!({"session":{"id":"s"},"events":[{"sequence":3}],"has_more":true});
+        let last = json!({"session":{"id":"s"},"events":[{"sequence":4}],"last_sequence":4});
+        let client = Client::new(MockTransport::new(vec![Ok(first.clone()), Ok(last)]));
+        let page = client.read_host_chat_events("d", "s", 2).unwrap();
+        assert_eq!(page.events.iter().map(|e| e.sequence).collect::<Vec<_>>(), [3, 4]);
+        for invalid in [
+            first.clone(),
+            json!({"session":{"id":"s"},"events":[],"has_more":true}),
+            json!({"session":{"id":"other"},"events":[{"sequence":4}]}),
+        ] {
+            let client = Client::new(MockTransport::new(vec![Ok(first.clone()), Ok(invalid)]));
+            assert!(client.read_host_chat_events("d", "s", 2).is_err());
+        }
+    }
+
+    #[test]
     fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
         let transport = MockTransport::new(vec![
             Ok(json!({
@@ -493,7 +551,7 @@ mod unit_tests {
             reqs[1].path,
             "/hosts/devices/dev-1/chat-history/sessions/sess-1/events"
         );
-        assert_eq!(reqs[1].query, vec![("after".into(), "2".into())]);
+        assert_eq!(reqs[1].query, vec![("after".into(), "2".into()), ("limit".into(), "500".into())]);
 
         assert!(matches!(
             client.list_host_chat_sessions("../bad", 10),

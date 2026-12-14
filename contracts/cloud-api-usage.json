@@ -254,14 +254,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:276"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:294"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:301"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:319"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:242"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:254"
       ]
     },
     {
@@ -734,14 +734,14 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:204"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:216"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:221"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:233"
       ]
     },
     {
@@ -762,6 +762,13 @@
     }
   ],
   "optional_endpoints": [
+    {
+      "method": "PUT",
+      "path": "/api/v1/hosts/mobile-push",
+      "sources": [
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:200"
+      ]
+    },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/presence",

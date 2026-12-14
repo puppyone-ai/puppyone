@@ -136,6 +136,16 @@ impl CloudComputerSessionPort {
         choice.effort = effort;
     }
 
+    /// Request one more owner read after a settled conversation. A port
+    /// that has switched to live Host runs needs a fresh history reader.
+    pub fn invalidate_history(&self, session_id: &str) -> bool {
+        let Some(history) = &self.cloud_history else { return false };
+        if self.host.lock().unwrap().is_some() { return false; }
+        let mut folds = history.folds.lock().unwrap();
+        folds.entry(session_id.to_owned()).or_default().refresh_requested = true;
+        true
+    }
+
     /// The computer's Host, reached on first use: this wakes the computer.
     fn host(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, SessionPortError> {
         if let Some(host) = self.host.lock().unwrap().clone() {
@@ -208,13 +218,9 @@ impl AgentSessionPort for CloudComputerSessionPort {
             let Some(device_id) = history.resolve_device_id()? else {
                 return Ok(Vec::new());
             };
-            match history.client.list_host_chat_sessions(&device_id, limit) {
-                Ok(records) => {
-                    return Ok(records.iter().map(session_record_to_summary).collect());
-                }
-                Err(err) if CloudClient::is_route_missing(&err) => {}
-                Err(err) => return Err(map_history_error(err)),
-            }
+            let records = history.client.list_host_chat_sessions(&device_id, limit)
+                .map_err(map_history_error)?;
+            return Ok(records.iter().map(session_record_to_summary).collect());
         }
         self.host()?.list_sessions(limit)
     }
@@ -299,9 +305,12 @@ impl AgentSessionPort for CloudComputerSessionPort {
                 return Ok(cached);
             }
             let (already_loaded, should_poll, after_seq) = {
-                let folds = history.folds.lock().unwrap();
-                match folds.get(sid) {
-                    Some(fold) if fold.loaded => (true, fold.has_active_turn(), fold.last_sequence),
+                let mut folds = history.folds.lock().unwrap();
+                match folds.get_mut(sid) {
+                    Some(fold) if fold.loaded => {
+                        let refresh = std::mem::take(&mut fold.refresh_requested);
+                        (true, refresh || fold.has_active_turn(), fold.last_sequence)
+                    }
                     _ => (false, true, 0),
                 }
             };
@@ -311,25 +320,18 @@ impl AgentSessionPort for CloudComputerSessionPort {
             let Some(device_id) = history.resolve_device_id()? else {
                 return Ok(DisplayRead::Unchanged);
             };
-            match history
-                .client
-                .read_host_chat_events(&device_id, sid, after_seq)
-            {
-                Ok(page) => {
-                    let runs = {
-                        let mut folds = history.folds.lock().unwrap();
-                        let fold = folds.entry(sid.to_owned()).or_default();
-                        fold.apply_page(&page);
-                        fold.runs()
-                    };
-                    for run in &runs {
-                        self.sessions.track(run);
-                    }
-                    return Ok(self.sessions.read_cached_display(Some(sid), after_revision));
-                }
-                Err(err) if CloudClient::is_route_missing(&err) => {}
-                Err(err) => return Err(map_history_error(err)),
-            }
+            // A missing transcript (including a deleted chat) is not permission
+            // to provision or wake compute. Only explicit commands reach a Host.
+            let page = history.client.read_host_chat_events(&device_id, sid, after_seq)
+                .map_err(map_history_error)?;
+            let runs = {
+                let mut folds = history.folds.lock().unwrap();
+                let fold = folds.entry(sid.to_owned()).or_default();
+                if !fold.apply_page(&page) { return Ok(DisplayRead::Unchanged); }
+                fold.runs()
+            };
+            self.sessions.track_history(sid, &runs);
+            return Ok(self.sessions.read_cached_display(Some(sid), after_revision));
         }
         self.sessions.read_display(self, session_id, after_revision)
     }
