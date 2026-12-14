@@ -425,6 +425,28 @@ pub(super) fn cached_table_maxima(
 /// streaming code block in `tail`), uses a 1-slot streaming buffer and skips
 /// both `PREPARED_CODE_CACHE` and `HIGHLIGHT_CACHE` so 60Hz snapshots never
 /// pollute settled history caches.
+/// How much of each syntax colour chat code keeps; the rest is the code's own
+/// ink. Code in a reply reads as quoted text first, so no single token (a
+/// purple `python3`) shouts. Comments are already quiet and keep theirs.
+const CHAT_SYNTAX_STRENGTH: f32 = 0.6;
+
+fn soften_syntax(c: SyntaxColors, ink: Rgba) -> SyntaxColors {
+    let ink = Rgba { a: 1., ..ink };
+    let soft = |x: Rgba| crate::theme::mix(x, ink, CHAT_SYNTAX_STRENGTH);
+    SyntaxColors {
+        keyword: soft(c.keyword),
+        string: soft(c.string),
+        constant: soft(c.constant),
+        special: soft(c.special),
+        type_name: soft(c.type_name),
+        function: soft(c.function),
+        property: soft(c.property),
+        operator: soft(c.operator),
+        meta: soft(c.meta),
+        ..c
+    }
+}
+
 pub(super) fn cached_prepared_code(
     raw_text: &str,
     language: &str,
@@ -433,7 +455,7 @@ pub(super) fn cached_prepared_code(
     dark: bool,
     ephemeral: bool,
 ) -> PreparedCode {
-    let colors = SyntaxColors::resolve(dark, crate::theme::scale());
+    let colors = soften_syntax(SyntaxColors::resolve(dark, crate::theme::scale()), base_ink);
     let mut hasher = blake3::Hasher::new();
     hasher.update(language.as_bytes());
     hasher.update(&[0]);
@@ -501,6 +523,20 @@ mod unit_tests {
     use gpui::{Font, Rgba};
     use std::cell::Cell;
     use std::sync::Arc;
+
+    /// Chat code keeps 60% of each syntax colour and takes the rest from its
+    /// own ink, so no token shouts; comments, already quiet, keep theirs.
+    #[test]
+    fn chat_code_softens_syntax_colours_toward_its_ink() {
+        use crate::file_bench::viewers::code::highlight::SyntaxColors;
+        let palette = SyntaxColors::resolve(false, crate::theme::scale());
+        let ink = crate::theme::pack_theme("default.neutral", false).text;
+        let soft = super::soften_syntax(palette.clone(), ink);
+        let expected = crate::theme::mix(palette.keyword, ink, super::CHAT_SYNTAX_STRENGTH);
+        assert_eq!(soft.keyword, expected);
+        assert_ne!(soft.keyword, palette.keyword);
+        assert_eq!(soft.comment, palette.comment);
+    }
 
     #[test]
     fn bounded_lru_evicts_oldest_entries_without_clearing_hot_keys() {

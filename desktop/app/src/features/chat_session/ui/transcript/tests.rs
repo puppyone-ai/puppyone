@@ -847,12 +847,13 @@ fn a_fence_names_its_language_and_copies_its_source(cx: &mut TestAppContext) {
     );
 }
 
-/// Hovering a Chat code block reveals Copy immediately, clicking Copy with a
-/// realistic two-phase press never starts text selection, shows transient
-/// `Copied` confirmation even after leaving the block, and resets cleanly
-/// after 1.6s with zero layout shift.
+/// A Chat code block's top-right corner always reads the same way, in one
+/// flat quiet style: its language, then a copy icon (no pill appearing on
+/// hover). Clicking the icon with a realistic two-phase press never starts
+/// text selection, shows a transient `Copied` check even after leaving the
+/// block, and resets after 1.6s with zero layout shift.
 #[gpui::test]
-fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_selecting(
+fn chat_code_block_corner_reads_language_then_copy_and_click_shows_copied_feedback(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -882,40 +883,32 @@ fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_se
     let copy_bounds = cx
         .debug_bounds("agent-code-copy")
         .expect("code block copy button bounds");
-    assert!(cx.debug_bounds("agent-code-language:rust").is_some());
+    let language = cx
+        .debug_bounds("agent-code-language:rust")
+        .expect("code block language tag");
     assert!(cx.debug_bounds("agent-code-copied").is_none());
 
-    // 1. At rest (cursor outside code block), Copy button is invisible.
+    // 1. At rest, with the pointer outside the block, the corner already
+    //    reads language then copy: both visible, side by side, centred.
     cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
     draw(cx);
+    let resting = copy_snapshot(cx);
     assert!(
-        !copy_snapshot(cx).visible(),
-        "copy button should be hidden before hovering the code block"
+        resting.visible(),
+        "the copy icon rests visible beside the language"
+    );
+    assert_eq!(resting.label(), Some("Copy"));
+    assert!(
+        copy_bounds.left() >= language.right()
+            && (copy_bounds.center().y - language.center().y).abs() < px(1.5),
+        "copy sits right after the language on one line: {language:?} {copy_bounds:?}"
+    );
+    assert!(
+        copy_bounds.right() <= code_bounds.right() && copy_bounds.top() >= code_bounds.top(),
+        "the corner stays inside the block: {copy_bounds:?} in {code_bounds:?}"
     );
 
-    // 2. Moving cursor anywhere inside the code block body reveals Copy.
-    let body_point = point(
-        code_bounds.left() + px(24.),
-        code_bounds.bottom() - px(12.),
-    );
-    cx.simulate_mouse_move(body_point, None, Modifiers::none());
-    draw(cx);
-    let hovered_body = copy_snapshot(cx);
-    assert!(
-        hovered_body.visible(),
-        "hovering anywhere in the code block must reveal the Copy button"
-    );
-    assert_eq!(hovered_body.label(), Some("Copy"));
-
-    // 3. Moving cursor directly onto the Copy button keeps it visible.
-    cx.simulate_mouse_move(copy_bounds.center(), None, Modifiers::none());
-    draw(cx);
-    assert!(
-        copy_snapshot(cx).visible(),
-        "hovering the Copy button itself must keep group_hover active"
-    );
-
-    // 4. Realistic two-phase human click (MouseDown -> frame -> tiny tremor -> MouseUp):
+    // 2. Realistic two-phase human click (MouseDown -> frame -> tiny tremor -> MouseUp):
     //    copies exact source, never begins DocumentSelection, and enters Copied state.
     cx.simulate_mouse_down(copy_bounds.center(), MouseButton::Left, Modifiers::none());
     draw(cx);
@@ -934,19 +927,19 @@ fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_se
     assert_eq!(
         cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
         Some(source),
-        "clicking Copy must write the exact code block source to clipboard"
+        "clicking copy must write the exact code block source to clipboard"
     );
     assert!(
         !view.read_with(cx, |v, cx| v.selection.has_selection(cx)),
-        "clicking Copy must stop MouseDown propagation and never start text selection"
+        "clicking copy must stop MouseDown propagation and never start text selection"
     );
     assert!(
         cx.debug_bounds("agent-code-copied").is_some(),
-        "clicking Copy must immediately render the Copied checkmark confirmation"
+        "clicking copy must immediately render the Copied check"
     );
     assert_eq!(copy_snapshot(cx).label(), Some("Copied"));
 
-    // 5. Moving cursor out of the code block keeps `Copied` visible during the 1.6s hold.
+    // 3. Moving the pointer out of the block keeps `Copied` during the 1.6s hold.
     cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
     draw(cx);
     assert!(
@@ -954,14 +947,14 @@ fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_se
         "Copied feedback must remain visible even after pointer leaves the code block"
     );
 
-    // Zero layout shift across hover and Copied states.
+    // Zero layout shift across states.
     assert_eq!(
         cx.debug_bounds("agent-code-scroll").unwrap().size,
         code_bounds.size,
-        "hovering or copying must not shift code block dimensions"
+        "copying must not shift code block dimensions"
     );
 
-    // 6. After 1.6s, Copied resets automatically and hides while cursor is outside.
+    // 4. After 1.6s, Copied resets to the resting copy icon.
     cx.background_executor
         .advance_clock(std::time::Duration::from_millis(1_650));
     cx.run_until_parked();
@@ -970,9 +963,10 @@ fn chat_code_block_hover_reveals_copy_and_click_shows_copied_feedback_without_se
         cx.debug_bounds("agent-code-copied").is_none(),
         "Copied confirmation must auto-reset after 1.6s"
     );
+    let reset = copy_snapshot(cx);
     assert!(
-        !copy_snapshot(cx).visible(),
-        "Copy button must hide again once Copied resets and cursor is outside"
+        reset.visible() && reset.label() == Some("Copy"),
+        "the copy icon rests visible again"
     );
 }
 

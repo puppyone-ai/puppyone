@@ -1,12 +1,14 @@
 //! Borderless, headerless fenced code block sharing the conversation's single
 //! neutral tint (`a.code_surface`), with language-aware syntax highlighting
-//! powered by the product's `--po-md-syntax-*` palette. Meaningful language
-//! tags sit quietly in the top-right corner (blank / `text` tags are omitted)
-//! and crossfade to a crisp Copy pill on hover. `diff` fences tint added /
+//! powered by the product's `--po-md-syntax-*` palette, softened for chat. The
+//! top-right corner always reads the same way, in one flat quiet style: the
+//! meaningful language tag (blank / `text` tags are omitted) and a copy icon.
+//! A skin's own code header keeps its Copy pill. `diff` fences tint added /
 //! removed lines softly.
 use super::highlight::normalize_language_tag;
 use super::*;
 use crate::file_bench::viewers::code::highlight::SyntaxColors;
+use gpui_kit::base::h_flex;
 
 /// Returns the display language when it carries signal; suppresses empty or
 /// generic plain-text labels (`text`, `plaintext`, `txt`, `plain`).
@@ -101,7 +103,8 @@ fn diff_body(
     rows.into_any_element()
 }
 
-/// Borderless fenced code block with floating top-right language / hover Copy.
+/// Borderless fenced code block with a quiet top-right language tag and copy
+/// icon.
 pub(super) fn code_block(
     language: &str,
     text: &str,
@@ -271,7 +274,11 @@ pub(super) fn code_block(
         Icon::new("copy")
             .with_size(px(12.))
             .stroke(1.8)
-            .color(a.text_muted)
+            .color(if header.is_some() {
+                a.text_muted
+            } else {
+                a.text_meta
+            })
             .group_hover_color(btn_group.clone(), a.text)
             .into_any_element()
     };
@@ -282,36 +289,50 @@ pub(super) fn code_block(
         .accessibility_label(label.clone())
         .debug_selector(|| "agent-code-copy".into())
         .group(btn_group)
-        .h(px(24.))
-        .px(px(8.))
-        .gap(px(5.))
-        .rounded(px(6.))
-        .border_1()
-        .shadow(pill_shadow)
-        .text_size(px((code - 0.5).max(11.)))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor(theme::clickable_cursor())
-        .when(copied, |d| {
-            d.bg(copied_bg)
-                .border_color(copied_border)
-                .text_color(t.success)
-        })
-        .when(!copied, |d| {
-            d.bg(rest_bg)
-                .border_color(rest_border)
-                .text_color(a.text_muted)
-                .when(header.is_none(), |d| {
-                    d.opacity(0.)
-                        .group_hover(group_name.clone(), |s| s.opacity(1.))
-                })
-                .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(a.text))
-                .active(move |s| s.bg(active_bg))
-        })
-        .when_some(header.and_then(|n| n.find(Slot::Copy)), |d, n| {
-            n.paint.apply(d, true)
-        })
-        .child(icon_el)
-        .child(label)
+        .cursor(theme::clickable_cursor());
+    let copy_btn = if header.is_some() {
+        // A skin's code header lays out its own Copy pill.
+        copy_btn
+            .h(px(24.))
+            .px(px(8.))
+            .gap(px(5.))
+            .rounded(px(6.))
+            .border_1()
+            .shadow(pill_shadow)
+            .text_size(px((code - 0.5).max(11.)))
+            .font_weight(FontWeight::MEDIUM)
+            .when(copied, |d| {
+                d.bg(copied_bg)
+                    .border_color(copied_border)
+                    .text_color(t.success)
+            })
+            .when(!copied, |d| {
+                d.bg(rest_bg)
+                    .border_color(rest_border)
+                    .text_color(a.text_muted)
+                    .hover(move |s| s.bg(hover_bg).border_color(hover_border).text_color(a.text))
+                    .active(move |s| s.bg(active_bg))
+            })
+            .when_some(header.and_then(|n| n.find(Slot::Copy)), |d, n| {
+                n.paint.apply(d, true)
+            })
+            .child(icon_el)
+            .child(label)
+    } else {
+        // Natively the copy icon sits flat beside the language tag: no
+        // border, shadow or raised fill, only a quiet wash under the pointer.
+        let wash = a.row_hover;
+        copy_btn
+            .size(px(22.))
+            .flex_none()
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |s| s.bg(wash))
+            .child(icon_el)
+    };
+    let copy_btn = copy_btn
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
         })
@@ -370,16 +391,25 @@ pub(super) fn code_block(
         div()
             .id(SharedString::from(format!("{}:{path}:lang", cx.key)))
             .debug_selector(move || selector)
-            .absolute()
-            .top(px(7.))
-            .right(px(10.))
             .text_size(px((code - 1.).max(11.)))
-            .text_color(theme::alpha(code_ink, 0.67))
-            .when(copied, |d| d.opacity(0.))
-            .when(!copied, |d| {
-                d.group_hover(group_name.clone(), |s| s.opacity(0.))
+            .line_height(px(22.))
+            .text_color(if outer_fill {
+                theme::alpha(code_ink, 0.67)
+            } else {
+                a.text_meta
             })
             .child(lang)
+    });
+    // One corner, read the same way on every block: language, then copy.
+    let corner = (header.is_none()).then(|| {
+        h_flex()
+            .absolute()
+            .top(px(5.))
+            .right(px(6.))
+            .gap(px(4.))
+            .items_center()
+            .children(lang_el)
+            .children(copy_btn.take())
     });
 
     let scroll_id = SharedString::from(format!("{}:{path}:code-hscroll", cx.key));
@@ -446,7 +476,6 @@ pub(super) fn code_block(
                 ))
                 .children(scrollbar),
         )
-        .children(lang_el)
-        .children(copy_btn.map(|button| div().absolute().top(px(6.)).right(px(8.)).child(button)))
+        .children(corner)
         .into_any_element()
 }
