@@ -221,7 +221,7 @@ impl AgentSidebar {
         if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
             use crate::workspace::hosts::protocol::Capability;
             let feed = crate::features::hosts::read_status_feed(cx);
-            if let Some(catalog) = crate::features::hosts::read(cx) {
+            if let Some(catalog) = crate::features::hosts::current(cx) {
                 // A device registration or a status event alone grants no
                 // access. Keep unavailable computers in Settings, not the picker.
                 for dev in catalog.others() {

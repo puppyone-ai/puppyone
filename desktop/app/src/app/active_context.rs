@@ -58,7 +58,6 @@ impl ActiveContext {
         self.generation
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn machine(&self) -> &MachineId {
         &self.machine
     }
@@ -67,12 +66,10 @@ impl ActiveContext {
         self.workspace.as_ref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn card(&self) -> Option<&str> {
         self.card.as_deref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn intent(&self) -> &ContextIntent {
         &self.intent
     }
@@ -113,12 +110,12 @@ impl ActiveContext {
         self.generation = self.generation.wrapping_add(1).max(1);
         self.machine = workspace.machine();
         self.workspace = Some(workspace);
+        self.card = None;
         self.intent = ContextIntent::BrowseFiles;
         self.generation
     }
 
     /// Whether an async completion minted at `generation` is still current.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn is_current(&self, generation: u64) -> bool {
         self.generation == generation
     }

@@ -2610,9 +2610,15 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
     view.read_with(cx, |s, cx| {
         let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
         let input = s.agent.launcher.read(cx).tab_input(tab).unwrap();
-        assert_eq!(tab, initial_tab);
-        assert_eq!(input.entity_id(), initial_input_id);
-        assert_eq!(input.read(cx).text(), "keep my draft alive");
+        assert_ne!(
+            tab, initial_tab,
+            "the Cloud draft must remain on its own tab"
+        );
+        assert_ne!(input.entity_id(), initial_input_id);
+        assert!(
+            input.read(cx).text().is_empty(),
+            "the Mac cannot inherit the Cloud prompt"
+        );
         assert!(
             s.agent.launcher.read(cx).is_cloud_live("project-a"),
             "returning to This Mac must keep project-a hot in MachinePool"
@@ -4281,7 +4287,7 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
 }
 
 #[gpui::test]
-fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_folds(
+fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
     cx: &mut TestAppContext,
 ) {
     use crate::features::cloud::{CatalogState, account};
@@ -4387,7 +4393,7 @@ fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_fold
     draw(cx);
 
     // 3. Re-opening the saved local chat and right-clicking `project-a` ->
-    //    `Computer settings` opens inline Settings without replacing that chat.
+    //    `Computer settings` restores the Cloud card without destroying the local chat.
     let chat_row = cx
         .debug_bounds("agent-sidebar-row-0")
         .expect("local chat row rendered");
@@ -4413,15 +4419,13 @@ fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_fold
     view.read_with(cx, |s, cx| {
         assert!(s.right_shows(Surface::ComputerSettings, cx));
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
-        assert_eq!(
-            s.agent.sessions.read(cx).shown(),
-            Some(active_card_id.as_str()),
-            "right-click inspect keeps active chat intact"
-        );
+        let sessions = s.agent.sessions.read(cx);
+        assert_ne!(sessions.shown(), Some(active_card_id.as_str()));
+        assert!(sessions.context().matches_cloud("project-a"));
+        assert!(sessions.library().card(&active_card_id).is_some());
     });
 
-    // 4. Clicking `This Mac` jumps BOTH center (to a fresh blank New Chat on
-    //    `This Mac`) AND right Context Drawer (to local `Files`).
+    // 4. Clicking This Mac restores the exact chat and the local file drawer.
     let local_row = cx
         .debug_bounds("agent-sidebar-machine")
         .expect("This Mac heading");
@@ -4434,9 +4438,9 @@ fn ade_sidebar_click_computer_starts_new_chat_and_opens_files_while_chevron_fold
         assert!(s.sidebar.read(cx).open(cx));
         assert!(s.right_shows(Surface::Files, cx));
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
-        assert!(
-            s.agent.bench.read(cx).active_blank_launcher().is_some(),
-            "clicking This Mac jumps center pane to a blank New Chat"
+        assert_eq!(
+            s.agent.sessions.read(cx).shown(),
+            Some(active_card_id.as_str())
         );
         assert!(
             !s.agent.launcher.read(cx).is_cloud_target(),
@@ -5284,6 +5288,9 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     });
     draw(cx);
 
+    let local_draft = view.read_with(cx, |s, cx| {
+        s.agent.sessions.read(cx).shown().unwrap().to_owned()
+    });
     // Initially on This Mac.
     view.read_with(cx, |s, cx| {
         assert_eq!(s.agent.sessions.read(cx).active_machine(), Machine::Local);
@@ -5316,6 +5323,10 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         );
     }
     view.read_with(cx, |s, cx| {
+        assert_ne!(
+            s.agent.sessions.read(cx).shown(),
+            Some(local_draft.as_str())
+        );
         assert_eq!(
             s.agent.sessions.read(cx).active_machine(),
             Machine::cloud("project-a"),
@@ -5344,6 +5355,10 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         "left sidebar header switches back to This Mac"
     );
     view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.sessions.read(cx).shown(),
+            Some(local_draft.as_str())
+        );
         assert_eq!(
             s.agent.sessions.read(cx).active_machine(),
             Machine::Local,

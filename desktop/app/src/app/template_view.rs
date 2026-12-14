@@ -1,8 +1,9 @@
 //! One request in flight per window. The UI never blocks on guest code.
 use super::{
     Shell,
+    active_context::WorkspaceTarget,
     agent_bench::AgentCore,
-    sessions::{Machine, Mark, Sessions},
+    sessions::{Mark, Sessions},
     views::ViewFrame,
 };
 use crate::features::ui_templates::{self, ActionHandler, Program, Skin, template_worker};
@@ -17,7 +18,10 @@ use std::{rc::Rc, sync::Arc};
 #[derive(Default)]
 pub(super) struct Live {
     pending: Option<(Arc<Program>, Input)>,
-    machine: Option<Machine>,
+    binding: Option<u64>,
+    scope: Option<WorkspaceTarget>,
+    // Only guest toggle bits are retained. Never cache an actionable scene.
+    toggles: Vec<(WorkspaceTarget, u64)>,
     generation: u64,
     running: bool,
     local: u64,
@@ -65,6 +69,30 @@ impl Frame {
     }
 }
 impl Live {
+    pub(super) fn clear_toggles(&mut self) {
+        self.binding = None;
+        self.local = 0;
+        self.scope = None;
+        self.toggles.clear();
+    }
+
+    fn bind_scope(&mut self, target: Option<&WorkspaceTarget>) {
+        if self.scope.as_ref() == target {
+            return;
+        }
+        if let Some(previous) = self.scope.take()
+            && self.local != 0
+        {
+            self.toggles.push((previous, self.local));
+        }
+        self.local = self
+            .toggles
+            .iter()
+            .position(|(key, _)| Some(key) == target)
+            .map(|index| self.toggles.swap_remove(index).1)
+            .unwrap_or(0);
+        self.scope = target.cloned();
+    }
     #[cfg(test)]
     pub(super) fn override_for_test(&mut self, root: Option<ui::Root>) {
         self.custom = root;
@@ -84,7 +112,6 @@ fn packed(c: Rgba) -> u32 {
 }
 fn project(s: &Sessions, w: u64, data: &mut Input) {
     let lib = s.library();
-    let machine = s.active_machine();
     // Library cards are stored by place, not necessarily in the visible Space order.
     let order: std::collections::HashMap<_, _> = lib
         .spaces
@@ -97,7 +124,7 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
     for card in lib
         .cards
         .iter()
-        .filter(|c| c.machine == machine && s.listed(c))
+        .filter(|c| s.matches_scope(c) && s.listed(c))
     {
         // Reserve the last slot for the selected card if it lies beyond the cap.
         if data.sessions.len() == LIMIT {
@@ -238,7 +265,7 @@ impl AgentCore {
                 live.generation = live.generation.wrapping_add(1);
                 live.last = None;
                 live.applied = None;
-                live.local = 0;
+                live.clear_toggles();
                 store.update(cx, |s, cx| s.view_failure(None, cx));
                 self.bench.update(cx, |b, cx| b.use_skin(skin, cx));
             }
@@ -250,22 +277,26 @@ impl AgentCore {
                 .as_ref()
                 .is_some_and(|p| p.digest != old.digest)
         {
-            self.live.local = 0;
+            self.live.clear_toggles();
         }
         let sessions = self.sessions.read(cx);
-        let machine = sessions.active_machine();
+        let binding = sessions.context().generation();
         let live = &mut self.live;
-        if live.machine.as_ref() != Some(&machine) {
+        if live.binding != Some(binding) {
             // A pending or failed render must not display a previous computer's cards.
-            live.machine = Some(machine);
+            live.binding = Some(binding);
             live.generation = live.generation.wrapping_add(1);
             live.pending = None;
             live.last = None;
             live.applied = None;
-            live.local = 0;
+            live.bind_scope(sessions.context().workspace());
+            self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
         input.local = live.local;
-        project(sessions, win, &mut input);
+        let sessions = self.sessions.read(cx);
+        if sessions.chat_visible(cx) {
+            project(sessions, win, &mut input);
+        }
         if let Some(root) = custom {
             let scene = Scene::render(
                 &input,
@@ -309,7 +340,10 @@ impl AgentCore {
                 return;
             };
             let state = shell.read(cx);
-            if state.agent.live.generation != generation || !state.is_agent_view(cx) {
+            if state.agent.live.generation != generation
+                || !state.is_agent_view(cx)
+                || !state.active_context(cx).is_current(binding)
+            {
                 return;
             }
             let id = match action {
@@ -326,12 +360,14 @@ impl AgentCore {
             };
             let sessions = state.agent.sessions.clone();
             let s = sessions.read(cx);
-            let machine = s.active_machine();
+            if !s.chat_visible(cx) {
+                return;
+            }
             let Some(card) = s
                 .library()
                 .cards
                 .iter()
-                .find(|c| c.machine == machine && s.listed(c) && opaque(win, &c.id) == id)
+                .find(|c| s.matches_scope(c) && s.listed(c) && opaque(win, &c.id) == id)
                 .map(|c| c.id.clone())
             else {
                 return;
@@ -339,5 +375,34 @@ impl AgentCore {
             sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx));
         });
         Frame::bind(scene, open, &input)
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn template_toggles_follow_each_share_without_reusing_a_scene() {
+        let a = WorkspaceTarget::Remote {
+            device_id: "pc".into(),
+            folder_id: "docs".into(),
+        };
+        let b = WorkspaceTarget::Remote {
+            device_id: "pc".into(),
+            folder_id: "src".into(),
+        };
+        let mut live = Live::default();
+        live.bind_scope(Some(&a));
+        live.local = 7;
+        live.bind_scope(Some(&b));
+        assert_eq!(live.local, 0);
+        live.local = 8;
+        live.bind_scope(Some(&a));
+        assert_eq!(live.local, 7);
+        live.clear_toggles();
+        live.bind_scope(Some(&b));
+        assert_eq!(live.local, 0);
     }
 }

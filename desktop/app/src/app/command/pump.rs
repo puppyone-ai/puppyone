@@ -35,6 +35,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((target, message)) = pumped.device_failure
+            && let Some((device, folder)) = target.remote_target()
+            && self.active_context(cx).matches_remote(device, folder)
+        {
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.fail_device(device, folder, message, cx));
+        }
         if let Some((path, message)) = pumped.failure {
             self.session.project.update(cx, |p, _| {
                 if p.record
@@ -115,13 +123,10 @@ impl Shell {
             }
         }
         if let Some((ws, nodes)) = pumped.entered {
-            self.agent
-                .sessions
-                .update(cx, |s, cx| s.bind_workspace(&ws, cx));
-            if self.session.active_context.workspace().is_none()
-                && let Some(target) = ws.target()
-            {
-                self.session.active_context.browse_workspace(target);
+            if let Some(target) = ws.target() {
+                self.agent
+                    .sessions
+                    .update(cx, |s, cx| s.browse_workspace(target, cx));
             }
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
@@ -435,11 +440,8 @@ impl Shell {
             s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
         });
         let sidebar_hosted = if self.is_agent_view(cx) {
-            if self.session.active_context.workspace().is_some() {
-                self.session
-                    .active_context
-                    .hosted_project()
-                    .map(str::to_owned)
+            if self.active_context(cx).workspace().is_some() {
+                self.active_context(cx).hosted_project().map(str::to_owned)
             } else {
                 hosted_id.or_else(|| opening_cloud.clone())
             }

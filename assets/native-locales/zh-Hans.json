@@ -297,6 +297,7 @@
   "home.spaceColor.title": "空间色调",
   "home.spaceColor.violet": "熏紫",
   "hosts.agent.appNotRunning": "{computer} 上 PuppyOne 没开",
+  "hosts.agent.filesOnly": "此文件夹仅共享文件，未开放 Agent 对话。",
   "hosts.agent.fromOtherComputer": "来自其他电脑",
   "hosts.agent.muteNotifications": "关闭此电脑通知",
   "hosts.agent.noAgentFolder": "{computer} 上还没有开启 Agent 的共享文件夹。",

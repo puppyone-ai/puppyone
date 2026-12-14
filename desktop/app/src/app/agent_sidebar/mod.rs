@@ -82,13 +82,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
     DeleteCloudMachine { project_id: String, name: String },
-    /// Opens a computer directly in the right Context Drawer (`Files`, `Screen`,
-    /// or `Settings`). When `new_chat` is `true` (left-clicking a computer row),
-    /// also switches the center pane to a fresh blank chat on that computer.
+    /// Restore the chosen computer and open the requested drawer surface.
     InspectComputer {
         machine: Machine,
         surface: InspectComputerSurface,
-        new_chat: bool,
     },
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
@@ -198,12 +195,6 @@ pub(super) struct AgentSidebar {
     local_only_filter: bool,
     /// Whether the user folded This Mac's block.
     local_folded: bool,
-    /// Selected computer filter in `LeftSidebarLayout::ComputerRail` / `ComputerGrid`.
-    rail_filter: Option<Machine>,
-    /// Last observed `sessions.active_machine()` so external machine switches
-    /// (⌘K, notifications, right-drawer switcher) keep `ComputerRail` /
-    /// `ComputerGrid` in lockstep.
-    last_active_machine: Machine,
     /// Machine keys (`"local"` or Cloud project id) whose "More (N)" preview cap
     /// has been expanded in `MachineSections` / `TwoLine`.
     section_expanded: HashSet<String>,
@@ -246,15 +237,7 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&sessions, |s, sessions, cx| {
-            let active = sessions.read(cx).active_machine();
-            if active != s.last_active_machine {
-                s.last_active_machine = active.clone();
-                s.rail_filter = Some(active);
-            }
-            s.mark_dirty(cx);
-        })
-        .detach();
+        cx.observe(&sessions, |s, _, cx| s.mark_dirty(cx)).detach();
         cx.observe(&catalog, |s, _, cx| s.mark_dirty(cx)).detach();
         cx.observe(&preferences, |s, _, cx| {
             s.ensure_cloud_loaded(cx);
@@ -286,7 +269,6 @@ impl AgentSidebar {
         let templates = ui_templates::global(cx);
         cx.observe(&templates, |s, _, cx| s.mark_dirty(cx)).detach();
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
-        let initial_machine = sessions.read(cx).active_machine();
         let sidebar = Self {
             sessions,
             catalog,
@@ -300,8 +282,6 @@ impl AgentSidebar {
             remote_folded: HashMap::new(),
             local_only_filter: false,
             local_folded: false,
-            rail_filter: None,
-            last_active_machine: initial_machine,
             section_expanded: HashSet::new(),
             account_menu_open: false,
             menu: None,
@@ -801,12 +781,7 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine =
-            if self.layout.mode.source == po_ui_templates::sidebar::Source::SelectedMachine {
-                self.effective_rail_machine(&self.layout.rail_machines)
-            } else {
-                self.sessions.read(cx).active_machine()
-            };
+        let machine = self.sessions.read(cx).active_machine();
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
@@ -886,6 +861,9 @@ impl AgentSidebar {
 
     pub(super) fn visible_rows(&self, s: &Sessions, place: &Place) -> Vec<Card> {
         let mut rows = s.listed_rows(place);
+        if place.machine.is_remote() && place.machine == *s.context().machine() {
+            rows.retain(|card| s.matches_scope(card));
+        }
         if self.local_only_filter && place.machine == Machine::Local {
             rows.retain(|card| !s.is_card_remote_initiated(card));
         }
@@ -1233,7 +1211,6 @@ impl AgentSidebar {
                                     cx.emit(AgentSidebarEvent::InspectComputer {
                                         machine: Machine::Local,
                                         surface: InspectComputerSurface::Files,
-                                        new_chat: false,
                                     });
                                     cx.notify();
                                 });
@@ -1249,7 +1226,6 @@ impl AgentSidebar {
                                     cx.emit(AgentSidebarEvent::InspectComputer {
                                         machine: Machine::Local,
                                         surface: InspectComputerSurface::Settings,
-                                        new_chat: false,
                                     });
                                     cx.notify();
                                 });
@@ -1347,7 +1323,6 @@ impl AgentSidebar {
                                 cx.emit(AgentSidebarEvent::InspectComputer {
                                     machine: Machine::Remote(id),
                                     surface: InspectComputerSurface::Files,
-                                    new_chat: false,
                                 });
                                 cx.notify();
                             });
@@ -1430,7 +1405,6 @@ impl AgentSidebar {
                                 cx.emit(AgentSidebarEvent::InspectComputer {
                                     machine: Machine::Cloud(id),
                                     surface: InspectComputerSurface::Files,
-                                    new_chat: false,
                                 });
                                 cx.notify();
                             });
@@ -1448,7 +1422,6 @@ impl AgentSidebar {
                                     cx.emit(AgentSidebarEvent::InspectComputer {
                                         machine: Machine::Cloud(id),
                                         surface: InspectComputerSurface::Screen,
-                                        new_chat: false,
                                     });
                                     cx.notify();
                                 });
@@ -1467,7 +1440,6 @@ impl AgentSidebar {
                                     cx.emit(AgentSidebarEvent::InspectComputer {
                                         machine: Machine::Cloud(id),
                                         surface: InspectComputerSurface::Settings,
-                                        new_chat: false,
                                     });
                                     cx.notify();
                                 });

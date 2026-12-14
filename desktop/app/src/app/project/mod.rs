@@ -98,6 +98,7 @@ pub(super) enum ProjectEvent {
 pub(super) struct Pumped {
     /// A local project that could not open, and why.
     pub failure: Option<(PathBuf, String)>,
+    pub device_failure: Option<(WorkspaceTarget, String)>,
     /// A Cloud opening that failed: the Project and why.
     pub cloud_failure: Option<(String, Failure)>,
     /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
@@ -269,10 +270,12 @@ impl ProjectLifecycle {
     /// document to open first opens once the project is in.
     pub fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         let previous = self.files(cx).opened().map(|(id, _)| id.to_owned());
+        let pending_device = self.files(cx).preparing_device().is_some();
         let mut pumped = self.docs.update(cx, |d, _| {
             d.poll();
             Pumped {
                 failure: d.root_failure.take(),
+                device_failure: None,
                 cloud_failure: None,
                 cloud_boot_stage: d.cloud_boot_stage(),
                 close_refused: std::mem::take(&mut d.close_refused),
@@ -284,6 +287,16 @@ impl ProjectLifecycle {
                 revealed: None,
             }
         });
+        if pending_device
+            && self.files(cx).preparing_device().is_none()
+            && let Some(target @ WorkspaceTarget::Remote { .. }) = self.record.silent_switch.clone()
+            && let Some(message) = self.files(cx).error.clone()
+            && self.files(cx).tree_update.is_none()
+        {
+            self.record.silent_switch = None;
+            self.record.pending_create = None;
+            pumped.device_failure = Some((target, message));
+        }
         if pumped.failure.is_some() {
             self.record.restoring_open = false;
             self.record.silent_switch = None;
@@ -459,6 +472,17 @@ impl ProjectLifecycle {
     /// the live Agent workbench with a full-window preparation screen.
     pub fn open_project_silently(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
         self.open_project_inner(path, true, cx)
+    }
+    pub fn cancel_superseded(&mut self, next: &WorkspaceTarget, cx: &mut Context<Self>) {
+        if self
+            .record
+            .silent_switch
+            .as_ref()
+            .is_some_and(|target| target != next)
+        {
+            self.record.open_first = None;
+            self.cancel_workspace_opening(cx);
+        }
     }
     /// Returning to the current workspace supersedes any in-flight switch.
     pub fn cancel_workspace_opening(&mut self, cx: &mut Context<Self>) {
@@ -758,6 +782,9 @@ impl ProjectLifecycle {
             return None;
         }
         self.record.authority = None;
+        if self.files(cx).preparing_device().is_some() {
+            self.cancel_workspace_opening(cx);
+        }
         self.docs.update(cx, |d, _| d.cancel_cloud());
         let hosted = self.hosted(cx).is_some() || self.device(cx).is_some();
         if hosted {

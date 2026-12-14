@@ -142,6 +142,7 @@ impl Shell {
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
         let hosts = crate::features::hosts::global(cx);
         cx.observe_in(&hosts, window, |s, _, window, cx| {
+            s.guard_device_binding(window, cx);
             s.restore_device(window, cx);
             s.sync_host_tools(cx);
         })
@@ -751,6 +752,7 @@ impl Render for Shell {
                     home: &self.home,
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
+                    chat_notice: self.agent.sessions.read(cx).chat_notice(cx),
                     agent_bench: &self.agent.bench,
                     explorer_session: &self.explorer.session,
                     editor: &self.editor,

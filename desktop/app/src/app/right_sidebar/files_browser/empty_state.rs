@@ -137,7 +137,7 @@ impl FilesBrowser {
         let ty = m.ui;
         let hosted = self.host.read(cx).project.is_some();
         let caps = self.session.read(cx).capabilities();
-        let can_create = caps.create;
+        let can_create = caps.create || self.session.read(cx).can_queue_create();
         let takes_files = self.explorer.read(cx).takes_files(cx);
         let icon_theme: SharedString = self
             .preferences

@@ -297,6 +297,7 @@
   "home.spaceColor.title": "Color del espacio",
   "home.spaceColor.violet": "Violeta",
   "hosts.agent.appNotRunning": "PuppyOne no está abierto en {computer}",
+  "hosts.agent.filesOnly": "Esta carpeta solo comparte archivos. Los chats con el Agent no están disponibles.",
   "hosts.agent.fromOtherComputer": "Desde otro equipo",
   "hosts.agent.muteNotifications": "Silenciar notificaciones",
   "hosts.agent.noAgentFolder": "Ninguna carpeta compartida en {computer} permite Agent aún.",

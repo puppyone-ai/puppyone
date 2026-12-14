@@ -129,20 +129,27 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
             assert!(!p.opening(cx));
             p.open_device_silently(DEVICE, FOLDER, cx).unwrap();
             assert!(p.opening(cx) && p.silent_opening(cx));
-            p.cancel_workspace_opening(cx);
+            p.cancel_superseded(
+                &crate::workspace::machine::WorkspaceTarget::Cloud("other".into()),
+                cx,
+            );
             assert!(!p.opening(cx) && !p.silent_opening(cx));
         });
     });
-    let original = view.read_with(cx, |s, cx| {
-        s.agent.sessions.read(cx).shown().map(str::to_owned)
+    let (original, bench, revision) = view.read_with(cx, |s, cx| {
+        (
+            s.agent.sessions.read(cx).shown().unwrap().to_owned(),
+            s.agent.bench.entity_id(),
+            s.active_context(cx).generation(),
+        )
     });
     cx.simulate_click(tile.center(), Modifiers::none());
     cx.run_until_parked();
     view.read_with(cx, |s, cx| {
         assert!(
-            s.session.active_context.matches_remote(DEVICE, FOLDER),
+            s.active_context(cx).matches_remote(DEVICE, FOLDER),
             "active target after click: {:?}, error: {:?}",
-            s.session.active_context,
+            s.active_context(cx),
             s.files(cx).error
         );
     });
@@ -154,8 +161,18 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     view.read_with(cx, |s, cx| {
         let sessions = s.agent.sessions.read(cx);
         assert!(sessions.remote_chat_folder(id, cx).is_none());
-        assert_eq!(sessions.shown(), original.as_deref());
-        assert!(s.session.active_context.matches_remote(DEVICE, FOLDER));
+        assert_eq!(sessions.shown(), None);
+        assert_eq!(sessions.context().card(), None);
+        assert!(!sessions.context().is_current(revision));
+        assert_eq!(
+            sessions.active_machine(),
+            crate::app::sessions::Machine::remote(id)
+        );
+        assert!(!sessions.chat_visible(cx));
+        let badge = s.sidebar.read(cx).active_computer_badge(None, false, cx);
+        assert_eq!(badge.key, format!("remote:{id}"));
+        assert_eq!(badge.identity.name.as_deref(), Some("Office PC"));
+        assert!(s.active_context(cx).matches_remote(DEVICE, FOLDER));
         assert!(s.is_agent_view(cx));
         let explorer = s.explorer.session.read(cx);
         let workspace = explorer.workspace().expect("right sidebar workspace");
@@ -164,10 +181,53 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
         let files = workspace.list(std::path::Path::new("")).unwrap();
         assert_eq!(files[0].name, "from-windows.txt");
     });
+    assert!(cx.debug_bounds("ade-workspace-notice").is_some());
+    command(&view, cx, Command::NewThread);
+    view.update_in(cx, |s, w, cx| {
+        assert!(s.agent.sessions.read(cx).shown().is_none());
+        // Even a delayed event emitted by the previous card must not rebind files.
+        s.sessions_event(
+            &crate::app::sessions::SessionsEvent::Activated {
+                generation: revision,
+            },
+            w,
+            cx,
+        );
+        assert!(s.active_context(cx).matches_remote(DEVICE, FOLDER));
+        s.agent.live.override_for_test(Some(|input| {
+            use po_ui_templates::ui::prelude::*;
+            assert_eq!(input.sessions().count(), 0);
+            row().size_full().child(input.workbench().flex_1())
+        }));
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("ade-workspace-notice").is_some());
+    view.update(cx, |s, cx| {
+        s.agent.live.override_for_test(None);
+        cx.notify();
+    });
+    draw(cx);
     let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
     cx.simulate_click(local.center(), Modifiers::none());
     settle_cloud(&view, cx, "local files", &|s, cx| {
         s.workspace_root(cx).is_some()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("ade-workspace-notice").is_none());
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.bench.entity_id(), bench);
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(original.as_str()));
+        assert!(!s.active_context(cx).is_current(revision));
+        assert!(
+            s.explorer
+                .session
+                .read(cx)
+                .workspace()
+                .unwrap()
+                .local_root()
+                .is_some()
+        );
     });
 }
 
@@ -389,7 +449,10 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
         command(&view, cx, Command::NewThread);
         view.read_with(cx, |s, cx| {
             let sessions = s.agent.sessions.read(cx);
-            let card = sessions.library().card(sessions.shown().unwrap()).unwrap();
+            let id = sessions
+                .shown()
+                .expect("the remote tab stays bound to its shared folder");
+            let card = sessions.library().card(id).unwrap();
             assert_eq!(
                 card.sessions[0].remote_device.as_deref(),
                 Some(folder.device.as_str())
@@ -416,6 +479,9 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
                 .is_none()
         );
         assert!(s.context.host_tools.read(cx).tools().is_empty());
+        assert!(!s.agent.sessions.read(cx).chat_visible(cx));
+        assert!(s.explorer.session.read(cx).workspace().is_none());
+        assert!(s.explorer.session.read(cx).tree().roots.is_empty());
         assert!(
             s.context
                 .host_tools

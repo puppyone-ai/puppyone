@@ -175,8 +175,6 @@ pub(super) struct WindowSession {
     pub docs: Entity<DocumentSession>,
     /// The project this window shows and how it came to show it.
     pub project: Entity<super::project::ProjectLifecycle>,
-    /// Single authoritative active machine/workspace/card navigation state.
-    pub active_context: super::active_context::ActiveContext,
     /// This window's budget owner (`ownerId`), shared with its hosts.
     pub key: String,
     /// The window title, represented file and edited mark last applied.
@@ -192,7 +190,6 @@ impl WindowSession {
         Self {
             docs,
             project,
-            active_context: super::active_context::ActiveContext::default(),
             key,
             title: None,
         }
