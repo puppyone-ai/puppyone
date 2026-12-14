@@ -7,8 +7,8 @@
 //! cloud CLI credentials, browser data, this app's data) can be neither read
 //! nor written. System directories and tool chains stay readable, and every
 //! child inherits the sandbox (Git hooks and package scripts included).
-//! macOS uses Seatbelt (`sandbox-exec`), Linux bubblewrap; where neither is
-//! available nothing runs — there is no unsandboxed tier.
+//! macOS uses Seatbelt. Linux and a configured Windows WSL guest use bubblewrap. Without an
+//! available sandbox, guest execution is disabled.
 use super::files::Folders;
 use russh::{Channel, ChannelMsg, server::Msg};
 use std::{
@@ -172,22 +172,11 @@ pub fn bubblewrap_args(
     writable: &[PathBuf],
 ) -> Vec<String> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    let mut args: Vec<String> = [
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--die-with-parent",
-        "--bind",
-    ]
-    .iter()
-    .map(|a| (*a).to_owned())
-    .collect();
+    let mut args: Vec<String> = crate::platform::process::BUBBLEWRAP_BASE
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect();
+    args.push("--bind".into());
     args.push(s(root));
     args.push(s(root));
     for item in CACHE_HOME_PATHS
@@ -222,12 +211,14 @@ pub fn bubblewrap_args(
 pub enum Mechanism {
     Seatbelt(PathBuf),
     Bubblewrap(PathBuf),
+    Wsl(crate::platform::process::WslSandbox),
 }
 impl Mechanism {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Seatbelt(_) => "seatbelt",
             Self::Bubblewrap(_) => "bubblewrap",
+            Self::Wsl(_) => "wsl-bubblewrap",
         }
     }
     /// `detectSandbox`: a sandbox that actually runs, or none.
@@ -235,6 +226,7 @@ impl Mechanism {
         match crate::platform::process::detect_sandbox()? {
             crate::platform::process::SandboxTool::Seatbelt(path) => Some(Self::Seatbelt(path)),
             crate::platform::process::SandboxTool::Bubblewrap(path) => Some(Self::Bubblewrap(path)),
+            crate::platform::process::SandboxTool::Wsl(sandbox) => Some(Self::Wsl(sandbox)),
         }
     }
 }
@@ -273,6 +265,7 @@ impl FolderSandbox {
             return Err("sandbox_unavailable");
         }
         let (wrapper, mut wrapped) = match mechanism {
+            Mechanism::Wsl(_) => return Err("sandbox_unavailable"),
             Mechanism::Seatbelt(path) => (
                 path.clone(),
                 vec![
@@ -305,6 +298,37 @@ impl FolderSandbox {
             ],
         })
     }
+    /// Keep guest paths and CLI state in the chosen distribution. No native
+    /// Windows process is ever substituted for a missing Linux executable.
+    fn prepare_wsl(
+        &self,
+        root: &Path,
+        tool: &str,
+        args: &[String],
+        state: &[String],
+    ) -> Result<Prepared, &'static str> {
+        let Some(Mechanism::Wsl(wsl)) = &self.mechanism else {
+            return Err("sandbox_unavailable");
+        };
+        let root = crate::platform::paths::canonical_user_path(root).map_err(|_| "root_changed")?;
+        if root == self.home
+            || self
+                .app_data
+                .iter()
+                .any(|data| data.starts_with(&root) || root.starts_with(data))
+        {
+            return Err("sandbox_unavailable");
+        }
+        let args = wsl
+            .prepare(&root, tool, args, state)
+            .ok_or("sandbox_unavailable")?;
+        Ok(Prepared {
+            program: wsl.program().to_owned(),
+            args,
+            env: vec![],
+        })
+    }
+
     /// `program` from the search path with `args`, wrapped for the folder at
     /// `root` (the folder Git of [`super::git::SandboxedGit`]).
     pub fn prepare_program(
@@ -313,6 +337,9 @@ impl FolderSandbox {
         args: Vec<String>,
         root: &Path,
     ) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            return self.prepare_wsl(root, program, &args, &[]);
+        }
         let path = self.find(program).ok_or("launcher_unavailable")?;
         self.wrap(&path, args, root, &[])
     }
@@ -333,6 +360,12 @@ impl FolderSandbox {
         args: Vec<String>,
         root: &Path,
     ) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            if !super::protocol::is_agent_launcher(launcher) {
+                return Err("launcher_unavailable");
+            }
+            return self.prepare_wsl(root, launcher, &args, &agent_state_paths(launcher));
+        }
         let state: Vec<PathBuf> = agent_state_paths(launcher)
             .iter()
             .map(|p| self.home.join(p))
@@ -357,12 +390,35 @@ impl FolderSandbox {
 }
 impl Execution for FolderSandbox {
     fn prepare(&self, root: &Path, run: &Run) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            return match run {
+                Run::Shell => self.prepare_wsl(root, "sh", &["-i".into()], &[]),
+                Run::Command(command) => {
+                    self.prepare_wsl(root, "sh", &["-c".into(), command.clone()], &[])
+                }
+                Run::Agent(launcher) | Run::SignIn(launcher) => {
+                    if !super::protocol::is_agent_launcher(launcher) {
+                        return Err("launcher_unavailable");
+                    }
+                    let args = if matches!(run, Run::SignIn(_)) {
+                        crate::agent::contract::provider_catalog::remote_sign_in_args(launcher)
+                            .ok_or("launcher_unavailable")?
+                            .iter()
+                            .map(|s| (*s).to_owned())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    self.prepare_wsl(root, launcher, &args, &agent_state_paths(launcher))
+                }
+            };
+        }
         match run {
             Run::Shell => {
                 let shell = std::env::var_os("SHELL")
                     .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .unwrap_or_else(|| "/bin/zsh".into());
+                    .filter(|p| p.is_absolute() && p.is_file())
+                    .unwrap_or_else(|| "/bin/sh".into());
                 self.wrap(&shell, vec!["-l".into()], root, &[])
             }
             Run::Agent(launcher) => {

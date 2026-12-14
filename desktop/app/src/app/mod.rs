@@ -142,7 +142,8 @@ impl Shell {
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
         let hosts = crate::features::hosts::global(cx);
         cx.observe_in(&hosts, window, |s, _, window, cx| {
-            s.restore_device(window, cx)
+            s.restore_device(window, cx);
+            s.sync_host_tools(cx);
         })
         .detach();
         let explorer_session = cx.new(|cx| ExplorerSession::new(fixture, preferences.clone(), cx));

@@ -133,7 +133,7 @@ mod unit_tests {
     #[test]
     fn the_host_says_what_is_shared_and_the_catalog_says_what_opens_settings() {
         let mine = device(serde_json::json!([
-            {"id": "a", "name": "notes", "state": "active", "capabilities": ["folder.write"]},
+            {"id": "a", "name": "notes", "state": "active", "capabilities": ["folder.read", "folder.write"]},
             {"id": "b", "name": "old", "state": "paused"}
         ]));
         assert_eq!(shared_rows(None, None), None);

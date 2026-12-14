@@ -781,9 +781,21 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    /// Opens a fresh blank chat on the computer holding the currently selected
-    /// card (or the computer focused in `ComputerRail` when active), defaulting
-    /// to `This Mac` when nothing is selected.
+    /// A file-tree action can only open the folder captured before switching views.
+    pub(in crate::app) fn new_chat_in_folder(
+        &mut self,
+        device: &str,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sessions = self.sessions.read(cx);
+        if sessions.selected_remote_folder(device).as_deref() == Some(folder) {
+            self.new_remote_chat(device.to_owned(), window, cx);
+        }
+    }
+
+    /// The Agent view follows the visible card or the focused computer rail.
     pub(in crate::app) fn new_chat_in_active_machine(
         &mut self,
         window: &mut Window,
@@ -1315,14 +1327,11 @@ impl AgentSidebar {
             MenuTarget::RemoteMachine(device_id) => {
                 let muted = crate::features::hosts::read_status_feed(cx)
                     .is_some_and(|f| f.is_device_muted(device_id));
-                let can_chat = crate::features::hosts::read(cx).is_some_and(|c| {
-                    c.devices()
-                        .iter()
-                        .find(|d| d.id.eq_ignore_ascii_case(device_id))
-                        .is_some_and(|d| {
-                            d.online && d.folders.iter().any(|f| f.state == "active" && f.agent())
-                        })
-                });
+                let can_chat = self
+                    .sessions
+                    .read(cx)
+                    .remote_chat_folder(device_id, cx)
+                    .is_some();
                 let files_id = device_id.clone();
                 let mute_id = device_id.clone();
                 let weak_files = this.clone();

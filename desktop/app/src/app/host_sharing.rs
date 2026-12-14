@@ -124,7 +124,11 @@ impl WindowCloud {
         let finish = move |close: bool| {
             let this = this.clone();
             move |_: &mut HostLink, result: Result<(), String>, cx: &mut Context<HostLink>| {
-                let _ = this.update(cx, |s, cx| s.sharing_done(result, close, cx));
+                // A local capability check can fail synchronously, while the
+                // dialog is still being updated by sharing_allow.
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |s, cx| s.sharing_done(result, close, cx));
+                });
             }
         };
         match (ask, sharing.target) {
@@ -234,9 +238,11 @@ impl WindowCloud {
         let shown = bidi_isolate(&name);
         let folder = self.shared_folder(cx);
         let link = crate::features::hosts::read_link(cx);
-        let sandboxed = link
+        let supported = link
             .and_then(|l| l.status.as_ref())
-            .is_some_and(|s| s.sandbox.is_some());
+            .map(|s| s.access())
+            .unwrap_or_default();
+        let sandboxed = supported.execution != Execution::default();
         let pending = sharing.pending;
         let close = {
             let host = host.clone();
@@ -416,7 +422,10 @@ impl WindowCloud {
                         ),
                 )
         };
-        let run_row = |kind: &'static str, on: bool, change: fn(Execution, bool) -> Execution| {
+        let run_row = |kind: &'static str,
+                       available: bool,
+                       on: bool,
+                       change: fn(Execution, bool) -> Execution| {
             let host = host.clone();
             h_flex()
                 .justify_between()
@@ -426,10 +435,14 @@ impl WindowCloud {
                 .child(
                     Switch::new(SharedString::from(format!("host-run-{kind}")), tr(kind))
                         .checked(on)
-                        .disabled(pending || !sandboxed)
+                        .disabled(pending || (!available && !on))
                         .on_change(move |next, _, cx| {
                             let _ = host.update(cx, |s, cx| {
-                                s.sharing_choose(true, change(execution, next), cx)
+                                s.sharing_choose(
+                                    true,
+                                    supported.restrict_execution(change(execution, next)),
+                                    cx,
+                                )
                             });
                         }),
                 )
@@ -502,14 +515,19 @@ impl WindowCloud {
                         )
                         .child(run_row(
                             "hosts.execution.terminal",
+                            supported.execution.terminal,
                             execution.terminal,
                             |e, on| Execution { terminal: on, ..e },
                         ))
-                        .child(run_row("hosts.execution.git", execution.git, |e, on| {
-                            Execution { git: on, ..e }
-                        }))
+                        .child(run_row(
+                            "hosts.execution.git",
+                            supported.execution.git,
+                            execution.git,
+                            |e, on| Execution { git: on, ..e },
+                        ))
                         .child(run_row(
                             "hosts.execution.agent",
+                            supported.execution.agent,
                             execution.agent,
                             |e, on| Execution { agent: on, ..e },
                         ))

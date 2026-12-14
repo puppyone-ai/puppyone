@@ -4,11 +4,8 @@
 //! computers' Agents (Channel 1) from its own engine and enforces the same
 //! scope there.
 use super::link::HostStatus;
-use crate::workspace::hosts::{
-    agent_session::is_home_directory, process::state_dir, registry::Row as RegistryRow,
-};
+use crate::workspace::hosts::{agent_session::is_home_directory, protocol::Capability};
 use gpui::{App, Global};
-use serde::Deserialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -31,22 +28,13 @@ struct ScopeState {
 /// (P2/P6), P1 guest-root enforcement, and P4 status reporting.
 #[derive(Clone)]
 pub struct SharedAgentScope {
-    state_dir: PathBuf,
     inner: Arc<RwLock<ScopeState>>,
 }
 
-#[derive(Deserialize)]
-struct PersistedSharing {
-    #[serde(default)]
-    paused: bool,
-    active: Option<crate::workspace::hosts::identity::Owner>,
-}
-
 impl SharedAgentScope {
-    pub fn new(state_dir: PathBuf) -> Self {
+    fn new() -> Self {
         Self {
-            state_dir,
-            inner: Arc::new(RwLock::new(ScopeState::default())),
+            inner: Arc::default(),
         }
     }
 
@@ -62,7 +50,11 @@ impl SharedAgentScope {
                     .clone()
                     .or_else(|| status.active.as_ref().map(|a| a.device_id.clone()));
                 guard.folders.clear();
-                if !status.paused && status.active.is_some() {
+                if !status.paused
+                    && status.access().allows(Capability::Agent)
+                    && let Some(owner) = &status.active
+                    && guard.device_id.as_ref() == Some(&owner.device_id)
+                {
                     for folder in &status.folders {
                         if !folder.writable || !folder.execution.agent {
                             continue;
@@ -134,55 +126,14 @@ impl SharedAgentScope {
     #[allow(dead_code)]
     pub fn allowed_roots(&self) -> Vec<String> {
         let guard = self.inner.read().unwrap();
-        Self::compute_allowed_roots(&self.state_dir, &guard)
-    }
-
-    fn compute_allowed_roots(state_dir: &Path, guard: &ScopeState) -> Vec<String> {
-        if guard.hydrated {
-            if guard.paused {
-                return Vec::new();
-            }
-            return guard
-                .folders
-                .values()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect();
-        }
-        Self::persisted_allowed_roots(state_dir)
-    }
-
-    fn persisted_allowed_roots(state_dir: &Path) -> Vec<String> {
-        let Ok(sharing_bytes) = std::fs::read(state_dir.join("sharing.json")) else {
-            return Vec::new();
-        };
-        let Ok(sharing) = serde_json::from_slice::<PersistedSharing>(&sharing_bytes) else {
-            return Vec::new();
-        };
-        if sharing.paused {
+        // A saved folder preference cannot establish a live grant.
+        if !guard.hydrated || guard.paused {
             return Vec::new();
         }
-        let Some(active) = sharing.active else {
-            return Vec::new();
-        };
-        let Ok(reg_bytes) = std::fs::read(state_dir.join("host-folder-registry.json")) else {
-            return Vec::new();
-        };
-        let Ok(rows) = serde_json::from_slice::<Vec<RegistryRow>>(&reg_bytes) else {
-            return Vec::new();
-        };
-        rows.into_iter()
-            .filter(|row| {
-                row.state == "active"
-                    && row.account_id == active.account_id
-                    && row.device_id == active.device_id
-                    && row.writable
-                    && row.execution.agent
-            })
-            .filter_map(|row| {
-                let canonical = crate::platform::paths::canonical_user_path(&row.root_path).ok()?;
-                (canonical.is_dir() && !is_home_directory(&canonical))
-                    .then(|| canonical.to_string_lossy().into_owned())
-            })
+        guard
+            .folders
+            .values()
+            .filter_map(|p| p.to_str().map(String::from))
             .collect()
     }
 }
@@ -195,12 +146,75 @@ pub fn shared_agent_scope(cx: &mut App) -> SharedAgentScope {
     if let Some(existing) = cx.try_global::<ScopeGlobal>() {
         return existing.0.clone();
     }
-    let dir = if cfg!(test) {
-        std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
-    } else {
-        state_dir(&crate::platform::data_dir())
-    };
-    let scope = SharedAgentScope::new(dir);
+    let scope = SharedAgentScope::new();
     cx.set_global(ScopeGlobal(scope.clone()));
     scope
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use crate::features::hosts::link::SharedFolder;
+    use crate::workspace::hosts::{access::FolderAccess, identity::Owner, registry::Execution};
+
+    #[test]
+    fn reporting_requires_a_live_matching_grant_and_a_working_sandbox() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let scope = SharedAgentScope::new();
+        let mut status = HostStatus {
+            active: Some(Owner {
+                account_id: "a".into(),
+                device_id: "one".into(),
+            }),
+            supported: Some(FolderAccess::personal(true, true)),
+            folders: vec![SharedFolder {
+                folder_id: "shared".into(),
+                root_path: root.to_owned(),
+                writable: true,
+                execution: Execution {
+                    agent: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(scope.allowed_roots().is_empty());
+        scope.sync_from_status(Some(&status));
+        assert_eq!(
+            scope.resolve_shared_folder(root),
+            Some(("one".into(), "shared".into()))
+        );
+        for denied in [
+            HostStatus {
+                paused: true,
+                ..status.clone()
+            },
+            HostStatus {
+                device_id: Some("two".into()),
+                ..status.clone()
+            },
+            HostStatus {
+                supported: Some(FolderAccess::personal(true, false)),
+                ..status.clone()
+            },
+            HostStatus {
+                folders: vec![],
+                ..status.clone()
+            },
+        ] {
+            scope.sync_from_status(Some(&denied));
+            assert!(scope.allowed_roots().is_empty());
+        }
+        status.folders[0].writable = false;
+        scope.sync_from_status(Some(&status));
+        assert!(scope.allowed_roots().is_empty());
+        status.folders[0].writable = true;
+        scope.sync_from_status(Some(&status));
+        assert_eq!(scope.allowed_roots().len(), 1);
+        scope.sync_from_status(None);
+        assert!(scope.allowed_roots().is_empty());
+        assert!(scope.device_id().is_none());
+    }
 }

@@ -11,6 +11,7 @@
 use super::protocol::{
     Capability, Entry, Kind, MAX_DIRECTORY_ENTRIES, MAX_FILE_BYTES, Request, relative_path,
 };
+use crate::platform::fs as platform_fs;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{Value, json};
@@ -80,6 +81,27 @@ fn before_io() {
         }
     });
 }
+fn shareable_name(name: &str) -> bool {
+    platform_fs::accepts_shared_component(name)
+        && !name.eq_ignore_ascii_case(".git")
+        && !name.to_ascii_lowercase().starts_with(TEMP_PREFIX)
+}
+
+/// Platform rename operations are defined for one component at a time.
+/// Anchor both parents before passing any names to the OS.
+fn parent_dir<'a>(root: &Dir, path: &'a str) -> Result<(Dir, &'a Path), &'static str> {
+    let (parent, leaf) = split(path);
+    let mut current = root.try_clone().map_err(io)?;
+    for part in parent.split('/').filter(|s| !s.is_empty()) {
+        let meta = current.symlink_metadata(part).map_err(io)?;
+        if !meta.is_dir() || platform_fs::cap_is_redirect(&meta) {
+            return Err("invalid_path");
+        }
+        current = platform_fs::open_directory_nofollow(&current, Path::new(part)).map_err(io)?;
+    }
+    Ok((current, Path::new(leaf)))
+}
+
 fn split(name: &str) -> (&str, &str) {
     match name.rfind('/') {
         Some(slash) => (&name[..slash], &name[slash + 1..]),
@@ -131,6 +153,10 @@ fn admit(folders: &dyn Folders, folder: &str, capability: Capability) -> Result<
     if !grant.active || !grant.capabilities.contains(&capability) {
         return Err("folder_unavailable");
     }
+    let meta = std::fs::symlink_metadata(&grant.root).map_err(|_| "root_changed")?;
+    if !meta.is_dir() || platform_fs::is_redirect(&meta) {
+        return Err("root_changed");
+    }
     let canonical =
         crate::platform::paths::canonical_user_path(&grant.root).map_err(|_| "root_changed")?;
     if canonical != grant.root {
@@ -148,8 +174,10 @@ fn snapshot(dir: &Dir) -> Result<HashMap<String, String>, &'static str> {
     while let Some(name) = pending.pop() {
         for item in dir.read_dir(at(&name)).map_err(io)? {
             let item = item.map_err(io)?;
-            let child = item.file_name().to_string_lossy().into_owned();
-            if child.eq_ignore_ascii_case(".git") || child.starts_with(TEMP_PREFIX) {
+            let Ok(child) = item.file_name().into_string() else {
+                continue;
+            };
+            if !shareable_name(&child) {
                 continue;
             }
             if state.len() >= MAX_DIRECTORY_ENTRIES {
@@ -163,7 +191,8 @@ fn snapshot(dir: &Dir) -> Result<HashMap<String, String>, &'static str> {
             let Ok(metadata) = dir.symlink_metadata(&path) else {
                 continue;
             };
-            if metadata.file_type().is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
+            if platform_fs::cap_is_redirect(&metadata) || !(metadata.is_file() || metadata.is_dir())
+            {
                 continue;
             }
             state.insert(path.clone(), version(&metadata));
@@ -180,7 +209,7 @@ fn version(metadata: &cap_std::fs::Metadata) -> String {
 
 pub struct FileService {
     folders: Arc<dyn Folders>,
-    /// One write, move or remove of a name at a time.
+    /// Serialize mutations per folder, including parent moves and case aliases.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 impl FileService {
@@ -198,12 +227,27 @@ impl FileService {
     fn admit(&self, folder: &str, capability: Capability) -> Result<Dir, &'static str> {
         admit(self.folders.as_ref(), folder, capability)
     }
+    fn recheck(&self, folder: &str, dir: &Dir, need: Capability) -> Result<(), &'static str> {
+        let current = self.admit(folder, need)?;
+        let identity = |dir: &Dir| {
+            dir.dir_metadata()
+                .map(|m| {
+                    let stat = platform_fs::cap_stat_summary(&m);
+                    (stat.dev, stat.ino)
+                })
+                .map_err(|_| "root_changed")
+        };
+        if identity(dir)? != identity(&current)? {
+            return Err("root_changed");
+        }
+        Ok(())
+    }
     /// An existing name: every segment a real directory, the last a real
     /// file or directory, none a link.
     fn entry(dir: &Dir, name: &str) -> Result<cap_std::fs::Metadata, &'static str> {
-        let checked = Self::check(dir, name);
+        let checked = Self::check(dir, name)?;
         before_io();
-        checked
+        Ok(checked)
     }
     fn check(dir: &Dir, name: &str) -> Result<cap_std::fs::Metadata, &'static str> {
         if name.is_empty() {
@@ -212,13 +256,16 @@ impl FileService {
         let segments: Vec<&str> = name.split('/').collect();
         let mut prefix = String::new();
         for (index, segment) in segments.iter().enumerate() {
+            if !shareable_name(segment) {
+                return Err("invalid_path");
+            }
             if !prefix.is_empty() {
                 prefix.push('/');
             }
             prefix.push_str(segment);
             let metadata = dir.symlink_metadata(&prefix).map_err(io)?;
             let last = index + 1 == segments.len();
-            if metadata.file_type().is_symlink() {
+            if platform_fs::cap_is_redirect(&metadata) {
                 return Err("invalid_path");
             }
             if !last && !metadata.is_dir() {
@@ -235,7 +282,10 @@ impl FileService {
     }
     /// A name to create: its parent exists inside the folder as a directory.
     fn new_entry(dir: &Dir, name: &str) -> Result<(), &'static str> {
-        let (parent, _) = split(name);
+        let (parent, leaf) = split(name);
+        if !shareable_name(leaf) {
+            return Err("invalid_path");
+        }
         let metadata = Self::entry(dir, parent)?;
         if !metadata.is_dir() {
             return Err("not_found");
@@ -248,7 +298,15 @@ impl FileService {
         if !before.is_file() || before.len() > MAX_FILE_BYTES {
             return Err("unsupported_file");
         }
-        let mut file = dir.open(name).map_err(io)?;
+        let (parent, leaf) = parent_dir(dir, name)?;
+        let mut file = platform_fs::open_nofollow_read(&parent, leaf).map_err(io)?;
+        let opened = file.metadata().map_err(io)?;
+        if !opened.is_file()
+            || platform_fs::cap_is_redirect(&opened)
+            || platform_fs::cap_has_multiple_links(&opened)
+        {
+            return Err("unsupported_file");
+        }
         let mut bytes = Vec::with_capacity(before.len() as usize);
         Read::by_ref(&mut file)
             .take(MAX_FILE_BYTES + 1)
@@ -258,7 +316,10 @@ impl FileService {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err("unsupported_file");
         }
-        if before.len() != after.len() || modified_ns(&before) != modified_ns(&after) {
+        if version(&before) != version(&after)
+            || version(&opened) != version(&after)
+            || platform_fs::dir_entry_identity(&parent, leaf) != platform_fs::file_identity(&file)
+        {
             return Err("conflict");
         }
         Ok((bytes, after))
@@ -303,8 +364,10 @@ impl FileService {
                 return Err("too_many_entries");
             }
             let item = item.map_err(io)?;
-            let child = item.file_name().to_string_lossy().into_owned();
-            if child.eq_ignore_ascii_case(".git") || child.starts_with(TEMP_PREFIX) {
+            let Ok(child) = item.file_name().into_string() else {
+                continue;
+            };
+            if !shareable_name(&child) {
                 continue;
             }
             let path = if name.is_empty() {
@@ -315,7 +378,8 @@ impl FileService {
             let Ok(metadata) = dir.symlink_metadata(&path) else {
                 continue;
             };
-            if metadata.file_type().is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
+            if platform_fs::cap_is_redirect(&metadata) || !(metadata.is_file() || metadata.is_dir())
+            {
                 continue;
             }
             entries.push(describe(&child, &metadata));
@@ -325,6 +389,7 @@ impl FileService {
             (a.kind == Kind::File, a.name.as_bytes())
                 .cmp(&(b.kind == Kind::File, b.name.as_bytes()))
         });
+        self.recheck(folder, &dir, Capability::Read)?;
         Ok(json!({ "entries": entries }))
     }
     pub fn read(&self, folder: &str, requested: &str) -> Outcome {
@@ -335,6 +400,7 @@ impl FileService {
             .map_err(|_| "file_operation_failed")?;
         value["content_base64"] = json!(STANDARD.encode(&bytes));
         value["revision"] = json!(revision(&bytes));
+        self.recheck(folder, &dir, Capability::Read)?;
         Ok(value)
     }
     pub fn write(
@@ -344,7 +410,6 @@ impl FileService {
         content: &str,
         expected: Option<&str>,
     ) -> Outcome {
-        let dir = self.admit(folder, Capability::Write)?;
         let name = relative_path(requested, false)?;
         let bytes = decode(content)?;
         if expected.is_some_and(|r| {
@@ -355,8 +420,9 @@ impl FileService {
         }) {
             return Err("revision_required");
         }
-        let lock = self.lock(format!("{folder}:{name}"));
+        let lock = self.lock(folder.to_owned());
         let _held = lock.lock().unwrap();
+        let dir = self.admit(folder, Capability::Write)?;
         match expected {
             None => Self::new_entry(&dir, &name)?,
             Some(expected) => {
@@ -372,85 +438,96 @@ impl FileService {
                 }
             }
         }
-        let (parent, _) = split(&name);
-        let temp = if parent.is_empty() {
-            format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4())
-        } else {
-            format!("{parent}/{TEMP_PREFIX}{}", uuid::Uuid::new_v4())
-        };
+        let (parent, leaf) = parent_dir(&dir, &name)?;
+        let temp = format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4());
         let result = (|| -> Outcome {
-            let mut file = dir
+            let mut file = parent
                 .open_with(
                     &temp,
                     cap_std::fs::OpenOptions::new().write(true).create_new(true),
                 )
                 .map_err(io)?;
             file.write_all(&bytes).map_err(io)?;
+            if expected.is_some() {
+                let source = platform_fs::open_nofollow_read(&parent, leaf).map_err(io)?;
+                let meta = source.metadata().map_err(io)?;
+                if meta.permissions().readonly() {
+                    return Err("folder_unavailable");
+                }
+                platform_fs::copy_file_metadata(&source, &meta, &file).map_err(io)?;
+            }
             file.sync_all().map_err(io)?;
             drop(file);
             match expected {
-                // No-clobber creation: a link fails if anything appeared.
-                None => dir
-                    .hard_link(&temp, &dir, &name)
-                    .map_err(|e| match code(&e) {
-                        "already_exists" => "conflict",
-                        other => other,
-                    })?,
+                None => {
+                    self.recheck(folder, &dir, Capability::Write)?;
+                    platform_fs::exclusive_rename(&parent, Path::new(&temp), &parent, leaf)
+                        .map_err(|e| {
+                            if code(&e) == "already_exists" {
+                                "conflict"
+                            } else {
+                                code(&e)
+                            }
+                        })?;
+                }
                 // The person on the host may edit too: never overwrite that.
                 Some(expected) => {
                     if revision(&Self::read_bytes(&dir, &name)?.0) != expected {
                         return Err("conflict");
                     }
-                    dir.rename(&temp, &dir, &name).map_err(io)?;
+                    self.recheck(folder, &dir, Capability::Write)?;
+                    platform_fs::rename_with_retry(&parent, Path::new(&temp), &parent, leaf)
+                        .map_err(io)?;
                 }
             }
             Ok(json!({ "revision": revision(&bytes), "size": bytes.len() }))
         })();
-        let _ = dir.remove_file(&temp);
+        let _ = parent.remove_file(&temp);
         result
     }
     pub fn mkdir(&self, folder: &str, requested: &str) -> Outcome {
+        let lock = self.lock(folder.to_owned());
+        let _held = lock.lock().unwrap();
         let dir = self.admit(folder, Capability::Write)?;
         let name = relative_path(requested, false)?;
         Self::new_entry(&dir, &name)?;
-        dir.create_dir(&name).map_err(io)?;
+        let (parent, leaf) = parent_dir(&dir, &name)?;
+        self.recheck(folder, &dir, Capability::Write)?;
+        parent.create_dir(leaf).map_err(io)?;
         Ok(json!({}))
     }
     pub fn move_entry(&self, folder: &str, requested: &str, destination: &str) -> Outcome {
-        let dir = self.admit(folder, Capability::Write)?;
         let from = relative_path(requested, false)?;
         let to = relative_path(destination, false)?;
         if to == from || to.starts_with(&format!("{from}/")) {
             return Err("invalid_path");
         }
-        let lock = self.lock(format!("{folder}:{from}"));
+        let lock = self.lock(folder.to_owned());
         let _held = lock.lock().unwrap();
-        let source = Self::entry(&dir, &from)?;
+        let dir = self.admit(folder, Capability::Write)?;
+        Self::entry(&dir, &from)?;
         Self::new_entry(&dir, &to)?;
-        if source.is_file() {
-            // A hard link refuses an existing target: a move never overwrites.
-            dir.hard_link(&from, &dir, &to).map_err(io)?;
-            dir.remove_file(&from).map_err(io)?;
-        } else {
-            if dir.symlink_metadata(&to).is_ok() {
-                return Err("already_exists");
-            }
-            dir.rename(&from, &dir, &to).map_err(io)?;
-        }
+        let (source, leaf) = parent_dir(&dir, &from)?;
+        let (dest, next) = parent_dir(&dir, &to)?;
+        self.recheck(folder, &dir, Capability::Write)?;
+        platform_fs::exclusive_rename(&source, leaf, &dest, next).map_err(io)?;
         Ok(json!({}))
     }
     pub fn remove(&self, folder: &str, requested: &str) -> Outcome {
-        let dir = self.admit(folder, Capability::Write)?;
         let name = relative_path(requested, false)?;
-        let lock = self.lock(format!("{folder}:{name}"));
+        let lock = self.lock(folder.to_owned());
         let _held = lock.lock().unwrap();
+        let dir = self.admit(folder, Capability::Write)?;
         let metadata = Self::entry(&dir, &name)?;
+        let (parent, leaf) = parent_dir(&dir, &name)?;
         if metadata.is_dir() {
             let mut budget = MAX_DIRECTORY_ENTRIES;
             count(&dir, &name, &mut budget)?;
-            dir.remove_dir_all(&name).map_err(io)?;
+            self.recheck(folder, &dir, Capability::Write)?;
+            parent.remove_dir_all(leaf).map_err(io)?;
         } else {
-            dir.remove_file(&name).map_err(io)?;
+            self.recheck(folder, &dir, Capability::Write)?;
+            parent.remove_file(leaf).map_err(io)?;
         }
         Ok(json!({}))
     }
@@ -560,6 +637,10 @@ impl FileService {
                     {
                         take(next);
                     }
+                    if admit(folders.as_ref(), &folder, Capability::Read).is_err() {
+                        on_event(Vec::new(), true);
+                        break;
+                    }
                     if reset {
                         on_event(Vec::new(), true);
                     } else if !changed.is_empty() {
@@ -603,8 +684,12 @@ fn count(dir: &Dir, name: &str, budget: &mut usize) -> Result<(), &'static str> 
     for item in dir.read_dir(name).map_err(io)? {
         let item = item.map_err(io)?;
         *budget = budget.checked_sub(1).ok_or("too_many_entries")?;
-        let child = format!("{name}/{}", item.file_name().to_string_lossy());
+        let leaf = item.file_name().into_string().map_err(|_| "invalid_path")?;
+        let child = format!("{name}/{leaf}");
         let metadata = dir.symlink_metadata(&child).map_err(io)?;
+        if platform_fs::cap_is_redirect(&metadata) {
+            return Err("invalid_path");
+        }
         if metadata.is_dir() {
             count(dir, &child, budget)?;
         }
@@ -930,6 +1015,58 @@ mod integration_tests {
         fn resolve(&self, folder: &str) -> Option<Grant> {
             (folder == "f").then(|| self.0.lock().unwrap().clone())
         }
+    }
+
+    #[test]
+    fn revocation_during_io_hides_the_read_and_cancels_publication() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+        std::fs::write(root.join("note"), "before").unwrap();
+        for write in [false, true] {
+            let grants = Arc::new(Changing(Mutex::new(Grant {
+                root: root.clone(),
+                active: true,
+                capabilities: vec![Capability::Read, Capability::Write],
+            })));
+            let files = FileService::new(grants.clone());
+            BEFORE_IO.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || grants.0.lock().unwrap().active = false))
+            });
+            let result = if write {
+                files.write(
+                    "f",
+                    "note",
+                    &STANDARD.encode(b"after"),
+                    Some(&revision(b"before")),
+                )
+            } else {
+                files.read("f", "note")
+            };
+            assert_eq!(result, Err("folder_unavailable"));
+            assert_eq!(std::fs::read(root.join("note")).unwrap(), b"before");
+        }
+    }
+
+    #[test]
+    fn portable_moves_never_overwrite_and_private_temporaries_cannot_be_named() {
+        let temp = tempfile::tempdir().unwrap();
+        let files = service(temp.path(), vec![Capability::Read, Capability::Write]);
+        files.mkdir("f", "资料").unwrap();
+        files.mkdir("f", "existing").unwrap();
+        assert!(files.move_entry("f", "资料", "existing").is_err());
+        assert!(temp.path().join("资料").is_dir());
+        files
+            .write("f", "资料/文件", &STANDARD.encode(b"data"), None)
+            .unwrap();
+        files.move_entry("f", "资料/文件", "existing/new").unwrap();
+        assert_eq!(
+            std::fs::read(temp.path().join("existing/new")).unwrap(),
+            b"data"
+        );
+        assert_eq!(
+            files.write("f", ".puppyone-write-fake", "", None),
+            Err("invalid_path")
+        );
     }
 
     /// Every request checks the folder's grant as it is now: read-only

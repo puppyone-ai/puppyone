@@ -84,14 +84,33 @@ impl AgentSidebar {
         } else if let Machine::Remote(ref device_id) = machine {
             self.sync_remote_sessions(device_id, cx);
         }
+        let was_browsing_remote = matches!(self.rail_filter, Some(Machine::Remote(_)));
         let next = Some(machine.clone());
         if self.rail_filter != next {
             self.rail_filter = next;
             self.mark_dirty(cx);
         }
-        if self.sessions.read(cx).active_machine() != machine {
+        let already_active = self.sessions.read(cx).active_machine() == machine;
+        if let Machine::Remote(id) = &machine
+            && self.sessions.read(cx).remote_chat_folder(id, cx).is_none()
+        {
+            // A file-only computer can't create a draft or emit SessionsEvent::Activated.
+            // Keep the current chat intact and switch the file browser independently.
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine,
+                surface: InspectComputerSurface::Files,
+                new_chat: false,
+            });
+        } else if !already_active {
             self.sessions
                 .update(cx, |s, cx| s.open_machine(machine, window, cx));
+        } else if was_browsing_remote {
+            // Returning to the already active chat still needs to restore its files.
+            cx.emit(AgentSidebarEvent::InspectComputer {
+                machine,
+                surface: InspectComputerSurface::Files,
+                new_chat: false,
+            });
         }
     }
 
@@ -675,7 +694,8 @@ impl AgentSidebar {
         let new_machine = m.machine.clone();
         let menu_target = match &m.machine {
             Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-            _ => MenuTarget::LocalMachine,
+            Machine::Remote(id) => MenuTarget::RemoteMachine(id.clone()),
+            Machine::Local => MenuTarget::LocalMachine,
         };
         let name_color = t.ink_secondary();
         let new_shortcut =
@@ -742,7 +762,8 @@ impl AgentSidebar {
         // Each slot takes its existing bound element at most once. No event
         // handler or machine id ever comes from the template.
         let mut more = Some(more_btn.into_any_element());
-        let mut new_chat = Some(new_btn.into_any_element());
+        let mut new_chat =
+            (!m.is_remote() || m.remote_can_chat).then(|| new_btn.into_any_element());
         let mut button = |id: &HeaderButton| match id {
             HeaderButton::More => more.take(),
             HeaderButton::NewChat => new_chat.take(),

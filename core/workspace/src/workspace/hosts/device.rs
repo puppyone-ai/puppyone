@@ -137,6 +137,14 @@ pub fn open(
             ..Default::default()
         },
     };
+    hosts
+        .bind_folder(&opened.device, &opened.folder)
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                crate::localization::t("hosts.folder.denied"),
+            )
+        })?;
     let provider = Arc::new(DeviceFolder {
         hosts,
         opened,
@@ -160,15 +168,55 @@ fn wire(path: &RelativePath) -> Result<String> {
     relative_path(&text, true).map_err(|_| Error::from("Invalid remote folder path"))
 }
 fn child(parent: &RelativePath, name: &str) -> Result<RelativePath> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.contains(['/', '\\', '\0'])
-        || name.eq_ignore_ascii_case(".git")
-    {
+    if !crate::platform::fs::accepts_shared_component(name) || name.eq_ignore_ascii_case(".git") {
         return Err(Error::from("Invalid file name"));
     }
     RelativePath::new(&parent.as_path().join(name))
+}
+
+/// Encoding is local revision metadata. Only the SHA-256 is sent to the Host.
+/// An older UTF-8 snapshot stores just the digest.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FileVersion {
+    hash: String,
+    encoding: TextEncoding,
+    bom: bool,
+    line_ending: LineEnding,
+}
+impl FileVersion {
+    fn parse(base: &Revision) -> Result<Self> {
+        let invalid = || Error::from("Reload this remote file before saving.");
+        let version = if base.0.len() == 64 {
+            Self {
+                hash: base.0.clone(),
+                encoding: TextEncoding::Utf8,
+                bom: false,
+                line_ending: LineEnding::Lf,
+            }
+        } else {
+            serde_json::from_str(&base.0).map_err(|_| invalid())?
+        };
+        if version.hash.len() != 64
+            || !version
+                .hash
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(invalid());
+        }
+        Ok(version)
+    }
+
+    fn snapshot(self, text: String) -> Result<TextSnapshot> {
+        let revision =
+            serde_json::to_string(&self).map_err(|_| Error::from("Invalid file revision"))?;
+        Ok(TextSnapshot {
+            text,
+            revision: Revision(revision),
+            encoding: self.encoding,
+            line_ending: self.line_ending,
+        })
+    }
 }
 
 impl DeviceFolder {
@@ -235,9 +283,20 @@ impl DeviceFolder {
         if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::from("Invalid remote file revision"));
         }
+        let content = result["content_base64"]
+            .as_str()
+            .ok_or_else(|| Error::from("Missing remote file content"))?;
         let bytes = STANDARD
-            .decode(result["content_base64"].as_str().unwrap_or_default())
+            .decode(content)
             .map_err(|_| Error::from("Invalid remote file"))?;
+        if bytes.len() > super::protocol::MAX_FILE_BYTES as usize
+            || super::files::revision(&bytes) != revision
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "Remote file content does not match its revision.",
+            ));
+        }
         Ok((bytes, revision))
     }
     /// How reachable the folder was at its last request or watch event.
@@ -325,6 +384,12 @@ impl Drop for DeviceFolder {
     }
 }
 impl DataPort for DeviceFolder {
+    fn workspace_target(&self) -> Option<crate::workspace::machine::WorkspaceTarget> {
+        Some(crate::workspace::machine::WorkspaceTarget::Remote {
+            device_id: self.opened.device.clone(),
+            folder_id: self.opened.folder.clone(),
+        })
+    }
     fn descriptor(&self) -> Descriptor {
         self.descriptor.clone()
     }
@@ -341,11 +406,18 @@ impl DataPort for DeviceFolder {
             .as_array()
             .filter(|e| e.len() <= self.descriptor.limits.directory_entries)
             .ok_or_else(|| Error::from("Invalid remote directory"))?;
+        let mut names = std::collections::HashSet::new();
         entries
             .iter()
             .map(|item| {
                 let entry: super::protocol::Entry = serde_json::from_value(item.clone())
                     .map_err(|_| Error::from("Invalid remote directory entry"))?;
+                if !names.insert(crate::platform::fs::fold_path_key(entry.name.clone())) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "Remote file names collide on this computer.",
+                    ));
+                }
                 let folder = entry.kind == Kind::Directory;
                 let modified_ms = entry
                     .modified_ns
@@ -422,37 +494,61 @@ impl DataPort for DeviceFolder {
 impl DocumentStoragePort for DeviceFolder {
     fn read(&self, path: &RelativePath) -> Result<TextSnapshot> {
         let (bytes, revision) = self.read_bytes(path)?;
-        let (text, encoding) = match String::from_utf8(bytes) {
-            Ok(text) => (text, TextEncoding::Utf8),
-            Err(error) => (
-                String::from_utf8_lossy(error.as_bytes()).into_owned(),
-                TextEncoding::Lossy,
-            ),
-        };
-        let (text, line_ending) = LineEnding::detect_and_normalize(&text);
-        Ok(TextSnapshot {
-            text,
-            revision: Revision(revision),
+        let (text, encoding, bom, line_ending) =
+            crate::workspace::local::decode_text_bytes(&bytes)?;
+        FileVersion {
+            hash: revision,
             encoding,
+            bom,
             line_ending,
-        })
+        }
+        .snapshot(text)
     }
     fn write(&self, path: &RelativePath, base: &Revision, text: &str) -> Result<WriteResult> {
-        if base.0.len() != 64 {
-            return Err(Error::from("Reload this remote file before saving."));
+        self.write_normalized(path, base, text, FileVersion::parse(base)?.line_ending)
+    }
+    fn write_normalized(
+        &self,
+        path: &RelativePath,
+        base: &Revision,
+        text: &str,
+        line_ending: LineEnding,
+    ) -> Result<WriteResult> {
+        let version = FileVersion::parse(base)?;
+        let encoded = crate::workspace::local::encode_with_roundtrip_guard(
+            text,
+            version.encoding,
+            version.bom,
+            line_ending,
+        )?;
+        if encoded.len() > super::protocol::MAX_FILE_BYTES as usize {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Remote file exceeds the size limit",
+            ));
         }
         let outcome = self.mutate(Request::Write {
             path: wire(path)?,
-            content_base64: STANDARD.encode(text.as_bytes()),
-            expected_revision: Some(Some(base.0.clone())),
+            content_base64: STANDARD.encode(&encoded),
+            expected_revision: Some(Some(version.hash.clone())),
         });
         match outcome {
-            Ok(result) => Ok(WriteResult::Saved(TextSnapshot {
-                text: text.into(),
-                revision: Revision(result["revision"].as_str().unwrap_or_default().into()),
-                encoding: TextEncoding::Utf8,
-                line_ending: LineEnding::Lf,
-            })),
+            Ok(result) => {
+                let hash = super::files::revision(&encoded);
+                if result["revision"].as_str() != Some(&hash) {
+                    return Err(Error::new(
+                        ErrorKind::OutcomeUnknown,
+                        "The other computer did not confirm the saved revision. Reload before retrying.",
+                    ));
+                }
+                FileVersion {
+                    hash,
+                    line_ending,
+                    ..version
+                }
+                .snapshot(text.to_owned())
+                .map(WriteResult::Saved)
+            }
             // Keep the draft when the other computer itself is unavailable.
             Err(error) if error.kind == ErrorKind::AlreadyExists => {
                 self.read(path).map(WriteResult::Conflict)
@@ -480,7 +576,7 @@ impl ResourcePort for DeviceFolder {
         Ok(EntryStat {
             size: bytes.len() as u64,
             is_file: true,
-            readonly: false,
+            readonly: !self.descriptor.capabilities.write,
         })
     }
     fn read_head(&self, path: &RelativePath, max_bytes: usize) -> Result<Vec<u8>> {
@@ -497,6 +593,9 @@ fn changed(paths: &[String], reset: bool) -> WatchEvent {
     }
     let mut named = Vec::new();
     for path in paths {
+        if relative_path(path, false).as_ref() != Ok(path) {
+            return WatchEvent::Invalidated;
+        }
         let Ok(path) = RelativePath::new(Path::new(path)) else {
             return WatchEvent::Invalidated;
         };
@@ -610,6 +709,38 @@ mod integration_tests {
         )
         .unwrap();
         assert_eq!(listed.len(), 1);
+        assert!(workspace.matches_remote(DEVICE, &FOLDER.to_uppercase()));
+        assert!(!workspace.matches_remote(FOLDER, DEVICE));
+        std::fs::write(root.join("windows.txt"), "old\r\n").unwrap();
+        let win = workspace.read(Path::new("windows.txt")).unwrap();
+        let saved = workspace.save(&win, "new\nline\n").unwrap();
+        assert_eq!(saved.document.line_ending, LineEnding::Crlf);
+        assert_eq!(
+            std::fs::read(root.join("windows.txt")).unwrap(),
+            b"new\r\nline\r\n"
+        );
+        for (name, encoding, bom) in [
+            ("中文.txt", TextEncoding::Utf8, true),
+            ("little.txt", TextEncoding::Utf16Le, true),
+            ("big.txt", TextEncoding::Utf16Be, true),
+            ("legacy.txt", TextEncoding::Gb18030, false),
+        ] {
+            let encode = |text| {
+                crate::workspace::local::encode_with_roundtrip_guard(
+                    text,
+                    encoding,
+                    bom,
+                    LineEnding::Crlf,
+                )
+                .unwrap()
+            };
+            std::fs::write(root.join(name), encode("旧文件\n")).unwrap();
+            let original = workspace.read(Path::new(name)).unwrap();
+            assert_eq!(original.text, "旧文件\n");
+            let saved = workspace.save(&original, "新内容\n").unwrap();
+            workspace.save(&saved.document, "第二次\n").unwrap();
+            assert_eq!(std::fs::read(root.join(name)).unwrap(), encode("第二次\n"));
+        }
         let document = workspace.read(Path::new("note.md")).unwrap();
         assert_eq!(
             document.identity.storage.as_str(),
@@ -675,6 +806,7 @@ mod integration_tests {
         assert!(offline.detail.contains("Studio Mac"), "{}", offline.detail);
         // A changed session ends what was admitted under the old one.
         workspace.revoke();
+        assert!(!workspace.matches_remote(DEVICE, FOLDER));
         let stale = workspace.list(Path::new("")).unwrap_err();
         assert_eq!(stale.kind, ErrorKind::StaleLease);
         // No local path ever stands for a file on another computer.

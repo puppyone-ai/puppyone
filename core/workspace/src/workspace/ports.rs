@@ -15,6 +15,10 @@ pub trait DataPort: Send + Sync {
     fn markdown_dialect(&self) -> Option<crate::formats::markdown::MarkdownDialect> {
         None
     }
+    /// The non-local navigation identity of this provider. It grants no access.
+    fn workspace_target(&self) -> Option<super::machine::WorkspaceTarget> {
+        None
+    }
     /// The hosted Agent target of a Cloud workspace (its Project, running
     /// workbench and account binding); local folders have none.
     fn agent_target(&self) -> Option<super::cloud::agent::AgentTarget> {

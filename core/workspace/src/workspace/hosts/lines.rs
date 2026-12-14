@@ -162,7 +162,15 @@ pub async fn serve<S>(
                             let git = git
                                 .filter(|_| allow(Capability::Git) && allow(Capability::Write))
                                 .ok_or("folder_unavailable")?;
-                            return git.run(&files.root(&folder, Capability::Git)?, operation);
+                            let result =
+                                git.run(&files.root(&folder, Capability::Git)?, operation)?;
+                            if !(allow(Capability::Read)
+                                && allow(Capability::Write)
+                                && allow(Capability::Git))
+                            {
+                                return Err("folder_unavailable");
+                            }
+                            return Ok(result);
                         }
                         files.run(&folder, &request)
                     })

@@ -18,6 +18,8 @@ pub enum WindowControlsSide {
 pub enum StartAtLoginMechanism {
     /// macOS `~/Library/LaunchAgents/<label>.plist`.
     LaunchAgent,
+    WindowsRun,
+    Xdg,
     /// No native start-at-login registration implemented on this OS.
     Unsupported,
 }
@@ -193,7 +195,7 @@ impl Conventions {
                 ui_monospace_font: None,
                 ui_serif_font: None,
                 default_git_credential_helper: None,
-                start_at_login_mechanism: StartAtLoginMechanism::Unsupported,
+                start_at_login_mechanism: StartAtLoginMechanism::WindowsRun,
                 host_shell_kind: HostShellKind::CmdExe,
                 supports_managed_agent_installs: false,
             },
@@ -227,7 +229,11 @@ impl Conventions {
                 ui_monospace_font: None,
                 ui_serif_font: None,
                 default_git_credential_helper: None,
-                start_at_login_mechanism: StartAtLoginMechanism::Unsupported,
+                start_at_login_mechanism: if os.is_linux() {
+                    StartAtLoginMechanism::Xdg
+                } else {
+                    StartAtLoginMechanism::Unsupported
+                },
                 host_shell_kind: HostShellKind::PosixSh,
                 supports_managed_agent_installs: false,
             },

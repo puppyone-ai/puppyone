@@ -504,8 +504,8 @@ pub fn stream_status_events(
     broker: &Arc<Broker>,
     binding: &Binding,
     cancel: &Cancellation,
-    mut on_connected: impl FnMut() + Send,
-    mut on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
+    on_connected: impl FnMut() + Send,
+    on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
 ) -> Result<(), AuthError> {
     let headers = caller_headers_for_account(broker, binding, "statuses-stream", "*", cancel)?;
     let request = ApiRequest {
@@ -515,33 +515,35 @@ pub fn stream_status_events(
         query: vec![],
         body: None,
     };
-    let mut parser = SseStatusParser::default();
-    let result =
-        broker.stream_with_headers(
-            binding,
-            &request,
-            &headers,
-            cancel,
-            &mut |event| match event {
-                StreamEvent::Connected => {
-                    on_connected();
-                    Ok(())
-                }
-                StreamEvent::Data(bytes) => {
-                    for parsed in parser.push(bytes) {
-                        if !on_event(parsed) {
-                            return Err(AuthError::Cancelled);
-                        }
-                    }
-                    Ok(())
-                }
-                StreamEvent::Reservation(_) => Ok(()),
-            },
-        );
+    let mut sink = status_stream_sink(on_connected, on_event);
+    let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut sink);
     if let Err(ref err) = result {
         note_caller_refusal(binding, err);
     }
     result
+}
+
+fn status_stream_sink(
+    mut on_connected: impl FnMut() + Send,
+    mut on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
+) -> impl FnMut(StreamEvent<'_>) -> Result<(), AuthError> + Send {
+    let mut parser = SseStatusParser::default();
+    move |event| {
+        match event {
+            // The HTTP runtime is driving this callback. Reconcile via the
+            // blocking broker before dispatching subsequent device events.
+            StreamEvent::Connected => tokio::task::block_in_place(&mut on_connected),
+            StreamEvent::Data(bytes) => {
+                for parsed in parser.push(bytes) {
+                    if !on_event(parsed) {
+                        return Err(AuthError::Cancelled);
+                    }
+                }
+            }
+            StreamEvent::Reservation(_) => {}
+        }
+        Ok(())
+    }
 }
 
 /// Validates opaque session IDs before reporting to the Cloud status plane
@@ -1280,6 +1282,34 @@ mod unit_tests {
             ]
         );
         assert_eq!(obj["state"], "needs_approval");
+    }
+
+    #[test]
+    fn status_stream_reconciles_before_events_on_connect_and_reconnect() {
+        // The HTTP transport delivers Connected inside block_on. The snapshot
+        // request is synchronous and drives that same runtime again.
+        let http = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = status_stream_sink(
+            || http.block_on(async { tx.send("snapshot").unwrap() }),
+            |_| tx.send("device").is_ok(),
+        );
+        http.block_on(async {
+            for _ in 0..2 {
+                sink(StreamEvent::Connected).unwrap();
+                sink(StreamEvent::Data(
+                    b"event: device\ndata: {\"device_id\":\"AA\",\"online\":true}\n\n",
+                ))
+                .unwrap();
+            }
+        });
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            ["snapshot", "device", "snapshot", "device"]
+        );
     }
 
     #[test]

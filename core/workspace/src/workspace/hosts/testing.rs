@@ -100,12 +100,21 @@ pub struct Fake {
 }
 impl Cloud for Fake {
     fn catalog(&self) -> Result<Value, HostError> {
+        let mut capabilities = vec![
+            "folder.read",
+            "folder.write",
+            "folder.shell",
+            "folder.git",
+            "folder.someday",
+        ];
+        if self.host.agent_sessions.is_some() {
+            capabilities.push("folder.agent");
+        }
         Ok(json!({"devices": [{
             "id": DEVICE, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
-                "capabilities": ["folder.read", "folder.write", "folder.shell", "folder.git",
-                    "folder.someday"]}]
+                "capabilities": capabilities}]
         }, {"id": "not-a-uuid", "name": "x", "folders": []}]}))
     }
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
