@@ -103,6 +103,7 @@ protocol ChatSelection {
 @MainActor
 protocol PushRegistration {
     func updatePush(token: String, approvals: Bool, finished: Bool) async -> Bool
+    func updateActivity(token: String, activity: String, computer: String, session: String, enabled: Bool) async -> Bool
 }
 
 /// Live handle to one chat (core session client or sample simulator).

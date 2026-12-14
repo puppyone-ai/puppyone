@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// What views may ask of the account, chats, computers and screens. Views call these instead of
 /// reaching into `backend`. Each action whose service may be missing is behind a `capabilities`
@@ -9,13 +10,15 @@ extension AppStore {
     func reload() {
         guard signedIn else { return }
         backend.directory.refresh()
-        // A settled controller no longer polls. Re-read an open transcript
-        // when returning from another device without replaying a send.
+        // Invalidate saved histories (including a paused approval reader).
+        // Only a settled live feed may be replaced; never replay a send.
         if syncsRemoteHistory {
             for id in Array(open.keys) {
-                guard let chat = directory.chat(id), chat.st == .done, chat.error == nil,
+                guard let chat = directory.chat(id), chat.st == .done || chat.st == .working || chat.st == .approval,
                       chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
-                if (open[id] as? any ChatSelection)?.refreshHistory() != true { reopenChat(id) }
+                if (open[id] as? any ChatSelection)?.refreshHistory() != true, chat.st == .done, chat.error == nil {
+                    reopenChat(id)
+                }
             }
         }
         for c in directory.computers {
@@ -58,19 +61,45 @@ extension AppStore {
 
     func registerPush(_ token: String? = nil) async {
         if let token { pushToken = token }
-        guard signedIn, let token = pushToken, let service = backend as? any PushRegistration else { return }
-        _ = await service.updatePush(token: token, approvals: preferences.notifyNeedsMe, finished: preferences.notifyFinish)
+        guard signedIn, !signingOut, let token = pushToken, let service = backend as? any PushRegistration else { return }
+        pushRevision += 1
+        let revision = pushRevision
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard revision == pushRevision else { return }
+        let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        let approvals = allowed && preferences.notifyNeedsMe
+        let finished = allowed && preferences.notifyFinish
+        let registered = await service.updatePush(token: token, approvals: approvals, finished: finished)
+        guard revision == pushRevision else { return }
+        pushReady = registered && (approvals || finished)
+        LiveActivities.sync(self)
+    }
+
+    func resetPush() {
+        pushRevision += 1
+        pushReady = false
+        signingOut = false
+        ActivityTokens.reset()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
     func signOut() {
+        guard !signingOut else { return }
+        signingOut = true
+        pushRevision += 1
+        let revision = pushRevision
+        pushReady = false
+        ActivityTokens.reset()
         guard let token = pushToken, let service = backend as? any PushRegistration else {
             backend.account.signOut()
             return
         }
         // The bridge bounds this best-effort request, including offline sign-out.
         Task {
+            guard pushRevision == revision else { return }
             _ = await service.updatePush(token: token, approvals: false, finished: false)
-            backend.account.signOut()
+            if pushRevision == revision { backend.account.signOut() }
         }
     }
 

@@ -39,12 +39,12 @@ struct PuppyOneApp: App {
                 // Asked once the account's computers are on screen: never over the sign-in page, nor while
                 // a saved sign-in is still being checked (it may turn out expired).
                 .task(id: store.askForNotifications) {
-                    if store.askForNotifications,
-                       (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true {
-                        #if PUPPYONE_MOBILE_PUSH
-                        UIApplication.shared.registerForRemoteNotifications()
-                        #endif
-                    }
+                    guard store.askForNotifications else { return }
+                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                    #if PUPPYONE_MOBILE_PUSH
+                    // Registration also lets us retire a previous grant after revocation.
+                    UIApplication.shared.registerForRemoteNotifications()
+                    #endif
                 }
         }
         .onChange(of: store.preferences.notifyNeedsMe) { Task { await store.registerPush() } }
@@ -53,6 +53,9 @@ struct PuppyOneApp: App {
             if p == .active {
                 LiveActivities.sync(store)
                 store.reload()
+                #if PUPPYONE_MOBILE_PUSH
+                if store.askForNotifications { UIApplication.shared.registerForRemoteNotifications() }
+                #endif
                 Task { await store.registerPush() }
             }
         }
@@ -75,6 +78,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.lock }
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.trigger is UNPushNotificationTrigger {
+            await MainActor.run { Self.reconcile?() }
+        }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         if notification.request.trigger is UNPushNotificationTrigger {

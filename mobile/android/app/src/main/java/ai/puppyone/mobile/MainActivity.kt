@@ -98,7 +98,10 @@ class MainActivity : ComponentActivity() {
             store.push(Route.NewChatR())
             return
         }
-        if (intent?.getStringExtra("kind") == "agent-update") store.reload()
+        if (intent?.getStringExtra("kind") == "agent-update") {
+            store.reload()
+            return
+        }
         val id = intent?.getStringExtra("chat") ?: return
         intent.removeExtra("chat")
         if (store.chat(id) == null) return

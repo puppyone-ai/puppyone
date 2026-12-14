@@ -369,12 +369,20 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 
-    func updatePush(token: String, approvals: Bool, finished: Bool) async -> Bool {
+    private var pushPlatform: String {
         #if DEBUG
-        let platform = "apns-sandbox"
+        "apns-sandbox"
         #else
-        let platform = "apns"
+        "apns"
         #endif
-        return await core?.updatePush(platform: platform, token: token, approvals: approvals, finished: finished) ?? false
+    }
+
+    func updatePush(token: String, approvals: Bool, finished: Bool) async -> Bool {
+        await core?.updatePush(platform: pushPlatform, token: token, approvals: approvals, finished: finished) ?? false
+    }
+
+    func updateActivity(token: String, activity: String, computer: String, session: String, enabled: Bool) async -> Bool {
+        await core?.updateActivity(platform: pushPlatform, token: token, activity: activity,
+                                   computer: computer, session: session, enabled: enabled) ?? false
     }
 }

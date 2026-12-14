@@ -58,6 +58,16 @@ class StoreTest {
     }
 
     @Test
+    fun deniedNotificationPermissionOrSampleBackendNeverEnablesDelivery() {
+        val ctx = mock(Context::class.java)
+        `when`(ctx.checkSelfPermission(anyString())).thenReturn(PackageManager.PERMISSION_DENIED)
+        assertFalse(Notifications.allowed(ctx))
+        val store = newSampleStore()
+        store.syncPush("fixture".repeat(10))
+        assertFalse(store.pushReady)
+    }
+
+    @Test
     fun missingCoreCannotAdvertiseSampleCapabilities() {
         val caps = Backend.CoreBackend(null).capabilities
         assertFalse(caps.provisioning)

@@ -286,9 +286,13 @@ impl LiveChat {
         if !self.active() { return true; }
         let Some(target) = &self.target else { return false };
         let state = self.controller.snapshot();
-        if state.loading || state.submitting || state.running() { return true; }
-        let Some(id) = state.session_id else { return true };
-        if !target.port.lock().unwrap().invalidate_history(&id) { return false; }
+        if state.loading || state.submitting { return true; }
+        let Some(id) = state.session_id.as_deref() else { return true };
+        if !target.port.lock().unwrap().invalidate_history(id) {
+            // A live run already owns its Host feed. Never replace that feed or
+            // start a second connection in response to a notification.
+            return state.running() || state.resolving;
+        }
         self.controller.refresh_display();
         true
     }

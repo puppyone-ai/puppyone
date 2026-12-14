@@ -20,6 +20,7 @@ mod chat;
 mod files;
 mod markdown;
 mod places;
+mod push;
 mod runtime;
 mod screen;
 
@@ -170,21 +171,6 @@ impl Mobile {
     }
     pub fn sign_out(&self) {
         self.shared.broker.sign_out();
-    }
-
-    /// A missing or unconfigured push service never prevents local use.
-    /// Capture access *before* scheduling so logout cannot retarget this request.
-    pub async fn update_push(&self, platform: String, token: String, approvals: bool, finished: bool) -> bool {
-        let Some(access) = self.shared.agents.current_access() else { return false };
-        if token.is_empty() || !matches!(platform.as_str(), "apns" | "apns-sandbox" | "fcm") {
-            return false;
-        }
-        runtime::get().spawn(async move {
-            let task = tokio::task::spawn_blocking(move || {
-                access.client.mobile_push(&platform, &token, approvals, finished).is_ok()
-            });
-            matches!(tokio::time::timeout(std::time::Duration::from_millis(1500), task).await, Ok(Ok(true)))
-        }).await.unwrap_or(false)
     }
 
     // MARK: computers and sessions

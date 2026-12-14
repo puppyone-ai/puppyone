@@ -26,6 +26,9 @@ final class AppStore: BackendSink {
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored var retiring = Set<String>()
     @ObservationIgnored var pushToken: String?
+    @ObservationIgnored var pushRevision = 0
+    @ObservationIgnored var pushReady = false
+    @ObservationIgnored var signingOut = false
     @ObservationIgnored var snapshotGate = SnapshotGate()
     @ObservationIgnored var reads = SingleFlight<String>()
     @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -203,11 +206,11 @@ final class AppStore: BackendSink {
                 ch.apply(snap, computerName: compName)
             }
             if was == .working && ch.st == .done && ch.error == nil {
-                Notifications.notifyDone(ch, enabled: preferences.notifyFinish)
+                Notifications.notifyDone(ch, enabled: preferences.notifyFinish && !pushReady)
                 if syncsRemoteHistory { backend.directory.loadSessions(computerId: ch.c) }
             }
             if ch.st == .approval && (was != .approval || before.requestId != ch.approvalId) {
-                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe)
+                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe && !pushReady)
             }
             if ch.st == .done && retiring.contains(id) { closeChat(id) }
             if before != ch.activityDigest {
@@ -331,7 +334,9 @@ final class AppStore: BackendSink {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             user = UserInfo(name: local.prefix(1).uppercased() + local.dropFirst(), email: email)
         }
+        if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        resetPush()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
         snapshotGate.invalidateAll()

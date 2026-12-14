@@ -37,7 +37,8 @@ object Notifications {
         ))
     }
 
-    private fun allowed(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun allowed(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
+        ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
     private fun open(ctx: Context, chatId: String): PendingIntent =
         PendingIntent.getActivity(ctx, chatId.hashCode(), Intent(ctx, MainActivity::class.java).putExtra("chat", chatId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -89,11 +90,13 @@ object Notifications {
                 ChatState.APPROVAL -> {
                     val ask = turn?.ask ?: continue
                     val request = ch.approvalId ?: continue
-                    val key = "a|$request|${ask.cmd}|${store.notifyNeedsMe}"
+                    val key = "a|$request|${ask.cmd}|${store.notifyNeedsMe}|${store.pushReady && !store.foreground}"
                     if (last[ch.id] == key) continue
                     last[ch.id] = key
                     nm.cancel(id)
-                    if (!store.notifyNeedsMe) continue
+                    // FCM posts the generic alert while the app is suspended.
+                    // Only a locally reconciled foreground request gets actions.
+                    if (!store.notifyNeedsMe || (store.pushReady && !store.foreground)) continue
                     nm.notify(id, Notification.Builder(ctx, NEEDS)
                         .setSmallIcon(R.drawable.ic_stat_puppy)
                         .setLargeIcon(Icon.createWithResource(ctx, ch.agent.icon))
@@ -115,7 +118,7 @@ object Notifications {
     }
 
     fun finished(ctx: Context, store: Store, ch: Chat) {
-        if (!allowed(ctx) || !store.notifyFinish || store.foreground) return
+        if (!allowed(ctx) || !store.notifyFinish || store.foreground || store.pushReady) return
         last.remove(ch.id)
         ctx.getSystemService(NotificationManager::class.java).notify(ch.id.hashCode(), Notification.Builder(ctx, DONE)
             .setSmallIcon(R.drawable.ic_stat_puppy)

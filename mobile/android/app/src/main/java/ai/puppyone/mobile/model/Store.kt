@@ -76,6 +76,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     val capabilities get() = backend.capabilities
     private val prefs = if (isSample) null else ctx.getSharedPreferences("mobile-preferences", Context.MODE_PRIVATE)
     private var pushToken: String? = null
+    private var pushRevision = 0L
+    private var signingOut = false
+    var pushReady = false
+        private set
     private var retiring = mutableSetOf<String>()
     var account by mutableStateOf<AccountInfo?>(null)
     /** The sign-in page to show while the core waits for its callback. */
@@ -198,6 +202,9 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     private fun clearAccount() {
+        pushRevision++
+        signingOut = false
+        pushReady = false
         retiring.clear()
         userName = ""; userEmail = ""
         tookOver.clear(); screenExpanded = false; computerTab.clear(); terminal.clear()
@@ -248,8 +255,9 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         core.refresh()
         for (id in open.keys.toList()) {
             val chat = chat(id) ?: continue
-            if (chat.st == ChatState.DONE && chat.error == null && (chat.sessionId != null || !id.startsWith("new-"))) {
-                if (open[id]?.live?.refreshHistory() != true) {
+            val saved = chat.sessionId != null || !id.startsWith("new-")
+            if (saved && (chat.st == ChatState.DONE || chat.st == ChatState.WORKING || chat.st == ChatState.APPROVAL)) {
+                if (open[id]?.live?.refreshHistory() != true && chat.st == ChatState.DONE && chat.error == null) {
                     closeChat(id)
                     openChat(id)
                 }
@@ -733,17 +741,31 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         sync()
         val current = pushToken ?: return
         val service = core ?: return
-        if (signedIn) scope.launch { service.updatePush("fcm", current, notifyNeedsMe, notifyFinish) }
+        if (!signedIn || signingOut) return
+        val revision = ++pushRevision
+        val allowed = Notifications.allowed(ctx)
+        val approvals = allowed && notifyNeedsMe
+        val finished = allowed && notifyFinish
+        scope.launch {
+            if (revision != pushRevision) return@launch
+            val registered = service.updatePush("fcm", current, approvals, finished)
+            if (revision == pushRevision) pushReady = registered && (approvals || finished)
+        }
     }
 
     fun signOut() {
         val service = core
         if (service == null) { signedIn = false; stack.clear(); return }
+        if (signingOut) return
+        signingOut = true
+        pushReady = false
+        val revision = ++pushRevision
         val token = pushToken
         if (token == null) { service.signOut(); return }
         scope.launch {
+            if (revision != pushRevision) return@launch
             try { withTimeoutOrNull(1500) { service.updatePush("fcm", token, false, false) } }
-            finally { service.signOut() }
+            finally { if (revision == pushRevision) service.signOut() }
         }
     }
     fun signIn() { val c = core; if (c == null) signedIn = isSample else c.signIn() }

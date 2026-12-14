@@ -7291,12 +7291,16 @@ name = "po-mobile"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hex",
  "po-client",
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
  "po-workspace",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "uniffi",

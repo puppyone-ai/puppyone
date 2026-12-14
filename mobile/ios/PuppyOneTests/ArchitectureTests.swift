@@ -87,6 +87,16 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(chat.turns, turnsBefore)
     }
 
+    func testGenericRemoteActivityHasNoApprovalAuthority() throws {
+        // Wire shape of the APNs liveactivity content-state. No request ID,
+        // command or decision can be recovered from a generic attention hint.
+        let payload = Data(#"{"state":"approval","title":"PuppyOne","step":"An Agent needs your attention.","startedAt":123}"#.utf8)
+        let state = try JSONDecoder().decode(AgentActivityAttributes.ContentState.self, from: payload)
+        XCTAssertNil(state.requestId)
+        XCTAssertNil(state.command)
+        XCTAssertEqual(state.startedAt.timeIntervalSinceReferenceDate, 123)
+    }
+
     func testAnOldActivityCannotResolveTheReplacementRequest() async {
         let store = AppStore.sample()
         let current = store.directory.chat("c3")?.approvalId

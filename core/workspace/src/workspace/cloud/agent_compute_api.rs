@@ -196,12 +196,12 @@ impl Client {
     }
 
     /// Best-effort hint channel. Never carries command text or authorization.
-    pub fn mobile_push(&self, platform: &str, token: &str, approvals: bool, finished: bool) -> Result<()> {
+    pub fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
         self.transport.request(ApiRequest {
             method: Method::PUT,
             path: "/hosts/mobile-push".into(),
             query: Vec::new(),
-            body: Some(serde_json::json!({"platform":platform, "token":token, "approvals":approvals, "finished":finished})),
+            body: Some(signed_registration),
             idempotency_key: None,
         })?;
         Ok(())
