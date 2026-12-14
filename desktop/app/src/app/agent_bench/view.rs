@@ -473,7 +473,6 @@ impl AgentBenchLauncher {
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });
 
-        let _ = stage_width;
         Some(
             div()
                 .flex_shrink_0()
@@ -485,7 +484,7 @@ impl AgentBenchLauncher {
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(crate::features::chat_session::CHAT_COLUMN_MAX))
+                        .max_w(px(stage_width))
                         .items_center()
                         .justify_between()
                         .pt(px(8.))

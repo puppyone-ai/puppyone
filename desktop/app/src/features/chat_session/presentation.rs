@@ -315,8 +315,7 @@ pub(super) fn build_task_bar(
         }
     });
     Some(
-        TaskBar::new(status, visibility)
-            .column(skin.width(), skin.gutter())
+        TaskBar::new(status, visibility, skin.width(), skin.gutter())
             .owner(owner)
             .into_any_element(),
     )
