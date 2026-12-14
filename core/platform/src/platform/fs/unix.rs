@@ -10,6 +10,23 @@ use std::{
     path::Path,
 };
 
+#[cfg(target_os = "linux")]
+pub(super) fn coarse_realtime() -> Option<std::time::SystemTime> {
+    use std::time::{Duration, UNIX_EPOCH};
+    let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime fills a valid timespec on success only.
+    let ts = unsafe {
+        if libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, ts.as_mut_ptr()) != 0 {
+            return None;
+        }
+        ts.assume_init()
+    };
+    UNIX_EPOCH.checked_add(Duration::new(
+        ts.tv_sec.try_into().ok()?,
+        ts.tv_nsec.try_into().ok()?,
+    ))
+}
+
 pub(super) fn sync_dir(dir: &Dir) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {

@@ -135,7 +135,11 @@ impl PendingArtifactSnapshot {
             root: root.to_path_buf(),
             slot: Arc::default(),
         };
-        let since_ns = now_ns();
+        // A write can beat the background walk. Compare its mtime against
+        // the filesystem clock, which can trail wall time on Linux.
+        let since_ns = crate::platform::fs::file_timestamp_now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
         let fill = move |slot: Arc<(Mutex<Option<WorkspaceArtifactSnapshot>>, Condvar)>,
                          root: PathBuf| {
             let mut snapshot = WorkspaceArtifactSnapshot::capture(&root);

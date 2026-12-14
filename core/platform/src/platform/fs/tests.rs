@@ -1,6 +1,17 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_immediate_write_is_not_older_than_the_filesystem_clock_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("demo.html");
+    let start = file_timestamp_now();
+    std::fs::write(&file, "<title>Demo</title>").unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    assert!(modified >= start, "{modified:?} predates {start:?}");
+}
+
 #[test]
 fn windows_reserved_device_names_and_trailing_dots_are_detected() {
     for bad in [
