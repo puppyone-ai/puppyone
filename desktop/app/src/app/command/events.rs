@@ -1120,11 +1120,15 @@ impl Shell {
         let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
         let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let link = crate::features::hosts::host_link(cx);
-        let own_device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
         let catalog = crate::features::hosts::global(cx);
+        if !catalog.read(cx).is_fixture() {
+            link.update(cx, |l, cx| l.ensure_presence(enabled, cx));
+        }
+        let own_device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
         catalog.update(cx, |c, cx| {
             if !c.is_fixture() && c.this_device != own_device {
                 c.this_device = own_device.clone();
+                cx.notify();
             }
             c.ensure(enabled, enabled, false, cx);
         });
@@ -1604,6 +1608,21 @@ impl Shell {
                     window,
                     cx,
                 );
+            }
+            AgentSidebarEvent::SelectRemoteMachine {
+                device,
+                authority,
+                generation,
+            } => {
+                if self.active_context(cx).is_current(*generation)
+                    && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
+                    && crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+                    && crate::features::hosts::current(cx)
+                        .and_then(|c| c.other_device(device))
+                        .is_some()
+                {
+                    self.show_remote_machine(device, window, cx);
+                }
             }
             AgentSidebarEvent::OpenRemoteProject { device, folder, authority, generation } => {
                 if self.active_context(cx).is_current(*generation)
@@ -2315,60 +2334,92 @@ impl Shell {
         }
         cx.notify();
     }
-    /// Recheck the exact share on catalog changes. A sibling on the same
-    /// computer is never an implicit replacement for a revoked folder.
+    /// A machine without a usable path owns all three panes, but no
+    /// workspace. Cancel pending file opens without destroying warm chats.
+    fn show_remote_machine(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_popover(None, cx);
+        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        self.agent
+            .sessions
+            .update(cx, |s, cx| s.browse_remote_machine(device, cx));
+        self.session.project.update(cx, |p, cx| {
+            p.cancel_workspace_opening(cx);
+            p.revoke_authority(None, cx);
+        });
+        self.explorer
+            .session
+            .update(cx, |e, cx| e.clear_workspace(cx));
+        self.sidebar.update(cx, |s, cx| {
+            s.begin_context_switch(None, true, cx);
+            s.open_files(cx);
+        });
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Never substitute another path for a revoked one or open a channel on
+    /// a notification. A subsequent explicit path click can restore a chat.
     pub(in crate::app) fn guard_device_binding(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(super::super::active_context::WorkspaceTarget::Remote {
-            device_id,
-            folder_id,
-        }) = self.active_context(cx).workspace().cloned()
-        else {
+        let sessions::Machine::Remote(device_id) = self.active_context(cx).machine().clone() else {
             return;
         };
         let catalog = crate::features::hosts::current(cx);
-        let readable = catalog
-            .and_then(|c| c.remote_folder_for(&device_id, Some(&folder_id)))
-            .is_some();
-        let chat = catalog
-            .and_then(|c| c.remote_agent_for(&device_id, Some(&folder_id)))
-            .is_some();
-        if (!chat || !readable) && self.active_context(cx).card().is_some() {
+        let Some((catalog, device)) = catalog.and_then(|c| Some((c, c.other_device(&device_id)?)))
+        else {
+            // A failed refresh keeps all previous rows. Once a loaded catalog
+            // no longer has this peer, an earlier network error cannot keep
+            // the window bound to it.
+            if catalog.is_some()
+                || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+            {
+                self.show_remote_machine(&device_id, window, cx);
+                let root = self
+                    .agent
+                    .sessions
+                    .read(cx)
+                    .last_local_root()
+                    .unwrap_or_else(crate::platform::paths::home_dir);
+                self.browse_workspace(
+                    super::super::active_context::WorkspaceTarget::Local(root.clone()),
+                    cx,
+                );
+                self.sync_local_workspace_silently(root, window, cx);
+            }
+            return;
+        };
+        let Some((_, folder_id)) = self
+            .active_context(cx)
+            .workspace()
+            .and_then(|ws| ws.remote_target())
+        else {
+            cx.notify();
+            return;
+        };
+        if !catalog.reachable(device, cx)
+            || catalog
+                .remote_folder_for(&device_id, Some(folder_id))
+                .is_none()
+        {
+            self.show_remote_machine(&device_id, window, cx);
+            return;
+        }
+        if self.active_context(cx).card().is_some()
+            && catalog
+                .remote_agent_for(&device_id, Some(folder_id))
+                .is_none()
+        {
             self.agent
                 .sessions
                 .update(cx, |s, cx| s.detach_remote_chat(cx));
             if self.is_agent_view(cx) {
                 self.frame.focus.focus(window, cx);
             }
+            cx.notify();
         }
-        if !readable {
-            self.session.project.update(cx, |p, cx| {
-                p.revoke_authority(None, cx);
-            });
-            self.explorer.session.update(cx, |e, cx| {
-                e.clear_workspace(cx);
-                e.begin_switch(
-                    explorer::SwitchingTarget::Remote {
-                        device_id: device_id.clone(),
-                        folder_id: folder_id.clone(),
-                        label: None,
-                    },
-                    cx,
-                );
-                e.fail_device(
-                    &device_id,
-                    &folder_id,
-                    crate::localization::t("hosts.folder.denied").into(),
-                    cx,
-                );
-            });
-            self.sidebar
-                .update(cx, |s, cx| s.begin_context_switch(None, true, cx));
-        }
-        cx.notify();
     }
     /// The Cloud account changed: its catalog, authority, other computers'
     /// folders and a Cloud project waiting for the session follow it.

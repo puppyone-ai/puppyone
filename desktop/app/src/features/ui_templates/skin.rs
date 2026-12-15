@@ -72,6 +72,10 @@ pub(super) fn classic() -> Arc<Skin> {
     use po_ui_templates::surface::{card_body, chat_card, computer_icon, computer_tile};
     static CLASSIC: LazyLock<Arc<Skin>> = LazyLock::new(|| {
         let mut skin = (*official()).clone();
+        // A package without a tray style keeps the original native trigger.
+        if let Some(launcher) = skin.layouts.get_mut(&Region::Launcher) {
+            launcher.metrics.place_button = Some(Default::default());
+        }
         let card = chat_card().rounded(px(6.)).gap(px(6.)).child(card_body());
         let tile = computer_tile()
             .w(px(32.))
@@ -417,14 +421,21 @@ impl TemplateStore {
     pub(crate) fn sidebar_skin(
         &self,
         choice: Option<&str>,
-        view: &super::SidebarView,
+        view: &Arc<super::SidebarView>,
     ) -> Arc<Skin> {
         let skin = self.skin(choice);
-        if !view.groups_by_path()
-            && (Arc::ptr_eq(&skin, &official())
-                || matches!(self.workbench_choice(choice), Some("default")))
-        {
-            return classic();
+        // Select the Default grid by its source, not by its grouping policy.
+        // Legacy standalone sidebars retain their original card spacing.
+        if Arc::ptr_eq(&skin, &official()) || self.workbench_choice(choice) == Some("default") {
+            let bundled = super::builtin("computer_grid");
+            let installed = self.views("default").and_then(|v| v.get("computer_grid"));
+            if !bundled
+                .into_iter()
+                .chain(installed)
+                .any(|v| Arc::ptr_eq(v, view))
+            {
+                return classic();
+            }
         }
         skin
     }

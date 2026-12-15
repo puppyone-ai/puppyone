@@ -51,6 +51,9 @@ pub struct Device {
     pub name: String,
     #[serde(default)]
     pub platform: String,
+    /// Provider association, never an authorization decision.
+    #[serde(default)]
+    pub managed_by: Option<String>,
     /// "active" or "paused".
     #[serde(default)]
     pub state: String,
@@ -179,10 +182,11 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
     let devices = value["devices"]
         .as_array()
         .ok_or_else(|| HostError::new("file_operation_failed"))?;
+    let mut seen = std::collections::HashSet::new();
     Ok(devices
         .iter()
         .filter_map(|d| serde_json::from_value::<Device>(d.clone()).ok())
-        .filter(|d| uuid(&d.id))
+        .filter(|d| uuid(&d.id) && d.state != "revoked" && seen.insert(d.id.to_ascii_lowercase()))
         .map(|mut d| {
             d.id = d.id.to_lowercase();
             d.name = d.name.trim().chars().take(120).collect();

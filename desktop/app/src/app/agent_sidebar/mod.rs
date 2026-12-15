@@ -86,6 +86,11 @@ pub(in crate::app) enum AgentSidebarEvent {
     DeleteCloudMachine { project_id: String, name: String },
     /// A project selection is bound to this window and login, including
     /// clicks delivered after the picker has disappeared.
+    SelectRemoteMachine {
+        device: String,
+        authority: String,
+        generation: u64,
+    },
     OpenRemoteProject {
         device: String,
         folder: String,
@@ -273,6 +278,8 @@ impl AgentSidebar {
             s.mark_dirty(cx);
         })
         .detach();
+        let computers = crate::features::cloud::global_computer_agents(cx);
+        cx.observe(&computers, |s, _, cx| s.mark_dirty(cx)).detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
         cx.observe(&cloud_machines, |s, _, cx| s.mark_dirty(cx))
             .detach();

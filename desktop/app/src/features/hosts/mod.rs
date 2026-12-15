@@ -183,6 +183,20 @@ pub fn read(cx: &App) -> Option<&HostCatalog> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
+/// Machine-level state only. A path must be explicitly entered before
+/// mounting a workspace, even if a grant arrives while this view is open.
+pub fn machine_notice(device: &str, cx: &App) -> &'static str {
+    let Some(catalog) = current(cx) else { return "hosts.folder.denied" };
+    let Some(host) = catalog.other_device(device) else { return "hosts.folder.denied" };
+    if !catalog.reachable(host, cx) {
+        "hosts.catalog.offline"
+    } else if host.shared_paths().next().is_none() {
+        "hosts.paths.shareHere"
+    } else {
+        "hosts.paths.choose"
+    }
+}
+
 impl HostCatalog {
     /// Reads the catalog for the signed-in account while `enabled` and
     /// `visible`: once per session, again after [`REFRESH`], and at once on
@@ -232,6 +246,18 @@ impl HostCatalog {
                 s.loaded = true;
                 match result {
                     Ok(devices) => {
+                        if let Some(hosts) = &s.hosts {
+                            for old in &s.devices {
+                                let current = devices.iter().find(|d| d.id == old.id);
+                                for folder in old.shared_paths() {
+                                    if current.and_then(|d| d.resolve_folder(Some(&folder.id), Capability::Read))
+                                        .is_none_or(|now| now.capabilities != folder.capabilities)
+                                    {
+                                        hosts.close(&folder.id);
+                                    }
+                                }
+                            }
+                        }
                         s.devices = devices;
                         s.error = false;
                     }
@@ -248,6 +274,8 @@ impl HostCatalog {
             hosts.close_all();
         }
         self.devices.clear();
+        self.pending = false;
+        self.action_error = None;
         self.loaded = false;
         self.error = false;
         self.reading = false;
@@ -260,6 +288,9 @@ impl HostCatalog {
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str) {
         self.devices = crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default();
         self.this_device = Some(this_device.to_owned());
+        self.reading = false;
+        self.error = false;
+        self.epoch += 1;
         self.loaded = true;
         self.read_at = Some(Instant::now());
         self.fixture = true;
@@ -289,15 +320,31 @@ impl HostCatalog {
         self.pending = true;
         self.action_error = None;
         cx.notify();
+        let scope = hosts.clone();
+        let target = device.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(hosts.revoke(&device)) });
+            .spawn(async move { runtime().block_on(hosts.revoke(&target)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if !s.hosts.as_ref().is_some_and(|h| Arc::ptr_eq(h, &scope)) {
+                    return;
+                }
                 s.pending = false;
                 match result {
-                    Ok(()) => s.ensure(true, true, true, cx),
+                    Ok(()) => {
+                        // Supersede any GET started before the removal. Even
+                        // if the next read fails, an old row cannot return.
+                        s.epoch += 1;
+                        s.reading = false;
+                        if let Some(pos) = s.devices.iter().position(|d| d.id == device) {
+                            for folder in s.devices.remove(pos).folders {
+                                scope.close(&folder.id);
+                            }
+                        }
+                        s.ensure(true, true, true, cx);
+                    }
                     Err(_) => s.action_error = Some("hosts.settings.removeFailure"),
                 }
                 cx.notify();
@@ -312,9 +359,11 @@ impl HostCatalog {
     /// Every computer of the owner's but this one.
     pub fn others(&self) -> impl Iterator<Item = &Device> {
         self.devices.iter().filter(|d| {
-            self.this_device
-                .as_ref()
-                .is_none_or(|id| !id.eq_ignore_ascii_case(&d.id))
+            d.managed_by.as_deref() != Some("cloud")
+                && self
+                    .this_device
+                    .as_ref()
+                    .is_none_or(|id| !id.eq_ignore_ascii_case(&d.id))
         })
     }
     /// The folders this computer offers right now, when it is known.
@@ -411,7 +460,7 @@ impl HostCatalog {
         let mut width = 0;
         for other in self.others().filter(|d| {
             d.id != device.id && d.name.eq_ignore_ascii_case(&device.name)
-                && d.shared_paths().next().is_some() && d.online == device.online
+
         }) {
             let shared = device.id.bytes().rev().zip(other.id.bytes().rev())
                 .take_while(|(a,b)| a == b).count();

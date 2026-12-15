@@ -2,9 +2,76 @@
 use super::*;
 use gpui_kit::Rgba;
 
+/// Resting ink of a native chat card. Drafts, unread and active cards keep
+/// their state cues. A role follows the palette; a fixed colour is RRGGBBAA.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleColor {
+    SidebarText,
+    Text,
+    Rgba(u32),
+}
+
+/// Appearance of the native location trigger, not of the entire banner.
+/// The host keeps the menu, breadcrumbs, hit testing and livery contrast.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceFill {
+    #[default]
+    Transparent,
+    Selected,
+    Rgba(u32),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceButton {
+    pub height_px: u8,
+    pub left_px: u8,
+    pub right_px: u8,
+    pub gap_px: u8,
+    pub radius_px: u8,
+    pub icon_px: u8,
+    pub fill: PlaceFill,
+    /// Use a chevron instead of the classic slash between path components.
+    #[serde(default)]
+    pub chevron_separator: bool,
+}
+
+// Compatibility for pre-button packages, independent of future Default edits.
+impl Default for PlaceButton {
+    fn default() -> Self {
+        Self {
+            height_px: 28,
+            left_px: 8,
+            right_px: 8,
+            gap_px: 7,
+            radius_px: 6,
+            icon_px: 16,
+            fill: PlaceFill::Transparent,
+            chevron_separator: false,
+        }
+    }
+}
+
+impl PlaceButton {
+    pub(super) fn valid(self) -> bool {
+        // Only 38px of the tray are visible above the composer.
+        (24..=36).contains(&self.height_px)
+            && self.left_px <= 20
+            && self.right_px <= 20
+            && self.gap_px <= 12
+            && self.radius_px <= self.height_px / 2
+            && (12..=24).contains(&self.icon_px)
+            && self.icon_px + 4 <= self.height_px
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ButtonColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<TitleColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,6 +105,14 @@ fn packed(value: Rgba) -> u32 {
     u32::from_be_bytes([value.r, value.g, value.b, value.a].map(|x| (x * 255.).round() as u8))
 }
 impl Widget {
+    pub fn place_button(mut self, button: PlaceButton) -> Self {
+        self.metrics.place_button = Some(button);
+        self
+    }
+    pub fn title_color(mut self, color: TitleColor) -> Self {
+        self.states.title = Some(color);
+        self
+    }
     /// Override the title colour when a chat card is selected.
     pub fn selected_text_color(mut self, c: Rgba) -> Self {
         self.states.selected_text = Some(packed(c));

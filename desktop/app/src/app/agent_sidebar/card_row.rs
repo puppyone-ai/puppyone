@@ -101,6 +101,22 @@ impl AgentSidebar {
         element
     }
 
+    fn native_title_color(&self, info: &CardPresentation, lit: bool, t: &Theme) -> Rgba {
+        use po_ui_templates::surface::{Region, TitleColor};
+        let colors = self.card_skin.root(Region::ChatCard).states;
+        if info.draft {
+            t.ink_tertiary()
+        } else if lit || info.unread {
+            t.text
+        } else {
+            match colors.title.unwrap_or(TitleColor::SidebarText) {
+                TitleColor::SidebarText => t.sidebar_text,
+                TitleColor::Text => t.text,
+                TitleColor::Rgba(color) => theme::template_color(color),
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_standard_card_row(
         &self,
@@ -157,13 +173,7 @@ impl AgentSidebar {
                     })
                     .child(leading_mark),
             )
-            .text_color(if info.draft {
-                t.ink_tertiary()
-            } else if inset.is_some() || info.shown || menu_open || info.unread {
-                t.text
-            } else {
-                t.sidebar_text
-            })
+            .text_color(self.native_title_color(info, info.shown || menu_open, t))
             .when(info.unread, |r| r.font_weight(FontWeight::SEMIBOLD));
 
         if !ghost {
@@ -311,13 +321,7 @@ impl AgentSidebar {
         let lit = info.shown || menu_open;
         let rest_bg = theme::sidebar_nav_row_bg(lit, false, t);
         let hover_bg = theme::sidebar_nav_row_bg(lit, true, t);
-        let title_color = if info.draft {
-            t.ink_tertiary()
-        } else if lit || info.unread {
-            t.text
-        } else {
-            t.sidebar_text
-        };
+        let title_color = self.native_title_color(info, lit, t);
 
         let in_rail = self.layout.mode.rail;
         let compact_two_line = self.hide_computer_logo(cx) || in_rail;

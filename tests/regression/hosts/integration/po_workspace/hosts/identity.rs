@@ -93,3 +93,45 @@ fn a_device_registers_once_per_account_and_signs_with_its_key() {
     assert_ne!(renewed.as_deref(), Some(sent[0].as_str()));
 }
 const OTHER: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+#[test]
+fn simultaneous_desktop_and_host_registration_share_one_identity_and_revocation() {
+    use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+    let temp = tempfile::tempdir().unwrap();
+    let open = || DeviceIdentity::new(
+        temp.path().join("identity.json"), Box::new(MemoryKeys::default()), "test",
+    );
+    let calls = AtomicUsize::new(0);
+    let start = Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                let client = open();
+                start.wait();
+                let owner = client
+                    .register_for(ACCOUNT, false, |_| {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        Ok(DEVICE.into())
+                    })
+                    .unwrap();
+                assert_eq!(owner.device_id, DEVICE);
+            });
+        }
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let owner = open().existing_for(ACCOUNT).unwrap();
+    assert!(open().forget(&owner));
+    assert!(
+        open()
+            .register_for(ACCOUNT, false, |_| panic!("no automatic rejoin"))
+            .is_err()
+    );
+    assert_eq!(
+        open()
+            .register(ACCOUNT, |_| Ok(OTHER.into()))
+            .unwrap()
+            .device_id,
+        OTHER
+    );
+}

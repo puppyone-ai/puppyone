@@ -155,18 +155,25 @@ fn account(root: &std::path::Path) -> Arc<Account> {
 
 #[gpui::test]
 fn mac_controls_both_windows_projects(cx: &mut TestAppContext) {
-    check(0, cx)
+    check(0, false, cx)
 }
 #[gpui::test]
 fn windows_controls_mac_and_the_second_windows(cx: &mut TestAppContext) {
-    check(1, cx)
+    check(1, false, cx)
 }
 #[gpui::test]
 fn second_windows_controls_mac_and_the_first_windows(cx: &mut TestAppContext) {
-    check(2, cx)
+    check(2, false, cx)
 }
 
-fn check(here: usize, cx: &mut TestAppContext) {
+#[gpui::test]
+fn discovery_precedes_path_grants_and_survives_offline_and_last_path_removal(
+    cx: &mut TestAppContext,
+) {
+    check(0, true, cx);
+}
+
+fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
@@ -256,6 +263,73 @@ fn check(here: usize, cx: &mut TestAppContext) {
     };
     const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
     const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if discovery {
+        let update = |cx: &mut VisualTestContext, data: &Value| {
+            cx.update(|_, cx| {
+                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(data, DEVICES[here]);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+        };
+        let mut no_paths = fleet.catalog.clone();
+        no_paths["devices"][1]["folders"] = json!([]);
+        no_paths["devices"][1]["name"] = json!("Studio");
+        no_paths["devices"][1]["platform"] = json!("darwin");
+        no_paths["devices"][2]["managed_by"] = json!("cloud");
+        let mut duplicate = no_paths["devices"][1].clone();
+        duplicate["id"] = json!(DEVICES[1].to_uppercase());
+        no_paths["devices"].as_array_mut().unwrap().push(duplicate);
+        update(cx, &no_paths);
+        assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
+        view.read_with(cx, |_, cx| {
+            assert_eq!(
+                crate::features::hosts::current(cx)
+                    .unwrap()
+                    .others()
+                    .count(),
+                1
+            );
+        });
+        let empty = |cx: &mut VisualTestContext, message: &str| {
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.active_context(cx).machine().remote_id(), Some(DEVICES[1]));
+                assert!(s.active_context(cx).workspace().is_none());
+                assert!(s.active_context(cx).card().is_none());
+                assert!(s.agent.sessions.read(cx).shown().is_none());
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx));
+                assert!(s.explorer.session.read(cx).workspace().is_none());
+                assert_eq!(
+                    crate::features::hosts::machine_notice(DEVICES[1], cx),
+                    message
+                );
+            });
+        };
+        click(cx, TILE[1]);
+        empty(cx, "hosts.paths.shareHere");
+        let mut asleep = no_paths.clone();
+        asleep["devices"][1]["online"] = json!(false);
+        update(cx, &asleep);
+        empty(cx, "hosts.catalog.offline");
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[1]);
+        empty(cx, "hosts.catalog.offline");
+        update(cx, &fleet.catalog);
+        empty(cx, "hosts.paths.choose");
+        assert!(fleet.computers[1].tunnels.lock().unwrap().is_empty());
+        click(cx, TILE[1]);
+        verify(1, PROJECTS[1], cx);
+        update(cx, &no_paths);
+        empty(cx, "hosts.paths.shareHere");
+        let mut removed = no_paths;
+        removed["devices"].as_array_mut().unwrap().retain(|d| d["id"] == DEVICES[0]);
+        update(cx, &removed);
+        assert!(cx.debug_bounds(TILE[1]).is_none());
+        view.read_with(cx, |s, cx| assert!(s.active_context(cx).machine().is_local()));
+        return;
+    }
     if here == 0 {
         click(cx, "launcher-folder");
         assert!(cx.debug_bounds("place-path-aaaa0000-0000-4111-8111-000000000001-bbbb0000-0000-4111-8111-000000000001").is_none());

@@ -2461,7 +2461,7 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::Offline(status) => div()
+            SidebarRowKind::MachineStatus(status) => div()
                 .debug_selector(|| "agent-sidebar-offline".into())
                 .w_full()
                 .h(px(34.))

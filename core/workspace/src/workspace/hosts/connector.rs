@@ -236,6 +236,15 @@ impl Connector {
     /// Serves `owner`'s tunnels through `ssh` until stopped; transport
     /// failures retry with the same identity.
     pub fn connect(&self, owner: Owner, ssh: HostSsh) {
+        self.start(owner, Some(ssh));
+    }
+
+    /// The same authenticated device lease, with no listener for any tunnel.
+    pub(super) fn announce(&self, owner: Owner) {
+        self.start(owner, None);
+    }
+
+    fn start(&self, owner: Owner, ssh: Option<HostSsh>) {
         self.stop();
         // Only a device registered for its account connects at all.
         if self.0.identity.key(&owner).is_err() {
@@ -256,7 +265,14 @@ impl Connector {
             let mut delay = shared.timing.retry;
             let mut power = shared.power.subscribe();
             loop {
-                let ended = session(&shared, &owner, &ssh, stopped.clone(), power.clone()).await;
+                let ended = session(
+                    &shared,
+                    &owner,
+                    ssh.as_ref(),
+                    stopped.clone(),
+                    power.clone(),
+                )
+                .await;
                 let current = shared.run.lock().unwrap().as_ref().map(|(i, _)| *i) == Some(id);
                 if !current {
                     return;
@@ -382,7 +398,7 @@ async fn asleep(power: &mut tokio::sync::watch::Receiver<Power>) {
 async fn session(
     shared: &Arc<Shared>,
     owner: &Owner,
-    ssh: &HostSsh,
+    ssh: Option<&HostSsh>,
     mut stopped: tokio::sync::watch::Receiver<bool>,
     mut power: tokio::sync::watch::Receiver<Power>,
 ) -> Ended {
@@ -391,6 +407,7 @@ async fn session(
             Ok(socket) => socket,
             Err(ended) => return ended,
         },
+        _ = stopped.changed() => return Ended::Stopped,
         _ = asleep(&mut power) => return Ended::Asleep,
     };
     shared.update(|s| s.state = State::Online);
@@ -511,7 +528,7 @@ struct Tunnel {
 async fn serve(
     shared: &Arc<Shared>,
     owner: &Owner,
-    ssh: &HostSsh,
+    ssh: Option<&HostSsh>,
     socket: Box<dyn Socket>,
     stopped: &mut tokio::sync::watch::Receiver<bool>,
     power: &mut tokio::sync::watch::Receiver<Power>,
@@ -577,6 +594,10 @@ async fn serve(
                             break online;
                         }
                         let refuse = |error: &str| json!({"type": "tunnel_refused", "stream": stream, "error": error});
+                        let Some(ssh) = ssh else {
+                            let _ = out.send(refuse("folder_unavailable"));
+                            continue;
+                        };
                         if tunnels.len() >= MAX_TUNNELS {
                             let _ = out.send(refuse("tunnel_limit"));
                             continue;

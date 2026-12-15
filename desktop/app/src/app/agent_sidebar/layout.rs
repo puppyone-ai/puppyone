@@ -193,7 +193,7 @@ pub(super) enum SidebarRowKind {
         indent: f32,
     },
     PathHeading(super::path_groups::PathHeading),
-    Offline(String),
+    MachineStatus(String),
     ChatsHeading {
         machine: Machine,
         key: String,

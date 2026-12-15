@@ -102,6 +102,17 @@ impl Sidebar {
         self.header.get_or_insert_default().group_by_path = true;
         self
     }
+    /// Machine name and count follow the user's ADE content and meta scales.
+    pub fn title_size(mut self, size: Pixels) -> Self {
+        self.header.get_or_insert_default().title_size_half_px =
+            Some(pixels(size * 2.).unwrap_or(u8::MAX));
+        self
+    }
+    pub fn count_size(mut self, size: Pixels) -> Self {
+        self.header.get_or_insert_default().count_size_half_px =
+            Some(pixels(size * 2.).unwrap_or(u8::MAX));
+        self
+    }
     pub fn after_title(mut self, actions: impl IntoIterator<Item = Button>) -> Self {
         self.header.get_or_insert_default().after_title = actions.into_iter().collect();
         self

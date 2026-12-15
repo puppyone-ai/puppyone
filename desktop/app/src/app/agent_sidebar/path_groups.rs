@@ -83,7 +83,15 @@ impl AgentSidebar {
                 builder.push_row(
                     format!("offline:{device}"),
                     34.,
-                    SidebarRowKind::Offline(status),
+                    SidebarRowKind::MachineStatus(status),
+                );
+                return true;
+            }
+            if flat && host.shared_paths().next().is_none() {
+                builder.push_row(
+                    format!("unshared:{device}"),
+                    34.,
+                    SidebarRowKind::MachineStatus(tr("hosts.paths.none").to_owned()),
                 );
                 return true;
             }

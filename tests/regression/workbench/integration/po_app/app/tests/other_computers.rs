@@ -98,7 +98,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
             }]
         }, {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "state": "active",
-            "name": "Unused registration", "online": true, "folders": []
+            "name": "New Mac", "online": true, "folders": []
         }, {
             "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "state": "active",
             "name": "Offline", "online": false, "folders": [{
@@ -112,11 +112,12 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     });
     cx.run_until_parked();
     draw(cx);
-    for hidden in [
+    // Registered peers remain selectable without a path or an online lease.
+    for registered in [
         "agent-sidebar-grid-machine-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "agent-sidebar-grid-machine-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     ] {
-        assert!(cx.debug_bounds(hidden).is_none());
+        assert!(cx.debug_bounds(registered).is_some(), "{registered}");
     }
     let tile = cx.debug_bounds(heading).expect("shared computer in grid");
     // Check the pending frame before a fast in-process provider can complete.
@@ -694,6 +695,37 @@ fn host_with_authority<'a>(
             _shutdown: shutdown,
         },
     )
+}
+
+#[gpui::test]
+fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mut TestAppContext) {
+    let (view, cx, here) = host_with_authority(cx, &[], None, true);
+    // The fixture Host starts after sign-in. Repeat the normal preference
+    // notification to trigger the same startup path as a restored account.
+    view.update(cx, |s, cx| s.prefs.store.update(cx, |_, cx| cx.notify()));
+    settle_cloud(&view, cx, "machine registration", &|_, cx| {
+        crate::features::hosts::read_link(cx)
+            .and_then(|l| l.device_for(USER))
+            .as_deref()
+            == Some(DEVICE)
+    });
+    view.read_with(cx, |_, cx| {
+        let link = crate::features::hosts::read_link(cx).unwrap();
+        assert!(link.device_for("somebody-else").is_none());
+        assert!(link.status.as_ref().unwrap().active.is_none());
+        let catalog = crate::features::hosts::read(cx).unwrap();
+        assert_eq!(catalog.this_device.as_deref(), Some(DEVICE));
+        assert!(catalog.others().next().is_none());
+    });
+    (here.sign_in_again)();
+    cx.run_until_parked();
+    assert!(here.host.status()["folders"].as_array().unwrap().is_empty());
+    let asked = here.asked.lock().unwrap();
+    assert_eq!(
+        asked.iter().filter(|r| *r == "POST /hosts/devices").count(),
+        1
+    );
+    assert!(!asked.iter().any(|r| r.contains("/folders")));
 }
 
 #[gpui::test]
