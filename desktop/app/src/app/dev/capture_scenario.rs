@@ -200,6 +200,8 @@ enum Step {
     /// waiting or unread.
     SidebarFixture,
     PresetFixture,
+    /// After chat-fixture: a nested working directory and a second computer.
+    LocationFixture,
     ShowContextDrawer,
     /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
     CloudFixture,
@@ -339,6 +341,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "preset-fixture" => Step::PresetFixture,
+                "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
                 "cloud-fixture" => Step::CloudFixture,
                 "cloud-computer" => Step::CloudComputer(arg.to_string()),
@@ -374,6 +377,7 @@ impl CaptureScenario {
                     s,
                     Step::PresetFixture
                         | Step::ChatFixture
+                        | Step::LocationFixture
                         | Step::ShowContextDrawer
                         | Step::WorkbenchTemplate(_)
                         | Step::SidebarTemplate(_, _)
@@ -777,6 +781,39 @@ impl Shell {
                 {
                     return false;
                 }
+            }
+            Step::LocationFixture => {
+                let Some(tab) = self.agent.bench.read(cx).active_tab() else {
+                    return false;
+                };
+                let root = crate::platform::paths::home_dir()
+                    .join("code")
+                    .join("puppyone");
+                self.agent
+                    .bench
+                    .update(cx, |b, cx| b.set_tab_root(tab, root, cx));
+                let catalog = serde_json::json!({"devices": [{
+                    "id": "22222222-2222-4222-8222-222222222222", "name": "ThinkPad",
+                    "platform": "windows", "online": true, "state": "active",
+                    "folders": [{"id":"33333333-3333-4333-8333-333333333333", "name":"site",
+                        "state":"active", "revision":1, "capabilities":["folder.read"]}]
+                }]});
+                let response = catalog.clone();
+                let (broker, browser) = crate::cloud::auth::responding_account_fixture(
+                    std::sync::Arc::new(move |request| {
+                        if request.path.starts_with("/hosts") {
+                            Ok(response.clone())
+                        } else {
+                            Ok(serde_json::json!({"code": 0, "data": []}))
+                        }
+                    }),
+                );
+                crate::features::cloud::account::install_fixture(broker, browser, cx);
+                crate::features::hosts::global(cx).update(cx, |h, cx| {
+                    h.ensure(true, false, false, cx);
+                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111");
+                    cx.notify();
+                });
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),

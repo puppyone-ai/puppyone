@@ -20,6 +20,7 @@ mod integration_tests;
 mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
+mod location;
 mod machine_pool;
 mod new_machine;
 mod panels;
@@ -3133,6 +3134,10 @@ pub(crate) fn compose(
 }
 
 impl AgentBenchHost for Entity<AgentBenchLauncher> {
+    fn pane_location(&self, tab: Id, cx: &App) -> Option<crate::features::agent_bench::PaneLocation> {
+        self.read(cx).location_for_tab(tab, cx)
+    }
+
     fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
         let focused = self.read(cx).pages.values()
             .filter_map(|page| page.input.as_ref())

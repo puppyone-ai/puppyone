@@ -1638,7 +1638,10 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
         Box::leak(format!("workbench-pane-name-{group}").into_boxed_str());
     let close: &'static str =
         Box::leak(format!("workbench-pane-close-{group}").into_boxed_str());
+    let location = cx.debug_bounds(Box::leak(format!("workbench-pane-location-{group}").into_boxed_str()))
+        .expect("a started session shows its location beside the title");
     let at = cx.debug_bounds(name).expect("the pane's name bar").center();
+    assert_eq!(location.center().y, at.y);
     cx.simulate_mouse_move(at, None, Modifiers::none());
     draw(cx);
     let close = cx
@@ -2317,7 +2320,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     command(&view, cx, Command::Escape);
     draw(cx);
 
-    // 2. Signed-in state: footer switches to avatar + email and opens the
+    // 2. Signed-in state: footer switches to one avatar + space row and opens the
     //    shared Account menu (email / Account / Settings / Sign out).
     let (broker, browser, _live) =
         crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
@@ -2330,7 +2333,8 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     let account_row = cx
         .debug_bounds("agent-sidebar-account")
         .expect("ADE sidebar paints shared signed-in Account footer");
-    assert!(cx.debug_bounds("agent-sidebar-settings").unwrap().bottom() <= account_row.top());
+    assert!(cx.debug_bounds("agent-sidebar-settings").is_none());
+    assert_eq!(cx.debug_bounds("agent-sidebar-account-footer").unwrap().size.height, px(52.));
     cx.simulate_click(account_row.center(), Modifiers::none());
     draw(cx);
     draw(cx);
@@ -5099,7 +5103,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerRail single-computer view supports Two-line sub-option"
     );
 
-    // 5. Computer Grid (Scheme I): top transparent 32×32 square icon-only
+    // 5. Computer Grid (Scheme I): top transparent 36×36 square icon-only
     // computer grid (no "Computers" label), selected computer header
     // `This Mac <count> ⋮ ··· ✎` (no search icon, no separate New chat row),
     // and chats directly underneath aligned on the shared x=30 icon axis.
@@ -5145,8 +5149,8 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         .expect("First chat row Provider logo renders directly under header");
     assert!(
         (f32::from(grid_local.size.width) - f32::from(grid_local.size.height)).abs() <= 0.5
-            && (f32::from(grid_local.size.width) - 32.).abs() <= 0.5,
-        "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
+            && (f32::from(grid_local.size.width) - 36.).abs() <= 0.5,
+        "ComputerGrid tile must be a 36×36 icon-only square: tile={grid_local:?}"
     );
     assert!(
         (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
@@ -5382,6 +5386,42 @@ fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_
 }
 
 #[gpui::test]
+fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut TestAppContext) {
+    use crate::features::settings::LeftSidebarLayout;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1240.), px(760.)));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    view.update(cx, |s, cx| s.prefs.store.update(cx, |p, cx| {
+        p.change(|p| p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid, cx)
+    }));
+    let root = crate::platform::paths::home_dir().join("code").join("site");
+    let (home, path, saved, space) = sessions.update(cx, |s, cx| {
+        let home = s.add_saved_session_for_test("Weekly report", None);
+        let path = s.add_saved_session_for_test("Checkout bug", Some(root.clone()));
+        let saved = s.add_saved_session_for_test("Collected", Some(root));
+        let space = s.add_space_for_test("Work");
+        s.move_for_test(&saved, Some(space.clone()), cx);
+        cx.notify();
+        (home, path, saved, space)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let mut bounds = |key: String| cx.debug_bounds(Box::leak(key.into_boxed_str())).unwrap();
+    let folder = bounds(format!("agent-sidebar-path-local-{path}"));
+    let group = bounds(format!("agent-sidebar-heading-{space}"));
+    let mut mark = |id: &str| bounds(format!("agent-sidebar-card-mark-{id}"));
+    assert!(mark(&home).bottom() < folder.top());
+    assert!(folder.bottom() <= mark(&path).top());
+    assert!(mark(&path).bottom() < group.top());
+    assert!(group.bottom() <= mark(&saved).top());
+    assert_eq!(mark(&saved).left(), mark(&path).left());
+    assert_eq!(mark(&path).left() - mark(&home).left(), px(12.));
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
+}
+
+#[gpui::test]
 fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     cx: &mut TestAppContext,
 ) {
@@ -5441,7 +5481,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         cx.debug_bounds("agent-sidebar-machine-empty-project-a"),
     ) {
         // In ComputerGrid, Empty aligns flush-left with the selected computer
-        // header (empty_row includes SIDEBAR_ROW_CONTENT_LEFT=8px inner padding).
+        // header (empty_row includes SIDEBAR_ROW_CONTENT_LEFT inner padding).
         let empty_text_x = empty_row.origin.x + px(crate::theme::metric::SIDEBAR_ROW_CONTENT_LEFT);
         assert!(
             (empty_text_x - header_title.origin.x).abs() <= px(1.),
@@ -5537,7 +5577,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     draw(cx);
 
     // 1. Before `create_project` returns a project id, a creating placeholder
-    //    appears in ComputerGrid as a 32×32 square (never a stretched rectangle)
+    //    appears in ComputerGrid as a 36×36 square (never a stretched rectangle)
     //    with a corner spinner badge; clicking it immediately opens the live
     //    boot status dialog without entering the machine.
     view.update(cx, |s, cx| {
@@ -5565,9 +5605,9 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         .debug_bounds("agent-sidebar-grid-machine-__creating__")
         .expect("placeholder creating square renders in ComputerGrid");
     assert!(
-        (placeholder_tile.size.width - px(32.)).abs() < px(0.5)
-            && (placeholder_tile.size.height - px(32.)).abs() < px(0.5),
-        "ComputerGrid creating tile MUST stay a 32×32 square (never a rectangle): {placeholder_tile:?}"
+        (placeholder_tile.size.width - px(36.)).abs() < px(0.5)
+            && (placeholder_tile.size.height - px(36.)).abs() < px(0.5),
+        "ComputerGrid creating tile MUST stay a 36×36 square (never a rectangle): {placeholder_tile:?}"
     );
     cx.simulate_click(placeholder_tile.center(), Modifiers::none());
     cx.run_until_parked();
@@ -5599,7 +5639,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
         assert_eq!(s.top_dialog(cx), None, "Keep working dismisses status popup");
     });
 
-    // 2. Once `create_project` binds to `project-a`, it stays a 32×32 square in
+    // 2. Once `create_project` binds to `project-a`, it stays a 36×36 square in
     //    Grid View and opens the live status dialog (without entering the machine)
     //    across Grid View, Default Tree, MachineSections, Rail View, and Place Menu.
     view.update(cx, |s, cx| {
@@ -5614,21 +5654,15 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
             .is_some(),
         "creating LED renders on bound Cloud Machine in ComputerGrid"
     );
-    let led_bounds = cx
-        .debug_bounds("agent-sidebar-tile-led-creating-grid-project-a")
-        .expect("creating machine uses compact colored LED dot (not a corner spinner)");
-    assert!(
-        (led_bounds.size.width - px(10.)).abs() < px(0.5)
-            && (led_bounds.size.height - px(10.)).abs() < px(0.5),
-        "tile corner status LED must be a crisp 10×10 indicator dot: {led_bounds:?}"
-    );
+    assert!(cx.debug_bounds("agent-sidebar-attention-grid-project-a").is_none(),
+        "provisioning must not signal an unread chat");
     let grid_creating_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-project-a")
         .expect("bound creating square in ComputerGrid");
     assert!(
-        (grid_creating_tile.size.width - px(32.)).abs() < px(0.5)
-            && (grid_creating_tile.size.height - px(32.)).abs() < px(0.5),
-        "bound ComputerGrid creating tile MUST stay a 32×32 square: {grid_creating_tile:?}"
+        (grid_creating_tile.size.width - px(36.)).abs() < px(0.5)
+            && (grid_creating_tile.size.height - px(36.)).abs() < px(0.5),
+        "bound ComputerGrid creating tile MUST stay a 36×36 square: {grid_creating_tile:?}"
     );
     cx.simulate_click(grid_creating_tile.center(), Modifiers::none());
     cx.run_until_parked();
@@ -6081,7 +6115,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     assert!(sessions.read_with(cx, |s, _| s.card_for_test("Keep this session").is_some()));
     std::fs::remove_dir_all(&package).unwrap();
     reload(cx);
-    assert_eq!(height(cx), px(32.));
+    assert_eq!(height(cx), px(44.));
     let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
     assert!(grid.bottom() <= cx.debug_bounds("agent-sidebar-scroll-frame").unwrap().top());
 

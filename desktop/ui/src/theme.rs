@@ -196,8 +196,17 @@ pub const fn sidebar_machine_mark(dark: bool) -> u32 {
 pub fn computer_mark_led() -> Rgba {
     rgb(0x8EF0A8)
 }
-/// Amber of the left sidebar's `Waiting` dot: with [`sidebar_status_failed`]
-/// the only colour a sidebar row carries (`ade-sidebar-redesign/language.html`).
+/// Secondary labels shared by the selected machine, path groups and conversation title.
+pub fn location_ink(t: &Theme) -> Rgba {
+    mix(t.muted, t.ink_tertiary(), if t.dark { 0.7 } else { 0.5 })
+}
+
+/// Unread activity elsewhere in the computer switcher.
+pub fn sidebar_unread() -> Rgba {
+    rgb(0x3b82f6)
+}
+
+/// The left sidebar's waiting indicator.
 pub fn sidebar_status_waiting(dark: bool) -> Rgba {
     if dark { rgb(0xE2A538) } else { rgb(0xCF8A14) }
 }

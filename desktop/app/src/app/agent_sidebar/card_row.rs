@@ -17,7 +17,7 @@ use super::model::{CardPresentation, format_compact_time};
 use super::*;
 
 impl AgentSidebar {
-    fn card_template(&self) -> Option<&po_ui_templates::surface::Node> {
+    pub(super) fn card_template(&self) -> Option<&po_ui_templates::surface::Node> {
         use po_ui_templates::surface::{Region, Slot};
         let root = self.card_skin.root(Region::ChatCard);
         root.find(Slot::CardBody).is_none().then_some(root)
@@ -44,7 +44,7 @@ impl AgentSidebar {
         &self,
         s: &Sessions,
         card: &Card,
-        _place: &Place,
+        inset: Option<f32>,
         index: usize,
         style: CardRowStyle,
         subtitle: Option<&SharedString>,
@@ -83,7 +83,7 @@ impl AgentSidebar {
         };
         let element = match style {
             CardRowStyle::Standard => self.render_standard_card_row(
-                s, card, &info, index, row_id, row_group, menu_open, renaming, ghost, t, cx,
+                s, card, &info, inset, index, row_id, row_group, menu_open, renaming, ghost, t, cx,
             ),
             CardRowStyle::TwoLine => self.render_two_line_card_row(
                 card, &info, index, row_id, row_group, menu_open, renaming, subtitle, ghost, t, cx,
@@ -101,14 +101,13 @@ impl AgentSidebar {
         element
     }
 
-    /// Exact existing single-line [`SidebarRow`] layout (zero visual changes
-    /// to existing logos, spacing, or selectors).
     #[allow(clippy::too_many_arguments)]
     fn render_standard_card_row(
         &self,
         s: &Sessions,
         card: &Card,
         info: &CardPresentation,
+        inset: Option<f32>,
         index: usize,
         row_id: SharedString,
         row_group: SharedString,
@@ -142,11 +141,17 @@ impl AgentSidebar {
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
+            .when_some(inset, |r, indent| {
+                r.h(px(theme::sidebar_stride()))
+                    .my_0()
+                    .pl(px(14. + indent))
+                    .pr(px(10.))
+            })
             .selected(info.shown)
             .open(menu_open)
             .leading(
                 div()
-                    .mr(px(3.))
+                    .when(inset.is_none(), |d| d.mr(px(3.)))
                     .when(!ghost, |d| {
                         d.debug_selector(move || leading_selector.clone())
                     })
@@ -154,7 +159,7 @@ impl AgentSidebar {
             )
             .text_color(if info.draft {
                 t.ink_tertiary()
-            } else if info.shown || menu_open || info.unread {
+            } else if inset.is_some() || info.shown || menu_open || info.unread {
                 t.text
             } else {
                 t.sidebar_text

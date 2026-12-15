@@ -949,7 +949,7 @@ impl AgentBenchLauncher {
         } else {
             &local_identity
         })
-        .size(16.)
+        .size(17.)
         .still(true);
         if let Some((dark, fg)) = livery_tone {
             icon = icon.ink(fg.icon_ink, dark);
@@ -987,12 +987,13 @@ impl AgentBenchLauncher {
             .relative()
             .flex_shrink_0()
             .min_w_0()
-            .h(px(28.))
-            .pl(px(8.))
+            .h(px(30.))
+            .pl(px(9.))
             .pr(px(8.))
             .gap(px(7.))
             .items_center()
-            .rounded(px(theme::metric::CONTROL_RADIUS))
+            .rounded(px(7.))
+            .when(!open && livery_tone.is_none() && banner_surface.is_none(), |d| d.bg(t.selected))
             .when(open, |d| d.bg(hover_bg))
             .text_size(px(m.left.content))
             .line_height(px(m.left.line_height))
@@ -1018,7 +1019,7 @@ impl AgentBenchLauncher {
             let slots = visible_breadcrumb_slots(segments.len());
             let last_idx = segments.len() - 1;
             for bslot in slots {
-                trigger = trigger.child(div().flex_shrink_0().text_color(slash).child("/"));
+                trigger = trigger.child(div().flex_shrink_0().text_color(slash).child("›"));
                 match bslot {
                     BreadcrumbSlot::Ellipsis => {
                         trigger = trigger.child(div().flex_shrink_0().text_color(muted).child("…"));

@@ -230,16 +230,20 @@ impl AgentSidebar {
                     let dev_id = dev.id.to_lowercase();
                     let online = catalog.reachable(dev, cx);
                     let machine = Machine::Remote(dev_id.clone());
-                    if !online && s.selected_remote_folder(&dev_id).is_none()
-                        && !s.library().cards.iter().any(|c| c.machine == machine && s.listed(c))
+                    if !online
+                        && s.selected_remote_folder(&dev_id).is_none()
+                        && !s
+                            .library()
+                            .cards
+                            .iter()
+                            .any(|c| c.machine == machine && s.listed(c))
                     {
                         continue;
                     }
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
                     let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
                     let name = catalog.device_label(dev);
-                    let mut identity = ComputerIdentity::local_default();
-                    identity.name = Some(name.clone());
+                    let identity = super::peer_identity(&dev.platform, &name);
                     out.push(MachineDescriptor {
                         summary: Self::machine_summary(s, &machine),
                         machine,

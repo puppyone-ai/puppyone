@@ -19,7 +19,8 @@ PRESETS = ROOT / "assets/ui-templates/presets"
 def capture(options, task):
     name, mode = task
     drawer = options.drawer
-    base = f"{name}{'-drawer' if drawer else ''}-{mode}"
+    name_prefix = f"{name}-location" if options.location else name
+    base = f"{name_prefix}{'-drawer' if drawer else ''}-{mode}"
     output = options.output / f"{base}.png"
     preferences = {"workbench_template": name}
     steps = ["view:agent", f"workbench-template:{name}"]
@@ -28,6 +29,9 @@ def capture(options, task):
         preferences["left_sidebar_template"] = [name, name]
         steps.append(f"sidebar-template:{name}/{name}")
     steps.extend(["preset-fixture", "chat-fixture"])
+    if options.location:
+        preferences["host_devices"] = True
+        steps.append("location-fixture")
     if drawer:
         steps.append("show-context-drawer")
     steps.append("wait:1150")
@@ -49,6 +53,10 @@ def capture(options, task):
                    PUPPYONE_SCREENSHOT=str(screenshot), PUPPYONE_SCREENSHOT_OFFSCREEN="1",
                    PUPPYONE_THEME=mode, PUPPYONE_WIDTH=str(options.width),
                    PUPPYONE_HEIGHT=str(options.height), PUPPYONE_CAPTURE_SCENARIO=";".join(steps))
+        if options.location:
+            home = (profile / "home").resolve()
+            (home / "code" / "puppyone").mkdir(parents=True)
+            env.update(HOME=str(home), USERPROFILE=str(home))
         run = subprocess.run([options.binary], cwd=ROOT, env=env, capture_output=True, timeout=120)
         metadata = screenshot.with_suffix(".json")
         if run.returncode or not screenshot.is_file() or not metadata.is_file():
@@ -89,6 +97,8 @@ def main():
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=800)
     parser.add_argument("--drawer", action="store_true")
+    parser.add_argument("--location", action="store_true",
+                        help="Show a nested conversation path and a simulated second computer")
     parser.add_argument("--jobs", type=int, default=2)
     options = parser.parse_args()
     options.binary = options.binary.resolve(strict=True)

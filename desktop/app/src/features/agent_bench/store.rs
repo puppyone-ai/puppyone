@@ -601,8 +601,8 @@ impl AgentBench {
         self.project().map_or(0, |p| p.content.len())
     }
 
-    /// The shown project's active tab in its active group (tests).
-    #[cfg(test)]
+    /// The shown project's active tab in its active group (tests and visual captures).
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn active_tab(&self) -> Option<Id> {
         let p = self.project()?;
         p.layout.groups.get(&p.layout.active_group)?.active

@@ -648,7 +648,13 @@ impl AgentSidebar {
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
-            .text_color(t.ink_tertiary());
+            .text_color(t.ink_tertiary())
+            .when(self.layout.mode.source == Source::SelectedMachine, |d| {
+                d.h(px(SUBHEADING_HEIGHT))
+                    .pl(px(8.))
+                    .text_size(px(theme::ty().left.content - 1.))
+                    .text_color(theme::location_ink(t))
+            });
         if !ghost {
             row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
@@ -838,7 +844,7 @@ impl AgentSidebar {
             children.push(self.render_card_row(
                 s,
                 card,
-                &place,
+                None,
                 *index,
                 CardRowStyle::Standard,
                 None,
@@ -937,7 +943,7 @@ impl AgentSidebar {
             body.push(self.render_card_row(
                 s,
                 card,
-                &loose,
+                None,
                 *index,
                 CardRowStyle::Standard,
                 None,
@@ -2445,7 +2451,9 @@ impl AgentSidebar {
                 frame,
                 indent,
             } => {
+                let flat = self.layout.mode.source == Source::SelectedMachine;
                 h_pad(div())
+                    .when(flat, |d| d.px(px(8.)).pt(px(8.)))
                     .child(div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
@@ -2453,7 +2461,21 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::PathHeading(path) => h_pad(div())
+            SidebarRowKind::Offline(status) => div()
+                .debug_selector(|| "agent-sidebar-offline".into())
+                .w_full()
+                .h(px(34.))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .text_size(px((theme::ty().left.content - 1.).max(11.)))
+                .text_color(t.muted)
+                .child(div().min_w_0().truncate().child(status.clone()))
+                .into_any_element(),
+            SidebarRowKind::PathHeading(path) => div()
+                .w_full()
+                .min_w_0()
+                .px(px(8.))
                 .child(self.path_heading(path, s, t, cx))
                 .into_any_element(),
             SidebarRowKind::ChatsHeading {
@@ -2480,7 +2502,7 @@ impl AgentSidebar {
                 .into_any_element(),
             SidebarRowKind::Card {
                 card_id,
-                place,
+                place: _,
                 display_index,
                 style,
                 indent,
@@ -2489,24 +2511,28 @@ impl AgentSidebar {
                 let Some(card) = s.library().card(card_id) else {
                     return div().into_any_element();
                 };
-                h_pad(div())
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .pl(px(*indent))
-                            .child(self.render_card_row(
-                                s,
-                                card,
-                                place,
-                                *display_index,
-                                *style,
-                                subtitle.as_ref(),
-                                false,
-                                t,
-                                cx,
-                            )),
-                    )
+                // Indent content inside the selection, keeping every highlight aligned.
+                let inset = (self.layout.mode.source == Source::SelectedMachine
+                    && matches!(style, CardRowStyle::Standard)
+                    && self.card_template().is_none())
+                .then_some(*indent);
+                let frame = if inset.is_some() {
+                    div().w_full().min_w_0().px(px(8.))
+                } else {
+                    h_pad(div()).pl(px(metric::SIDEBAR_ROW_LEFT_GAP + *indent))
+                };
+                frame
+                    .child(self.render_card_row(
+                        s,
+                        card,
+                        inset,
+                        *display_index,
+                        *style,
+                        subtitle.as_ref(),
+                        false,
+                        t,
+                        cx,
+                    ))
                     .into_any_element()
             }
             SidebarRowKind::ShowMore {
@@ -2539,6 +2565,9 @@ impl AgentSidebar {
                 key,
                 indent,
             } => h_pad(div())
+                .when(self.layout.mode.source == Source::SelectedMachine, |d| {
+                    d.pl(px(16. - metric::SIDEBAR_ROW_CONTENT_LEFT))
+                })
                 .child(
                     div()
                         .w_full()

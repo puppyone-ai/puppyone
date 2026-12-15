@@ -119,6 +119,25 @@ pub(in crate::app) enum AgentSidebarEvent {
 }
 impl EventEmitter<AgentSidebarEvent> for AgentSidebar {}
 
+/// Use the target machine's hardware mark consistently across surfaces.
+pub(in crate::app) fn peer_identity(platform: &str, name: &str) -> ComputerIdentity {
+    use crate::ui::components::ComputerShape;
+    let mut identity = ComputerIdentity::local_default();
+    identity.name = Some(name.to_owned());
+    match platform {
+        "win32" | "windows" => {
+            identity.shape = ComputerShape::ThinkPad;
+            identity.color = 0x5d7d9c;
+        }
+        "linux" => {
+            identity.shape = ComputerShape::IMacG4;
+            identity.color = 0x9c7c57;
+        }
+        _ => {}
+    }
+    identity
+}
+
 /// A computer heads its chats as an avatar heads a run of messages: its
 /// mark is the largest in the list and stands once in a column of its own,
 /// and everything the computer holds starts where its name does.
@@ -932,6 +951,8 @@ impl AgentSidebar {
     /// The required footer slot keeps local settings available even while
     /// the account is restoring or the account service is disabled.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let account = user_account::state(cx);
+        let signed_in = matches!(account, UserAccountState::SignedIn { .. });
         let settings = SidebarRow::new("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
             .variant(RowVariant::Nav)
@@ -945,17 +966,24 @@ impl AgentSidebar {
             }));
         v_flex()
             .id("agent-sidebar-account-footer")
+            .debug_selector(|| "agent-sidebar-account-footer".into())
             .w_full()
             .flex_shrink_0()
             .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .py(px(6.))
-            .child(settings)
-            .children(self.render_account_control(t, cx))
+            .when(signed_in, |d| d.h(px(52.)).px(px(8.)).justify_center())
+            .when(!signed_in, |d| d.child(settings))
+            .children(self.render_account_control(account, t, cx))
             .into_any_element()
     }
 
-    fn render_account_control(&self, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
-        let content: AnyElement = match user_account::state(cx) {
+    fn render_account_control(
+        &self,
+        account: UserAccountState,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let content: AnyElement = match account {
             UserAccountState::Unavailable => return None,
             UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
                 .debug_selector(|| "agent-sidebar-sign-in".into())
@@ -968,11 +996,21 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                let display_label = if email.is_empty() {
-                    tr("settings.sidebar.account").to_owned()
-                } else {
-                    email.clone()
+                // Email and Settings stay in the account popover.
+                use crate::features::cloud;
+                let team = match self.sessions.read(cx).active_machine() {
+                    Machine::Cloud(project) => cloud::owner_of(&project, cx)
+                        .and_then(|org| {
+                            cloud::global_machines_read(cx)?
+                                .machines()
+                                .iter()
+                                .find(|m| m.id == org && !m.is_default)
+                        })
+                        .map(|m| m.name.clone()),
+                    _ => None,
                 };
+                let display_label =
+                    team.unwrap_or_else(|| tr("settings.space.personal").to_owned());
                 let avatar = div()
                     .size(px(metric::SIDEBAR_ICON_SLOT))
                     .flex_shrink_0()
@@ -984,6 +1022,10 @@ impl AgentSidebar {
                     .debug_selector(|| "agent-sidebar-account".into())
                     .variant(RowVariant::Launcher)
                     .open(self.account_menu_open)
+                    .pl(px(8.))
+                    .gap(px(8.))
+                    .text_size(px(theme::ty().left.content - 0.5))
+                    .text_color(t.sidebar_text)
                     .leading(avatar)
                     .label(display_label)
                     .child(

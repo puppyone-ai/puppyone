@@ -172,12 +172,21 @@ impl Sessions {
         }
     }
 
-    pub fn chat_notice(&self, cx: &App) -> Option<&'static str> {
+    pub(in crate::app) fn chat_notice(&self, cx: &App) -> Option<ChatNotice> {
         if self.chat_visible(cx) {
             return None;
         }
         let key = match self.context().machine() {
             Machine::Remote(id) if self.remote_chat_folder(id, cx).is_none() => {
+                if let Some(catalog) = crate::features::hosts::current(cx)
+                    && let Some(device) = catalog.other_device(id)
+                    && !catalog.reachable(device, cx)
+                {
+                    return Some(ChatNotice::Offline {
+                        platform: device.platform.clone(),
+                        name: catalog.device_label(device),
+                    });
+                }
                 let folder = self.selected_remote_folder(id);
                 if crate::features::hosts::current(cx)
                     .and_then(|c| c.remote_folder_for(id, folder.as_deref()))
@@ -190,6 +199,6 @@ impl Sessions {
             }
             _ => "puppytwo.sidebar.newChat",
         };
-        Some(crate::localization::t(key))
+        Some(ChatNotice::Status(crate::localization::t(key)))
     }
 }

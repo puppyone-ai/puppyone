@@ -357,9 +357,9 @@
           }
         ],
         "paint": {
-          "radius": 6
+          "radius": 8
         },
-        "gap": 6
+        "gap": 10
       }
     },
     "computer_tile": {
@@ -369,15 +369,15 @@
           {
             "slot": "computer_icon",
             "paint": {
-              "width": 18,
-              "height": 18
+              "width": 21,
+              "height": 21
             }
           }
         ],
         "paint": {
-          "width": 32,
-          "height": 32,
-          "radius": 8,
+          "width": 36,
+          "height": 36,
+          "radius": 9,
           "center": true,
           "justify_center": true
         }
@@ -815,7 +815,7 @@
       "source": "selected_machine",
       "rows": "single_line",
       "machine_header": {
-        "height_px": 32,
+        "height_px": 44,
         "after_title": [
           "more"
         ],
@@ -859,7 +859,7 @@
       "source": "selected_machine",
       "rows": "single_line",
       "machine_header": {
-        "height_px": 32,
+        "height_px": 44,
         "after_title": [
           "more"
         ],

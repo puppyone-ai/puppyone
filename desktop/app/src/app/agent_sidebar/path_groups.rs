@@ -13,9 +13,9 @@ pub(super) enum PathHeading {
         agent: bool,
         authority: String,
     },
-    Local {
+    Folder {
         name: String,
-        path: std::path::PathBuf,
+        parent: Option<String>,
         card: String,
     },
 }
@@ -34,7 +34,7 @@ impl AgentSidebar {
         cx: &App,
     ) -> bool {
         let matches = |card: &Card| query.is_none_or(|q| Self::card_matches(s, card, q));
-        let mut push_card = |builder: &mut LayoutBuilder, card: &Card| {
+        let mut push_card = |builder: &mut LayoutBuilder, card: &Card, grouped: bool| {
             let index = *display_index;
             *display_index += 1;
             builder.push_row(
@@ -48,7 +48,7 @@ impl AgentSidebar {
                     },
                     display_index: index,
                     style,
-                    indent: SPACE_BODY_INSET,
+                    indent: if grouped { 12. } else { 0. },
                     subtitle: None,
                 },
             );
@@ -59,6 +59,25 @@ impl AgentSidebar {
             else {
                 return true;
             };
+            if machine.remote_online == Some(false) {
+                let status = crate::features::hosts::presence(
+                    false,
+                    host.last_seen_at.as_deref(),
+                    chrono::Utc::now().timestamp(),
+                );
+                let offline = tr("hosts.catalog.offline");
+                let status = if status == offline {
+                    status
+                } else {
+                    format!("{offline} · {status}")
+                };
+                builder.push_row(
+                    format!("offline:{device}"),
+                    34.,
+                    SidebarRowKind::Offline(status),
+                );
+                return true;
+            }
             let Some(authority) = crate::app::cloud_authority::account_key(cx) else {
                 return true;
             };
@@ -88,7 +107,7 @@ impl AgentSidebar {
                 }
                 builder.push_row(
                     format!("path:{device}:{}", path.id),
-                    SUBHEADING_HEIGHT,
+                    SUBHEADING_HEIGHT + 8.,
                     SidebarRowKind::PathHeading(PathHeading::Remote {
                         device: device.clone(),
                         folder: path.id.clone(),
@@ -100,40 +119,60 @@ impl AgentSidebar {
                 );
                 if path.agent() {
                     for card in cards {
-                        push_card(builder, card);
+                        push_card(builder, card, true);
                     }
                 }
             }
             return true;
         }
-        // Preserve explicit Space layouts. Ungrouped home chats keep their own
-        // heading when the local machine also has folder-specific conversations.
-        if !machine.is_local() || s.library().spaces_of(&machine.machine).next().is_some() {
-            return false;
-        }
         let home = crate::platform::paths::home_dir();
         let mut folders = std::collections::BTreeMap::<_, Vec<&Card>>::new();
         let mut loose = Vec::new();
-        for card in s.library().cards.iter().filter(|c| {
-            c.machine.is_local()
-                && s.listed(c)
+        let place = Place::loose(machine.machine.clone());
+        for card in s.library().rows(&place).filter(|c| {
+            s.listed(c)
                 && matches(c)
-                && (!self.local_only_filter || !s.is_card_remote_initiated(c))
+                && (!c.machine.is_local()
+                    || !self.local_only_filter
+                    || !s.is_card_remote_initiated(c))
         }) {
             let folder = s
                 .focused(card)
                 .or_else(|| card.sessions.first())
-                .and_then(|c| c.folder.as_ref());
-            if let Some(path) = folder.filter(|p| p.is_absolute() && *p != &home) {
-                folders.entry(path).or_default().push(card);
+                .and_then(|c| c.folder.as_deref());
+            if let Some(path) = folder.filter(|path| {
+                if machine.is_local() {
+                    path.is_absolute() && *path != home
+                } else {
+                    // A cloud path has POSIX syntax even on Windows.
+                    path.to_string_lossy().starts_with("/workspace/")
+                        && path.to_string_lossy().trim_end_matches('/') != "/workspace"
+                }
+            }) {
+                folders.entry(path.to_path_buf()).or_default().push(card);
             } else {
                 loose.push(card);
             }
         }
-        if folders.is_empty() {
+        if folders.is_empty() && loose.is_empty() {
             return false;
         }
+        for card in loose {
+            push_card(builder, card, false);
+        }
+        let mut leaves = std::collections::HashMap::new();
+        for path in folders.keys() {
+            *leaves
+                .entry(path.file_name().unwrap_or(path.as_os_str()).to_owned())
+                .or_insert(0usize) += 1;
+        }
         for (path, cards) in folders {
+            let duplicate = leaves[path.file_name().unwrap_or(path.as_os_str())] > 1;
+            let parent = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .filter(|_| duplicate)
+                .map(|name| name.to_string_lossy().into_owned());
             let name = path
                 .file_name()
                 .unwrap_or(path.as_os_str())
@@ -141,29 +180,15 @@ impl AgentSidebar {
                 .into_owned();
             builder.push_row(
                 format!("local-path:{}", cards[0].id),
-                SUBHEADING_HEIGHT,
-                SidebarRowKind::PathHeading(PathHeading::Local {
+                SUBHEADING_HEIGHT + 8.,
+                SidebarRowKind::PathHeading(PathHeading::Folder {
                     name,
-                    path: path.clone(),
+                    parent,
                     card: cards[0].id.clone(),
                 }),
             );
             for card in cards {
-                push_card(builder, card);
-            }
-        }
-        if !loose.is_empty() {
-            builder.push_row(
-                "local:home".into(),
-                SUBHEADING_HEIGHT,
-                SidebarRowKind::ChatsHeading {
-                    machine: Machine::Local,
-                    key: "rail-chats-local".into(),
-                    indent: SECTION_ICON_ALIGN_INSET,
-                },
-            );
-            for card in loose {
-                push_card(builder, card);
+                push_card(builder, card, true);
             }
         }
         true
@@ -176,7 +201,7 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (key, name, tip, active, online, files_only) = match heading {
+        let (key, name, parent, online, files_only) = match heading {
             PathHeading::Remote {
                 device,
                 folder,
@@ -184,24 +209,11 @@ impl AgentSidebar {
                 online,
                 agent,
                 ..
-            } => {
-                let hint = crate::features::hosts::current(cx)
-                    .and_then(|c| c.path_hint(device, folder))
-                    .unwrap_or_else(|| label.clone());
-                (
-                    format!("{device}-{folder}"),
-                    label,
-                    hint,
-                    sessions.context().matches_remote(device, folder),
-                    *online,
-                    !agent,
-                )
-            }
-            PathHeading::Local { name, path, card } => (
+            } => (format!("{device}-{folder}"), label, None, *online, !agent),
+            PathHeading::Folder { name, parent, card } => (
                 format!("local-{card}"),
                 name,
-                path.display().to_string(),
-                sessions.context().matches_local(path),
+                parent.as_deref(),
                 true,
                 false,
             ),
@@ -209,33 +221,41 @@ impl AgentSidebar {
         let selector = format!("agent-sidebar-path-{key}");
         let target = heading.clone();
         let generation = sessions.context().generation();
-        let hover = t.hover;
         h_flex()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
+            .mt(px(8.))
             .h(px(SUBHEADING_HEIGHT))
-            .px(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
+            .px(px(8.))
             .gap(px(6.))
             .items_center()
             .rounded(px(6.))
-            .text_size(px(theme::ty().left.meta))
-            .text_color(if active { t.ink_secondary() } else { t.muted })
-            .tooltip(tooltip(tip))
-            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .text_size(px((theme::ty().left.content - 1.).max(11.)))
+            .text_color(theme::location_ink(t))
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .when_some(parent, |d, label| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.ink_tertiary())
+                        .child(label.to_owned()),
+                )
+            })
+            .child(div().flex_1())
             .when(files_only, |v| {
                 v.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(t.muted)
+                        .text_color(theme::location_ink(t))
                         .child(tr("hosts.paths.filesOnly")),
                 )
             })
             .when(online, |v| {
-                v.cursor(theme::clickable_cursor())
-                    .hover(move |v| v.bg(hover))
-                    .on_click(cx.listener(move |sidebar, _, window, cx| {
+                v.cursor(theme::clickable_cursor()).on_click(cx.listener(
+                    move |sidebar, _, window, cx| {
                         if !sidebar.sessions.read(cx).context().is_current(generation) {
                             return;
                         }
@@ -253,13 +273,14 @@ impl AgentSidebar {
                                     generation,
                                 });
                             }
-                            PathHeading::Local { card, .. } => {
+                            PathHeading::Folder { card, .. } => {
                                 sidebar.sessions.update(cx, |s, cx| {
                                     s.show_card(card, None, window, cx);
                                 })
                             }
                         }
-                    }))
+                    },
+                ))
             })
             .into_any_element()
     }

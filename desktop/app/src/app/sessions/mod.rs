@@ -15,6 +15,11 @@
 mod appearance_sync;
 mod arrangement;
 mod context;
+
+pub(in crate::app) enum ChatNotice {
+    Status(&'static str),
+    Offline { platform: String, name: String },
+}
 mod library;
 mod persistence;
 mod state;
@@ -1146,6 +1151,13 @@ impl Sessions {
             }
             _ => {}
         }
+    }
+
+    pub(in crate::app) fn visible_session_for_tab(&self, tab: Id) -> Option<&Session> {
+        let card = self.library.card(self.shown()?)?;
+        card.sessions.iter().find(|session| {
+            self.live.get(&session.id).is_some_and(|live| live.tab == tab)
+        })
     }
 
     fn session_of_tab(&self, tab: Id) -> Option<String> {

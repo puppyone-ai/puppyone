@@ -8,7 +8,7 @@ pub fn view() -> Sidebar {
         .child(computer_grid().gap(px(4.)))
         .child(
             machine_header()
-                .h(px(32.))
+                .h(px(44.))
                 .after_title([More])
                 .trailing([NewChat]),
         )
