@@ -4,6 +4,29 @@ use crate::{geometry::Rect, theme};
 use gpui::*;
 use std::path::PathBuf;
 
+impl super::Shell {
+    pub(super) fn sync_web_hosts(&self, crossing: bool, window: &mut Window, cx: &App) {
+        use crate::web_host::{self, Overlay};
+        let overlay = if !self.dialogs.read(cx).is_empty()
+            || self.agent.bench.read(cx).dialog_open()
+            || self.cloud.read(cx).screen_shown(cx)
+            || crossing
+        {
+            Overlay::All
+        } else if self.session.docs.read(cx).loading_remote_pane()
+            || (!self.file_mode()
+                && self.is_agent_view(cx)
+                && !self.right_shows(super::Surface::Preview, cx))
+        {
+            Overlay::Documents
+        } else {
+            Overlay::None
+        };
+        web_host::set_overlay(window, overlay);
+        web_host::frame_drawn(window);
+    }
+}
+
 pub(super) fn constrain_window_to_panes(
     panes: &Entity<PaneLayout>,
     rail: f32,

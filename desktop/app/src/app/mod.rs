@@ -670,22 +670,7 @@ impl Render for Shell {
         if panes.running || screen.as_ref().is_some_and(|s| s.moving()) {
             window.request_animation_frame();
         }
-        use crate::web_host::Overlay;
-        let overlay = if !self.dialogs.read(cx).is_empty()
-            || self.agent.bench.read(cx).dialog_open()
-            || self.cloud.read(cx).screen_shown(cx)
-            || crossing
-        {
-            Overlay::All
-        } else if self.session.docs.read(cx).loading_remote_pane()
-            || (!file && is_agent && !self.right_shows(Surface::Preview, cx))
-        {
-            Overlay::Documents
-        } else {
-            Overlay::None
-        };
-        crate::web_host::set_overlay(window, overlay);
-        crate::web_host::frame_drawn(window);
+        self.sync_web_hosts(crossing, window, cx);
         if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
             cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
         }
