@@ -252,3 +252,58 @@ fn the_host_asks_the_app_only_for_its_own_routes() {
         assert!(!is_host_route(&route), "{route}");
     }
 }
+
+#[test]
+fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_reentry() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("host");
+    let host = HostService::with_access(
+        dir.clone(),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(true, false),
+        super::super::access::AgentAuthority::PersonalOwner,
+    );
+    host.configure(API).unwrap();
+    let params = json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"});
+    assert!(host.call("ensurePresence", &params).is_err());
+    let app = Arc::new(App::default());
+    host.set_person(Some(app.clone()));
+    assert!(host.ensure_presence(ACCOUNT, "expired", "Mac").is_err());
+    for _ in 0..2 {
+        let status = host.call("ensurePresence", &params).unwrap();
+        assert_eq!(status["registered"]["deviceId"], DEVICE);
+        assert!(status["active"].is_null());
+        assert_eq!(status["folders"], json!([]));
+        assert!(host.services().unwrap().connector.is_active());
+        assert!(host.services().unwrap().ssh.lock().unwrap().is_none());
+        assert!(HostService::active_device(&dir).is_none());
+    }
+    assert_eq!(app.0.lock().unwrap().len(), 1);
+    let owner = host.identity_existing(ACCOUNT).unwrap().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("notes");
+    std::fs::create_dir(&root).unwrap();
+    let registered = host
+        .registry_register(DEVICE, &root, "notes", true)
+        .unwrap();
+    host.connect(&owner).unwrap();
+    assert!(host.services().unwrap().ssh.lock().unwrap().is_some());
+    host.registry_remove(DEVICE, registered["folderId"].as_str().unwrap())
+        .unwrap();
+    assert!(host.services().unwrap().connector.is_active());
+    assert!(host.services().unwrap().ssh.lock().unwrap().is_none());
+    assert!(host.status()["active"].is_null());
+    host.stop_sharing().unwrap();
+    assert!(host.status()["registered"].is_null());
+    assert!(!host.services().unwrap().connector.is_active());
+    host.call("ensurePresence", &params).unwrap();
+    host.forget_revoked(&owner);
+    assert!(host.call("ensurePresence", &params).is_err());
+    assert!(host.identity_existing(ACCOUNT).unwrap().is_none());
+    host.dispose();
+}

@@ -1530,6 +1530,11 @@ impl Sessions {
     /// Once a folder has been selected, a missing Agent grant must disable
     /// the action rather than starting a chat in a different folder.
     pub fn remote_chat_folder(&self, device_id: &str, cx: &App) -> Option<String> {
+        if self.active_machine() == Machine::remote(device_id)
+            && self.context().workspace().is_none()
+        {
+            return None;
+        }
         let selected = self.selected_remote_folder(device_id);
         let catalog = crate::features::hosts::current(cx)?;
         let host = catalog.other_device(device_id)?;

@@ -77,6 +77,9 @@ pub fn sharing_status(sharing: Option<&HostStatus>, count: Option<usize>) -> Str
         "connecting" => "hosts.sharing.connecting",
         "offline" => "hosts.sharing.reconnecting",
         _ => match count {
+            Some(0) if sharing.registered.is_some() => {
+                return format!("{} · {}", t("hosts.catalog.online"), t("hosts.paths.none"));
+            }
             Some(0) => "hosts.settings.sharingOff",
             Some(count) => {
                 return tf("hosts.settings.folderCount", &[("count", count.into())]);

@@ -694,3 +694,21 @@ fn a_gateway_outside_the_family_is_never_dialled() {
         );
     }
 }
+
+#[test]
+fn discovery_renews_a_lease_but_cannot_serve_even_an_old_registered_folder() {
+    let rig = rig(Duration::from_secs(5));
+    rig.connector.announce(rig.owner.clone());
+    let mut cloud = rig.accept();
+    let answer = send(
+        &mut cloud,
+        json!({"type": "tunnel_open", "stream": "old", "folder_id": rig.folder}),
+    );
+    assert_eq!(
+        answer,
+        json!({"type": "tunnel_refused", "stream": "old", "error": "folder_unavailable"})
+    );
+    assert_eq!(rig.connector.status().tunnels, 0);
+    assert_eq!(rig.connector.status().state, State::Online);
+    rig.connector.stop();
+}

@@ -17,9 +17,12 @@ impl Homepage {
     /// on and the page shows.
     pub(in crate::app) fn read_hosts(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::host_devices_enabled(&self.preferences, cx);
-        let visible = self.session.home;
+        if enabled && !self.hosts.read(cx).is_fixture() {
+            crate::features::hosts::host_link(cx)
+                .update(cx, |link, cx| link.ensure_presence(enabled, cx));
+        }
         self.hosts
-            .update(cx, |h, cx| h.ensure(enabled, visible, retry, cx));
+            .update(cx, |h, cx| h.ensure(enabled, enabled, retry, cx));
     }
 
     /// This computer's own sharing (`HomepageComputers`): what it offers, its

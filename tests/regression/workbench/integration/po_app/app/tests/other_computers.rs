@@ -697,6 +697,37 @@ fn host_with_authority<'a>(
 }
 
 #[gpui::test]
+fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mut TestAppContext) {
+    let (view, cx, here) = host_with_authority(cx, &[], None, true);
+    // The fixture Host starts after sign-in. Repeat the normal preference
+    // notification to trigger the same startup path as a restored account.
+    view.update(cx, |s, cx| s.prefs.store.update(cx, |_, cx| cx.notify()));
+    settle_cloud(&view, cx, "machine registration", &|_, cx| {
+        crate::features::hosts::read_link(cx)
+            .and_then(|l| l.device_for(USER))
+            .as_deref()
+            == Some(DEVICE)
+    });
+    view.read_with(cx, |_, cx| {
+        let link = crate::features::hosts::read_link(cx).unwrap();
+        assert!(link.device_for("somebody-else").is_none());
+        assert!(link.status.as_ref().unwrap().active.is_none());
+        let catalog = crate::features::hosts::read(cx).unwrap();
+        assert_eq!(catalog.this_device.as_deref(), Some(DEVICE));
+        assert!(catalog.others().next().is_none());
+    });
+    (here.sign_in_again)();
+    cx.run_until_parked();
+    assert!(here.host.status()["folders"].as_array().unwrap().is_empty());
+    let asked = here.asked.lock().unwrap();
+    assert_eq!(
+        asked.iter().filter(|r| *r == "POST /hosts/devices").count(),
+        1
+    );
+    assert!(!asked.iter().any(|r| r.contains("/folders")));
+}
+
+#[gpui::test]
 fn personal_path_upgrades_a_read_only_registration_without_a_sandbox(cx: &mut TestAppContext) {
     check_owner_path(cx, true);
 }

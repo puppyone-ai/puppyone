@@ -176,6 +176,15 @@ impl Person for AppPerson {
             json!({"route": route, "init": {"method": method, "body": body}}),
         ))
     }
+    fn register_device(&self, expected: &PersonSession, body: Value) -> Result<Value, String> {
+        block(self.0.call(
+            "api",
+            json!({
+                "route": "/hosts/devices", "expected": expected,
+                "init": {"method": "POST", "body": body}
+            }),
+        ))
+    }
     fn model_token(&self, user_id: &str) -> Result<Value, String> {
         block(self.0.call("modelToken", json!({"user_id": user_id})))
     }
