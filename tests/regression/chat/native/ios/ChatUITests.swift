@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 /// The chat as the board draws it (artifact/ade-mobile/computer-page-own-style/chat-v1): what you send rises to
@@ -48,6 +49,8 @@ final class ChatUITests: XCTestCase {
     /// computer and then connecting, and when the Host never comes it says why under your words, with Retry.
     func testASendShowsAtOnceSaysWhatItWaitsForAndWhyItFailed() {
         app.terminate()
+        let advance = "ai.puppyone.sample.chat.\(UUID().uuidString)"
+        app.launchEnvironment["PUPPYONE_SAMPLE_CHAT_STEP"] = advance
         app.launchArguments = ["-PuppyOneSampleData", "-PuppyOneSampleNoHost"]
         app.launch()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))
@@ -60,15 +63,16 @@ final class ChatUITests: XCTestCase {
         app.buttons["Send"].tap()
 
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: \(text)")).firstMatch
-        // XCTest waits before its first poll. Query immediately so successive waits
-        // do not consume the sample's four-second wake and two-second connection.
+        // Check prompt display first. Acknowledge each stage only after its screenshot.
         XCTAssertTrue(mine.exists || mine.waitForExistence(timeout: 1.5), "What you sent did not show at once")
         let waking = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Waking")).firstMatch
         XCTAssertTrue(waking.exists || waking.waitForExistence(timeout: 2), "The chat does not say it is waking the computer")
-        attach("1 waking", after: 0.4)
+        attach("1 waking")
+        XCTAssertEqual(notify_post(advance), UInt32(NOTIFY_STATUS_OK))
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
         XCTAssertTrue(connecting.exists || connecting.waitForExistence(timeout: 5), "The chat does not say it is connecting")
         attach("2 connecting")
+        XCTAssertEqual(notify_post(advance), UInt32(NOTIFY_STATUS_OK))
 
         let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "set up before Agents")).firstMatch
         XCTAssertTrue(why.waitForExistence(timeout: 6), "The failure is not shown")

@@ -17,6 +17,7 @@ struct MockCloudState {
     woken: BTreeMap<String, bool>,
     files: BTreeMap<String, BTreeMap<String, Vec<u8>>>, // project_id -> (path -> bytes)
     deleted: Vec<String>,
+    revoked: bool,
     fail_save_once: bool,
 }
 
@@ -87,10 +88,24 @@ fn mock_cloud_broker(state: Arc<Mutex<MockCloudState>>) -> (Arc<Broker>, Binding
             return Ok(json!({ "code": 0, "data": items }));
         }
 
+        if *method == reqwest::Method::DELETE
+            && path == "/hosts/devices/aaaaaaaa-1111-4111-8111-111111111111"
+        {
+            assert!(st.deleted.is_empty());
+            st.revoked = true;
+            return Ok(json!({"revoked": true}));
+        }
         if let Some(rest) = path.strip_prefix("/projects/") {
             let mut parts = rest.splitn(2, '/');
             let project_id = parts.next().unwrap().to_owned();
             let tail = parts.next().unwrap_or("");
+
+            if tail == "agent-compute" && *method == reqwest::Method::GET {
+                return Ok(json!({"personal_agent": {
+                    "project_id": project_id, "workbench_kind": "project_host",
+                    "host_device_id": "aaaaaaaa-1111-4111-8111-111111111111"
+                }}));
+            }
 
             if *method == reqwest::Method::DELETE && tail.is_empty() {
                 st.projects.remove(&project_id);
@@ -240,6 +255,7 @@ fn cloud_main_flow_creates_opens_writes_reads_and_deletes_project() {
         st.projects.is_empty(),
         "project must be removed on completion"
     );
+    assert!(st.revoked);
     assert_eq!(st.deleted, vec![receipt.project_id]);
 }
 
@@ -266,5 +282,6 @@ fn cloud_main_flow_still_deletes_project_when_write_fails() {
         st.projects.is_empty(),
         "cleanup must delete the project even when write fails"
     );
+    assert!(st.revoked);
     assert_eq!(st.deleted.len(), 1);
 }

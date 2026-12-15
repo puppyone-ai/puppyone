@@ -395,6 +395,16 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
     assert!(!sock.exists());
     assert!(!tok.exists());
 
+    // The local listener has exited, but the cached SSH client observes its
+    // EOF asynchronously. Reopening before that point reuses the old channel.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while client.is_open() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Channel 1 did not close after the Window bridge stopped");
+
     let after_quit = access
         .agent_session()
         .await

@@ -130,7 +130,7 @@ fn the_cloud_flows_work_against_the_real_deployment() {
     }));
     let mut cleanup_errors = Vec::new();
     for id in made {
-        if let Err(error) = client.delete_project(&id) {
+        if let Err(error) = client.remove_test_project(&id) {
             cleanup_errors.push(format!("project {id}: {error:?}"));
         }
     }
@@ -312,7 +312,7 @@ fn the_v044_space_flows_work_against_the_real_deployment() {
                     .map(|d| d.text)
                     .map_err(|e| format!("{e:?}"))
             });
-        let removed = client.delete_project(&project.id);
+        let removed = client.remove_test_project(&project.id);
         step(&format!(
             "6 opened and saved: {saved:?}; project removed: {}",
             removed.is_ok()
