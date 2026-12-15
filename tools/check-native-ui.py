@@ -85,7 +85,8 @@ def check(binary, output, profile):
     entry = draft / 'native.rs'
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
-    guide = (styles / 'default/AGENTS.md').read_text()
+    # Default was deliberately pre-populated above and must remain untouched.
+    guide = (styles / 'board/AGENTS.md').read_text()
     entry.write_text(guide.split(chr(96) * 3 + 'rust', 1)[1].split(chr(96) * 3, 1)[0])
     capture('guide', 'my-style')
     capture('guide-drawer', 'my-style', drawer=True)
