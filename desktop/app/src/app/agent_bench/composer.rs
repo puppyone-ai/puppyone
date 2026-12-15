@@ -93,10 +93,11 @@ impl AgentBenchLauncher {
 
         // `[mark] Model  Effort ⌄` from what the Agent offered last time. It
         // never spins: an Agent's models are read only once its menu opens.
-        // An Agent whose last check needed a sign-in wears a "!".
+        // An Agent whose last check needed a sign-in, or could not read its
+        // models, wears a "!".
         let summary = self.trigger_summary(active, cloud_project, cx);
         let attention = !cloud
-            && active.is_some_and(|inst| self.needs_sign_in(&agent_chat_runtime_id(inst), cx));
+            && active.is_some_and(|inst| self.needs_attention(&agent_chat_runtime_id(inst), cx));
         let icon_key = active.map(|inst| inst.runtime.icon_key());
         let trigger = marked_session_trigger(
             ("launcher-agent-picker", key_id),

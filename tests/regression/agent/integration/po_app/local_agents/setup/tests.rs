@@ -88,12 +88,24 @@ fn an_unfinished_installation_scan_never_recommends_installing_an_agent(cx: &mut
         rows.is_empty(),
         "an installed companion alone cannot prove its CLI is absent"
     );
-    assert!(!section.update(cx, |s, cx| s.visible(cx)));
+    assert!(
+        section.update(cx, |s, cx| s.offers(cx)).is_empty(),
+        "nor offer it in the session menu's rail"
+    );
     section.update(cx, |s, cx| s.set_found(Some(vec![]), cx));
     let rows = section.update(cx, |s, cx| s.model(cx).2);
     assert_eq!(
         rows.iter().map(|e| e.setup_id).collect::<Vec<_>>(),
         vec!["codex"]
+    );
+    assert_eq!(
+        section.update(cx, |s, cx| s.offers(cx)),
+        vec![Offer {
+            setup_id: "codex",
+            display_name: "Codex",
+            operation: None,
+        }],
+        "the rail offers what the absence evidence recommends"
     );
     assert!(rendered(cx));
     section.update(cx, |s, cx| s.set_found(None, cx));

@@ -19,7 +19,7 @@ use crate::features::chat_session::domain::session_controls::{
 };
 use crate::localization::t;
 use crate::theme::{self, metric};
-use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
+use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon, launcher_icon_at};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, Menu, MenuItem, Spinner, tooltip};
 use crate::ui::form_input::TextInput;
@@ -47,8 +47,12 @@ pub struct AgentChoice {
     pub icon_key: String,
     pub available: bool,
     pub focus: Option<FocusHandle>,
-    /// The Agent needs the person (to sign in): its mark carries a "!".
+    /// The Agent needs the person (to sign in, or to look at why its models
+    /// can't be read): its mark carries a "!".
     pub attention: bool,
+    /// What the mark's tooltip says after the name (`需要登录`); none says
+    /// "needs sign-in" for an Agent wanting attention.
+    pub note: Option<SharedString>,
 }
 
 /// What a Cloud Agent adds to the menu: who pays for it, the one-time
@@ -77,16 +81,92 @@ pub struct SessionMenuNotice {
     pub selector: &'static str,
 }
 
-/// The first-use card: what this is, what the person does, one button. The
-/// button runs `on_action`, then closes the menu.
+/// What stands in the models' place when the Agent needs something first
+/// (`local-agent-picker/v1.2.html`): one centred block of the Agent's mark,
+/// a title, one short line, one button and an optional quiet link. The button
+/// runs `on_action`, then closes the menu unless [`Self::keep_open`].
 pub struct SessionMenuSetup {
-    /// `第一次在 Trash can 上用 Codex`.
+    /// `安装 Cursor Agent`, `第一次在 Trash can 上用 Codex`.
     pub title: SharedString,
-    /// `登录一次 ChatGPT 就能用。Codex 会顺带装到这台云电脑上。`
+    /// `这台电脑还没有它的命令行工具。`
     pub body: SharedString,
-    /// `登录 ChatGPT`.
+    /// `安装`; empty draws no button (an install under way).
     pub action_label: SharedString,
     pub on_action: MenuAction,
+    /// The Agent's mark over the title.
+    pub icon_key: Option<String>,
+    /// The mark carries the "!" of an Agent that needs the person.
+    pub attention: bool,
+    /// An install's steps, drawn as a bar in the line's place.
+    pub steps: Option<[SetupStep; 3]>,
+    /// The quiet line under the button (`自己安装 ↗`, `停止`).
+    pub link: Option<SetupLink>,
+    /// The button keeps the menu open: what it starts shows here.
+    pub keep_open: bool,
+    /// The button waits (a check under way).
+    pub busy: bool,
+}
+
+/// One step of an install in [`SessionMenuSetup::steps`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    Pending,
+    Running,
+    Done,
+}
+
+/// The quiet link under the state block's button.
+pub struct SetupLink {
+    pub label: SharedString,
+    /// Opens a web page: an arrow follows the words.
+    pub external: bool,
+    pub on_action: MenuAction,
+    /// Closes the menu after `on_action`.
+    pub dismiss: bool,
+    pub disabled: bool,
+}
+
+impl SessionMenuSetup {
+    pub fn new(
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
+        action_label: impl Into<SharedString>,
+        on_action: MenuAction,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            body: body.into(),
+            action_label: action_label.into(),
+            on_action,
+            icon_key: None,
+            attention: false,
+            steps: None,
+            link: None,
+            keep_open: false,
+            busy: false,
+        }
+    }
+    pub fn mark(mut self, icon_key: impl Into<String>, attention: bool) -> Self {
+        self.icon_key = Some(icon_key.into());
+        self.attention = attention;
+        self
+    }
+    pub fn steps(mut self, steps: [SetupStep; 3]) -> Self {
+        self.steps = Some(steps);
+        self
+    }
+    pub fn link(mut self, link: SetupLink) -> Self {
+        self.link = Some(link);
+        self
+    }
+    pub fn keep_open(mut self) -> Self {
+        self.keep_open = true;
+        self
+    }
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
 }
 
 /// What the session menu shows. `prefix` names its rows for tests
@@ -95,6 +175,10 @@ pub struct SessionMenu {
     pub prefix: &'static str,
     /// Agents to switch between, as the rail; none in a conversation.
     pub agents: Vec<AgentChoice>,
+    /// Agents one install away (their app is here, their CLI is not): greyed
+    /// marks under a short hairline at the foot of the rail. Choosing one shows
+    /// how to install it; the Agent in use stays.
+    pub installable: Vec<AgentChoice>,
     pub current_agent: Option<String>,
     pub on_agent: Option<ChooseAgent>,
     pub controls: Vec<AgentSessionControl>,
@@ -104,6 +188,8 @@ pub struct SessionMenu {
     pub disabled: bool,
     /// Optional billing / sign-in notice for a cloud computer's own CLIs.
     pub notice: Option<SessionMenuNotice>,
+    /// A quiet note under the models (`你的 Claude Code 设置只允许用默认模型。`).
+    pub footnote: Option<SharedString>,
 }
 
 /// `label` without the catalog's "(recommended)" / "(default)" suffix.
@@ -374,17 +460,24 @@ impl SessionMenu {
             .find(Slot::ProviderButton)
             .expect("validated provider button")
             .paint;
-        let rail = (!self.agents.is_empty()).then(|| self.provider_rail(layout, cx));
+        let rail = (!self.agents.is_empty() || !self.installable.is_empty())
+            .then(|| self.provider_rail(layout, cx));
         let width = f32::from(layout.metrics.width.expect("resolved models width"))
             + if rail.is_some() {
                 f32::from(rail_style.width_px().expect("resolved rail width"))
             } else {
                 0.
             };
-        let n = self.agents.len();
+        let n = self.agents.len() + self.installable.len();
+        let divider = if self.installable.is_empty() || self.agents.is_empty() {
+            0.
+        } else {
+            RAIL_DIVIDER + f32::from(root.gap_px())
+        };
         let rail_height = f32::from(rail_style.vertical_inset())
             + n as f32 * f32::from(button.height_px().expect("resolved button height"))
-            + n.saturating_sub(1) as f32 * f32::from(root.gap_px());
+            + n.saturating_sub(1) as f32 * f32::from(root.gap_px())
+            + divider;
         let height =
             f32::from(layout.metrics.menu_height.expect("resolved menu height")).max(rail_height);
         let mut menu = root
@@ -429,9 +522,20 @@ impl SessionMenu {
                     let chosen = control.value.as_deref() == Some(option.value.as_str());
                     menu = menu.item(self.model_row(index, option, chosen, cx));
                 }
+                if let Some(note) = self.footnote.clone() {
+                    menu = menu.child_element(render_footnote(prefix, note, cx));
+                }
             }
             None if blocking_notice => {
                 if let Some(notice) = self.notice.as_ref() {
+                    // The block fills the column inside the rows' padding, so
+                    // it sits at the column's centre.
+                    let header = if notice.heading.is_some() {
+                        metric::MENU_PADDING + 28.
+                    } else {
+                        0.
+                    };
+                    let inner = height - header - 2. * (metric::MENU_PADDING + 1.);
                     let panel = match notice.setup.as_ref() {
                         Some(setup) => render_setup_card(
                             prefix,
@@ -439,6 +543,7 @@ impl SessionMenu {
                             setup,
                             menu.dismissal(),
                             self.disabled,
+                            inner,
                             cx,
                         ),
                         None => render_notice_panel(prefix, notice, cx),
@@ -553,16 +658,13 @@ impl SessionMenu {
     }
 
     /// The Agents as a 48px column of their 18px coloured brand marks, the
-    /// chosen one tinted at full opacity, set off from the models by a hairline.
+    /// chosen one tinted at full opacity, set off from the models by a hairline;
+    /// under a short hairline, the greyed marks of Agents one install away.
     fn provider_rail(&self, layout: &Layout, cx: &mut App) -> AnyElement {
         let root = &layout.root;
         let rail_style = &root
             .find(Slot::ProviderRail)
             .expect("validated provider rail")
-            .paint;
-        let button = &root
-            .find(Slot::ProviderButton)
-            .expect("validated provider button")
             .paint;
         let pal = cx.palette();
         let prefix = self.prefix;
@@ -576,62 +678,139 @@ impl SessionMenu {
             .border_color(pal.divider)
             .map(|el| rail_style.apply(el, false));
         for agent in &self.agents {
-            let chosen = self.current_agent.as_deref() == Some(agent.id.as_str());
-            let id = agent.id.clone();
-            let on_agent = self.on_agent.clone();
-            let selector = format!("{prefix}-agent-{}", agent.id);
-            let hover = pal.hover;
-            let attention = agent.attention;
-            let badge_selector = format!("{selector}-attention");
-            let label = if attention {
-                SharedString::from(format!("{} — {}", agent.label, t_needs_sign_in()))
-            } else {
-                agent.label.clone()
-            };
-            rail = rail.child(
-                gpui_kit::base::Button::new(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .accessibility_label(label.clone())
-                    .relative()
-                    .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
-                    .selected(chosen)
-                    .map(|el| button.apply(el, false))
-                    .flex_shrink_0()
-                    .when(chosen, |b| b.bg(pal.hover))
-                    .disabled(!agent.available || self.on_agent.is_none())
-                    .when(!agent.available, |b| b.opacity(0.4))
-                    .when(agent.available && !chosen, |b| {
-                        b.cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(hover))
-                    })
-                    .tooltip(tooltip(label))
-                    .on_click(move |_, window, cx| {
-                        if let Some(choose) = &on_agent {
-                            choose(id.clone(), window, cx);
-                        }
-                    })
-                    .child(
-                        launcher_icon(
-                            LauncherIdentity::brand(&agent.icon_key),
-                            false,
-                            pal.dark,
-                            if chosen { pal.text } else { pal.muted },
-                        )
-                        .when(chosen, |d| d.opacity(1.)),
-                    )
-                    .when(attention, |b| {
-                        b.child(
-                            attention_badge(pal.menu_bg, cx)
-                                .debug_selector(move || badge_selector.clone())
-                                .absolute()
-                                .top(px(3.))
-                                .right(px(3.)),
-                        )
-                    }),
-            );
+            rail = rail.child(self.rail_button(agent, false, layout, cx));
+        }
+        if !self.installable.is_empty() {
+            if !self.agents.is_empty() {
+                let selector = format!("{prefix}-agents-installable");
+                rail = rail.child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .flex_shrink_0()
+                        .w(px(20.))
+                        .h(px(1.))
+                        .my(px((RAIL_DIVIDER - 1.) / 2.))
+                        .mx_auto()
+                        .bg(pal.divider),
+                );
+            }
+            for agent in &self.installable {
+                rail = rail.child(self.rail_button(agent, true, layout, cx));
+            }
         }
         rail.into_any_element()
     }
+
+    /// One mark of the rail. An Agent one install away (`installable`) is
+    /// drawn grey and faint, and choosing it only shows how to install it.
+    fn rail_button(
+        &self,
+        agent: &AgentChoice,
+        installable: bool,
+        layout: &Layout,
+        cx: &mut App,
+    ) -> gpui_kit::base::Button {
+        let button = &layout
+            .root
+            .find(Slot::ProviderButton)
+            .expect("validated provider button")
+            .paint;
+        let pal = cx.palette();
+        let prefix = self.prefix;
+        let chosen = self.current_agent.as_deref() == Some(agent.id.as_str());
+        let id = agent.id.clone();
+        let on_agent = self.on_agent.clone();
+        let selector = format!("{prefix}-agent-{}", agent.id);
+        let hover = pal.hover;
+        let attention = agent.attention;
+        let badge_selector = format!("{selector}-attention");
+        let note = if installable {
+            Some(SharedString::from(t("puppytwo.picker.notInstalled")))
+        } else {
+            agent
+                .note
+                .clone()
+                .or_else(|| attention.then(|| t_needs_sign_in().into()))
+        };
+        let label = match note {
+            Some(note) if installable => SharedString::from(format!("{} · {note}", agent.label)),
+            Some(note) => SharedString::from(format!("{} — {note}", agent.label)),
+            None => agent.label.clone(),
+        };
+        let mark = if installable {
+            launcher_icon_at(
+                LauncherIdentity::brand(&agent.icon_key),
+                18.,
+                pal.dark,
+                pal.muted,
+                true,
+            )
+            .opacity(if chosen { 0.55 } else { 0.45 })
+        } else {
+            launcher_icon(
+                LauncherIdentity::brand(&agent.icon_key),
+                false,
+                pal.dark,
+                if chosen { pal.text } else { pal.muted },
+            )
+            .when(chosen, |d| d.opacity(1.))
+        };
+        gpui_kit::base::Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .accessibility_label(label.clone())
+            .relative()
+            .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
+            .selected(chosen)
+            .map(|el| button.apply(el, false))
+            .flex_shrink_0()
+            .when(chosen, |b| b.bg(pal.hover))
+            .disabled(!agent.available || self.on_agent.is_none())
+            .when(!agent.available, |b| b.opacity(0.4))
+            .when(agent.available && !chosen, |b| {
+                b.cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(hover))
+            })
+            .tooltip(tooltip(label))
+            .on_click(move |_, window, cx| {
+                if let Some(choose) = &on_agent {
+                    choose(id.clone(), window, cx);
+                }
+            })
+            .child(mark)
+            .when(attention, |b| {
+                b.child(
+                    attention_badge(pal.menu_bg, cx)
+                        .debug_selector(move || badge_selector.clone())
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.)),
+                )
+            })
+    }
+}
+
+/// The short hairline between the rail's Agents and those one install away,
+/// with its margins.
+const RAIL_DIVIDER: f32 = 9.;
+
+/// The quiet note under the models: why the list is what it is.
+fn render_footnote(prefix: &'static str, note: SharedString, cx: &App) -> AnyElement {
+    let pal = cx.palette();
+    let m = theme::ty();
+    let selector = format!("{prefix}-models-note");
+    div()
+        .debug_selector(move || selector.clone())
+        .flex_shrink_0()
+        .mx(px(metric::MENU_ITEM_PADDING_INLINE - 1.))
+        .mt(px(6.))
+        .pt(px(8.))
+        .border_t_1()
+        .border_color(pal.divider)
+        .text_size(px(m.ui.caption))
+        .line_height(px(17.))
+        .text_color(pal.subtle)
+        .child(note)
+        .into_any_element()
 }
 
 /// A caption over the rows with an optional subtle badge pill on the right.
@@ -716,80 +895,183 @@ fn render_notice_panel(prefix: &'static str, notice: &SessionMenuNotice, cx: &Ap
         .into_any_element()
 }
 
-/// The first-use card in the model column: title, one sentence, one primary
-/// button that starts the sign-in and closes the menu.
+/// The state block in the models' place (`local-agent-picker/v1.2.html`):
+/// the Agent's 28px mark (with its "!"), a 14px title, one 12px line or an
+/// install's step bar, one button, and a quiet link, centred in the column's
+/// `height`.
 fn render_setup_card(
     prefix: &'static str,
     selector: &'static str,
     setup: &SessionMenuSetup,
     dismiss: Option<MenuAction>,
     disabled: bool,
+    height: f32,
     cx: &App,
 ) -> AnyElement {
     let pal = cx.palette();
     let a = AgentTheme::new(&pal);
     let m = theme::ty();
+    let caption = m.ui.caption;
     let action_selector = format!("{prefix}-setup-action");
+    let link_selector = format!("{prefix}-setup-link");
+    let mark_selector = format!("{prefix}-setup-mark");
     let on_action = setup.on_action.clone();
+    let keep_open = setup.keep_open;
     let label = setup.action_label.clone();
     let button_hover = theme::alpha(a.text, 0.88);
-    div()
+    let button_off = disabled || setup.busy;
+    let mark = setup.icon_key.as_deref().map(|key| {
+        div()
+            .debug_selector(move || mark_selector.clone())
+            .relative()
+            .flex_shrink_0()
+            .child(
+                launcher_icon_at(LauncherIdentity::brand(key), 28., pal.dark, pal.text, false)
+                    .opacity(1.),
+            )
+            .when(setup.attention, |d| {
+                d.child(
+                    attention_badge(pal.menu_bg, cx)
+                        .size(px(13.))
+                        .text_size(px(9.))
+                        .line_height(px(11.))
+                        .absolute()
+                        .top(px(-3.))
+                        .right(px(-5.)),
+                )
+            })
+    });
+    let has_mark = mark.is_some();
+    let steps = setup.steps.map(|steps| {
+        let rest = theme::alpha(pal.text, 0.12);
+        h_flex()
+            .debug_selector(|| "setup-steps".into())
+            .mt(px(16.))
+            .w(px(180.))
+            .h(px(6.))
+            .gap(px(2.))
+            .children(steps.iter().enumerate().map(move |(index, step)| {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .when(index == 0, |d| d.rounded_l(px(2.)))
+                    .when(index == 2, |d| d.rounded_r(px(2.)))
+                    .bg(match step {
+                        SetupStep::Done => pal.accent,
+                        SetupStep::Running => theme::alpha(pal.accent, 0.45),
+                        SetupStep::Pending => rest,
+                    })
+            }))
+    });
+    let body = (!setup.body.is_empty()).then(|| {
+        div()
+            .mt(px(4.))
+            .w_full()
+            .text_size(px(caption))
+            .line_height(px(caption * 1.5))
+            .text_color(pal.muted)
+            .text_center()
+            .line_clamp(2)
+            .child(setup.body.clone())
+    });
+    let button = (!label.is_empty()).then(|| {
+        gpui_kit::base::Button::new(SharedString::from(action_selector.clone()))
+            .debug_selector(move || action_selector.clone())
+            .accessibility_label(label.clone())
+            .mt(px(16.))
+            .h(px(28.))
+            .min_w(px(132.))
+            .px(px(18.))
+            .rounded(px(7.))
+            .bg(a.text)
+            .text_size(px(caption))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(pal.text_inverse)
+            .disabled(button_off)
+            .when(button_off, |b| b.opacity(0.5))
+            .when(!button_off, |b| {
+                b.cursor(theme::clickable_cursor())
+                    .hover(move |s| s.bg(button_hover))
+            })
+            .on_click({
+                let dismiss = dismiss.clone();
+                move |_, window, cx| {
+                    on_action(window, cx);
+                    if !keep_open && let Some(dismiss) = dismiss.as_ref() {
+                        dismiss(window, cx);
+                    }
+                }
+            })
+            .child(label.clone())
+    });
+    let link = setup.link.as_ref().map(|link| {
+        let on_link = link.on_action.clone();
+        let closes = link.dismiss;
+        let off = disabled || link.disabled;
+        let (rest, hover) = (pal.muted, pal.text);
+        let group = SharedString::from(format!("{prefix}-setup-link-group"));
+        gpui_kit::base::Button::new(SharedString::from(link_selector.clone()))
+            .debug_selector(move || link_selector.clone())
+            .accessibility_label(link.label.clone())
+            .group(group.clone())
+            .mt(px(10.))
+            .h(px(16.))
+            .gap(px(3.))
+            .text_size(px(caption))
+            .line_height(px(16.))
+            .text_color(rest)
+            .disabled(off)
+            .when(off, |b| b.opacity(0.5))
+            .when(!off, |b| {
+                b.cursor(theme::clickable_cursor())
+                    .hover(move |s| s.text_color(hover))
+                    .on_click({
+                        let dismiss = dismiss.clone();
+                        move |_, window, cx| {
+                            on_link(window, cx);
+                            if closes && let Some(dismiss) = dismiss.as_ref() {
+                                dismiss(window, cx);
+                            }
+                        }
+                    })
+            })
+            .child(link.label.clone())
+            .when(link.external, |b| {
+                b.child(
+                    Icon::new("arrow-up-right")
+                        .with_size(px(11.))
+                        .stroke(1.8)
+                        .color(rest)
+                        .group_hover_color(group, hover),
+                )
+            })
+    });
+    v_flex()
         .id(SharedString::from(format!("{prefix}-{selector}")))
         .debug_selector(move || selector.into())
         .w_full()
-        .p(px(4.))
+        .h(px(height.max(0.)))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .px(px(22.))
+        .pb(px(6.))
+        .children(mark)
         .child(
-            v_flex()
+            div()
+                .when(has_mark, |d| d.mt(px(14.)))
                 .w_full()
-                .p(px(12.))
-                .gap(px(10.))
-                .rounded(px(metric::CARD_RADIUS))
-                .bg(pal.hover)
-                .child(
-                    v_flex()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(m.ui.body))
-                                .line_height(px(18.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text)
-                                .child(setup.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(m.ui.caption))
-                                .line_height(px(17.))
-                                .text_color(pal.muted)
-                                .child(setup.body.clone()),
-                        ),
-                )
-                .child(
-                    gpui_kit::base::Button::new(SharedString::from(action_selector.clone()))
-                        .debug_selector(move || action_selector.clone())
-                        .accessibility_label(label.clone())
-                        .h(px(28.))
-                        .w_full()
-                        .px(px(10.))
-                        .rounded(px(metric::CONTROL_RADIUS))
-                        .bg(a.text)
-                        .text_size(px(m.ui.caption))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.text_inverse)
-                        .disabled(disabled)
-                        .when(!disabled, |b| {
-                            b.cursor(theme::clickable_cursor())
-                                .hover(move |s| s.bg(button_hover))
-                        })
-                        .on_click(move |_, window, cx| {
-                            on_action(window, cx);
-                            if let Some(dismiss) = dismiss.as_ref() {
-                                dismiss(window, cx);
-                            }
-                        })
-                        .child(label),
-                ),
+                .text_size(px(m.ui.body))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.text)
+                .text_center()
+                .child(setup.title.clone()),
         )
+        .children(steps.is_none().then_some(body).flatten())
+        .children(steps)
+        .children(button)
+        .children(link)
         .into_any_element()
 }
 

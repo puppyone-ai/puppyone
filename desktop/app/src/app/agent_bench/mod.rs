@@ -197,6 +197,15 @@ pub(crate) struct AgentBenchLauncher {
     shown: AgentBenchView,
     /// The launcher page whose setup section was last used.
     setup_slot: Option<LauncherSlot>,
+    /// The Agent whose install the session menu of this page started: it is
+    /// chosen there as soon as discovery finds it, unless the person chose
+    /// another Agent meanwhile.
+    install_follow: Option<(LauncherSlot, &'static str)>,
+    /// An install the session menu asked for and was refused at once.
+    install_refused: Option<(
+        &'static str,
+        crate::platform::local_agent_setup::activation::ErrorCode,
+    )>,
     /// Single source of truth for the L1 launcher's selected Agent.
     selection: AgentSelection,
     /// Latest per-runtime routing preferences (`model`, `effort`, `mode`) kept
@@ -321,6 +330,8 @@ impl AgentBenchLauncher {
             wake,
             shown: AgentBenchView::default(),
             setup_slot: None,
+            install_follow: None,
+            install_refused: None,
             selection: AgentSelection::default(),
             routing: AgentRoutingPreferences::default(),
             payments: false,
@@ -355,6 +366,7 @@ impl AgentBenchLauncher {
         let found = discovery.inventory();
         self.installations = found.installations;
         self.observations = found.observations;
+        self.follow_install(cx);
         self.prewarm_active_models(cx);
         self.sync_placeholders(cx);
         cx.notify();
@@ -1350,7 +1362,12 @@ impl AgentBenchLauncher {
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
             }
         }
-        self.page_mut(slot, cx).picker_open = open;
+        let page = self.page_mut(slot, cx);
+        page.picker_open = open;
+        // A reopened menu shows the Agent in use again.
+        if !open {
+            page.install_preview = None;
+        }
         if changed {
             cx.notify();
         }

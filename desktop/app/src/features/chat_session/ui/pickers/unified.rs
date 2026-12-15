@@ -76,6 +76,8 @@ impl SessionPickers {
                     }),
                     disabled,
                     notice: None,
+                    installable: Vec::new(),
+                    footnote: None,
                 }
                 .build(menu, &layout, cx)
             })

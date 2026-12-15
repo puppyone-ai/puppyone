@@ -128,6 +128,8 @@ pub fn cloud_pinned_session_menu(
         on_control,
         disabled,
         notice,
+        installable: Vec::new(),
+        footnote: None,
     }
 }
 
@@ -167,6 +169,7 @@ pub fn cloud_session_menu(
             available: true,
             focus: row_focus(inst.id, cx),
             attention: false,
+            note: None,
         })
         .collect();
 
@@ -204,6 +207,8 @@ pub fn cloud_session_menu(
         on_control,
         disabled,
         notice,
+        installable: Vec::new(),
+        footnote: None,
     }
 }
 
@@ -257,13 +262,19 @@ pub(super) fn build_cloud_menu_notice(
         let agent_for_action = agent.to_owned();
         return Some(SessionMenuNotice {
             heading,
-            setup: Some(SessionMenuSetup {
-                title: tf("cloud.agentCompute.setup.firstUseTitle", &args()).into(),
-                body: tf("cloud.computer.setup.body", &args()).into(),
-                action_label: tf("cloud.agentCompute.signIn", &args()).into(),
-                on_action: Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.request_sign_in(&pid, &agent_for_action, cx));
-                }),
+            setup: Some({
+                let setup = SessionMenuSetup::new(
+                    tf("cloud.agentCompute.setup.firstUseTitle", &args()),
+                    tf("cloud.computer.setup.body", &args()),
+                    tf("cloud.agentCompute.signIn", &args()),
+                    Rc::new(move |_, cx| {
+                        store.update(cx, |s, cx| s.request_sign_in(&pid, &agent_for_action, cx));
+                    }),
+                );
+                match crate::ui::agent_brand_mark::AgentMark::from_icon_key(agent) {
+                    Some(_) => setup.mark(agent, false),
+                    None => setup,
+                }
             }),
             selector: "cloud-computer-sign-in",
             ..Default::default()

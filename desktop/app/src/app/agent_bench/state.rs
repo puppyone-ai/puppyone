@@ -384,6 +384,9 @@ pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
+    /// The Agent one install away whose install the open session menu shows
+    /// (its greyed mark was chosen); the Agent in use stays.
+    pub install_preview: Option<&'static str>,
     pub row_focus: HashMap<&'static str, FocusHandle>,
     pub heading_focus: FocusHandle,
     pub launch_error: Option<String>,
@@ -425,6 +428,7 @@ impl LauncherPageState {
             input: None,
             pickers: None,
             picker_open: false,
+            install_preview: None,
             row_focus: HashMap::new(),
             heading_focus,
             launch_error: None,

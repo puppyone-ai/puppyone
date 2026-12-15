@@ -439,6 +439,52 @@ fn agent_icon(id: &str, cx: &App) -> AnyElement {
     }
 }
 
+/// An Agent one install away ([`SetupSection::offers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// The setup id, which is also the installation id.
+    pub setup_id: &'static str,
+    pub display_name: &'static str,
+    /// This app's install of it, while one runs or after it ended.
+    pub operation: Option<Operation>,
+}
+
+/// Installs `setup_id` for `surface` at once, without the consent dialog:
+/// the person asked for it in the session menu. Resolves to the error code of
+/// a refused plan or start.
+pub fn start_install(
+    owner: String,
+    setup_id: String,
+    surface: Surface,
+    cx: &mut App,
+) -> Task<Result<(), ErrorCode>> {
+    let store = store(cx);
+    let plan = store.read(cx).plan(owner.clone(), setup_id, surface, cx);
+    cx.spawn(async move |cx| {
+        let plan = plan.await?;
+        store
+            .update(cx, |s, cx| s.start(owner, plan.plan_id, cx))
+            .await
+    })
+}
+
+/// Stops this app's install `operation_id`.
+pub fn stop_install(operation_id: String, cx: &mut App) {
+    let store = store(cx);
+    store
+        .update(cx, |s, cx| s.act(operation_id, Action::Cancel, cx))
+        .detach();
+}
+
+/// Checks again for an install the person finished by hand
+/// (`SetupRequired`).
+pub fn recheck_install(operation_id: String, cx: &mut App) {
+    let store = store(cx);
+    store
+        .update(cx, |s, cx| s.act(operation_id, Action::Check, cx))
+        .detach();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
     Settings,
@@ -568,18 +614,6 @@ impl SetupSection {
         }
         cx.notify();
     }
-    /// Whether the launcher shows the section (Settings always does).
-    pub fn visible(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.presentation == Presentation::Settings {
-            return true;
-        }
-        let (_, pending, rows) = self.model(cx);
-        !rows.is_empty()
-            || !pending.is_empty()
-            || self.selected.is_some()
-            || self.store.read(cx).error
-            || self.action_error
-    }
     /// Entries, operations of eligible Agents not yet discovered, and the
     /// recommended rows.
     fn model(&mut self, cx: &mut Context<Self>) -> (Vec<Entry>, Vec<Operation>, Vec<Entry>) {
@@ -628,6 +662,46 @@ impl SetupSection {
             .cloned()
             .collect();
         (entries, pending, rows)
+    }
+    /// The Agents one install away, in setup order: recommended ones (their
+    /// app is here, their CLI is not) and any not yet found with an install
+    /// of this app's, with that install. The session menu's rail shows them.
+    pub fn offers(&mut self, cx: &mut Context<Self>) -> Vec<Offer> {
+        let (entries, pending, rows) = self.model(cx);
+        let found: Vec<&str> = self
+            .observations
+            .iter()
+            .filter(|o| o.status == setup::ObservationStatus::Found)
+            .map(|o| o.id.as_str())
+            .collect();
+        let operations = &self.store.read(cx).snapshot.operations;
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let operation = pending
+                    .iter()
+                    .find(|o| o.setup_id == entry.setup_id)
+                    .cloned()
+                    // A finished install stays until discovery finds it.
+                    .or_else(|| {
+                        operations
+                            .iter()
+                            .find(|o| {
+                                o.setup_id == entry.setup_id
+                                    && o.status == activation::Status::Ready
+                                    && !found.contains(&entry.setup_id)
+                            })
+                            .cloned()
+                    });
+                let offered =
+                    operation.is_some() || rows.iter().any(|r| r.setup_id == entry.setup_id);
+                offered.then_some(Offer {
+                    setup_id: entry.setup_id,
+                    display_name: entry.display_name,
+                    operation,
+                })
+            })
+            .collect()
     }
     fn select(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = Some((id.into(), name.into()));

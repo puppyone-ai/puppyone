@@ -206,12 +206,10 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// The launcher's setup section, narrowed to this launcher's surface and
-    /// the detected Agents.
-    fn setup_section(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<crate::features::local_agents::SetupSection>> {
+    /// Keeps the launcher's setup section narrowed to this launcher's surface
+    /// and the detected Agents. It is not drawn: the Agents one install away
+    /// it finds sit in the session menu's rail (`provider_popover.rs`).
+    fn sync_setup(&mut self, cx: &mut Context<Self>) {
         use crate::features::local_agents::{Presentation, SetupSection};
         use crate::platform::local_agent_setup::Surface;
         let surface = if self.chat_mode {
@@ -220,7 +218,9 @@ impl AgentBenchLauncher {
             Surface::Terminal
         };
         if self.setup.is_none() {
-            let preferences = self.preferences.clone()?;
+            let Some(preferences) = self.preferences.clone() else {
+                return;
+            };
             let owner = self.owner.clone();
             let host = cx.weak_entity();
             let section = cx.new(|cx| {
@@ -232,7 +232,9 @@ impl AgentBenchLauncher {
             cx.observe(&section, |_, _, cx| cx.notify()).detach();
             self.setup = Some(section);
         }
-        let section = self.setup.clone()?;
+        let Some(section) = self.setup.clone() else {
+            return;
+        };
         let observations = if self.scanning {
             vec![]
         } else {
@@ -241,8 +243,10 @@ impl AgentBenchLauncher {
         section.update(cx, |s, cx| {
             s.set_surface(surface, cx);
             s.set_observations(observations, cx);
+            // Reads the companion apps once, so the rail is ready when the
+            // menu opens.
+            s.offers(cx);
         });
-        section.update(cx, |s, cx| s.visible(cx)).then_some(section)
     }
 
     /// Quiet bottom utility action button (`Terminal`, `History`).
@@ -631,20 +635,10 @@ impl AgentBenchLauncher {
             self.wake.after(FEEDBACK_DELAY);
         }
 
-        // Optional local agent setup suggestion section.
-        let setup_view = (!cloud)
-            .then(|| self.setup_section(cx))
-            .flatten()
-            .map(|setup| {
-                div()
-                    .debug_selector(|| "launcher-setup".into())
-                    .w_full()
-                    .capture_any_mouse_down(
-                        cx.listener(move |s, _, _, _| s.setup_slot = Some(slot)),
-                    )
-                    .capture_key_down(cx.listener(move |s, _, _, _| s.setup_slot = Some(slot)))
-                    .child(setup)
-            });
+        // Agents one install away live in the session menu's rail.
+        if !cloud {
+            self.sync_setup(cx);
+        }
 
         // Launch refusal / failure error banner.
         let error_row = self.launch_error(slot).map(|message| {
@@ -986,7 +980,6 @@ impl AgentBenchLauncher {
                                         )
                                         .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
                                         .children(error_row.map(|e| div().mt(px(10.)).child(e)))
-                                        .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
                                         .children(recent_section)
                                         .when_some(footer, |d, footer| {
                                             d.child(div().flex_1().min_h(px(12.))).child(footer)

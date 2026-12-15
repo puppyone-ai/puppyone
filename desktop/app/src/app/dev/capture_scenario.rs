@@ -38,7 +38,9 @@
 //! Agent), `agent-settled` (its session prepared or failed),
 //! `agent-menu:<runtime id>` (the launcher's session menu open on a detected
 //! Agent, which reads its models), `agent-models` (that read has landed),
-//! `agent-menu-close` (that menu closed again),
+//! `agent-menu-close` (that menu closed again), `agent-preview:<setup id>`
+//! (that menu showing the install of an Agent one install away) and
+//! `agent-install:<setup id>` (its Install pressed),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
@@ -184,6 +186,11 @@ enum Step {
     AgentModels,
     /// `agent-menu-close`: the launcher's session menu closed.
     AgentMenuClose,
+    /// `agent-preview:<setup id>`: the open session menu shows the install of
+    /// an Agent one install away.
+    AgentPreview(String),
+    /// `agent-install:<setup id>`: its Install pressed.
+    AgentInstall(String),
     /// `agent-settled`: the chat's session is prepared, or failed.
     AgentSettled,
     /// `agent-prompt:<text>`: the active chat sends `text`.
@@ -334,6 +341,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-menu" => Step::AgentMenu(arg.to_string()),
                 "agent-models" => Step::AgentModels,
                 "agent-menu-close" => Step::AgentMenuClose,
+                "agent-preview" => Step::AgentPreview(arg.to_string()),
+                "agent-install" => Step::AgentInstall(arg.to_string()),
                 "agent-prompt" => Step::AgentPrompt(arg.to_string()),
                 "agent-idle" => Step::AgentIdle,
                 "agent-history" => Step::AgentHistory,
@@ -735,6 +744,24 @@ impl Shell {
                 .agent
                 .launcher
                 .update(cx, |l, cx| l.capture_close_menu(cx)),
+            Step::AgentPreview(setup_id) => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_install_preview(setup_id, false, cx))
+                {
+                    return false;
+                }
+            }
+            Step::AgentInstall(setup_id) => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_install_preview(setup_id, true, cx))
+                {
+                    return false;
+                }
+            }
             Step::AgentModels => {
                 if !self.agent.launcher.read(cx).capture_models_checked(cx) {
                     return false;

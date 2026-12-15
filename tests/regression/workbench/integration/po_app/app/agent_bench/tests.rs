@@ -906,11 +906,11 @@ fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut Test
 }
 
 /// `uses detected ... and keeps Terminal in the same launch group`,
-/// `switches the same frame to Chat recipes`, `renders only detected ids`,
-/// `keeps local feedback and setup above bundled Agents`: one group lists
-/// the detected Agents in catalog order, then setup for those not found,
-/// then the Built-in Agent, then the terminal, whether or not discovery
-/// failed; an Agent that was not detected has no row.
+/// `switches the same frame to Chat recipes`, `renders only detected ids`:
+/// the session menu's rail lists the detected Agents in catalog order, then
+/// the Built-in Agent, then, under a short hairline, the Agent one install
+/// away, whether or not discovery failed; an Agent that was not detected and
+/// is not one install away has no mark, and nothing hangs under the composer.
 #[gpui::test]
 fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAppContext) {
     use crate::platform::local_agent_setup::companion::Presence;
@@ -999,9 +999,17 @@ fn detected_agents_then_setup_then_the_built_in_and_the_terminal(cx: &mut TestAp
             picker_order.windows(2).all(|w| w[0] < w[1]),
             "{picker_order:?}"
         );
-        assert!(top(cx, "launcher-setup").is_some());
+        let built_in = top(cx, "launcher-agent-puppyone-agent").expect("built-in");
+        let divider = top(cx, "launcher-agents-installable").expect("the hairline");
+        let offered = top(cx, &format!("launcher-agent-{suggested}")).expect("one install away");
+        assert!(built_in < divider && divider < offered, "{built_in:?} {divider:?} {offered:?}");
+        assert_eq!(top(cx, "launcher-setup"), None, "no setup rows under the composer");
+        assert_eq!(top(cx, &format!("agent-setup-activate:{suggested}")), None);
         assert!(top(cx, "launcher-shell").is_some());
-        for absent in ["claude", "cursor", "opencode", "pi"] {
+        for absent in ["claude", "cursor", "opencode", "pi"]
+            .into_iter()
+            .filter(|id| *id != suggested)
+        {
             assert_eq!(
                 top(cx, &format!("launcher-agent-{absent}")),
                 None,
@@ -1184,17 +1192,18 @@ fn focused_label(cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-/// `returns setup focus to the launcher with installed=false|true`: when
-/// setup's activation dialog closes with the keyboard in it, the keyboard
-/// goes to the launcher's first usable detected Agent, else its bundled
-/// one, else its heading — which is focusable but never a Tab stop.
+/// An Agent one install away waits greyed in the session menu's rail
+/// (`local-agent-picker/v1.2.html`): choosing it shows its install in the
+/// models' place and keeps the Agent in use; Install starts this app's
+/// install at once and the menu follows it; once discovery finds the Agent,
+/// it becomes the page's Agent.
 #[gpui::test]
-fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext) {
+fn an_agent_one_install_away_installs_from_the_session_menu(cx: &mut TestAppContext) {
     use crate::agent::contract::runtime::Runtime;
     use crate::platform::local_agent_setup::companion::Presence;
     use crate::platform::local_agent_setup::{Observation, ObservationStatus};
+    crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
-    cx.update(|window, _| window.activate_window());
     let cursor_supported = crate::platform::local_agent_setup::route("cursor").is_some_and(|r| {
         r.platforms
             .contains(&crate::platform::local_agent_setup::platform())
@@ -1217,10 +1226,7 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
     let tab = workbench
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
-    let hermes = agents::local_agents()
-        .iter()
-        .find(|a| a.id == "hermes")
-        .unwrap();
+    let slot = LauncherSlot::Tab(tab);
     let built_in = Installation {
         runtime: Runtime::PUPPYONE,
         id: agents::BUILT_IN_AGENT_ID,
@@ -1228,103 +1234,233 @@ fn closing_setup_gives_the_keyboard_back_to_the_launcher(cx: &mut TestAppContext
         executable: PathBuf::new(),
         chat: true,
     };
-    let heading = crate::localization::t("puppytwo.launcher.titleLocal").to_string();
-    for (installed, bundled, expect_input) in [
-        (true, true, true),
-        (false, true, true),
-        (false, false, false),
-    ] {
-        launcher.update(cx, |l, cx| {
-            l.discovery_override = true;
-            l.scanning = false;
-            l.installations = installed
-                .then(|| Installation {
-                    runtime: hermes.runtime,
-                    id: hermes.id,
-                    label: hermes.label.into(),
-                    executable: PathBuf::from("/fixture/hermes"),
-                    chat: true,
-                })
-                .into_iter()
-                .chain(bundled.then(|| built_in.clone()))
-                .collect();
-            l.observations = agents::local_agents()
-                .iter()
-                .map(|a| Observation {
-                    id: a.id.into(),
-                    status: if installed && a.id == "hermes" {
-                        ObservationStatus::Found
-                    } else {
-                        ObservationStatus::NotFound
-                    },
-                    failure: None,
-                })
-                .collect();
-            cx.notify();
-        });
-        cx.update(|window, cx| {
-            window.blur(cx);
-            window.draw(cx).clear(cx);
-        });
-        let activate: &'static str =
-            Box::leak(format!("agent-setup-activate:{suggested}").into_boxed_str());
-        cx.run_until_parked();
-        draw(cx);
-        let open = cx.debug_bounds(activate).expect("setup offers an Agent");
-        cx.simulate_mouse_move(open.center(), None, Modifiers::none());
-        draw(cx);
-        let open = cx.debug_bounds(activate).expect("setup offers an Agent");
-        cx.simulate_click(open.center(), Modifiers::none());
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-        });
-        assert!(
-            cx.update(|window, cx| window.focused(cx).is_some()),
-            "the dialog has the keyboard"
-        );
-        cx.run_until_parked();
-        draw(cx);
-        let cancel = cx.debug_bounds("activation-cancel").expect("the dialog");
-        cx.simulate_click(cancel.center(), Modifiers::none());
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-        });
-        assert!(cx.debug_bounds("activation-cancel").is_none(), "closed");
-        if expect_input {
-            assert!(
-                cx.update(|window, cx| {
-                    launcher
-                        .read(cx)
-                        .tab_input(tab)
-                        .expect("hero input mounted")
-                        .focus_handle(cx)
-                        .contains_focused(window, cx)
-                }),
-                "installed={installed} bundled={bundled}: hero composer should regain focus"
-            );
-        } else {
-            assert_eq!(
-                focused_label(cx).as_deref(),
-                Some(heading.as_str()),
-                "installed={installed} bundled={bundled}"
-            );
-        }
-    }
-    // The heading is focusable, never a Tab stop.
-    cx.update(|window, cx| {
-        window.blur(cx);
-        for _ in 0..12 {
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-        }
+    launcher.update(cx, |l, cx| {
+        l.discovery_override = true;
+        l.scanning = false;
+        l.installations = vec![built_in.clone()];
+        l.observations = agents::local_agents()
+            .iter()
+            .map(|a| Observation::new(a.id, ObservationStatus::NotFound))
+            .collect();
+        l.set_picker_open(slot, true, cx);
+        cx.notify();
     });
-    let mut stops = vec![];
-    for _ in 0..12 {
-        cx.update(|window, cx| window.focus_next(cx));
-        stops.extend(focused_label(cx));
-    }
-    assert!(!stops.is_empty() && !stops.contains(&heading), "{stops:?}");
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        draw(cx);
+    };
+    let active = |cx: &mut VisualTestContext| {
+        launcher.read_with(cx, |l, _| l.active_installation().map(|i| i.id))
+    };
+    draw(cx);
+    draw(cx);
+    let mark: &'static str = Box::leak(format!("launcher-agent-{suggested}").into_boxed_str());
+    assert!(cx.debug_bounds("launcher-agents-installable").is_some());
+    assert!(cx.debug_bounds(mark).is_some(), "the rail offers it");
+    assert!(cx.debug_bounds("launcher-install").is_none());
+
+    // Choosing it shows its install; the Agent in use stays.
+    click(cx, mark);
+    assert_eq!(active(cx), Some(agents::BUILT_IN_AGENT_ID));
+    assert!(cx.debug_bounds("launcher-install").is_some(), "its install");
+    assert!(cx.debug_bounds("launcher-setup-mark").is_some());
+    assert!(cx.debug_bounds("launcher-setup-link").is_some(), "the official guide");
+    assert!(cx.debug_bounds("launcher-model-default").is_none());
+
+    // Install starts at once (no consent dialog) and the menu stays on it.
+    click(cx, "launcher-setup-action");
+    assert!(cx.debug_bounds("activation-cancel").is_none(), "no dialog");
+    assert!(launcher.read_with(cx, |l, _| l.is_picker_open(slot)));
+    let started = cx.update(|_, cx| {
+        crate::features::local_agents::activation_store(cx)
+            .read(cx)
+            .snapshot
+            .operations
+            .iter()
+            .any(|o| o.setup_id == suggested)
+    });
+    assert!(started, "this app's install of it");
+    assert_eq!(
+        launcher.read_with(cx, |l, _| l.install_follow),
+        Some((slot, suggested))
+    );
+    // Tests never install anything: the install stops and says so.
+    assert!(
+        cx.debug_bounds("launcher-installing").is_some()
+            || cx.debug_bounds("launcher-install-failed").is_some()
+    );
+
+    // Closing the menu forgets the preview: it opens on the Agent in use.
+    launcher.update(cx, |l, cx| l.set_picker_open(slot, false, cx));
+    assert_eq!(
+        launcher.read_with(cx, |l, _| l.pages.get(&slot).and_then(|p| p.install_preview)),
+        None
+    );
+
+    // Discovery finds it: it becomes this page's Agent.
+    let found = agents::local_agents()
+        .iter()
+        .find(|a| a.id == suggested)
+        .unwrap();
+    launcher.update(cx, |l, cx| {
+        l.installations = vec![
+            Installation {
+                runtime: found.runtime,
+                id: found.id,
+                label: found.label.into(),
+                executable: PathBuf::from(format!("/fixture/{suggested}")),
+                chat: true,
+            },
+            built_in.clone(),
+        ];
+        l.follow_install(cx);
+    });
+    assert_eq!(active(cx), Some(suggested));
+    assert_eq!(launcher.read_with(cx, |l, _| l.install_follow), None);
+}
+
+/// An Agent that offers its default model only (Claude Code whose
+/// `availableModels` names none of its own) shows that one row and a quiet
+/// note saying why; a longer list has no note.
+#[gpui::test]
+fn an_agent_offering_only_its_default_model_says_why(cx: &mut TestAppContext) {
+    use crate::agent::contract::dto::{Capabilities, Model, RuntimeInspection};
+    use crate::agent::contract::runtime::Runtime;
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+    let prefs = cx.update(|_, cx| {
+        cx.new(|_| {
+            let mut store = PreferencesStore::memory();
+            store.state.agent_routing = store.state.agent_routing.select_runtime(Some("claude"));
+            store
+        })
+    });
+    let model = |id: &str, label: &str| Model {
+        id: id.into(),
+        model: id.into(),
+        display_name: label.into(),
+        is_default: id == "default",
+        ..Default::default()
+    };
+    let inspection = |models: Vec<Model>| RuntimeInspection {
+        selected_runtime_id: Some("claude".into()),
+        capabilities: Some(Capabilities {
+            model_selection: true,
+            ..Default::default()
+        }),
+        models,
+        ..Default::default()
+    };
+    launcher.update(cx, |l, cx| {
+        l.discovery_override = true;
+        l.scanning = false;
+        l.installations = vec![Installation {
+            runtime: Runtime::from_static("claude"),
+            id: "claude",
+            label: "Claude Code".into(),
+            executable: PathBuf::from("/fixture/claude"),
+            chat: true,
+        }];
+        l.inspection_override
+            .insert("claude".into(), inspection(vec![model("default", "Default")]));
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(PathBuf::from("/project"), cx);
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    launcher.update(cx, |l, cx| l.set_picker_open(LauncherSlot::Tab(tab), true, cx));
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-model-0").is_some(), "the one row");
+    let row = cx.debug_bounds("launcher-model-0").unwrap();
+    let note = cx.debug_bounds("launcher-models-note").expect("why only Default");
+    assert!(note.top() >= row.bottom(), "the note sits under the list");
+
+    launcher.update(cx, |l, cx| {
+        l.inspection_override.insert(
+            "claude".into(),
+            inspection(vec![model("default", "Default"), model("opus", "Opus")]),
+        );
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-model-1").is_some());
+    assert!(cx.debug_bounds("launcher-models-note").is_none());
+}
+
+/// An Agent whose models could not be read says why in the models' place
+/// instead of a made-up "Default", wears the "!" on its mark and on the
+/// trigger, and offers a check again.
+#[gpui::test]
+fn an_agent_whose_models_could_not_be_read_says_why(cx: &mut TestAppContext) {
+    use crate::agent::contract::runtime::Runtime;
+    crate::localization::set_current("en");
+    let (workbench, launcher, cx) = compose(cx);
+    cx.update(|window, _| window.activate_window());
+    let prefs = cx.update(|_, cx| {
+        cx.new(|_| {
+            let mut store = PreferencesStore::memory();
+            store.state.agent_routing = store.state.agent_routing.select_runtime(Some("claude"));
+            store
+        })
+    });
+    launcher.update(cx, |l, cx| {
+        l.set_preference_store(prefs.clone(), cx);
+        l.show_local(
+            std::env::temp_dir().join("puppyone-nonexistent-project-dir"),
+            cx,
+        );
+        l.discovery_override = true;
+        l.scanning = false;
+        l.installations = vec![Installation {
+            runtime: Runtime::from_static("claude"),
+            id: "claude",
+            label: "Claude Code".into(),
+            executable: PathBuf::from("/fixture/claude"),
+            chat: true,
+        }];
+        cx.notify();
+    });
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    draw(cx);
+    let book = launcher.read_with(cx, |l, _| l.book.clone());
+    book.update(cx, |book, cx| {
+        book.record("claude", Err("Claude Code did not answer in 30 seconds.".into()), cx)
+    });
+    launcher.update(cx, |l, cx| l.set_picker_open(LauncherSlot::Tab(tab), true, cx));
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-unavailable").is_some(), "why");
+    assert!(cx.debug_bounds("launcher-model-default").is_none(), "no made-up Default");
+    assert!(cx.debug_bounds("launcher-agent-claude-attention").is_some());
+    assert!(cx.debug_bounds("launcher-agent-picker-attention").is_some());
+    assert!(cx.debug_bounds("launcher-setup-link").is_some(), "open in a terminal");
+
+    // Check again asks Claude Code afresh and keeps the menu open.
+    let checks = launcher.read_with(cx, |l, _| l.model_checks.len());
+    let again = cx.debug_bounds("launcher-setup-action").unwrap().center();
+    cx.simulate_click(again, Modifiers::none());
+    draw(cx);
+    assert_eq!(launcher.read_with(cx, |l, _| l.model_checks.len()), checks + 1);
+    assert!(launcher.read_with(cx, |l, _| l.is_picker_open(LauncherSlot::Tab(tab))));
 }
 
 /// `delays compact feedback outside the Agent list, adds results
