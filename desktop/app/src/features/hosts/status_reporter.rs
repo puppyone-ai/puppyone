@@ -16,7 +16,7 @@ use crate::agent::contract::session_status::{
 };
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
-    process::state_dir,
+    process::{HostLease, claim_reporter, state_dir},
     remote::runtime,
     status_client::{
         LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
@@ -244,7 +244,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     let worker_scope = scope.clone();
 
     let dir = state_dir(&crate::platform::paths::host_data_dir());
-    let publisher = Arc::new(Mutex::new(None::<std::fs::File>));
+    let publisher = Arc::new(Mutex::new(None::<HostLease>));
     let quit_publisher = publisher.clone();
     runtime().spawn(async move {
         let transport = Arc::new(BrokerStatusTransport {
@@ -259,7 +259,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                 return false;
             }
             if guard.is_none() {
-                let Ok(Some(lease)) = crate::workspace::hosts::process::claim_reporter(&dir) else {
+                let Ok(Some(lease)) = claim_reporter(&dir) else {
                     return false;
                 };
                 *guard = Some(lease);

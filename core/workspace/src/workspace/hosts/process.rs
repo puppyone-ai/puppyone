@@ -23,19 +23,31 @@ pub fn state_dir(app_data: &Path) -> PathBuf {
     app_data.join("host-service")
 }
 
+/// Exclusive ownership of a local Host role. During concurrent subprocess
+/// launches a fork can briefly retain a duplicate of the descriptor. Release
+/// the lock at handoff even if that duplicate has not reached exec yet.
+#[must_use]
+pub struct HostLease(std::fs::File);
+
+impl Drop for HostLease {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The OS releases this lock on exit, including after a crash. Keep the
 /// handle alive through socket cleanup. A concurrent launcher simply attaches.
-pub fn claim_host(root: &Path) -> std::io::Result<Option<std::fs::File>> {
+pub fn claim_host(root: &Path) -> std::io::Result<Option<HostLease>> {
     claim(&state_dir(root), "host-process.lock")
 }
 
 /// Only the elected signed-in desktop publishes engine observations.
 /// Standby clients can take over when it quits or signs out.
-pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<HostLease>> {
     claim(dir, "status-reporter.lock")
 }
 
-fn claim(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
+fn claim(dir: &Path, name: &str) -> std::io::Result<Option<HostLease>> {
     crate::platform::fs::create_private_dir_all(dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -44,7 +56,7 @@ fn claim(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
         .write(true)
         .open(dir.join(name))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(HostLease(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error),
     }

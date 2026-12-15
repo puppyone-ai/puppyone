@@ -148,6 +148,12 @@ fn concurrent_host_launch_elects_one_owner_until_shutdown() {
     let dir = state_dir(root.path());
     let reporter = claim_reporter(&dir).unwrap().unwrap();
     assert!(claim_reporter(&dir).unwrap().is_none());
+    // Simulate a concurrent fork holding a duplicate until exec. A drop
+    // that relies only on closing the original would keep the role busy.
+    #[cfg(unix)]
+    let _inherited_reporter = reporter.0.try_clone().unwrap();
+    #[cfg(unix)]
+    let _inherited_host = first.0.try_clone().unwrap();
     drop(reporter);
     assert!(claim_reporter(&dir).unwrap().is_some());
     let other = tempfile::tempdir().unwrap();
