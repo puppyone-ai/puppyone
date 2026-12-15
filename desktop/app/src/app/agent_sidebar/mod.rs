@@ -934,7 +934,7 @@ impl AgentSidebar {
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let settings = SidebarRow::new("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
-            .variant(RowVariant::Launcher)
+            .variant(RowVariant::Nav)
             .icon(Icon::new("settings").small().stroke(1.75))
             .label(tr("shell.navigation.settings"))
             .on_click(cx.listener(|s, _, _, cx| {
