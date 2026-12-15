@@ -74,6 +74,10 @@ struct Record {
     /// The keychain item holding its seed.
     key_item: String,
     device_id: Option<String>,
+    /// A deleted credential is not a fresh installation. Both the caller
+    /// and the Host must wait for an explicit share before replacing it.
+    #[serde(default)]
+    removed: bool,
 }
 /// A registered identity: whose, and which device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +106,22 @@ impl DeviceIdentity {
             deployment: deployment.to_owned(),
             serial: Mutex::new(()),
         }
+    }
+    /// App and Host are different processes. Lock a stable sibling because
+    /// the identity file itself is atomically replaced on each update.
+    fn writer(&self) -> Result<std::fs::File, String> {
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.file.with_extension("lock"))
+            .map_err(|e| e.to_string())?;
+        lock.lock().map_err(|e| e.to_string())?;
+        Ok(lock)
     }
     fn load(&self) -> Result<Vec<Record>, String> {
         match std::fs::read(&self.file) {
@@ -147,15 +167,31 @@ impl DeviceIdentity {
         account: &str,
         register: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Owner, String> {
+        self.register_for(account, true, register)
+    }
+
+    pub(super) fn register_for(
+        &self,
+        account: &str,
+        explicit: bool,
+        register: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<Owner, String> {
         let _serial = self.serial.lock().unwrap();
         if !uuid(account) {
             return Err("Sign in before registering a device.".into());
         }
+        let _writer = self.writer()?;
         let mut records = self.load()?;
-        let index = match records
-            .iter()
-            .position(|r| r.deployment == self.deployment && r.account_id == account)
-        {
+        let mine = |r: &Record| r.deployment == self.deployment && r.account_id == account;
+        if records.iter().any(|r| mine(r) && r.removed) {
+            if !explicit {
+                return Err(
+                    "This computer was removed. Share a folder here to add it again.".into(),
+                );
+            }
+            records.retain(|r| !mine(r));
+        }
+        let index = match records.iter().position(mine) {
             Some(index) => index,
             None => {
                 let key = new_key();
@@ -173,6 +209,7 @@ impl DeviceIdentity {
                     public_key: STANDARD.encode(pair.public.0),
                     key_item: item,
                     device_id: None,
+                    removed: false,
                 });
                 self.save(&records)?;
                 records.len() - 1
@@ -220,6 +257,10 @@ impl DeviceIdentity {
             return Ok(owner);
         }
         let _serial = self.serial.lock().unwrap();
+        let _writer = self.writer()?;
+        if let Some(owner) = self.enrolled() {
+            return Ok(owner);
+        }
         let mut records = self.load()?;
         let index = match records
             .iter()
@@ -242,6 +283,7 @@ impl DeviceIdentity {
                     public_key: STANDARD.encode(pair.public.0),
                     key_item: item,
                     device_id: None,
+                    removed: false,
                 });
                 self.save(&records)?;
                 records.len() - 1
@@ -264,20 +306,19 @@ impl DeviceIdentity {
     /// a new device.
     pub fn forget(&self, owner: &Owner) -> bool {
         let _serial = self.serial.lock().unwrap();
-        let Ok(mut records) = self.load() else {
-            return false;
-        };
-        let before = records.len();
-        records.retain(|r| {
-            let gone = r.deployment == self.deployment
-                && r.account_id == owner.account_id
-                && r.device_id.as_deref() == Some(owner.device_id.as_str());
-            if gone {
-                let _ = self.keys.delete(&r.key_item);
-            }
-            !gone
-        });
-        records.len() != before && self.save(&records).is_ok()
+        let Ok(_writer) = self.writer() else { return false };
+        let Ok(mut records) = self.load() else { return false };
+        let Some(record) = records.iter_mut().find(|r| {
+            r.deployment == self.deployment && r.account_id == owner.account_id
+                && r.device_id.as_deref() == Some(owner.device_id.as_str())
+        }) else { return false };
+        let item = std::mem::take(&mut record.key_item);
+        record.public_key.clear();
+        record.device_id = None;
+        record.removed = true;
+        let saved = self.save(&records).is_ok();
+        let _ = self.keys.delete(&item);
+        saved
     }
     /// The device key of a registered identity, in memory only.
     pub fn key(&self, owner: &Owner) -> Result<PrivateKey, String> {
