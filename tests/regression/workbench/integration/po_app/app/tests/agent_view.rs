@@ -1729,7 +1729,11 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     let location = cx.debug_bounds(Box::leak(format!("workbench-pane-location-{group}").into_boxed_str()))
         .expect("a started session shows its location beside the title");
     let at = cx.debug_bounds(name).expect("the pane's name bar").center();
-    assert_eq!(location.center().y, at.y);
+    // GPUI rounds the two font line boxes independently at compact sizes.
+    assert!(
+        (location.center().y - at.y).abs() < px(0.5),
+        "location and pane title should share a centerline: {location:?} vs {at:?}",
+    );
     cx.simulate_mouse_move(at, None, Modifiers::none());
     draw(cx);
     let close = cx

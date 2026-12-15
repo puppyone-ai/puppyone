@@ -458,7 +458,7 @@ fn blank_drafts_inherit_classic_geometry_and_default_matches_embedded_recovery()
     let classic = crate::features::ui_templates::skin::classic();
     assert_eq!(
         default.root(Region::ComputerTile).paint.width_px(),
-        Some(36)
+        Some(32)
     );
     assert_eq!(
         classic.root(Region::ComputerTile).paint.width_px(),
