@@ -550,6 +550,11 @@ Style / layout → native slots (sidebar, workbench, drawer)
   tree is restored only after validating the exact shared folder.
 - Template scenes and queued card activations check the navigation generation.
   The session library and machine pool keep background work alive.
+- A peer is addressed by account, device ID and shared folder ID. Choose a
+  readable project before switching any pane. Restore only an exact valid
+  selection. A revoked selection requires a fresh choice. The host checks the
+  project grant separately for files and Agent execution on every connection.
+  See [the peer interaction diagram](../../../../../puppy-docs/puppyone/architecture-new/desktop/other-computers.md#peer-projects).
 
 ---
 

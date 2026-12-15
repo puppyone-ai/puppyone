@@ -60,11 +60,11 @@ pub fn forget_last_active(api: &str, account: &str) {
 use crate::workspace::cloud::catalog::{Item, RemoteFolder};
 use crate::workspace::hosts::{protocol::Capability, remote::Folder};
 
-fn project_folder(device: &Device, folder: &Folder) -> RemoteFolder {
+fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolder {
     let access = folder.access();
     RemoteFolder {
         device: device.id.clone(),
-        host: device.name.clone(),
+        host,
         folder: folder.id.clone(),
         writable: access.write,
         capabilities: access
@@ -345,7 +345,7 @@ impl HostCatalog {
                 modified: None,
                 cloud_organization: None,
                 host_folder: None,
-                remote: Some(project_folder(device, folder)),
+                remote: Some(project_folder(device, folder, self.device_label(device))),
             }));
         }
         items
@@ -363,15 +363,40 @@ impl HostCatalog {
         })
     }
 
+    /// Two PCs can have the same OS hostname. Keep the name untouched on
+    /// the wire and distinguish collisions consistently on all surfaces.
+    pub fn device_label(&self, device: &Device) -> String {
+        let name = if device.name.trim().is_empty() {
+            crate::localization::t("hosts.settings.others")
+        } else {
+            &device.name
+        };
+        let mut width = 0;
+        for other in self.others().filter(|d| {
+            d.id != device.id && d.name.eq_ignore_ascii_case(&device.name)
+        }) {
+            let shared = device.id.bytes().rev().zip(other.id.bytes().rev())
+                .take_while(|(a,b)| a == b).count();
+            width = width.max((shared + 1).max(4));
+        }
+        if width == 0 {
+            return name.to_owned();
+        }
+        let suffix = device.id.get(device.id.len().saturating_sub(width)..).unwrap_or(&device.id);
+        format!("{name} · {suffix}")
+    }
+
+    pub fn other_device(&self, id: &str) -> Option<&Device> {
+        self.others().find(|d| d.id.eq_ignore_ascii_case(id))
+    }
+
     fn resolve(
         &self,
         device_id: &str,
         folder_id: Option<&str>,
         need: Capability,
     ) -> Option<(&Device, &Folder)> {
-        let device = self
-            .others()
-            .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
+        let device = self.other_device(device_id)?;
         Some((device, device.resolve_folder(folder_id, need)?))
     }
 
@@ -389,7 +414,7 @@ impl HostCatalog {
         folder_id: Option<&str>,
     ) -> Option<(RemoteFolder, String)> {
         let (device, folder) = self.resolve(device_id, folder_id, Capability::Read)?;
-        Some((project_folder(device, folder), folder.name.clone()))
+        Some((project_folder(device, folder, self.device_label(device)), folder.name.clone()))
     }
 
     /// Tests: stand in an answer for the signed-in account.

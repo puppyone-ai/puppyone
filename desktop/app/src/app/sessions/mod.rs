@@ -1506,8 +1506,8 @@ impl Sessions {
     pub fn remote_chat_folder(&self, device_id: &str, cx: &App) -> Option<String> {
         let selected = self.selected_remote_folder(device_id);
         let catalog = crate::features::hosts::current(cx)?;
-        let (_, folder) = catalog.remote_agent_for(device_id, selected.as_deref())?;
-        Some(folder.id.clone())
+        let folder = catalog.other_device(device_id)?.entry_project(selected.as_deref())?;
+        folder.agent().then(|| folder.id.clone())
     }
 
     /// A new conversation on `This Mac`, as a card of its own in `space`.

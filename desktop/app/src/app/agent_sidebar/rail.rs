@@ -71,6 +71,7 @@ impl AgentSidebar {
     pub(super) fn select_rail_machine(
         &mut self,
         machine: Machine,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -82,16 +83,10 @@ impl AgentSidebar {
             }
             self.sync_cloud_sessions_if_needed(project_id, cx);
         } else if let Machine::Remote(ref device_id) = machine {
-            self.sync_remote_sessions(device_id, cx);
+            self.choose_remote_project(device_id, at, cx);
+            return;
         }
-        if let Machine::Remote(id) = &machine
-            && self.sessions.read(cx).remote_chat_folder(id, cx).is_none()
-        {
-            cx.emit(AgentSidebarEvent::InspectComputer {
-                machine,
-                surface: InspectComputerSurface::Files,
-            });
-        } else if self.sessions.read(cx).active_machine() != machine
+        if self.sessions.read(cx).active_machine() != machine
             || self.sessions.read(cx).shown().is_none()
         {
             self.sessions
@@ -178,8 +173,8 @@ impl AgentSidebar {
                 }),
                 t,
             )
-            .on_click(cx.listener(move |s, _, window, cx| {
-                s.select_rail_machine(click_machine.clone(), window, cx);
+            .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
+                s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -538,8 +533,8 @@ impl AgentSidebar {
             )
             .group(tile_group.clone())
             .tooltip(tooltip(tip))
-                .on_click(cx.listener(move |s, _, window, cx| {
-                    s.select_rail_machine(click_machine.clone(), window, cx);
+                .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
+                    s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -652,6 +647,7 @@ impl AgentSidebar {
                 )
         };
 
+        let title = self.remote_project_title(m, cx);
         let inspect_machine = m.machine.clone();
         let new_machine = m.machine.clone();
         let menu_target = match &m.machine {
@@ -772,15 +768,19 @@ impl AgentSidebar {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(name_color)
                             .cursor(theme::clickable_cursor())
-                            .on_click(cx.listener(move |s, _, _, cx| {
+                            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                                 s.menu = None;
                                 s.customizing = None;
+                                if let Machine::Remote(device) = &inspect_machine {
+                                    s.choose_remote_project(device, e.position(), cx);
+                                    return;
+                                }
                                 cx.emit(AgentSidebarEvent::InspectComputer {
                                     machine: inspect_machine.clone(),
                                     surface: InspectComputerSurface::Files,
                                 });
                             }))
-                            .child(m.display_name.clone()),
+                            .child(title),
                     )
                     .children(count_el)
                     .children(after_title),

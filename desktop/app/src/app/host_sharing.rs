@@ -132,12 +132,36 @@ impl WindowCloud {
             }
         };
         match (ask, sharing.target) {
-            (Ask::Share, Target::Share { root, .. }) => {
+            (Ask::Share, Target::Share { root, name }) => {
                 let writable = sharing.writable;
+                let account = sharing.account;
+                let next = cx.weak_entity();
                 link.update(cx, |l, cx| {
                     let done = finish(true);
-                    l.share(root, writable, cx, move |l, result, cx| {
-                        done(l, result.map(|_| ()), cx)
+                    l.share(root.clone(), writable, cx, move |l, result, cx| {
+                        let folder = match result {
+                            Ok(folder) if writable => folder,
+                            other => return done(l, other.map(|_| ()), cx),
+                        };
+                        // A writable grant still carries no execution rights.
+                        // Keep the same dialog open for a separate opt-in.
+                        l.refresh_then(cx, move |cx| {
+                            cx.defer(move |cx| {
+                                let _ = next.update(cx, |s, cx| {
+                                    let Some(state) = s.host_sharing.as_mut() else { return };
+                                    if !state.pending || state.account != account
+                                        || !matches!(&state.target, Target::Share { root: current, .. } if *current == root)
+                                    {
+                                        return;
+                                    }
+                                    if signed_in(cx) != account {
+                                        return s.sharing_done(Ok(()), true, cx);
+                                    }
+                                    state.target = Target::Settings { folder, name };
+                                    s.sharing_done(Ok(()), false, cx);
+                                });
+                            });
+                        });
                     })
                 });
             }

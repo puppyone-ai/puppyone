@@ -219,13 +219,12 @@ impl AgentSidebar {
             );
         }
         if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
-            use crate::workspace::hosts::protocol::Capability;
             let feed = crate::features::hosts::read_status_feed(cx);
             if let Some(catalog) = crate::features::hosts::current(cx) {
                 // A device registration or a status event alone grants no
                 // access. Keep unavailable computers in Settings, not the picker.
                 for dev in catalog.others() {
-                    if dev.resolve_folder(None, Capability::Read).is_none() {
+                    if dev.readable_projects().next().is_none() {
                         continue;
                     }
                     let dev_id = dev.id.to_lowercase();
@@ -238,11 +237,7 @@ impl AgentSidebar {
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
                     let can_chat = s.remote_chat_folder(&dev_id, cx).is_some();
                     let machine = Machine::Remote(dev_id.clone());
-                    let name = if dev.name.trim().is_empty() {
-                        tr("hosts.settings.others").to_owned()
-                    } else {
-                        dev.name.clone()
-                    };
+                    let name = catalog.device_label(dev);
                     let mut identity = ComputerIdentity::local_default();
                     identity.name = Some(name.clone());
                     out.push(MachineDescriptor {

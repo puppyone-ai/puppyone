@@ -88,6 +88,7 @@ impl Authorities for Ca {
 /// The Cloud in memory: a catalog, certificates from its authority, and
 /// tunnels that end at the host's SSH server.
 pub struct Fake {
+    device: String,
     ca: PrivateKey,
     host: HostSsh,
     host_key: String,
@@ -111,7 +112,7 @@ impl Cloud for Fake {
             capabilities.push("folder.agent");
         }
         Ok(json!({"devices": [{
-            "id": DEVICE, "name": "Studio Mac", "platform": "darwin", "state": "active",
+            "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
                 "capabilities": capabilities}]
@@ -122,7 +123,7 @@ impl Cloud for Fake {
         Ok(json!({ "revoked": true }))
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
-        assert_eq!(device, DEVICE);
+        assert_eq!(device, self.device);
         let key = PublicKey::from_openssh(public_key).unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -137,7 +138,7 @@ impl Cloud for Fake {
         .unwrap();
         builder.cert_type(CertType::User).unwrap();
         builder.key_id(format!("user:{ACCOUNT}")).unwrap();
-        builder.valid_principal(DEVICE).unwrap();
+        builder.valid_principal(device).unwrap();
         let certificate = builder.sign(&self.ca).unwrap().to_openssh().unwrap();
         Ok(json!({"certificate": certificate, "host_key": self.host_key, "gateway_url": ""}))
     }
@@ -154,6 +155,10 @@ impl Cloud for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
+        let folder = url.path().strip_prefix("/api/v1/hosts/folders/")
+            .and_then(|s| s.strip_suffix("/tunnel"))
+            .ok_or_else(|| HostError::new("folder_unavailable"))?
+            .to_owned();
         let host = self.host.clone();
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
@@ -170,7 +175,7 @@ impl Cloud for Fake {
                 if refuse.is_some() {
                     return;
                 }
-                host.serve(bytes(Box::new(server)), FOLDER.into()).await;
+                host.serve(bytes(Box::new(server)), folder).await;
             });
             tokio_tungstenite::client_async("ws://localhost/", near)
                 .await
@@ -189,15 +194,25 @@ pub fn fake_with_handler(
     root: std::path::PathBuf,
     handler: Option<Arc<dyn super::agent_session::Channel1Handler>>,
 ) -> Arc<Fake> {
+    fake_computer(DEVICE, Arc::new(Shared(root)), handler)
+}
+
+/// One independent host endpoint. Tests can route the same account's
+/// folder tunnels to distinct identities, file systems and Agent handlers.
+pub fn fake_computer(
+    device: &str,
+    folders: Arc<dyn Folders>,
+    handler: Option<Arc<dyn super::agent_session::Channel1Handler>>,
+) -> Arc<Fake> {
     let (ca, host_key) = (new_key(), new_key());
     let mut host = HostSsh::new(
         Arc::new(HostIdentity {
             account: ACCOUNT.into(),
-            device: DEVICE.into(),
+            device: device.into(),
             key: host_key.clone(),
         }),
         Arc::new(Ca(ca.public_key().clone())),
-        Arc::new(Shared(root)),
+        folders,
         Some(Arc::new(Plain)),
     );
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
@@ -205,6 +220,7 @@ pub fn fake_with_handler(
     ))));
     host.agent_sessions = handler;
     Arc::new(Fake {
+        device: device.into(),
         host,
         ca,
         host_key: public_line(&host_key),

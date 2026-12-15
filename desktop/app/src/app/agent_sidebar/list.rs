@@ -1457,14 +1457,8 @@ impl AgentSidebar {
                 s.open_menu(MenuTarget::RemoteMachine(right_id.clone()), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
-            s.menu = None;
-            s.customizing = None;
-            s.sync_remote_sessions(&inspect_id, cx);
-            cx.emit(AgentSidebarEvent::InspectComputer {
-                machine: Machine::Remote(inspect_id.clone()),
-                surface: InspectComputerSurface::Files,
-            });
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+            s.choose_remote_project(&inspect_id, e.position(), cx);
         }))
     }
 
@@ -1723,11 +1717,12 @@ impl AgentSidebar {
                 s.open_menu(menu_target.clone(), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
             s.menu = None;
             s.customizing = None;
             if let Machine::Remote(ref dev_id) = inspect_machine {
-                s.sync_remote_sessions(dev_id, cx);
+                s.choose_remote_project(dev_id, e.position(), cx);
+                return;
             }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
