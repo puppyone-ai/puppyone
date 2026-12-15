@@ -45,8 +45,18 @@ fn uuid(value: &str) -> bool {
 }
 
 /// One of the owner's computers in `GET /hosts`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct RelayRoute {
+    pub instance_id: uuid::Uuid,
+    pub epoch: uuid::Uuid,
+}
+
+/// One Machine, including a snapshot of its currently usable transports.
+/// None denotes an older catalog. An empty list explicitly means no route.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Device {
+    #[serde(default, deserialize_with = "relay_routes")]
+    pub routes: Option<Vec<RelayRoute>>,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -86,6 +96,19 @@ fn known_capabilities<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Capa
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect())
 }
+fn relay_routes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<RelayRoute>>, D::Error> {
+    let routes = Vec::<Value>::deserialize(d)?;
+    Ok(Some(
+        routes
+            .into_iter()
+            .filter(|r| r["kind"] == "relay")
+            .filter_map(|r| serde_json::from_value(r).ok())
+            .collect(),
+    ))
+}
+
 impl Device {
     pub fn paused(&self) -> bool {
         self.state == "paused"
@@ -189,6 +212,12 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
         .filter(|d| uuid(&d.id) && d.state != "revoked" && seen.insert(d.id.to_ascii_lowercase()))
         .map(|mut d| {
             d.id = d.id.to_lowercase();
+            if let Some(routes) = &mut d.routes {
+                if !d.online {
+                    routes.clear();
+                }
+                d.online &= !routes.is_empty();
+            }
             d.name = d.name.trim().chars().take(120).collect();
             d.folders
                 .retain(|f| uuid(&f.id) && !f.name.trim().is_empty());
@@ -437,6 +466,7 @@ pub enum FolderEvent {
 pub const IDLE_TUNNEL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 struct SlotEntry {
+    route: Option<RelayRoute>,
     access: Arc<Access>,
     last_used: Instant,
 }
@@ -519,7 +549,35 @@ impl Hosts {
     /// The owner's computers and what each offers.
     pub async fn catalog(&self) -> Result<Vec<Device>, HostError> {
         let value = self.blocking(|cloud| cloud.catalog()).await?;
-        parse_catalog(&value)
+        let devices = parse_catalog(&value)?;
+        self.observe_catalog(&devices);
+        Ok(devices)
+    }
+    /// A new route fences old cached SSH connections. A device's Path
+    /// binding survives reconnect. Never wait for a slot opening this catalog.
+    pub fn observe_catalog(&self, devices: &[Device]) {
+        let slots = self.slots.lock().unwrap().clone();
+        let bindings = self.devices_by_folder.lock().unwrap().clone();
+        for (folder, slot) in slots {
+            let Ok(mut current) = slot.try_lock() else {
+                continue;
+            };
+            let Some(old) = current.as_ref() else {
+                continue;
+            };
+            let keep = devices
+                .iter()
+                .find(|d| bindings.get(&folder) == Some(&d.id))
+                .is_some_and(|d| {
+                    d.resolve_folder(Some(&folder), Capability::Read).is_some()
+                        && d.routes.as_ref().and_then(|routes| routes.first()) == old.route.as_ref()
+                });
+            if !keep && let Some(stale) = current.take() {
+                runtime().spawn(async move {
+                    stale.access.close().await;
+                });
+            }
+        }
     }
     /// `host:revoke-device`: the computer leaves the owner's computers.
     pub async fn revoke(&self, device: &str) -> Result<(), HostError> {
@@ -544,7 +602,7 @@ impl Hosts {
         Ok(())
     }
 
-    async fn connect(&self, folder: &str) -> Result<Access, HostError> {
+    async fn connect(&self, folder: &str) -> Result<(Access, Option<RelayRoute>), HostError> {
         let devices = self.catalog().await?;
         let mut owners = devices
             .iter()
@@ -586,7 +644,11 @@ impl Hosts {
             .map_err(|_| HostError::new("tunnel_unavailable"))?;
         let mut socket = self.blocking(move |cloud| cloud.tunnel(&url)).await?;
         ready(&mut socket).await?;
-        Access::connect(bytes(socket), folder, key, certificate, host_key).await
+        let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
+        Ok((
+            access,
+            device.routes.as_ref().and_then(|r| r.first()).cloned(),
+        ))
     }
     /// The folder's open connection, or a new one.
     pub async fn access(&self, folder: &str) -> Result<Arc<Access>, HostError> {
@@ -606,8 +668,10 @@ impl Hosts {
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
-        let access = Arc::new(self.connect(&folder).await?);
+        let (access, route) = self.connect(&folder).await?;
+        let access = Arc::new(access);
         *current = Some(SlotEntry {
+            route,
             access: access.clone(),
             last_used: Instant::now(),
         });

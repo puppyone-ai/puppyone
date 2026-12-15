@@ -94,3 +94,55 @@ fn a_host_launched_with_every_signal_blocked_still_stops_when_asked() {
         );
     }
 }
+
+/// Real launcher, two UI profiles under an isolated OS user. The loser
+/// must leave the original engine and control token intact.
+#[test]
+fn desktop_profiles_share_one_host_but_an_isolated_fixture_does_not() {
+    use po_workspace::workspace::hosts::{control, process::state_dir};
+    struct Running(Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // HOME itself must fit the Unix socket fallback under ~/.puppyone-host.
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = po_platform::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let root = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/PuppyOne GPUI")
+    } else {
+        home.join("puppyone-gpui")
+    };
+    let launch = |profile: &str, isolated: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_puppyone-host"));
+        cmd.env("HOME", &home)
+            .env("XDG_DATA_HOME", &home)
+            .env("PUPPYONE_RUST_DATA_DIR", home.join(profile))
+            .env_remove("PUPPYONE_HOST_DATA_DIR")
+            .env_remove("PUPPYONE_HOST_DEPLOYMENT")
+            .env_remove("PUPPYONE_LAB")
+            .env_remove("PUPPYONE_SCREENSHOT")
+            .env("PUPPYONE_ISOLATED_HOST", if isolated { "1" } else { "0" });
+        Running(cmd.spawn().unwrap())
+    };
+    let mut first = launch("stable-ui", false);
+    let token = control::paths(&state_dir(&root)).1;
+    assert!(wait_for("shared Host", Duration::from_secs(20), || token.exists()));
+    let before = std::fs::read(&token).unwrap();
+    let mut dev = launch("dev-ui", false);
+    assert!(wait_for("second launcher", Duration::from_secs(10), || {
+        dev.0.try_wait().unwrap().is_some_and(|s| s.success())
+    }));
+    assert!(first.0.try_wait().unwrap().is_none());
+    assert_eq!(std::fs::read(&token).unwrap(), before);
+    assert!(!state_dir(&home.join("dev-ui")).exists());
+    assert!(!state_dir(&home.join("stable-ui")).exists());
+    let _fixture = launch("fixture", true);
+    let fixture = control::paths(&state_dir(&home.join("fixture"))).1;
+    assert!(wait_for("isolated Host", Duration::from_secs(20), || {
+        fixture.exists()
+    }));
+    assert_ne!(std::fs::read(fixture).unwrap(), before);
+}

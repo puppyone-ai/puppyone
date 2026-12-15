@@ -84,7 +84,7 @@ def launch_and_verify_cli_hello(cmd: list[str], label: str, expected_version: st
     try:
         env = {
             **os.environ,
-            "PUPPYONE_RUST_DATA_DIR": str(data_dir),
+            "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(data_dir),
             "XDG_RUNTIME_DIR": str(data_dir),
             "LIBGL_ALWAYS_SOFTWARE": "1",
         }

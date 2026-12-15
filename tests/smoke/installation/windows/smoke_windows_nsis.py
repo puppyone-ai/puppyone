@@ -309,7 +309,7 @@ def main() -> None:
         cli_data_dir.mkdir(parents=True, exist_ok=True)
         proc = subprocess.Popen(
             [str(installed_exe), "--puppyone-cli-launch"],
-            env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(cli_data_dir)},
+            env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(cli_data_dir)},
         )
         try:
             hello = named_pipe_hello(cli_data_dir)
@@ -331,7 +331,7 @@ def main() -> None:
         host_data_dir.mkdir(parents=True, exist_ok=True)
         host_proc = subprocess.Popen(
             [str(installed_exe), "--puppyone-host"],
-            env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
+            env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
         )
         wait_for_file(host_data_dir / "channel1.sock", should_exist=True, timeout_s=20.0)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(v2_dir))
@@ -394,7 +394,7 @@ def main() -> None:
         host_v2_dir.mkdir(parents=True, exist_ok=True)
         host_v2 = subprocess.Popen(
             [str(installed_exe), "--puppyone-host"],
-            env={**os.environ, "PUPPYONE_RUST_DATA_DIR": str(host_v2_dir)},
+            env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(host_v2_dir)},
         )
         try:
             wait_for_file(host_v2_dir / "channel1.sock", should_exist=True, timeout_s=20.0)

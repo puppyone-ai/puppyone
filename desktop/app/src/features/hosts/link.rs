@@ -191,7 +191,7 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
         dir: if cfg!(test) {
             std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
         } else {
-            state_dir(&crate::platform::data_dir())
+            state_dir(&crate::platform::paths::host_data_dir())
         },
     });
     cx.set_global(Service(link.clone()));
@@ -199,21 +199,6 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
 }
 pub fn read(cx: &App) -> Option<&HostLink> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
-}
-
-/// Whether the Host's engine for the state in `dir` is this App's build.
-async fn engine_current(dir: &std::path::Path) -> bool {
-    let Some(data_dir) = dir.parent().map(std::path::Path::to_path_buf) else {
-        return false;
-    };
-    crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir)
-        .await
-        .is_ok_and(|welcome| {
-            super::host_engine::same_build(
-                &welcome.host_version,
-                &super::host_engine::app_version(),
-            )
-        })
 }
 
 /// What the host asks of the App: who is signed in (never a credential)
@@ -473,26 +458,25 @@ impl HostLink {
                     )
                 };
                 let found = match connect().await {
-                    // Another build's Host (an App update): it leaves, this one starts.
-                    // Dev builds can share the same version. Check the local
-                    // control protocol once, before attaching to an older Host.
-                    Ok(peer)
-                        if start
-                            && !cfg!(test)
-                            && (!engine_current(&path).await
-                                || peer
-                                    .call("status", json!({}))
-                                    .await
-                                    .is_ok_and(|s| s.get("registered").is_none())) =>
-                    {
-                        let _ = peer.call("shutdown", json!({})).await;
-                        for _ in 0..150 {
-                            tokio::time::sleep(Duration::from_millis(150)).await;
-                            if connect().await.is_err() {
-                                break;
+                    // Never terminate another UI's compatible Host for a build
+                    // number difference, or downgrade a newer protocol.
+                    Ok(peer) if start && !cfg!(test) => {
+                        let status = peer.call("status", json!({})).await?;
+                        if let Some(protocol) = status.get("hostProtocol") {
+                            if protocol.as_u64() != Some(control::HOST_PROTOCOL) {
+                                return Err("Update PuppyOne to connect to this Host.".to_owned());
                             }
+                            Ok(peer)
+                        } else {
+                            let _ = peer.call("shutdown", json!({})).await;
+                            for _ in 0..150 {
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                                if connect().await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err("replaced".to_owned())
                         }
-                        Err("replaced".to_owned())
                     }
                     found => found,
                 };

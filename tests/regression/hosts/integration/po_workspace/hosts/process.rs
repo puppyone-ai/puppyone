@@ -139,3 +139,19 @@ fn a_second_host_leaves_the_serving_one_alone() {
         token
     );
 }
+
+#[test]
+fn concurrent_host_launch_elects_one_owner_until_shutdown() {
+    let root = tempfile::tempdir().unwrap();
+    let first = claim_host(root.path()).unwrap().unwrap();
+    assert!(claim_host(root.path()).unwrap().is_none());
+    let dir = state_dir(root.path());
+    let reporter = claim_reporter(&dir).unwrap().unwrap();
+    assert!(claim_reporter(&dir).unwrap().is_none());
+    drop(reporter);
+    assert!(claim_reporter(&dir).unwrap().is_some());
+    let other = tempfile::tempdir().unwrap();
+    assert!(claim_host(other.path()).unwrap().is_some());
+    drop(first);
+    assert!(claim_host(root.path()).unwrap().is_some());
+}

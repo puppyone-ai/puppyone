@@ -48,7 +48,7 @@ if __name__ == '__main__':
     except ValueError as error:
         parser.error(str(error))
     with tempfile.TemporaryDirectory(prefix='puppyone-runtime-verification-') as data:
-        env = dict(os.environ, PUPPYONE_RUST_DATA_DIR=data,
+        env = dict(os.environ, PUPPYONE_ISOLATED_HOST='1', PUPPYONE_RUST_DATA_DIR=data,
                    PUPPYONE_LIVE_INFERENCE='1' if args.live else '0')
         report = run_gate('agent-runtime-verification', [
             {'name': name, 'package': CHECKS[name][0], 'test': CHECKS[name][1], 'features': CHECKS[name][2]} for name in scope

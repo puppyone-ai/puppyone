@@ -70,7 +70,7 @@ fn the_app_drives_its_host_over_the_control_socket() {
                     }
                 })
             });
-            let app = connect(&dir, "desktop", handler, Arc::new(|_, _| {}), || {})
+            let app = connect(&dir, "desktop", handler.clone(), Arc::new(|_, _| {}), || {})
                 .await
                 .unwrap();
             let status = app.call("status", json!({})).await.unwrap();
@@ -85,6 +85,33 @@ fn the_app_drives_its_host_over_the_control_socket() {
             assert_eq!(owner["deviceId"], "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f");
             assert_eq!(asked.lock().unwrap()[0]["route"], "/hosts/devices");
             // Observers may read, never change.
+            let second = connect(&dir, "desktop", handler, Arc::new(|_, _| {}), || {})
+                .await.unwrap();
+            let same = second.call("identityRegister", json!({"name":"Mac", "platform":"darwin"}))
+                .await.unwrap();
+            assert_eq!(same, owner);
+            assert_eq!(asked.lock().unwrap().len(), 1);
+            let foreign = connect(&dir, "desktop", Arc::new(|_, _| Box::pin(async {
+                Ok(json!({"user_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                          "api_base_url":"https://api.puppyone.ai/api/v1","session_generation":"b"}))
+            })), Arc::new(|_, _| {}), || {}).await.unwrap();
+            assert!(foreign.call("identityRegister", json!({"name":"Mac","platform":"darwin"}))
+                .await.is_err());
+            assert!(second.call("stopSharing", json!({})).await.is_ok());
+            assert_eq!(app.call("identityRegister", json!({"name":"Mac","platform":"darwin"}))
+                .await.unwrap(), owner);
+            drop(foreign);
+            drop(second);
+            // Closing a second UI must not unbind the first UI. A probe
+            // released without a successful action must free its client slot.
+            for _ in 0..8 {
+                let probe = connect(&dir, "client", Arc::new(|_, _| Box::pin(async { Ok(Value::Null) })),
+                    Arc::new(|_, _| {}), || {}).await.unwrap();
+                assert!(probe.call("status", json!({})).await.is_ok());
+                drop(probe);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(host.signed_in().is_some());
             let observer = connect(&dir, "client", Arc::new(|_, _| Box::pin(async { Err("no".into()) })), Arc::new(|_, _| {}), || {})
                 .await
                 .unwrap();
