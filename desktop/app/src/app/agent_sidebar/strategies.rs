@@ -283,7 +283,31 @@ impl AgentSidebar {
                 &mut display_index,
                 cx,
             );
-            if !desc.is_remote() {
+            if !self.view.groups_by_path() {
+                let chats_key = format!("rail-chats-{}", desc.key);
+                let align_to_machine = !mode.rail;
+                let empty_indent = if align_to_machine {
+                    SECTION_ICON_ALIGN_INSET
+                } else {
+                    0.
+                };
+                if !paths {
+                    self.append_section_machine_body(
+                        &mut builder,
+                        s,
+                        &desc.machine,
+                        &desc.key,
+                        &chats_key,
+                        style,
+                        stride,
+                        align_to_machine,
+                        empty_indent,
+                        false,
+                        query,
+                        &mut display_index,
+                    );
+                }
+            } else if !desc.is_remote() {
                 let spaces: Vec<_> = s.library().spaces_of(&desc.machine).cloned().collect();
                 let saved = self.append_spaces(
                     &mut builder,

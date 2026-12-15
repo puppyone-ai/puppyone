@@ -952,7 +952,8 @@ impl AgentSidebar {
     /// the account is restoring or the account service is disabled.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
-        let signed_in = matches!(account, UserAccountState::SignedIn { .. });
+        let compact_footer =
+            self.view.groups_by_path() && matches!(account, UserAccountState::SignedIn { .. });
         let settings = SidebarRow::new("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
             .variant(RowVariant::Nav)
@@ -971,8 +972,8 @@ impl AgentSidebar {
             .flex_shrink_0()
             .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .py(px(6.))
-            .when(signed_in, |d| d.h(px(52.)).px(px(8.)).justify_center())
-            .when(!signed_in, |d| d.child(settings))
+            .when(compact_footer, |d| d.h(px(52.)).px(px(8.)).justify_center())
+            .when(!compact_footer, |d| d.child(settings))
             .children(self.render_account_control(account, t, cx))
             .into_any_element()
     }
@@ -996,21 +997,27 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                // Email and Settings stay in the account popover.
-                use crate::features::cloud;
-                let team = match self.sessions.read(cx).active_machine() {
-                    Machine::Cloud(project) => cloud::owner_of(&project, cx)
-                        .and_then(|org| {
-                            cloud::global_machines_read(cx)?
-                                .machines()
-                                .iter()
-                                .find(|m| m.id == org && !m.is_default)
-                        })
-                        .map(|m| m.name.clone()),
-                    _ => None,
+                let grouped = self.view.groups_by_path();
+                let display_label = if grouped {
+                    // Email and Settings stay in the account popover.
+                    use crate::features::cloud;
+                    let team = match self.sessions.read(cx).active_machine() {
+                        Machine::Cloud(project) => cloud::owner_of(&project, cx)
+                            .and_then(|org| {
+                                cloud::global_machines_read(cx)?
+                                    .machines()
+                                    .iter()
+                                    .find(|m| m.id == org && !m.is_default)
+                            })
+                            .map(|m| m.name.clone()),
+                        _ => None,
+                    };
+                    team.unwrap_or_else(|| tr("settings.space.personal").to_owned())
+                } else if email.is_empty() {
+                    tr("settings.sidebar.account").to_owned()
+                } else {
+                    email.clone()
                 };
-                let display_label =
-                    team.unwrap_or_else(|| tr("settings.space.personal").to_owned());
                 let avatar = div()
                     .size(px(metric::SIDEBAR_ICON_SLOT))
                     .flex_shrink_0()
@@ -1022,10 +1029,13 @@ impl AgentSidebar {
                     .debug_selector(|| "agent-sidebar-account".into())
                     .variant(RowVariant::Launcher)
                     .open(self.account_menu_open)
-                    .pl(px(8.))
-                    .gap(px(8.))
-                    .text_size(px(theme::ty().left.content - 0.5))
-                    .text_color(t.sidebar_text)
+                    .when(grouped, |button| {
+                        button
+                            .pl(px(8.))
+                            .gap(px(8.))
+                            .text_size(px(theme::ty().left.content - 0.5))
+                            .text_color(t.sidebar_text)
+                    })
                     .leading(avatar)
                     .label(display_label)
                     .child(
@@ -1626,7 +1636,14 @@ impl Render for AgentSidebar {
                 .state
                 .experimental
                 .workbench_template;
-            let skin = self.templates.read(cx).skin(choice.as_deref());
+            let next = self
+                .templates
+                .read(cx)
+                .resolve(&self.preferences.read(cx).state);
+            let skin = self
+                .templates
+                .read(cx)
+                .sidebar_skin(choice.as_deref(), &next);
             if !std::sync::Arc::ptr_eq(&self.card_skin, &skin) && self.renaming.is_none() {
                 self.layout_dirty |= self
                     .card_skin
@@ -1634,10 +1651,6 @@ impl Render for AgentSidebar {
                     != skin.layout(po_ui_templates::surface::Region::ChatCard);
                 self.card_skin = skin;
             }
-            let next = self
-                .templates
-                .read(cx)
-                .resolve(&self.preferences.read(cx).state);
             if !std::sync::Arc::ptr_eq(&self.view, &next) {
                 if let Some(old) = &self.view.artwork
                     && !next.artwork.as_ref().is_some_and(|art| std::sync::Arc::ptr_eq(art, old))

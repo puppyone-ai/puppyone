@@ -243,7 +243,14 @@ impl AgentSidebar {
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
                     let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
                     let name = catalog.device_label(dev);
-                    let identity = super::peer_identity(&dev.platform, &name);
+                    let identity = super::peer_identity(
+                        if self.view.groups_by_path() {
+                            &dev.platform
+                        } else {
+                            ""
+                        },
+                        &name,
+                    );
                     out.push(MachineDescriptor {
                         summary: Self::machine_summary(s, &machine),
                         machine,

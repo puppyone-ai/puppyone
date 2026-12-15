@@ -141,7 +141,14 @@ fn load_package(
         let file = format!("{name}.json");
         revision.track(root, format!("{id}/agent_sidebar/{file}"));
         let data = read(&sidebar, &file, MAX_BYTES)?;
-        let spec = package::decode(&data, builtin(&name).map(|v| &v.spec))
+        // A schema-1 partial override inherits the original grid. Otherwise
+        // a single height override would also opt into Default's presentation.
+        let base = if name == "computer_grid" && id != "default" {
+            Some(super::classic_grid())
+        } else {
+            builtin(&name).cloned()
+        };
+        let spec = package::decode(&data, base.as_ref().map(|v| &v.spec))
             .map_err(|e| format!("{file}: {e}"))?;
         let artwork = if spec.has_wallpaper() {
             if cover.is_none() {
@@ -272,18 +279,23 @@ pub(super) fn load_bundle(
                        preview_name: &str,
                        previous: Option<&Arc<super::Skin>>|
      -> Result<_, String> {
+        let reference = if id == "default" {
+            super::official()
+        } else {
+            super::skin::classic()
+        };
         let mut skin = super::Skin {
             program: program.clone(),
             activity: manifest
                 .activity
                 .map(Arc::new)
                 .or_else(|| super::official().activity.clone()),
-            layouts: super::official().layouts.clone(),
+            layouts: reference.layouts.clone(),
             panels: manifest.panels,
             ..Default::default()
         };
         for (region, layout) in manifest.templates {
-            skin.set_layout(region, layout)?;
+            skin.set_layout_from(&reference, region, layout)?;
         }
         for (area, digest) in manifest.images {
             let key = (area.clone(), digest.clone());

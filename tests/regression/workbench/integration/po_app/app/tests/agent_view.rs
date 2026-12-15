@@ -1613,6 +1613,14 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     use crate::features::terminal::{TerminalItem, TerminalView};
     use crate::platform::terminal::Terminal;
     let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = crate::features::settings::LeftSidebarLayout::ComputerGrid,
+                cx,
+            )
+        })
+    });
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1200.), px(760.)));
     cx.run_until_parked();
@@ -2296,6 +2304,14 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     use crate::features::cloud::account;
 
     let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = crate::features::settings::LeftSidebarLayout::ComputerGrid,
+                cx,
+            )
+        })
+    });
     // 1. Signed-out state: ADE sidebar renders the shared Sign in footer row
     //    and opens the shared CloudSignInDialog on click.
     let (broker, browser, control) = sign_in_fixture();
@@ -5419,6 +5435,37 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert_eq!(mark(&path).left() - mark(&home).left(), px(12.));
     assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
+
+    // A workbench without its own sidebar inherits the compact grid. Switching
+    // back restores Default's grouping without moving any saved sessions.
+    let switch = |cx: &mut VisualTestContext, choice: Option<&str>| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = choice.map(str::to_owned),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let tile = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap().size.width
+    };
+    let path_key: &'static str = Box::leak(format!("agent-sidebar-path-local-{path}").into_boxed_str());
+    let width = |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| {
+        s.panes.read(cx).explorer().width
+    });
+    assert_eq!((tile(cx), width(cx), crate::theme::ty().left.content), (px(36.), 290., 14.));
+    switch(cx, Some("custom"));
+    assert_eq!((tile(cx), width(cx), crate::theme::ty().left.content), (px(32.), 320., 13.));
+    assert!(cx.debug_bounds(path_key).is_none());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
+    switch(cx, None);
+    assert_eq!((tile(cx), width(cx), crate::theme::ty().left.content), (px(36.), 290., 14.));
+    assert!(cx.debug_bounds(path_key).is_some());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
 }
 
 #[gpui::test]
@@ -6063,6 +6110,13 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
             .height
     };
     assert_eq!(height(cx), px(40.));
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local")
+            .unwrap()
+            .size
+            .width,
+        px(32.)
+    );
     let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
     let list = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
     assert!(grid.top() >= list.bottom() - px(0.5));
@@ -6115,7 +6169,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     assert!(sessions.read_with(cx, |s, _| s.card_for_test("Keep this session").is_some()));
     std::fs::remove_dir_all(&package).unwrap();
     reload(cx);
-    assert_eq!(height(cx), px(44.));
+    assert_eq!(height(cx), px(32.));
     let grid = cx.debug_bounds("agent-sidebar-computer-grid").unwrap();
     assert!(grid.bottom() <= cx.debug_bounds("agent-sidebar-scroll-frame").unwrap().top());
 

@@ -11,7 +11,9 @@ mod default_panes;
 
 /// Pane width defaults & minimums shared between persisted preferences and layout.
 pub mod pane {
-    pub use super::default_panes::{DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH};
+    pub use super::default_panes::{
+        DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH,
+    };
     pub const MIN_EXPLORER_WIDTH: f32 = 220.;
     pub const MIN_RIGHT_SIDEBAR_WIDTH: f32 = 320.;
 }
@@ -370,10 +372,13 @@ impl Scale {
             Self::Large => &LARGE,
         }
     }
-    /// The machine title, conversation rows and transcript share the product
-    /// body scale. Secondary location labels sit one pixel below it.
+    /// The preset's table in the ADE View (see [`MEDIUM_AGENT`]).
     pub fn agent_metrics(self) -> &'static Metrics {
-        self.metrics()
+        match self {
+            Self::Small => &SMALL_AGENT,
+            Self::Medium => &MEDIUM_AGENT,
+            Self::Large => &LARGE_AGENT,
+        }
     }
     /// Re-scale a size authored against the Medium preset. Sizes that name a
     /// Medium UI/editor role follow that role's table entry; any other literal
@@ -406,6 +411,35 @@ impl Scale {
             .unwrap_or(medium + self.delta())
     }
 }
+
+/// The ADE View (`WorkspaceView::Agent`) sets its sidebar and conversation,
+/// which share the left role, a step under the product's table, as Codex's
+/// sidebar does: 13px text and 12px meta at Medium instead of 14 and 12.
+/// Every other role keeps the preset.
+const SMALL_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 12.,
+        meta: 11.,
+        line_height: 17.,
+    },
+    ..SMALL
+};
+const MEDIUM_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 13.,
+        meta: 12.,
+        line_height: 18.,
+    },
+    ..MEDIUM
+};
+const LARGE_AGENT: Metrics = Metrics {
+    left: SidebarType {
+        content: 15.,
+        meta: 13.,
+        line_height: 20.,
+    },
+    ..LARGE
+};
 
 #[cfg(test)]
 #[path = "../../../tests/regression/ui/unit/po_contracts/ui_preferences.rs"]

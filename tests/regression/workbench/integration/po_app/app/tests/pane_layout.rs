@@ -1,6 +1,5 @@
 //! The pane layout as the window hosts it: frames, motion, drags, stored layout, cached panes.
 use super::*;
-use crate::theme::pane::DEFAULT_EXPLORER_WIDTH as INITIAL;
 use core::prelude::v1::test;
 
 #[gpui::test]
@@ -38,7 +37,7 @@ fn a_closing_explorer_moves_without_rendering_its_rows_again(cx: &mut TestAppCon
     let explorer = explorer_of(&view, cx);
     let renders = |cx: &mut VisualTestContext| explorer.read_with(cx, |e, _| e.renders);
     let edge = |cx: &mut VisualTestContext| view.read_with(cx, |s, _| s.frame.layout.editor.x);
-    assert_eq!(edge(cx), INITIAL);
+    assert_eq!(edge(cx), 320.);
     // The toggle tells the Explorer once that it is closing…
     command(&view, cx, Command::ToggleExplorer);
     let closing = renders(cx);
@@ -52,7 +51,7 @@ fn a_closing_explorer_moves_without_rendering_its_rows_again(cx: &mut TestAppCon
         if x == 0. {
             break;
         }
-        assert!(x < INITIAL);
+        assert!(x < 320.);
         moving += 1;
     }
     assert_eq!(edge(cx), 0., "the frame closed");
@@ -88,10 +87,10 @@ fn dragging_the_explorer_edge_past_half_its_minimum_collapses_it(cx: &mut TestAp
         w.draw(cx).clear(cx);
     });
     let edge = view.read_with(cx, |s, _| s.frame.layout.editor.x);
-    assert_eq!(edge, INITIAL);
+    assert_eq!(edge, 320.);
     // The divider is the Explorer's last column; its lane runs 8px on.
     // Narrowing within range follows the pointer.
-    drag(&view, cx, (INITIAL + 2., 400.), &[(280., 400.)], true);
+    drag(&view, cx, (322., 400.), &[(280., 400.)], true);
     view.read_with(cx, |s, cx| {
         assert_eq!(
             (
@@ -196,7 +195,7 @@ fn a_collapse_preview_retreats_and_escape_rolls_back(cx: &mut TestAppContext) {
     drag(
         &view,
         cx,
-        (INITIAL + 2., 400.),
+        (322., 400.),
         &[(100., 400.), (134., 400.)],
         false,
     );
@@ -392,7 +391,7 @@ fn leaving_the_window_ends_a_drag_unstored(cx: &mut TestAppContext) {
         })
     };
     let before = stored(cx);
-    drag(&view, cx, (INITIAL + 2., 400.), &[(422., 400.)], false);
+    drag(&view, cx, (322., 400.), &[(422., 400.)], false);
     view.read_with(cx, |s, _| assert_eq!(s.frame.layout.editor.x, 420.));
     cx.deactivate_window();
     cx.update(|w, cx| {
@@ -400,7 +399,7 @@ fn leaving_the_window_ends_a_drag_unstored(cx: &mut TestAppContext) {
     });
     view.read_with(cx, |s, cx| {
         assert!(s.panes.read(cx).dragging().is_none());
-        assert_eq!(s.frame.layout.editor.x, INITIAL);
+        assert_eq!(s.frame.layout.editor.x, 320.);
     });
     cx.simulate_mouse_up(
         point(px(422.), px(400.)),
@@ -442,7 +441,7 @@ fn a_command_wins_over_a_drag_and_a_closed_explorer_has_no_edge(cx: &mut TestApp
         assert_eq!((panes.right().open, panes.right().width), (true, 560.));
     });
     command(&view, cx, Command::ToggleRightSidebar);
-    drag(&view, cx, (INITIAL + 2., 400.), &[(502., 400.)], true);
+    drag(&view, cx, (322., 400.), &[(502., 400.)], true);
     assert_eq!(stored(cx), (false, 500.));
     drag(&view, cx, (502., 400.), &[(60., 400.)], true);
     assert!(stored(cx).0);

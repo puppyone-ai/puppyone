@@ -180,6 +180,7 @@ impl Sessions {
             Machine::Remote(id) if self.remote_chat_folder(id, cx).is_none() => {
                 if let Some(catalog) = crate::features::hosts::current(cx)
                     && let Some(device) = catalog.other_device(id)
+                    && crate::ui::appearance::ActiveAppearance::palette(cx).group_by_path
                     && !catalog.reachable(device, cx)
                 {
                     return Some(ChatNotice::Offline {

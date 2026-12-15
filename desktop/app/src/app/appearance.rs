@@ -21,11 +21,12 @@ struct AppearanceInputs {
     pointer_cursors: bool,
     locale: String,
     workspace_view: WorkspaceView,
+    group_by_path: bool,
     /// A worn style may bring its own colours.
     style: (Option<String>, Option<String>),
 }
 impl AppearanceInputs {
-    fn of(p: &Preferences) -> Self {
+    fn of(p: &Preferences, group_by_path: bool) -> Self {
         Self {
             theme_mode: p.theme_mode,
             sub_theme_ids: p.sub_theme_ids.clone(),
@@ -34,6 +35,7 @@ impl AppearanceInputs {
             pointer_cursors: p.pointer_cursors,
             locale: p.locale.clone(),
             workspace_view: p.workspace_view,
+            group_by_path,
             style: (
                 p.experimental.workbench_template.clone(),
                 p.experimental
@@ -77,17 +79,30 @@ impl WindowPreferences {
         crate::file_bench::viewers::markdown::set_block_drag_enabled(
             p.experimental.markdown_block_drag,
         );
-        let appearance = self.appearance.changed(AppearanceInputs::of(&p)).is_some();
+        let grouped = crate::features::ui_templates::path_groups(&p, cx);
+        let appearance = self
+            .appearance
+            .changed(AppearanceInputs::of(&p, grouped))
+            .is_some();
         if appearance {
             self.apply(window, cx);
         }
-        // `useDesktopExplorerFrame`.
+        (appearance, self.pane_changes(grouped, &p))
+    }
+
+    pub fn pane_changes(&mut self, grouped: bool, p: &Preferences) -> Option<StoredPanes> {
         let stored = StoredPanes {
             explorer_collapsed: p.sidebar_collapsed,
-            explorer_width: p.explorer_width,
+            explorer_width: if grouped
+                && p.explorer_width == crate::theme::pane::DEFAULT_EXPLORER_WIDTH
+            {
+                crate::theme::pane::DEFAULT_AGENT_WIDTH
+            } else {
+                p.explorer_width
+            },
             right_width: p.right_sidebar_width,
         };
-        (appearance, self.panes.changed(stored).copied())
+        self.panes.changed(stored).copied()
     }
     /// Project persisted appearance/locale preferences onto the process-wide
     /// theme, type scale and catalog. `System` follows the window
@@ -122,6 +137,7 @@ impl WindowPreferences {
         crate::ui::appearance::Appearance::new(self.dark, &sub_theme, scale, p.pointer_cursors)
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
+            .with_path_groups(crate::features::ui_templates::path_groups(&p, cx))
             .apply(Some(window), cx);
         crate::features::ui_templates::sync_appearance(cx);
         let code = crate::localization::resolve_preference(

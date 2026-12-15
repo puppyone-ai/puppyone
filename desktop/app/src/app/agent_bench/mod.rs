@@ -3134,7 +3134,15 @@ pub(crate) fn compose(
 }
 
 impl AgentBenchHost for Entity<AgentBenchLauncher> {
-    fn pane_location(&self, tab: Id, cx: &App) -> Option<crate::features::agent_bench::PaneLocation> {
+    fn pane_location(
+        &self,
+        tab: Id,
+        cx: &App,
+    ) -> Option<crate::features::agent_bench::PaneLocation> {
+        use crate::ui::appearance::ActiveAppearance;
+        if !cx.palette().group_by_path {
+            return None;
+        }
         self.read(cx).location_for_tab(tab, cx)
     }
 

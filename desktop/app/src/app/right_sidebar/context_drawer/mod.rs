@@ -360,6 +360,11 @@ impl ContextDrawer {
             .as_ref()
             .and_then(|s| s.read(cx).context().workspace());
         let machine = &computer.label;
+        let sep = if cx.palette().group_by_path {
+            "›"
+        } else {
+            "/"
+        };
         match workspace {
             Some(WorkspaceTarget::Remote {
                 device_id,
@@ -369,7 +374,7 @@ impl ContextDrawer {
                     && let Some(device) = catalog.other_device(device_id)
                     && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
                 {
-                    let label = format!("{machine} › {}", device.path_label(folder));
+                    let label = format!("{machine} {sep} {}", device.path_label(folder));
                     let hint = catalog
                         .path_hint(device_id, folder_id)
                         .unwrap_or_else(|| label.clone());
@@ -386,7 +391,7 @@ impl ContextDrawer {
                         .map(|p| std::path::Path::new("~").join(p))
                         .unwrap_or_else(|_| path.clone());
                     return (
-                        format!("{machine} › {}", name.to_string_lossy()),
+                        format!("{machine} {sep} {}", name.to_string_lossy()),
                         hint.display().to_string(),
                     );
                 }
@@ -473,7 +478,9 @@ impl ContextDrawer {
                 .map(|(catalog, device)| catalog.device_label(device))
                 .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
             let identity = crate::app::agent_sidebar::peer_identity(
-                remote.map_or("", |(_, device)| device.platform.as_str()),
+                remote
+                    .filter(|_| cx.palette().group_by_path)
+                    .map_or("", |(_, device)| device.platform.as_str()),
                 &label,
             );
             return ResolvedComputer {

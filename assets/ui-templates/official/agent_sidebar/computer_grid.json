@@ -23,6 +23,7 @@
   "source": "selected_machine",
   "rows": "single_line",
   "machine_header": {
+    "group_by_path": true,
     "height_px": 44,
     "after_title": [
       "more"

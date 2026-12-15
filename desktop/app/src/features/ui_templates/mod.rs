@@ -36,6 +36,31 @@ pub(crate) struct SidebarView {
     pub artwork: Option<Arc<Artwork>>,
 }
 
+impl SidebarView {
+    pub(crate) fn groups_by_path(&self) -> bool {
+        self.machine_header
+            .as_ref()
+            .is_some_and(|h| h.group_by_path)
+    }
+}
+
+/// Existing packages that leave the sidebar to the host keep the classic
+/// grid. Do not inject the editable Default's new header into their layout.
+fn classic_grid() -> Arc<SidebarView> {
+    static GRID: LazyLock<Arc<SidebarView>> = LazyLock::new(|| {
+        let mut spec = builtin("computer_grid")
+            .expect("embedded grid")
+            .spec
+            .clone();
+        spec.machine_header = Some(Default::default());
+        Arc::new(SidebarView {
+            spec,
+            artwork: None,
+        })
+    });
+    GRID.clone()
+}
+
 impl std::ops::Deref for SidebarView {
     type Target = View;
     fn deref(&self) -> &View {
@@ -132,6 +157,18 @@ pub(crate) fn settled(cx: &App) -> bool {
     cx.try_global::<Handle>()
         .is_none_or(|h| h.0.read(cx).scanned)
 }
+/// Resolve the same sidebar spec as the native interpreter, including Studio
+/// previews and the embedded fallback before the packages have been scanned.
+pub(crate) fn path_groups(prefs: &Preferences, cx: &App) -> bool {
+    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
+        return false;
+    }
+    match cx.try_global::<Handle>() {
+        Some(h) => h.0.read(cx).resolve(prefs).groups_by_path(),
+        None => TemplateStore::default().resolve(prefs).groups_by_path(),
+    }
+}
+
 /// Files keeps its own appearance when an Agent style is selected.
 pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
     if prefs.workspace_view != super::settings::WorkspaceView::Agent {
@@ -225,10 +262,23 @@ impl TemplateStore {
         {
             return view.clone();
         }
-        builtin(official)
+        let builtin = builtin(official)
             .or_else(|| builtin("computer_grid"))
-            .expect("embedded grid")
-            .clone()
+            .expect("embedded grid");
+        if builtin.groups_by_path()
+            && (self.previewing_layout()
+                || exp
+                    .left_sidebar_template
+                    .as_ref()
+                    .is_some_and(|(package, _)| package != "default" && package != "official")
+                || !matches!(
+                    exp.workbench_template.as_deref(),
+                    None | Some("default" | "official")
+                ))
+        {
+            return classic_grid();
+        }
+        builtin.clone()
     }
     /// Existing preferences retain their labels and persisted values. New
     /// template ids choose the same sub-options by capability.

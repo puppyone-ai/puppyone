@@ -174,6 +174,15 @@ impl Shell {
     /// The window appearance or an installed Sub Theme changed.
     pub(in crate::app) fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.prefs.apply(window, cx);
+        // A hot-reloaded sidebar or Studio preview can change the initial
+        // geometry without writing anything to preferences.
+        if !self.file_mode() && self.prefs.store.read(cx).loaded {
+            let prefs = self.prefs.store.read(cx).state.clone();
+            let grouped = crate::features::ui_templates::path_groups(&prefs, cx);
+            if let Some(stored) = self.prefs.pane_changes(grouped, &prefs) {
+                self.panes.update(cx, |p, cx| p.restore(stored, cx));
+            }
+        }
         self.gate_editors(window, cx);
     }
     /// The Header card or menu that is open: one at a time.

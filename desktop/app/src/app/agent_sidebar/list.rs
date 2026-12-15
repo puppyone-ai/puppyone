@@ -649,7 +649,7 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
-            .when(self.layout.mode.source == Source::SelectedMachine, |d| {
+            .when(self.view.groups_by_path(), |d| {
                 d.h(px(SUBHEADING_HEIGHT))
                     .pl(px(8.))
                     .text_size(px(theme::ty().left.content - 1.))
@@ -2451,7 +2451,7 @@ impl AgentSidebar {
                 frame,
                 indent,
             } => {
-                let flat = self.layout.mode.source == Source::SelectedMachine;
+                let flat = self.view.groups_by_path();
                 h_pad(div())
                     .when(flat, |d| d.px(px(8.)).pt(px(8.)))
                     .child(div().w_full().min_w_0().pl(px(*indent)).child(
@@ -2472,12 +2472,13 @@ impl AgentSidebar {
                 .text_color(t.muted)
                 .child(div().min_w_0().truncate().child(status.clone()))
                 .into_any_element(),
-            SidebarRowKind::PathHeading(path) => div()
-                .w_full()
-                .min_w_0()
-                .px(px(8.))
-                .child(self.path_heading(path, s, t, cx))
-                .into_any_element(),
+            SidebarRowKind::PathHeading(path) => (if self.view.groups_by_path() {
+                div().w_full().min_w_0().px(px(8.))
+            } else {
+                h_pad(div())
+            })
+            .child(self.path_heading(path, s, t, cx))
+            .into_any_element(),
             SidebarRowKind::ChatsHeading {
                 machine,
                 key,
@@ -2512,7 +2513,7 @@ impl AgentSidebar {
                     return div().into_any_element();
                 };
                 // Indent content inside the selection, keeping every highlight aligned.
-                let inset = (self.layout.mode.source == Source::SelectedMachine
+                let inset = (self.view.groups_by_path()
                     && matches!(style, CardRowStyle::Standard)
                     && self.card_template().is_none())
                 .then_some(*indent);
@@ -2565,7 +2566,7 @@ impl AgentSidebar {
                 key,
                 indent,
             } => h_pad(div())
-                .when(self.layout.mode.source == Source::SelectedMachine, |d| {
+                .when(self.view.groups_by_path(), |d| {
                     d.pl(px(16. - metric::SIDEBAR_ROW_CONTENT_LEFT))
                 })
                 .child(

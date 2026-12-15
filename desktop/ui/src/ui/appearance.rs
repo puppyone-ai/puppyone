@@ -54,11 +54,16 @@ impl Appearance {
         self.palette = theme::pack_theme(&self.pack, self.dark).with_agent_stage(enabled);
         self
     }
+    pub fn with_path_groups(mut self, enabled: bool) -> Self {
+        self.palette.group_by_path = self.agent_stage && enabled;
+        self
+    }
     /// The same appearance in another colour mode.
     pub fn with_dark(&self, dark: bool) -> Self {
         Self::new(dark, &self.pack, self.scale, self.pointer_cursors)
             .with_fonts(self.fonts.clone())
             .with_agent_stage(self.agent_stage)
+            .with_path_groups(self.palette.group_by_path)
     }
     /// Install as the active appearance. Returns whether anything changed;
     /// windows refresh on their next frame.
@@ -71,6 +76,7 @@ impl Appearance {
                 current.pointer_cursors,
                 &current.fonts,
                 current.agent_stage,
+                current.palette.group_by_path,
             ) != (
                 self.dark,
                 &self.pack,
@@ -78,10 +84,12 @@ impl Appearance {
                 self.pointer_cursors,
                 &self.fonts,
                 self.agent_stage,
+                self.palette.group_by_path,
             )
         });
         theme::set_scale(self.scale);
-        theme::set_agent_stage(self.agent_stage);
+        // Other Agent layouts keep their original compact typography.
+        theme::set_compact_agent_type(self.agent_stage && !self.palette.group_by_path);
         theme::set_pack(&self.pack);
         theme::set_pointer_cursors(self.pointer_cursors);
         theme::sync_kit(self.dark, window, cx);

@@ -49,12 +49,14 @@ impl Frame {
             && root.action.is_none()
             && root.style == ui::row().size_full().bg(input.canvas).style
             && (!input.sidebar
-                || columns.next()
-                    == Some(
-                        &ui::Kind::Sidebar
-                            .view()
-                            .resizable(ui::official::panes::DEFAULT_EXPLORER_WIDTH),
-                    ))
+                || columns.next().is_some_and(|node| {
+                    [
+                        ui::official::panes::DEFAULT_AGENT_WIDTH,
+                        ui::official::panes::DEFAULT_EXPLORER_WIDTH,
+                    ]
+                    .into_iter()
+                    .any(|width| node == &ui::Kind::Sidebar.view().resizable(width))
+                }))
             && columns.next() == Some(&ui::Kind::Workbench.view().flex_1())
             && (!input.drawer
                 || columns.next()
