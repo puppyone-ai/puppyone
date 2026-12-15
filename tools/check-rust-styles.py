@@ -39,6 +39,14 @@ def main():
             checked.write_bytes(official)
         if checked.read_bytes() != official:
             raise SystemExit("Official's exported workbench is stale")
+        # The native startup fallback embeds each sidebar separately. Export
+        # those from the same snapshot, including the machine header metrics.
+        for name, view in json.loads(official)["sidebar"].items():
+            path = BUILTINS / "official/agent_sidebar" / f"{name}.json"
+            if not path.exists() or json.loads(path.read_bytes()) != view:
+                if not args.write:
+                    raise SystemExit(f"Official's exported sidebar is stale: {name}")
+                path.write_text(json.dumps(view, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         presets = BUILTINS / "presets"
         for source in sorted(STYLES.iterdir()):
             if source.is_dir() and not (source / "main.rs").exists():

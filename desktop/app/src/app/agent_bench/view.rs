@@ -716,14 +716,7 @@ impl AgentBenchLauncher {
         // it, never shrinks it.
         let heading_size = m.ui.display;
         let heading_line = (heading_size * 1.25).round();
-        let place_parts = self.place_trigger_and_menu(
-            slot,
-            group,
-            tab,
-            context.root.as_deref(),
-            context.ade_view,
-            cx,
-        );
+        let place_parts = self.place_trigger_and_menu(slot, &context, cx);
         let place_mode = place_parts.is_some();
         let heading_text = if place_mode {
             tr("puppytwo.launcher.title")

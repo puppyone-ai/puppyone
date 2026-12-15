@@ -88,8 +88,9 @@ impl Appearance {
             )
         });
         theme::set_scale(self.scale);
-        // Other Agent layouts keep their original compact typography.
-        theme::set_compact_agent_type(self.agent_stage && !self.palette.group_by_path);
+        // Every Agent layout, the Default one included, keeps the ADE View's
+        // compact type table (0.6.0).
+        theme::set_compact_agent_type(self.agent_stage);
         theme::set_pack(&self.pack);
         theme::set_pointer_cursors(self.pointer_cursors);
         theme::sync_kit(self.dark, window, cx);
