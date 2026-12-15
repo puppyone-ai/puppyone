@@ -50,7 +50,7 @@ def check(binary, output, profile):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=False, mode='dark'):
+    def capture(name, style=None, failure=None, mode='dark'):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
@@ -60,8 +60,9 @@ def check(binary, output, profile):
         args = [binary] + (['--capture-trusted-ui', style] if style else [])
         run = subprocess.run(args, cwd=profile, env=env, capture_output=True, timeout=240)
         if failure:
-            if run.returncode != 1 or png.exists():
-                raise RuntimeError(f'{name} was not rejected cleanly ({run.returncode})')
+            diagnostic = run.stderr.decode(errors='replace')
+            if run.returncode != 1 or png.exists() or failure not in diagnostic:
+                raise RuntimeError(f'{name} failed unexpectedly ({run.returncode}) {diagnostic[-1200:]}')
         else:
             if run.returncode or not png.is_file():
                 raise RuntimeError(f'{name} failed ({run.returncode})\n{run.stderr.decode(errors="replace")[-1800:]}')
@@ -80,15 +81,18 @@ def check(binary, output, profile):
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
     entry.write_text('compile_error!("intentional syntax error");')
-    capture('compile-failure', 'my-style', failure=True)
+    capture('compile-failure', 'my-style', failure='intentional syntax error')
     entry.write_text(EXIT)
-    capture('child-exit', 'my-style', failure=True)
+    capture('child-exit', 'my-style', failure='23')
     entry.unlink()
     (draft / 'chat').mkdir()
     (draft / 'chat/user_message.rs').write_text(BUBBLE)
     capture('single-bubble', 'my-style', mode='light')
+    (draft / 'theme.rs').write_text("pub fn theme( {")
+    capture('parse-error', 'my-style', failure='theme.rs')
+    (draft / 'theme.rs').unlink()
     (draft / 'Cargo.toml').touch()
-    capture('cargo-file-rejected', 'my-style', failure=True)
+    capture('cargo-file-rejected', 'my-style', failure='unsupported template entry')
     capture('bundled-reference-as-source', 'board')
     capture('official-after-restart')
     if list((appearance / 'ui-templates').rglob('*.json')) != [spoof] or not spoof.read_text().startswith('invalid'):

@@ -517,3 +517,18 @@ pub fn developer_command(
     let cmd = process::command(exe);
     Ok(cmd)
 }
+
+/// Parse only the staged source, with the same bounded child I/O as rustc.
+/// This invocation cannot load a style or start a window.
+pub fn native_registration(stage: &Path, id: &str, cancel: &AtomicBool) -> Result<String, String> {
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let output = process::run_clean(
+        &exe,
+        &["--inspect-native-ui", id],
+        stage,
+        Duration::from_secs(20),
+        cancel,
+        &[],
+    )?;
+    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+}

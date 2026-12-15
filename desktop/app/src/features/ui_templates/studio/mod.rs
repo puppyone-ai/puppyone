@@ -1,6 +1,7 @@
 //! Local authoring is started explicitly, never by the package watcher.
 //! Every session launches independent GPUI windows. The official catalog stays intact.
 mod developer;
+pub(crate) use developer::inspect_native;
 #[cfg(all(test, feature = "native-probes"))]
 #[path = "../../../../../../tests/regression/ui/native/po_app/ui_templates/studio/e2e_native_tests.rs"]
 mod e2e_native_tests;

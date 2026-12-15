@@ -18,6 +18,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools/release'))
 import bundle
+import native_ui
 if args.kit_preview_root and (args.qa_root or args.preview_root):
     parser.error('--kit-preview-root cannot replace an existing QA/continuous preview')
 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 -]{0,63}', args.kit_preview_name):
@@ -71,6 +72,7 @@ def package(path, name, identifier, environment=None):
         'CFBundleName': name, 'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': version,
         'NSHighResolutionCapable': True}, environment)
+    native_ui.stage(root / 'target', {}, path / 'Contents/Resources', skip_build=path != app)
 
 
 if kit_root:

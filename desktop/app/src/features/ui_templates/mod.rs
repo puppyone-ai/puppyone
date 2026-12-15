@@ -35,6 +35,7 @@ mod studio;
 pub(crate) use studio::Status as AuthorStatus;
 #[cfg(feature = "dev-capture")]
 pub(crate) use studio::capture_native;
+pub(crate) use studio::inspect_native;
 #[cfg(test)]
 mod watch;
 

@@ -69,6 +69,20 @@ pub(crate) fn run() {
         built_at: option_env!("PUPPYONE_BUILD_TIME"),
         source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
     });
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--inspect-native-ui")
+    {
+        let id = std::env::args().nth(2).unwrap_or_default();
+        match features::ui_templates::inspect_native(&id) {
+            Ok(source) => po_platform::outputln!("{source}"),
+            Err(error) => {
+                po_platform::diagnosticln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     #[cfg(feature = "dev-capture")]
     if std::env::args().nth(1).as_deref() == Some("--capture-trusted-ui") {
         if let Err(error) =

@@ -90,7 +90,20 @@ impl Window {
     }
 }
 
-fn snapshot(folder: &Workspace, stage: &Path, before: blake3::Hash) -> Result<bool, String> {
+/// Internal, read-only command. It only prints Rust module declarations.
+pub(crate) fn inspect_native(id: &str) -> Result<String, String> {
+    if !super::distribution::valid(id) {
+        return Err("Invalid local style name".into());
+    }
+    style_source::generate(Path::new("style"), id)
+}
+
+fn snapshot(
+    folder: &Workspace,
+    stage: &Path,
+    before: blake3::Hash,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
     let source = folder.source();
     let destination = stage.join("style");
     fs::create_dir(&destination).map_err(err)?;
@@ -107,14 +120,9 @@ fn snapshot(folder: &Workspace, stage: &Path, before: blake3::Hash) -> Result<bo
     if hash.finalize() != before {
         return Ok(false);
     }
-    // Parse Rust signatures on a separate stack, outside GPUI.
-    let id = folder.id.clone();
-    let code = std::thread::Builder::new()
-        .stack_size(32 * 1024 * 1024)
-        .spawn(move || style_source::generate(&destination, &id))
-        .map_err(err)?
-        .join()
-        .map_err(|_| "Invalid entry signature")??;
+    // Parsing is fallible, including stack exhaustion in a deeply nested
+    // Rust file. Let a short-lived process read just the captured inputs.
+    let code = template_tools::native_registration(stage, &folder.id, cancel)?;
     fs::write(
         stage.join("entry.rs"),
         format!("{code}\nfn main(){{puppyone_desktop::launch(style())}}\n"),
@@ -140,7 +148,7 @@ pub(super) fn start(
 ) -> Result<Option<Window>, String> {
     let temp = tempfile::tempdir_in(&folder.cache).map_err(err)?;
     let stage = temp.path();
-    if !snapshot(folder, stage, before)? {
+    if !snapshot(folder, stage, before, cancel)? {
         return Ok(None);
     }
     let exe = template_tools::native_window(&folder.cache, kit, stage, cancel)?;
