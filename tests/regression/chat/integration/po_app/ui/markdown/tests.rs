@@ -506,6 +506,21 @@ fn inline_prose_chips_carry_icons_tooltips_and_clean_copy_text() {
     assert_eq!(out.chips[1].icon_name, "globe-2");
     assert_eq!(out.chips[1].tooltip, "http://localhost:3000/chat");
     assert!(out.chips[1].is_web);
+    // A named file reads as one link: exactly its name, at the sentence's own
+    // weight, with no icon slot or padding around it.
+    assert_eq!(&out.text[out.chips[0].range.clone()], "table.rs:230");
+    assert_eq!(&out.text[out.chips[1].range.clone()], "本地预览");
+    let chip_run = out
+        .runs
+        .iter()
+        .scan(0, |at, run| {
+            let start = *at;
+            *at += run.len;
+            Some((start..*at, run))
+        })
+        .find(|(range, _)| *range == out.chips[0].range)
+        .expect("one run for the chip");
+    assert_eq!(chip_run.1.font.weight, FontWeight::NORMAL);
     // Copying strips reserved icon spacers cleanly.
     let copied = crate::ui::rich_text::strip_inline_spacers(&out.text);
     assert!(

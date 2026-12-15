@@ -2,7 +2,9 @@
 //! empty-preview placeholder for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
 use crate::{
-    app::right_sidebar::files_browser::{collapse_breadcrumbs, path_breadcrumbs, selector_path},
+    app::right_sidebar::files_browser::{
+        collapse_breadcrumbs, path_breadcrumbs, root_crumb_mark, selector_path,
+    },
     localization::t as tr,
     theme::{self, metric},
     ui::{
@@ -81,6 +83,7 @@ impl ContextDrawer {
             );
 
         let root_name = self.files_browser.read(cx).root_display_name(cx);
+        let quiet_root = self.files_browser.read(cx).root_repeats_header(cx);
         let crumbs = path_breadcrumbs(&relative);
         let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
 
@@ -195,9 +198,11 @@ impl ContextDrawer {
             } else {
                 ElementId::NamedInteger("context-preview-crumb".into(), idx as u64)
             };
+            let house = is_root && quiet_root;
             let mut seg = div()
                 .id(id)
                 .debug_selector(move || selector.clone())
+                .when(house, |d| d.group("context-preview-crumb-root"))
                 .min_w(px(22.))
                 .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
                 .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
@@ -225,7 +230,11 @@ impl ContextDrawer {
                         cx.emit(ContextDrawerEvent::OpenFiles);
                     }));
             }
-            trail = trail.child(seg.child(label));
+            trail = trail.child(seg.child(if house {
+                root_crumb_mark("context-preview-crumb-root", label, t.muted, t.text)
+            } else {
+                label.into_any_element()
+            }));
         }
 
         let skin = self.files_browser.read(cx).skin.clone();

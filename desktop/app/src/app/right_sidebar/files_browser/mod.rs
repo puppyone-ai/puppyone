@@ -38,11 +38,39 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::base::v_flex;
+use gpui_kit::{base::v_flex, component::Sizable as _};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+/// The root crumb when its name is already shown above it
+/// ([`FilesBrowser::root_repeats_header`]): a quiet house that still names
+/// the root in its tooltip and to assistive technology.
+pub(super) fn root_crumb_mark(
+    group: &'static str,
+    name: String,
+    ink: Rgba,
+    hover_ink: Rgba,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{group}-mark")))
+        .debug_selector(move || format!("{group}-mark"))
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(18.))
+        .aria_label(name.clone())
+        .tooltip(crate::ui::components::tooltip(name))
+        .child(
+            crate::ui::components::Icon::product(crate::ui::components::ProductIcon::Home)
+                .with_size(px(14.))
+                .stroke(1.5)
+                .color(ink)
+                .group_hover_color(group, hover_ink),
+        )
+        .into_any_element()
+}
 
 /// Preference slice rendered by [`FilesBrowser`]: writes to unrelated
 /// preferences (window geometry, editor settings, etc.) never re-render it.
@@ -311,19 +339,33 @@ impl FilesBrowser {
     }
 
     fn root_name(&self, cx: &App) -> String {
+        self.named_root(cx)
+            .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
+    }
+
+    /// The project or folder the root is, when it has a name of its own.
+    fn named_root(&self, cx: &App) -> Option<String> {
         let session = self.session.read(cx);
         if let Some(name) = session
             .switching_target()
             .or_else(|| session.preview_target())
             .and_then(|t| t.display_name())
         {
-            return name;
+            return Some(name);
         }
         session
             .workspace()
             .map(|ws| ws.name().to_owned())
             .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
+    }
+
+    /// Whether the root crumb would repeat a name the drawer already shows
+    /// above it: a Cloud Computer is named after its project, and with no
+    /// project open the root is only "Files", its tab's name. Such a root
+    /// reads as a house instead (`root_crumb_mark`).
+    pub fn root_repeats_header(&self, cx: &App) -> bool {
+        self.named_root(cx)
+            .is_none_or(|name| name == self.resolve_machine_label(cx))
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {

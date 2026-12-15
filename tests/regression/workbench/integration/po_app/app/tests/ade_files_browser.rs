@@ -100,6 +100,10 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     assert!(cx.debug_bounds("ade-files-nav-forward").is_some());
     assert!(cx.debug_bounds("ade-files-crumbs").is_some());
     assert!(cx.debug_bounds("ade-files-crumb:root").is_some());
+    assert!(
+        cx.debug_bounds("ade-files-crumb-root-mark").is_none(),
+        "an open folder's root crumb keeps its own name"
+    );
     assert!(cx.debug_bounds("ade-files-grid").is_some());
     assert!(
         cx.debug_bounds("ade-files-pathbar").is_none(),
@@ -347,6 +351,39 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     });
     assert!(cx.debug_bounds("ade-files-item:README.md").is_some());
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_none());
+}
+
+/// The root crumb never repeats a name the drawer already shows above it.
+/// With no project open the root is only "Files", the tab's own name, so it
+/// reads as a quiet house: still the way home, and still named in its
+/// tooltip.
+#[gpui::test]
+fn the_root_crumb_never_repeats_the_drawer_header(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+    command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+
+    assert!(view.read_with(cx, |s, cx| s.workspace_root(cx).is_none()));
+    let crumb = cx
+        .debug_bounds("ade-files-crumb:root")
+        .expect("the root crumb is still there, the way home");
+    let mark = cx
+        .debug_bounds("ade-files-crumb-root-mark")
+        .expect("a root named only \"Files\" reads as a house");
+    assert!(
+        mark.size.width < px(24.) && crumb.size.width < px(30.),
+        "only the house, no repeated name: {mark:?} in {crumb:?}"
+    );
 }
 
 #[gpui::test]

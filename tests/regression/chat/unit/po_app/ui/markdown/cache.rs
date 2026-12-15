@@ -7,6 +7,20 @@ use gpui::{Font, Rgba};
 use std::cell::Cell;
 use std::sync::Arc;
 
+/// Chat code keeps 60% of each syntax colour and takes the rest from its
+/// own ink, so no token shouts; comments, already quiet, keep theirs.
+#[test]
+fn chat_code_softens_syntax_colours_toward_its_ink() {
+    use crate::file_bench::viewers::code::highlight::SyntaxColors;
+    let palette = SyntaxColors::resolve(false, crate::theme::scale());
+    let ink = crate::theme::pack_theme("default.neutral", false).text;
+    let soft = super::soften_syntax(palette.clone(), ink);
+    let expected = crate::theme::mix(palette.keyword, ink, super::CHAT_SYNTAX_STRENGTH);
+    assert_eq!(soft.keyword, expected);
+    assert_ne!(soft.keyword, palette.keyword);
+    assert_eq!(soft.comment, palette.comment);
+}
+
 #[test]
 fn bounded_lru_evicts_oldest_entries_without_clearing_hot_keys() {
     let mut lru = BoundedLru::new(4);

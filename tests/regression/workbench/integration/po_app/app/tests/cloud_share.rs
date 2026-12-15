@@ -593,7 +593,7 @@ fn signing_out_ends_the_agents_dialog_and_its_seat(cx: &mut TestAppContext) {
 }
 
 /// C-10.1/10.2: in Cloud the right sidebar's workbench is the hosted Agent —
-/// one Puppyone Agent recipe, no local discovery or shell — and opening it
+/// one PuppyOne Agent recipe, no local discovery or shell — and opening it
 /// sends nothing; back in the folder the local workbench returns.
 #[gpui::test]
 fn the_hosted_project_gets_the_cloud_agent_workbench_and_this_mac_gets_its_own(

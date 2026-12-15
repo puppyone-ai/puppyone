@@ -143,7 +143,7 @@ impl FilesBrowser {
         });
     }
 
-    fn resolve_machine_label(&self, cx: &App) -> String {
+    pub(super) fn resolve_machine_label(&self, cx: &App) -> String {
         let mut cloud_entries: Vec<(String, String)> = self
             .cloud_catalog
             .as_ref()
@@ -347,6 +347,7 @@ impl FilesBrowser {
             self.nav.breadcrumbs()
         };
         let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
+        let quiet_root = self.root_repeats_header(cx);
 
         let mut trail = h_flex()
             .id("ade-files-crumbs")
@@ -457,10 +458,17 @@ impl FilesBrowser {
             } else {
                 ElementId::NamedInteger("ade-files-crumb".into(), idx as u64)
             };
+            let house = is_root && quiet_root;
+            let content = if house {
+                super::root_crumb_mark("ade-files-crumb-root", label, t.muted, t.text)
+            } else {
+                label.into_any_element()
+            };
             trail = trail.child(
                 div()
                     .id(id)
                     .debug_selector(move || selector.clone())
+                    .when(house, |d| d.group("ade-files-crumb-root"))
                     .min_w(px(22.))
                     .when(is_here, |d| d.flex_shrink_0().max_w(px(160.)))
                     .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
@@ -481,7 +489,7 @@ impl FilesBrowser {
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.navigate_to(path.clone(), cx);
                     }))
-                    .child(label),
+                    .child(content),
             );
         }
 

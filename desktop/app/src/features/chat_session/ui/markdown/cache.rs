@@ -420,6 +420,28 @@ pub(super) fn cached_table_maxima(
     measured
 }
 
+/// How much of each syntax colour chat code keeps; the rest is the code's own
+/// ink. Code in a reply reads as quoted text first, so no single token (a
+/// purple `python3`) shouts. Comments are already quiet and keep theirs.
+const CHAT_SYNTAX_STRENGTH: f32 = 0.6;
+
+fn soften_syntax(c: SyntaxColors, ink: Rgba) -> SyntaxColors {
+    let ink = Rgba { a: 1., ..ink };
+    let soft = |x: Rgba| crate::theme::mix(x, ink, CHAT_SYNTAX_STRENGTH);
+    SyntaxColors {
+        keyword: soft(c.keyword),
+        string: soft(c.string),
+        constant: soft(c.constant),
+        special: soft(c.special),
+        type_name: soft(c.type_name),
+        function: soft(c.function),
+        property: soft(c.property),
+        operator: soft(c.operator),
+        meta: soft(c.meta),
+        ..c
+    }
+}
+
 /// Prepares and caches tab-expanded source text and syntax-highlighted
 /// `TextRun`s for a fenced code block. When `ephemeral` is true (an open
 /// streaming code block in `tail`), uses a 1-slot streaming buffer and skips
@@ -433,7 +455,7 @@ pub(super) fn cached_prepared_code(
     dark: bool,
     ephemeral: bool,
 ) -> PreparedCode {
-    let colors = SyntaxColors::resolve(dark, crate::theme::scale());
+    let colors = soften_syntax(SyntaxColors::resolve(dark, crate::theme::scale()), base_ink);
     let mut hasher = blake3::Hasher::new();
     hasher.update(language.as_bytes());
     hasher.update(&[0]);

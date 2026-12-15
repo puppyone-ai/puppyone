@@ -13,7 +13,6 @@ use super::{
 };
 use crate::{theme, theme::Theme, ui::rich_text::RichText};
 use gpui::{prelude::*, *};
-use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 pub(super) const ITEM_MARGIN: f32 = 0.22;
@@ -355,27 +354,23 @@ pub(super) fn rich(
         .iter()
         .enumerate()
         .map(|(idx, meta)| {
-            let chip_alpha = alpha_for_range(&meta.range, &fade_segments);
-            let icon = crate::ui::components::Icon::new(meta.icon_name)
-                .with_size(px(12.5))
-                .stroke(1.8)
-                .color(scale_rgba_alpha(link_ink, chip_alpha))
-                .into_any_element();
             let tip = super::chips::format_chip_tooltip(&meta.tooltip, meta.is_web);
             let anchor = div()
                 .id(SharedString::from(format!("{}:{path}:ctip:{idx}", cx.key)))
                 .size_full()
                 .tooltip(crate::ui::components::tooltip(tip))
                 .into_any_element();
+            // One decoration only: the link ink of its text. No resting fill
+            // or icon; the pointer still brings a wash and an underline.
             crate::ui::rich_text::RichTextChip {
                 range: meta.range.clone(),
-                bg: scale_rgba_alpha(a.code_surface, chip_alpha),
+                bg: transparent,
                 hover_bg: chip_hover_bg,
                 border: transparent,
                 hover_border: transparent,
                 hover_underline: chip_hover_underline,
-                icon_slot_width: size * 1.55,
-                icon: Some(icon),
+                icon_slot_width: 0.,
+                icon: None,
                 tooltip_anchor: Some(anchor),
             }
         })
