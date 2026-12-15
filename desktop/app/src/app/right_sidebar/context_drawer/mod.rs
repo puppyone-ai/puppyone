@@ -420,14 +420,10 @@ impl ContextDrawer {
         if let Some(sessions) = &sessions_entity
             && let Machine::Remote(device) = sessions.read(cx).active_machine()
         {
-            let remote = crate::features::hosts::current(cx).and_then(|catalog| {
-                catalog
-                    .others()
-                    .find(|d| d.id.eq_ignore_ascii_case(&device))
-            });
+            let remote = crate::features::hosts::current(cx)
+                .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
             let label = remote
-                .map(|d| d.name.clone())
-                .filter(|s| !s.trim().is_empty())
+                .map(|(catalog, device)| catalog.device_label(device))
                 .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
             let mut identity = ComputerIdentity::local_default();
             identity.name = Some(label.clone());
@@ -436,7 +432,7 @@ impl ContextDrawer {
                 label,
                 identity,
                 busy: false,
-                running: remote.is_some_and(|d| d.online),
+                running: remote.is_some_and(|(_, d)| d.online),
                 hosted: false,
                 can_delete: false,
                 workspace_label,

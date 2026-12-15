@@ -58,6 +58,7 @@ mod list;
 mod model;
 mod motion;
 mod rail;
+mod remote_projects;
 mod renderer;
 mod strategies;
 mod template_labels;
@@ -82,6 +83,14 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
     DeleteCloudMachine { project_id: String, name: String },
+    /// A project selection is bound to this window and login, including
+    /// clicks delivered after the picker has disappeared.
+    OpenRemoteProject {
+        device: String,
+        folder: String,
+        authority: String,
+        generation: u64,
+    },
     /// Restore the chosen computer and open the requested drawer surface.
     InspectComputer {
         machine: Machine,
@@ -1308,26 +1317,9 @@ impl AgentSidebar {
                     .read(cx)
                     .remote_chat_folder(device_id, cx)
                     .is_some();
-                let files_id = device_id.clone();
                 let mute_id = device_id.clone();
-                let weak_files = this.clone();
                 let weak_mute = this.clone();
-                menu = menu.item(
-                    MenuItem::new(tr("puppytwo.computer.openFiles"))
-                        .selector("agent-sidebar-inspect-remote-files")
-                        .icon("folder")
-                        .on_click(move |_, cx| {
-                            let id = files_id.clone();
-                            let _ = weak_files.update(cx, |s, cx| {
-                                s.menu = None;
-                                cx.emit(AgentSidebarEvent::InspectComputer {
-                                    machine: Machine::Remote(id),
-                                    surface: InspectComputerSurface::Files,
-                                });
-                                cx.notify();
-                            });
-                        }),
-                );
+                menu = self.project_menu(menu, device_id, s, cx)?;
                 if can_chat {
                     menu = menu.item(
                         MenuItem::new(tr("puppytwo.sidebar.newChat"))

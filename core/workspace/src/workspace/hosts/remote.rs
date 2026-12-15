@@ -88,6 +88,24 @@ impl Device {
         self.state == "paused"
     }
 
+    /// Only active, readable projects belong in the computer picker.
+    pub fn readable_projects(&self) -> impl Iterator<Item = &Folder> {
+        self.folders.iter().filter(|f| {
+            self.online && self.state == "active" && f.state == "active" && f.access().read
+        })
+    }
+
+    /// Navigation has no implicit preference for a more powerful grant. Once
+    /// remembered, a missing project requires another explicit user choice.
+    pub fn entry_project(&self, remembered: Option<&str>) -> Option<&Folder> {
+        if let Some(id) = remembered {
+            return self.resolve_folder(Some(id), Capability::Read);
+        }
+        let mut projects = self.readable_projects();
+        let only = projects.next()?;
+        projects.next().is_none().then_some(only)
+    }
+
     /// Resolve once for the file tree, tools and Agent. Explicit requests never
     /// drift to a sibling folder when an earlier grant disappears.
     pub fn resolve_folder(&self, requested: Option<&str>, need: Capability) -> Option<&Folder> {

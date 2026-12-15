@@ -685,6 +685,40 @@ fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut TestAppContext) {
+    use crate::workspace::hosts::registry::Execution;
+    let sandbox = crate::workspace::hosts::exec::Mechanism::Seatbelt("unused-sandbox".into());
+    let (view, cx, here) = host_here(cx, &["notes"], Some(sandbox));
+    let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap().join("notes");
+    view.update_in(cx, |s, w, cx| {
+        s.cloud.update(cx, |c, cx| c.request_device_sharing(root.clone(), w, cx))
+    });
+    settle_cloud(&view, cx, "host", &|_, cx| {
+        crate::features::hosts::read_link(cx).is_some_and(|l| l.status.is_some())
+    });
+    view.update(cx, |s, cx| {
+        s.cloud.update(cx, |c, cx| {
+            c.sharing_set(true, Execution::default(), cx);
+            c.sharing_press("share", cx);
+            c.sharing_press("allow", cx);
+        });
+    });
+    settle_cloud(&view, cx, "permissions for the new share", &|s, cx| {
+        s.cloud.read(cx).sharing_state() == Some((false, None))
+            && crate::features::hosts::read_link(cx)
+                .and_then(|l| l.status.as_ref()?.folders.first())
+                .is_some_and(|f| f.root_path == root && f.writable && f.execution == Execution::default())
+    });
+    view.update(cx, |s, cx| {
+        s.cloud.update(cx, |c, cx| {
+            c.sharing_set(true, Execution { agent: true, ..Default::default() }, cx);
+            assert!(c.sharing_state().unwrap().0, "execution requires a separate confirmation");
+        })
+    });
+    assert!(!here.asked.lock().unwrap().iter().any(|r| r.starts_with("PATCH ")));
+}
+
+#[gpui::test]
 fn a_file_only_host_refuses_terminal_access_without_closing_the_dialog(cx: &mut TestAppContext) {
     check_sharing(cx, None);
 }

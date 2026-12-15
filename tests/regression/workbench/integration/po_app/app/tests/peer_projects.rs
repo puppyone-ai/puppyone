@@ -1,0 +1,354 @@
+//! Three independent Host endpoints. Each window selects the other two from
+//! the real sidebar. Both channels cross the same in-memory gateway and SSH.
+use super::*;
+use crate::agent::contract::session_port::{
+    DurableRun, DurableRunState, InputPart, MachineCapabilities, SessionPortError, SubmitTurn,
+};
+use crate::workspace::hosts::{
+    agent_session::{
+        Channel1Handler,
+        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    },
+    files::{Folders, Grant},
+    lines::HostError,
+    protocol::Capability,
+    remote::{Cloud, Hosts, Socket, parse_catalog, runtime},
+    testing::{ACCOUNT, Fake, fake_computer},
+};
+use core::prelude::v1::test;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DEVICES: [&str; 3] = [
+    "aaaa0000-0000-4111-8111-000000000001",
+    "aaaa0000-0000-4111-8111-000000000002",
+    "aaaa0000-0000-4111-8111-000000000003",
+];
+const PROJECTS: [&str; 3] = [
+    "bbbb0000-0000-4111-8111-000000000001",
+    "bbbb0000-0000-4111-8111-000000000002",
+    "bbbb0000-0000-4111-8111-000000000003",
+];
+const NOTES: &str = "eeee0000-0000-4111-8111-000000000003";
+
+struct Computer {
+    index: usize,
+    root: std::path::PathBuf,
+}
+
+impl Folders for Computer {
+    fn resolve(&self, folder: &str) -> Option<Grant> {
+        let capabilities = if folder == PROJECTS[self.index] {
+            vec![Capability::Read, Capability::Write, Capability::Agent]
+        } else if self.index == 2 && folder == NOTES {
+            vec![Capability::Read]
+        } else {
+            return None;
+        };
+        Some(Grant {
+            root: self.root.join(folder),
+            active: true,
+            capabilities,
+        })
+    }
+}
+
+impl Channel1Handler for Computer {
+    fn handle_with_root(
+        &self,
+        folder: &str,
+        root: Option<std::path::PathBuf>,
+        req: Request,
+    ) -> Result<Response, SessionPortError> {
+        Ok(match req {
+            Request::Capabilities { .. } => Response::Capabilities {
+                capabilities: MachineCapabilities::remote_host(vec![]),
+            },
+            Request::ListSessions { .. } => Response::Sessions { sessions: vec![] },
+            Request::Submit { turn } => {
+                let root = root.expect("the host resolves the project");
+                assert_eq!(root, self.root.join(folder));
+                assert_eq!(turn.prompt_text(), "identify");
+                Response::Run {
+                    run: DurableRun {
+                        id: "same-run".into(),
+                        session_id: "same-session".into(),
+                        request_id: turn.request_id,
+                        sequence: 1,
+                        assistant_text: std::fs::read_to_string(root.join("identity.txt")).unwrap(),
+                        state: DurableRunState::Succeeded,
+                        ..Default::default()
+                    },
+                }
+            }
+            _ => return Err(SessionPortError::unsupported("unexpected peer request")),
+        })
+    }
+}
+
+struct Account {
+    catalog: Value,
+    computers: Vec<Arc<Fake>>,
+}
+impl Cloud for Account {
+    fn catalog(&self) -> Result<Value, HostError> {
+        Ok(self.catalog.clone())
+    }
+    fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
+        let i = DEVICES.iter().position(|id| *id == device).unwrap();
+        self.computers[i].certificate(device, key)
+    }
+    fn revoke(&self, _: &str) -> Result<Value, HostError> {
+        unreachable!()
+    }
+    fn origin(&self) -> url::Url {
+        self.computers[0].origin()
+    }
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+        let folder = url.path_segments().unwrap().nth(4).unwrap();
+        let i = if folder == NOTES {
+            2
+        } else {
+            PROJECTS.iter().position(|id| *id == folder).unwrap()
+        };
+        self.computers[i].tunnel(url)
+    }
+}
+
+fn account(root: &std::path::Path) -> Arc<Account> {
+    let mut devices = vec![];
+    let mut computers = vec![];
+    for i in 0..3 {
+        let computer = Arc::new(Computer {
+            index: i,
+            root: root.join(DEVICES[i]),
+        });
+        let mut folders = vec![json!({
+            "id":PROJECTS[i],"name":"product","state":"active",
+            "capabilities":["folder.read","folder.write","folder.agent"]
+        })];
+        if i == 2 {
+            folders.push(
+                json!({"id":NOTES,"name":"notes","state":"active","capabilities":["folder.read"]}),
+            );
+            folders.push(json!({"id":"cccc0000-0000-4111-8111-000000000003","name":"withdrawn","state":"paused","capabilities":["folder.read"]}));
+        }
+        for f in &folders {
+            let id = f["id"].as_str().unwrap();
+            let path = computer.root.join(id);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("identity.txt"), format!("{}/{id}", DEVICES[i])).unwrap();
+        }
+        let (name, platform) = if i == 0 {
+            ("Studio", "darwin")
+        } else {
+            ("Office PC", "windows")
+        };
+        devices.push(json!({"id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
+        computers.push(fake_computer(DEVICES[i], computer.clone(), Some(computer)));
+    }
+    Arc::new(Account {
+        catalog: json!({"devices":devices}),
+        computers,
+    })
+}
+
+#[gpui::test]
+fn mac_controls_both_windows_projects(cx: &mut TestAppContext) {
+    check(0, cx)
+}
+#[gpui::test]
+fn windows_controls_mac_and_the_second_windows(cx: &mut TestAppContext) {
+    check(1, cx)
+}
+#[gpui::test]
+fn second_windows_controls_mac_and_the_first_windows(cx: &mut TestAppContext) {
+    check(2, cx)
+}
+
+fn check(here: usize, cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let fleet = account(&root);
+    let hosts = Hosts::new(fleet.clone());
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        crate::features::flags::open_host_devices_rollout(cx);
+    });
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+    crate::cloud::auth::relogin(&broker, ACCOUNT);
+    view.update(cx, |s, cx| {
+        s.session
+            .project
+            .update(cx, |p, _| p.record.fixture = false);
+        s.prefs.store.update(cx, |p, _| {
+            p.state.experimental.left_sidebar_layout =
+                crate::features::settings::LeftSidebarLayout::ComputerGrid;
+            p.state.experimental.cloud_workspace = false;
+            p.state.experimental.host_devices = true;
+        });
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "login", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+    cx.update(|_, cx| {
+        crate::features::hosts::global(cx).update(cx, |c, cx| {
+            c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
+            c.install_fixture(&fleet.catalog, DEVICES[here]);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    const TILE: [&str; 3] = [
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000001",
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000002",
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000003",
+    ];
+    assert!(cx.debug_bounds(TILE[here]).is_none());
+    view.read_with(cx, |_, cx| {
+        let catalog = crate::features::hosts::current(cx).unwrap();
+        assert_eq!(catalog.others().count(), 2);
+        let labels: std::collections::HashSet<_> =
+            catalog.others().map(|d| catalog.device_label(d)).collect();
+        assert_eq!(
+            labels.len(),
+            2,
+            "same-name Windows PCs need distinct labels"
+        );
+    });
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let verify = |i: usize, folder: &str, cx: &mut VisualTestContext| {
+        settle_cloud(&view, cx, "bound project", &|s, cx| {
+            assert!(s.files(cx).error.is_none(), "{:?}", s.files(cx).error);
+            s.active_context(cx).matches_remote(DEVICES[i], folder)
+                && s.explorer
+                    .session
+                    .read(cx)
+                    .workspace()
+                    .is_some_and(|w| w.matches_remote(DEVICES[i], folder))
+        });
+        view.read_with(cx, |s, cx| {
+            let explorer = s.explorer.session.read(cx);
+            let workspace = explorer.workspace().unwrap();
+            let bytes = workspace
+                .read_head(std::path::Path::new("identity.txt"), 256)
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(bytes).unwrap(),
+                format!("{}/{folder}", DEVICES[i])
+            );
+        });
+    };
+    for i in (0..3).filter(|i| *i != here) {
+        let device = DEVICES[i];
+        let folder = PROJECTS[i];
+        let old = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+        click(cx, TILE[i]);
+        if i == 2 {
+            view.read_with(cx, |s, cx| assert_eq!(s.active_context(cx), &old));
+            assert!(fleet.computers[i].tunnels.lock().unwrap().is_empty());
+            assert!(
+                cx.debug_bounds("agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003")
+                .is_none()
+            );
+            click(
+                cx,
+                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+            );
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+            click(cx, TILE[i]);
+            click(
+                cx,
+                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003",
+            );
+        }
+        verify(i, folder, cx);
+        let chosen = view.read_with(cx, |s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            assert!(sessions.chat_visible(cx));
+            let card = sessions.library().card(sessions.shown().unwrap()).unwrap();
+            let session = &card.sessions[0];
+            assert_eq!(session.remote_device.as_deref(), Some(device));
+            session.remote_folder.clone().unwrap()
+        });
+        assert_eq!(chosen, folder);
+        let run = runtime().block_on(async {
+            hosts
+                .agent_session(&chosen)
+                .await
+                .unwrap()
+                .submit(SubmitTurn {
+                    request_id: format!("peer-{here}-{i}"),
+                    parts: vec![InputPart::Text {
+                        text: "identify".into(),
+                    }],
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+        });
+        assert_eq!(run.assistant_text, format!("{device}/{folder}"));
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[i]);
+        verify(i, folder, cx);
+        if i == 2 {
+            view.update_in(cx, |s, w, cx| {
+                let delayed = crate::app::agent_sidebar::AgentSidebarEvent::OpenRemoteProject {
+                    device: device.into(),
+                    folder: NOTES.into(),
+                    authority: crate::app::cloud_authority::account_key(cx).unwrap(),
+                    generation: old.generation(),
+                };
+                s.agent_sidebar_event(&delayed, w, cx);
+                assert!(s.active_context(cx).matches_remote(device, folder));
+            });
+            // The remembered project is gone. Its one remaining sibling must
+            // not silently replace it, even on a fresh click from Local.
+            click(cx, "agent-sidebar-grid-machine-local");
+            let mut reduced = fleet.catalog.clone();
+            reduced["devices"][i]["folders"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            cx.update(|_, cx| {
+                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(&reduced, DEVICES[here]);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+            click(cx, TILE[i]);
+            view.read_with(cx, |s, cx| {
+                assert!(s.active_context(cx).machine().is_local())
+            });
+            click(
+                cx,
+                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+            );
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+        }
+    }
+    assert!(fleet.computers[here].tunnels.lock().unwrap().is_empty());
+}

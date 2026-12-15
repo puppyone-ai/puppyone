@@ -297,6 +297,7 @@
   "home.spaceColor.title": "スペースの色",
   "home.spaceColor.violet": "バイオレット",
   "hosts.agent.appNotRunning": "{computer} で PuppyOne が開いていません",
+  "hosts.agent.filesAndAgent": "編集可能 · Agent",
   "hosts.agent.filesOnly": "このフォルダではファイルのみが共有されています。Agent とのチャットは利用できません。",
   "hosts.agent.fromOtherComputer": "他のコンピューターから",
   "hosts.agent.muteNotifications": "通知をミュート",

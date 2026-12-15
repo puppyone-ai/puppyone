@@ -479,6 +479,16 @@ impl HostLink {
     }
     /// Reads the host's status again (with its folders).
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_then(cx, |_| {});
+    }
+
+    /// The registration reply only carries an id. Read current permissions
+    /// from the sharing Host before presenting that folder's settings.
+    pub fn refresh_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Context<Self>) + 'static,
+    ) {
         let since = self.status_events;
         self.call("status", json!({}), cx, move |s, result, cx| {
             if let Ok(status) =
@@ -487,6 +497,7 @@ impl HostLink {
                 s.read_status(since, status);
                 super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
             }
+            done(cx);
         });
     }
     /// A status read asked for when `since` events had been seen.

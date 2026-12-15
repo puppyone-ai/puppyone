@@ -66,6 +66,8 @@ mod multi_machine_switch;
 mod native_surface_sash;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/other_computers.rs"]
 mod other_computers;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/peer_projects.rs"]
+mod peer_projects;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_actions.rs"]
 mod pane_actions;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_layout.rs"]

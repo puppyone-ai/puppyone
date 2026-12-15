@@ -2973,7 +2973,7 @@ impl AgentBenchLauncher {
         hosts
             .bind_folder(device_id, folder_id)
             .map_err(|_| denied())?;
-        Ok((hosts, device.name.clone()))
+        Ok((hosts, catalog.device_label(device)))
     }
 
     /// The History of the other computer's folder `folder_id`.
