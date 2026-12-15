@@ -4,13 +4,15 @@
 //! `AdeChrome` renders ONLY ADE-native window controls:
 //! - Leading left-sidebar expand/collapse button (`toggle_sidebar_button`)
 //! - Pure traffic-light drag clearance & window drag strip
-//! - Trailing top-right active `ComputerMark` drawer trigger (`toggle_right_sidebar_button`)
+//! - App update notice and top-right active `ComputerMark` drawer trigger
 //! - Optional non-macOS client-side app menu / window caption controls
 //!
 //! It intentionally holds ZERO access to IDE View's single-project chrome
 //! (`project_context`, `Popover::Place`, `Popover::Project`, `ProjectSwitcherRail`,
 //! `titlebar_livery`, `ProjectActions`, or `HeaderCoachmarks`) so IDE chrome
 //! can never leak into ADE View.
+mod update;
+
 use super::{
     WindowChrome,
     window_frame::{app_menu, title_bar, window_controls},
@@ -38,13 +40,15 @@ impl<'a> AdeChrome<'a> {
     }
 
     /// ADE View non-headerless Header (`hidden_header == false`):
-    /// minimal chrome with only the left sidebar toggle and the collapsed
-    /// right Computer drawer trigger — zero IDE project switcher or livery.
+    /// the same window actions as the pane bar, without IDE project chrome.
     pub(super) fn header(self, cx: &mut Context<WindowChrome>) -> header::TitleBar {
         let panes = self.chrome.owners.panes.read(cx);
         let left_open = panes.explorer().open;
         let right_closed = panes.right_phase().is_settled_closed();
         let mut bar = header::TitleBar::new().leading(self.toggle_sidebar_button(left_open));
+        if let Some(notice) = update::notice(false, cx) {
+            bar = bar.action(notice);
+        }
         if right_closed {
             bar = bar.action(self.toggle_right_sidebar_button(cx));
         }
@@ -138,12 +142,12 @@ impl<'a> AdeChrome<'a> {
             .into_any_element()
     }
 
-    /// Headerless ADE trailing controls placed at the end of Row 1 in the main
-    /// chat column while the right Computer drawer is settled closed: the
-    /// active computer's logo trigger and optional client-rendered captions.
+    /// The top-right group owns these actions. Its own measured width, not
+    /// the window width, determines whether there is room for the label.
     pub(in crate::app) fn main_trailing(
         self,
         top: TopChromeState,
+        width: f32,
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
@@ -152,7 +156,14 @@ impl<'a> AdeChrome<'a> {
             .then(|| window_controls::render(window, cx))
             .flatten();
         let show_right_toggle = top.right_phase.is_settled_closed();
-        if !show_right_toggle && trailing_controls.is_none() {
+        let compact = width
+            < if trailing_controls.is_some() {
+                560.
+            } else {
+                420.
+            };
+        let notice = update::notice(compact, cx);
+        if !show_right_toggle && trailing_controls.is_none() && notice.is_none() {
             return None;
         }
         let pad_right = if trailing_controls.is_some() {
@@ -165,14 +176,17 @@ impl<'a> AdeChrome<'a> {
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
-                .when(show_right_toggle, |d| {
+                .when(show_right_toggle || notice.is_some(), |d| {
                     d.child(
                         h_flex()
                             .h_full()
                             .items_center()
                             .gap(px(6.))
                             .pr(px(pad_right))
-                            .child(self.toggle_right_sidebar_button(cx)),
+                            .children(notice)
+                            .when(show_right_toggle, |d| {
+                                d.child(self.toggle_right_sidebar_button(cx))
+                            }),
                     )
                 })
                 .children(trailing_controls)
@@ -188,20 +202,11 @@ impl<'a> AdeChrome<'a> {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let trailing_controls = captions
-            .then(|| window_controls::render(window, cx))
-            .flatten();
-        let show_right_toggle = self
-            .chrome
-            .owners
-            .panes
-            .read(cx)
-            .right_phase()
-            .is_settled_closed();
-        let pad_right = if trailing_controls.is_some() {
-            metric::TITLEBAR_CAPTION_ACTIONS_GAP
-        } else {
-            metric::TITLEBAR_CONTENT_END
+        let top = TopChromeState {
+            window_top: true,
+            leading,
+            captions,
+            right_phase: self.chrome.owners.panes.read(cx).right_phase().kind(),
         };
         h_flex()
             .relative()
@@ -215,17 +220,7 @@ impl<'a> AdeChrome<'a> {
                     .flex_1()
                     .min_w(px(metric::TITLEBAR_DRAG_MIN_WIDTH)),
             )
-            .when(show_right_toggle, |d| {
-                d.child(
-                    h_flex()
-                        .h_full()
-                        .items_center()
-                        .gap(px(6.))
-                        .pr(px(pad_right))
-                        .child(self.toggle_right_sidebar_button(cx)),
-                )
-            })
-            .children(trailing_controls)
+            .children(self.main_trailing(top, window.viewport_size().width.into(), window, cx))
             .into_any_element()
     }
 

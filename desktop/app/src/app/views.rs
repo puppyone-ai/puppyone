@@ -102,7 +102,7 @@ pub(super) fn install_agent_bench_top_chrome(
     let chrome_weak = chrome.downgrade();
     agent_bench.update(cx, |bench, cx| {
         bench.set_top_chrome(
-            Some(Rc::new(move |window, cx| {
+            Some(Rc::new(move |width, window, cx| {
                 let top = top_state.get();
                 if !top.window_top {
                     return crate::features::agent_bench::WindowTopChrome::default();
@@ -116,7 +116,7 @@ pub(super) fn install_agent_bench_top_chrome(
                     })
                     .flatten();
                 let trailing_el = chrome_weak
-                    .read_with(cx, |c, cx| c.ade().main_trailing(top, window, cx))
+                    .read_with(cx, |c, cx| c.ade().main_trailing(top, width, window, cx))
                     .ok()
                     .flatten();
                 crate::features::agent_bench::WindowTopChrome {
@@ -246,8 +246,8 @@ pub(super) fn render_ide_shell(
 
 /// Complete **ADE Shell** (`WorkspaceView::Agent`):
 /// - Body: `AgentSidebarColumn` + global `AgentBench` + right `ContextDrawer`
-/// - Chrome: strictly [`chrome::ade::AdeChrome`] (left sidebar toggle + right
-///   `ComputerMark` drawer trigger). Zero `ProjectSwitcherRail`, zero
+/// - Chrome: strictly [`chrome::ade::AdeChrome`] (sidebar toggle, app update
+///   notice and `ComputerMark` drawer trigger). Zero `ProjectSwitcherRail`, zero
 ///   `project_context`, zero `HeaderCoachmarks`, zero active-workspace `ProjectActions`.
 /// - Overlays: Homepage (with Homepage-scoped `ProjectActions`), non-silent
 ///   opening overlay, drawer-scoped file/clipboard/import notices.
@@ -427,6 +427,14 @@ fn render_agent_body(
     let bar = frame
         .headerless
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
+    // Both standard and custom layouts can delegate Row 1 to AgentBench.
+    let next_top_state = TopChromeState {
+        window_top: frame.headerless,
+        leading: frame.plane.is_none(),
+        captions: frame.panes.end.is_none(),
+        right_phase: frame.panes.end_phase.kind(),
+    };
+    let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let template = &handles.template;
     if !template.standard && !frame.home && !frame.opening {
         use po_ui_templates::ui::Kind;
@@ -517,13 +525,6 @@ fn render_agent_body(
     }
     let agent_bench = handles.agent_bench.clone();
     let bench_has_header = agent_bench.read(cx).has_top_header();
-    let next_top_state = TopChromeState {
-        window_top: frame.headerless,
-        leading: frame.plane.is_none(),
-        captions: frame.panes.end.is_none(),
-        right_phase: frame.panes.end_phase.kind(),
-    };
-    let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let main = if top_changed && bench_has_header {
         div().size_full().child(agent_bench).into_any_element()
     } else {

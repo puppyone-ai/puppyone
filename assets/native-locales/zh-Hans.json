@@ -1044,5 +1044,15 @@
   "settings.space.livery.family.topo": "等高线",
   "settings.space.livery.reroll": "换一身（同一家族）",
   "settings.space.livery.title": "云电脑涂装",
-  "shell.navigation.projectSettings": "项目设置"
+  "shell.navigation.projectSettings": "项目设置",
+  "updates.notice.available": "有新版本",
+  "updates.notice.continue": "继续工作",
+  "updates.notice.download": "自动下载已关闭。下载更新不会打断对话，也不会自动重启应用。",
+  "updates.notice.downloading": "下载中 {progress}",
+  "updates.notice.install": "现在重启即可使用新版本。选择「稍后」，更新会在退出应用时自动安装。",
+  "updates.notice.later": "稍后",
+  "updates.notice.ready": "更新已就绪",
+  "updates.notice.retry": "无法完成更新。你可以继续使用当前版本，稍后再重试。",
+  "updates.notice.running": "仍有任务正在运行",
+  "updates.notice.wait": "重启可能中断任务。建议等任务完成后再更新。"
 }

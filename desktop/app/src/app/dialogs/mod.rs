@@ -400,16 +400,13 @@ impl DialogLayer {
                 false
             }
             Some(Modal::CreateEntry(form)) => !form.read(cx).busy(),
-            Some(Modal::CloseAnyway) => {
+            // Escape must cancel the application quit (including a pending
+            // update restart), just like the explicit Keep working button.
+            Some(Modal::CloseAnyway | Modal::ConfirmQuit) => {
                 super::windows::cancel_quit(cx);
                 true
             }
-            Some(
-                Modal::ConfirmQuit
-                | Modal::Executions
-                | Modal::ProjectFailure { .. }
-                | Modal::Error(_),
-            ) => true,
+            Some(Modal::Executions | Modal::ProjectFailure { .. } | Modal::Error(_)) => true,
             Some(Modal::Owned(owned)) => {
                 let dismiss = owned.dismiss.clone();
                 // The owner may close it (or keep it while busy), once the

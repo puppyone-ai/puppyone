@@ -1044,5 +1044,15 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Reroll (same family)",
   "settings.space.livery.title": "Machine livery",
-  "shell.navigation.projectSettings": "Project settings"
+  "shell.navigation.projectSettings": "Project settings",
+  "updates.notice.available": "Update available",
+  "updates.notice.continue": "Keep working",
+  "updates.notice.download": "You’ve chosen to get updates manually. You can keep chatting while the app gets the new version. It won’t restart on its own.",
+  "updates.notice.downloading": "Getting update · {progress}",
+  "updates.notice.install": "Restart to use the new version, or choose Later to install it automatically when you quit.",
+  "updates.notice.later": "Later",
+  "updates.notice.ready": "Update ready",
+  "updates.notice.retry": "The update couldn't be completed. You can keep using this version and try again later.",
+  "updates.notice.running": "Work is still in progress",
+  "updates.notice.wait": "Restarting could interrupt your work. Wait for it to finish before updating."
 }

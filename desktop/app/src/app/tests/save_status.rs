@@ -72,7 +72,7 @@ pub(super) fn hosted(
     });
     let mut shell = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| Shell::new(window, cx));
+        let view = cx.new(|cx| files_shell(window, cx));
         shell = Some(view.clone());
         let host = cx.new(|cx| {
             cx.observe(&view, |_, _, cx| cx.notify()).detach();

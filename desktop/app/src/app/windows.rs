@@ -182,6 +182,14 @@ pub fn active(cx: &App) -> Option<(AnyWindowHandle, Entity<Shell>)> {
         .or_else(|| windows.last())
         .cloned()
 }
+/// A restart goes through every window's ordinary quit barrier, not only
+/// the one whose update notice was opened.
+pub(super) fn has_running_sessions(cx: &App) -> bool {
+    live(cx)
+        .iter()
+        .any(|(_, shell)| shell.read(cx).agent.bench.read(cx).has_running(cx))
+}
+
 pub fn count(cx: &App) -> usize {
     live(cx).len()
 }

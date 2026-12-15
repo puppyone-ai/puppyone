@@ -1044,5 +1044,15 @@
   "settings.space.livery.family.topo": "等高線",
   "settings.space.livery.reroll": "別の柄にする（同じファミリー）",
   "settings.space.livery.title": "スペースの装い",
-  "shell.navigation.projectSettings": "プロジェクト設定"
+  "shell.navigation.projectSettings": "プロジェクト設定",
+  "updates.notice.available": "新しいバージョン",
+  "updates.notice.continue": "作業を続ける",
+  "updates.notice.download": "自動ダウンロードはオフです。ダウンロードしてもチャットは中断されず、アプリも再起動しません。",
+  "updates.notice.downloading": "ダウンロード中 {progress}",
+  "updates.notice.install": "再起動すると新しいバージョンを使えます。「あとで」を選ぶと、アプリの終了時に自動でインストールされます。",
+  "updates.notice.later": "あとで",
+  "updates.notice.ready": "更新の準備完了",
+  "updates.notice.retry": "更新を完了できませんでした。現在のバージョンを使い続け、あとで再試行できます。",
+  "updates.notice.running": "実行中のタスクがあります",
+  "updates.notice.wait": "再起動するとタスクが中断される可能性があります。完了してから更新することをおすすめします。"
 }

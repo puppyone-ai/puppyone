@@ -3,6 +3,8 @@ use super::*;
 use base64::Engine as _;
 use core::prelude::v1::test;
 use sha2::Digest as _;
+#[path = "updates_ade_tests.rs"]
+mod ade;
 #[path = "updates_test_fixtures.rs"]
 mod fixtures;
 use fixtures::{Feed, Fixture};

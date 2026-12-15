@@ -1044,5 +1044,15 @@
   "settings.space.livery.family.topo": "등고선",
   "settings.space.livery.reroll": "다시 뽑기(같은 패밀리)",
   "settings.space.livery.title": "스페이스 도장",
-  "shell.navigation.projectSettings": "프로젝트 설정"
+  "shell.navigation.projectSettings": "프로젝트 설정",
+  "updates.notice.available": "새 버전 있음",
+  "updates.notice.continue": "계속 작업",
+  "updates.notice.download": "자동 다운로드가 꺼져 있습니다. 다운로드해도 채팅이 중단되거나 앱이 다시 시작되지 않습니다.",
+  "updates.notice.downloading": "다운로드 중 {progress}",
+  "updates.notice.install": "다시 시작하면 새 버전을 사용할 수 있습니다. ‘나중에’를 선택하면 앱을 종료할 때 자동으로 설치됩니다.",
+  "updates.notice.later": "나중에",
+  "updates.notice.ready": "업데이트 준비 완료",
+  "updates.notice.retry": "업데이트를 완료할 수 없습니다. 현재 버전을 계속 사용하고 나중에 다시 시도하세요.",
+  "updates.notice.running": "실행 중인 작업이 있습니다",
+  "updates.notice.wait": "다시 시작하면 작업이 중단될 수 있습니다. 작업이 끝난 후 업데이트하세요."
 }

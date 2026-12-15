@@ -53,7 +53,16 @@ pub fn bind_keys_for_conventions(
     } else {
         cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None)]);
     }
-    cx.bind_keys([KeyBinding::new("escape", Escape, None)]);
+    // A global binding registered after Kit otherwise wins even when a
+    // popover owns focus. Let the surface dismiss and restore focus first.
+    cx.bind_keys([
+        KeyBinding::new("escape", Escape, None),
+        KeyBinding::new(
+            "escape",
+            gpui_kit::base::actions::Cancel,
+            Some("PopoverContent"),
+        ),
+    ]);
     crate::app::explorer::bind_keys(cx);
     crate::app::file_mode::bind_keys(cx);
 }

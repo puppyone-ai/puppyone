@@ -404,6 +404,14 @@ impl Updates {
         self.finish(cx);
     }
 
+    /// A button drawn before another window changed the offer must not turn
+    /// an old download/retry click into a restart, or restart a different build.
+    pub(crate) fn update_if_current(&mut self, shown: &UpdateState, cx: &mut Context<Self>) {
+        if self.state == *shown {
+            self.update_now(cx);
+        }
+    }
+
     /// `updateNow`: check, download or restart, whichever comes next.
     pub fn update_now(&mut self, cx: &mut Context<Self>) {
         if !self.usable() || self.busy {

@@ -322,12 +322,14 @@ impl Shell {
         .detach();
         // Value-gated DAG: Sessions -> RightSidebar (badge diff) -> WindowChrome (badge diff) -> AgentBench.
         cx.observe(&s.chrome, |s, _, cx| {
-            let panes = s.panes.read(cx);
-            if s.is_agent_view(cx)
-                && s.agent.bench_has_header
-                && (!panes.explorer().open || panes.right_phase().is_settled_closed())
-            {
-                s.agent.bench.update(cx, |_, cx| cx.notify());
+            // The app update notice stays in Row 1 even with both drawers
+            // open. Invalidate whoever owns that row, including cached panes.
+            if s.is_agent_view(cx) && s.prefs.store.read(cx).state.experimental.hidden_header {
+                if s.agent.bench_has_header {
+                    s.agent.bench.update(cx, |_, cx| cx.notify());
+                } else {
+                    cx.notify();
+                }
             }
         })
         .detach();

@@ -98,6 +98,14 @@ impl Shell {
         if self.file_mode() {
             return;
         }
+        // A focused ADE control (including the update popover) disappears
+        // on the switch. Keep the shell on the keyboard dispatch path.
+        if self.applied_view == WorkspaceView::Agent
+            && view == WorkspaceView::Files
+            && !self.modal(cx)
+        {
+            self.frame.focus.focus(window, cx);
+        }
         self.applied_view = view;
         let is_agent = view == WorkspaceView::Agent;
         // Clear any transient IDE/Homepage popovers and context menus on every
