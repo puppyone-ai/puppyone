@@ -95,10 +95,6 @@ struct Sharing {
     #[serde(default)]
     paused: bool,
     active: Option<Owner>,
-    /// Remote removal requires a new explicit share. Losing the old key
-    /// must never turn a removed installation into a first-time sign-in.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<(String, String)>,
 }
 
 /// The Cloud's SSH certificate authority: public, fetched, refreshed when
@@ -404,44 +400,18 @@ impl HostService {
     }
     /// Deny locally first, then drop the key: a later share registers anew.
     fn forget_revoked(&self, owner: &Owner) {
-        let Ok(services) = self.services() else {
-            return;
-        };
         let _serial = self.serial.lock().unwrap();
-        if self
-            .services()
-            .ok()
-            .is_none_or(|current| !Arc::ptr_eq(&services, &current))
-            || services.identity.existing_for(&owner.account_id).as_ref() != Some(owner)
-        {
-            return;
+        let Ok(services) = self.services() else { return };
+        let active = self.sharing().active.as_ref() == Some(owner);
+        let announced = services.presence.lock().unwrap().as_ref() == Some(owner);
+        if active || announced {
+            self.disconnect(&services);
         }
-        let removed = (services.deployment.clone(), owner.account_id.clone());
-        let saved = self.save(|s| {
-            if s.active.as_ref() == Some(owner) {
-                s.active = None;
-            }
-            if !s.removed.contains(&removed) {
-                s.removed.push(removed);
-            }
-        });
-        let mut presence = services.presence.lock().unwrap();
-        if presence.as_ref() == Some(owner) {
-            *presence = None;
-        }
-        drop(presence);
-        let mut active = services.owner.lock().unwrap();
-        if active.as_ref() == Some(owner) {
-            *active = None;
-        }
-        drop(active);
-        if let Some(ssh) = services.ssh.lock().unwrap().take() {
-            ssh.close_all();
+        if active {
+            let _ = self.save(|s| s.active = None);
         }
         let roots = services.registry.forget_device(owner);
-        if saved.is_ok() {
-            services.identity.forget(owner);
-        }
+        services.identity.forget(owner);
         self.emit(
             "revoked",
             json!({"accountId": owner.account_id, "deviceId": owner.device_id, "roots": roots}),
@@ -594,19 +564,25 @@ impl HostService {
     }
     /// Registers this computer for the signed-in person (`POST /hosts/devices`).
     pub fn identity_register(&self, name: &str, platform: &str) -> Result<Owner, String> {
+        self.register_device(name, platform, true)
+    }
+
+    fn register_device(&self, name: &str, platform: &str, explicit: bool) -> Result<Owner, String> {
         let services = self.services()?;
         let (person, session) = self.session(&services)?;
         let name: String = name.chars().take(120).collect();
-        services.identity.register(&session.user_id, |public_key| {
-            let reply = person.register_device(
-                &session,
-                json!({"public_key": public_key, "name": name, "platform": platform}),
-            )?;
-            reply["device_id"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "Device registration returned an invalid ID.".into())
-        })
+        services
+            .identity
+            .register_for(&session.user_id, explicit, |public_key| {
+                let reply = person.register_device(
+                    &session,
+                    json!({"public_key": public_key, "name": name, "platform": platform}),
+                )?;
+                reply["device_id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Device registration returned an invalid ID.".into())
+            })
     }
     /// Authenticate the personal desktop independently of its shared paths.
     /// The App's API broker and the lease each prove their own identity.
@@ -640,13 +616,7 @@ impl HostService {
             self.disconnect(&services);
             self.save(|s| s.active = None)?;
         }
-        if sharing
-            .removed
-            .contains(&(services.deployment.clone(), account.to_owned()))
-        {
-            return Err("This computer was removed. Share a folder here to add it again.".into());
-        }
-        let owner = self.identity_register(name, platform())?;
+        let owner = self.register_device(name, platform(), false)?;
         check()?;
         if owner.account_id != account {
             return Err("The sign-in changed.".into());
@@ -842,11 +812,7 @@ impl HostService {
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
                 ssh.close_all();
             }
-            self.save(|s| {
-                s.removed
-                    .retain(|(api, user)| api != &services.deployment || user != &owner.account_id);
-                s.active = Some(owner.clone());
-            })?;
+            self.save(|s| s.active = Some(owner.clone()))?;
             if self.authority == super::access::AgentAuthority::PersonalOwner {
                 *services.presence.lock().unwrap() = Some(owner.clone());
             }

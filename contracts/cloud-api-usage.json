@@ -344,14 +344,14 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:734"
+        "core/workspace/src/workspace/hosts/service.rs:704"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:816"
+        "core/workspace/src/workspace/hosts/service.rs:786"
       ]
     },
     {

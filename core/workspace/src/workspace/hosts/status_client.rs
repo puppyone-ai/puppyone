@@ -139,8 +139,8 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
 /// Once the Cloud has said this computer was removed from the account
 /// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
 /// nothing more is sent for this sign-in: the app does not quietly register
-/// itself again as a "new" computer. Signing in again starts a new sign-in
-/// (a new `binding.epoch`), which may register afresh.
+/// itself again as a "new" computer. A new sign-in clears the session
+/// refusal, but replacing a revoked key requires explicit consent here.
 pub fn caller_headers_for_account(
     broker: &Arc<Broker>,
     binding: &Binding,
@@ -153,7 +153,7 @@ pub fn caller_headers_for_account(
     }
     let identity = identity_for_binding(binding);
     let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
-    let owner = identity.register(&binding.user, |public_key| {
+    let owner = identity.register_for(&binding.user, false, |public_key| {
         let name = crate::platform::environment::hostname();
         let request = ApiRequest {
             idempotency_key: None,
