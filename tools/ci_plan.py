@@ -77,6 +77,13 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None):
         # Linux installers and mobile apps have independent release trains.
         targets.update(('mac', 'windows', 'windows-package'))
         targets.difference_update(('linux', 'linux-package'))
+    # Preserve the Host workflow's shared dependency coverage even when a
+    # narrower installer or desktop routing rule determines the other jobs.
+    host = 'host' in targets or any(
+        path.startswith(('core/', 'vendor/'))
+        or (path.startswith('tests/regression/') and '/po_platform/' in path)
+        for path in files or ()
+    )
     mac = 'mac' in targets
     windows = 'windows' in targets
     linux = 'linux' in targets
@@ -94,6 +101,8 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None):
         'full': candidate, 'quick': pr, 'nightly': nightly, 'mac': mac,
         'cross': windows or linux, 'windows': windows, 'linux': linux,
         'ios': 'ios' in targets, 'android': 'android' in targets, 'bridge': 'bridge' in targets,
+        # Non-PR builds stay on the independent Host publication workflow.
+        'host': pr and host,
         'mobile': pr and bool({'ios', 'android'} & targets),
         'packages': 'windows-package' in targets, 'linux_packages': 'linux-package' in targets,
         'sections': ['quick'] if pr else modes,
@@ -105,7 +114,7 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None):
 def validate_jobs(plan, results):
     """The always-running status accepts only explicitly planned skips."""
     expected = {'fast-gate': True, 'macos': plan['mac'], 'cross-platform': plan['cross'],
-                'mobile': plan['mobile'], 'receipt': plan['receipt']}
+                'mobile': plan['mobile'], 'host': plan['host'], 'receipt': plan['receipt']}
     for name, required in expected.items():
         wanted = 'success' if required else 'skipped'
         if results.get(name, {}).get('result') != wanted:

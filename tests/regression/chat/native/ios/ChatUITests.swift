@@ -61,17 +61,17 @@ final class ChatUITests: XCTestCase {
 
         let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: \(text)")).firstMatch
         // XCTest waits before its first poll. Query immediately so successive waits
-        // do not consume the sample's four-second wake and two-second connection.
+        // do not consume the sample's wake and connection states.
         XCTAssertTrue(mine.exists || mine.waitForExistence(timeout: 1.5), "What you sent did not show at once")
         let waking = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Waking")).firstMatch
         XCTAssertTrue(waking.exists || waking.waitForExistence(timeout: 2), "The chat does not say it is waking the computer")
-        attach("1 waking", after: 0.4)
+        attach("1 waking")
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
         XCTAssertTrue(connecting.exists || connecting.waitForExistence(timeout: 5), "The chat does not say it is connecting")
         attach("2 connecting")
 
         let why = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "set up before Agents")).firstMatch
-        XCTAssertTrue(why.waitForExistence(timeout: 6), "The failure is not shown")
+        XCTAssertTrue(why.waitForExistence(timeout: 8), "The failure is not shown")
         XCTAssertTrue(mine.exists, "What you sent went away when it failed")
         XCTAssertTrue(app.buttons["Retry"].exists, "No Retry under the failure")
         XCTAssertTrue(why.frame.minY > mine.frame.maxY, "The failure is not under what you sent")

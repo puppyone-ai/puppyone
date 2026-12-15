@@ -28,7 +28,9 @@ extension SampleBackend {
                 try? await Task.sleep(for: .seconds(4))
                 handle.reaching = .connecting
                 self.sink?.backendDidChangeChat(handle.id, immediate: true)
-                try? await Task.sleep(for: .seconds(2))
+                // The no-Host UI fixture must remain observable while XCTest
+                // captures the preceding state on a loaded simulator.
+                try? await Task.sleep(for: .seconds(noHost ? 5 : 2))
                 handle.reaching = nil
                 if noHost {
                     handle.error = "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there."

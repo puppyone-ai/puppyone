@@ -11,16 +11,18 @@ name: Desktop live staging E2E
 #     - STAGING_ACCOUNT_PASSWORD
 #     - STAGING_SUPABASE_URL
 #     - STAGING_SUPABASE_ANON_KEY
-#   Agent runtime live tests (po-providers):
-#     - ANTHROPIC_API_KEY   (Claude Code CLI handshake / optional live turn)
-#     - OPENAI_API_KEY      (Codex CLI discovery / app-server / optional live turn)
+#   Only explicit paid inference requires provider keys. CLI discovery and handshake run without them:
+#     - ANTHROPIC_API_KEY   (optional Claude live turn)
+#     - OPENAI_API_KEY      (optional Codex live turn)
 #
 # Optional repository/environment variables (`vars.*`):
 #   - STAGING_API_URL             (default: https://qubits-api.puppyone.ai/api/v1)
 #   - STAGING_WEB_URL             (default: https://qubits-try.puppyone.ai)
 #   - PUPPYONE_LIVE_CLAUDE_MODEL  (optional cheap model override for live turns)
 #   - PUPPYONE_LIVE_CODEX_MODEL   (optional cheap model override for live turns)
-#   - CLOUD_SCREEN_DOCKER_CONTAINER / CLOUD_SCREEN_ICE_JSON (for self-hosted macOS Docker WebRTC E2E)
+# Screen needs a trusted macOS runner with a pre-provisioned local Docker
+# relay. Set CLOUD_SCREEN_RUNNER as a repository runner label and
+# CLOUD_SCREEN_DOCKER_CONTAINER in staging-live-tests. ICE JSON is optional.
 
 on:
   schedule:
@@ -56,7 +58,7 @@ concurrency:
 jobs:
   cloud-staging:
     name: Cloud & Host live staging (macOS)
-    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'cloud' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qubits') && (inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'cloud') }}
     runs-on: macos-15
     environment: staging-live-tests
     timeout-minutes: ${{ inputs.include_space_flows && 120 || 60 }}
@@ -130,23 +132,18 @@ jobs:
             echo "PUPPYONE_STAGING_API_URL=${{ vars.STAGING_API_URL || 'https://qubits-api.puppyone.ai/api/v1' }}"
             echo "PUPPYONE_STAGING_WEB_URL=${{ vars.STAGING_WEB_URL || 'https://qubits-try.puppyone.ai' }}"
           } >> "$GITHUB_ENV"
-      - name: Run Cloud main flow live E2E (login -> project -> cloud computer -> file -> delete)
+      - name: Verify Cloud main flow, project and dual-computer Host (exact Rust tests)
         env:
           PUPPYONE_STAGING_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
           PUPPYONE_STAGING_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD }}
           PUPPYONE_STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
           PUPPYONE_STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          INCLUDE_SPACE: ${{ inputs.include_space_flows }}
         run: |
-          cargo test --locked --offline -p po-workspace --features live-tests -- \
-            cloud::e2e_live_tests::cloud_main_flow_login_create_open_write_read_delete \
-            --exact --nocapture
-      - name: Run existing Cloud & dual-computer Host live acceptance tests
-        run: |
-          python3 -B tools/verify-cloud-acceptance.py --only project --only computers
-      - name: Run Cloud space lifecycle live acceptance (optional)
-        if: ${{ inputs.include_space_flows }}
-        run: |
-          python3 -B tools/verify-cloud-acceptance.py --only space
+          # Compile once and keep all requested results in the same receipt.
+          args=(--only main-flow --only project --only computers)
+          if [[ "$INCLUDE_SPACE" == true ]]; then args+=(--only space); fi
+          python3 -B tools/verify-cloud-acceptance.py "${args[@]}"
       - name: Remove temporary credential files
         if: always()
         run: |
@@ -156,12 +153,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-live-cloud-staging
-          path: artifacts/cloud-acceptance/
+          path: artifacts/cloud-acceptance/result.json
           retention-days: 14
 
   agent-runtimes:
     name: Agent runtimes live (Claude & Codex)
-    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'agents' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qubits') && (inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'agents') }}
     runs-on: macos-15
     environment: staging-live-tests
     timeout-minutes: 45
@@ -172,17 +169,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
-      - name: Check configured Agent runtime credentials
-        id: creds
+      - name: Require keys only for an explicitly requested inference run
+        if: inputs.enable_live_inference
         env:
-          HAS_ANTHROPIC: ${{ secrets.ANTHROPIC_API_KEY != '' }}
-          HAS_OPENAI: ${{ secrets.OPENAI_API_KEY != '' }}
+          BOTH_KEYS: ${{ secrets.ANTHROPIC_API_KEY != '' && secrets.OPENAI_API_KEY != '' }}
         run: |
-          echo "claude=$HAS_ANTHROPIC" >> "$GITHUB_OUTPUT"
-          echo "codex=$HAS_OPENAI" >> "$GITHUB_OUTPUT"
-          if [ "$HAS_ANTHROPIC" != "true" ] && [ "$HAS_OPENAI" != "true" ]; then
-            echo "::error::Neither ANTHROPIC_API_KEY nor OPENAI_API_KEY is configured in environment 'staging-live-tests'."
-            exit 1
+          if [[ "$BOTH_KEYS" != true ]]; then
+            echo "::error::Inference requires both provider keys in staging-live-tests"; exit 1
           fi
       - name: Cache Cargo registry and workspace target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -201,60 +194,45 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked
-      - name: Install Claude Code CLI
-        if: steps.creds.outputs.claude == 'true'
-        run: npm install --global @anthropic-ai/claude-code
-      - name: Install Codex CLI
-        if: steps.creds.outputs.codex == 'true'
-        run: npm install --global @openai/codex
-      - name: Run Claude Code live handshake tests
-        if: steps.creds.outputs.claude == 'true'
+      - name: Install both Agent CLIs
+        run: npm install --global @anthropic-ai/claude-code @openai/codex
+      - name: Verify all five discovery and handshake tests
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ inputs.enable_live_inference && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.enable_live_inference && secrets.OPENAI_API_KEY || '' }}
           PUPPYONE_LIVE_CLAUDE_MODEL: ${{ vars.PUPPYONE_LIVE_CLAUDE_MODEL }}
-        run: |
-          cargo test --locked --offline -p po-providers --features live-tests -- \
-            agent::runtimes::claude::claude_agent_sdk::tests::e2e_live_tests::claude_agent_sdk_live_initialization_handshake \
-            --exact --nocapture
-          if [ "${{ inputs.enable_live_inference }}" = "true" ]; then
-            python3 -B tools/verify-agent-runtimes.py --live --only handshake-claude --only claude
-          else
-            python3 -B tools/verify-agent-runtimes.py --only handshake-claude
-          fi
-      - name: Run Codex live discovery & handshake tests
-        if: steps.creds.outputs.codex == 'true'
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PUPPYONE_LIVE_CODEX_MODEL: ${{ vars.PUPPYONE_LIVE_CODEX_MODEL }}
+          INFERENCE: ${{ inputs.enable_live_inference }}
         run: |
-          cargo test --locked --offline -p po-providers --features live-tests -- \
-            agent::runtimes::codex::tests::e2e_live_tests::live_codex_discovery_reads_the_login_shell \
-            --exact --nocapture
-          cargo test --locked --offline -p po-providers --features live-tests -- \
-            agent::runtimes::codex::tests::e2e_live_tests::live_codex_app_server_inspection \
-            --exact --nocapture
-          if [ "${{ inputs.enable_live_inference }}" = "true" ]; then
-            python3 -B tools/verify-agent-runtimes.py --live --only handshake-codex --only codex
-          else
-            python3 -B tools/verify-agent-runtimes.py --only handshake-codex
-          fi
+          args=(--only claude-init --only codex-discovery --only codex-inspect --only handshake-claude --only handshake-codex)
+          if [[ "$INFERENCE" == true ]]; then args+=(--live --only claude --only codex); fi
+          python3 -B tools/verify-agent-runtimes.py "${args[@]}"
       - name: Retain Agent runtime live logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-live-agent-runtimes
-          path: artifacts/agent-runtime-verification/
+          path: artifacts/agent-runtime-verification/result.json
           retention-days: 14
 
   cloud-screen-webrtc:
     name: Cloud screen WebRTC live check (macOS)
-    if: ${{ inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'screen' }}
-    runs-on: macos-15
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qubits') && (inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'screen') }}
+    runs-on: ${{ vars.CLOUD_SCREEN_RUNNER || 'macos-15' }}
     environment: staging-live-tests
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: "0"
     steps:
+      - name: Require a running local WebRTC relay before compiling
+        env:
+          CONTAINER: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER }}
+        run: |
+          if [[ -z "$CONTAINER" ]] || ! command -v docker >/dev/null ||
+             [[ "$(docker inspect --type container --format '{{.State.Running}}' -- "$CONTAINER")" != true ]]; then
+            echo "::error::Provision the Screen runner and running relay container. No WebRTC evidence collected."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Cache Cargo registry and workspace target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -273,15 +251,24 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup override set 1.97.1
           cargo fetch --locked
-      - name: Verify live WebRTC transport test compiles (macOS VideoToolbox)
-        run: |
-          cargo test --locked --offline -p po-app --features live-tests --bin puppy-one-rust --no-run
-      - name: Run local Docker WebRTC E2E when container is provisioned
-        if: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER != '' }}
+      - name: Decode a real frame using the macOS VideoToolbox receiver
         env:
           PUPPYONE_E2E_DOCKER_CONTAINER: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER }}
           PUPPYONE_E2E_ICE_JSON: ${{ vars.CLOUD_SCREEN_ICE_JSON || '[]' }}
         run: |
-          cargo test --locked --offline -p po-app --features live-tests --bin puppy-one-rust -- \
-            features::cloud::screen::transport::e2e_live_tests::webrtc_e2e_against_local_docker \
-            --exact --nocapture
+          PYTHONPATH=tools python3 -B - <<'PYTHON'
+          from test_runner import run_gate
+          report = run_gate("live-screen", [{
+              "name": "webrtc", "package": "po-app", "target": "puppy-one-rust",
+              "features": ["live-tests"],
+              "test": "features::cloud::screen::transport::e2e_live_tests::webrtc_e2e_against_local_docker",
+          }])
+          raise SystemExit(0 if report["passed"] else 1)
+          PYTHON
+      - name: Retain the Screen result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-live-screen
+          path: artifacts/live-screen/result.json
+          retention-days: 14

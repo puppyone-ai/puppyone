@@ -1,0 +1,63 @@
+name: Linux Host verification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Host (linux-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: rust:1.97.1-bookworm
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Use the container home for the shared Cargo download cache
+        run: echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/rust-cache
+        with:
+          profile: host-debian12-test-no-debug
+          directory: target/debug
+      - name: Install system libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libvulkan-dev libfontconfig1-dev libasound2-dev
+      - name: Test the Host
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p puppyone-host | tee "$RUNNER_TEMP/host-tests.log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$RUNNER_TEMP/host-tests.log"
+      - name: Build the Host
+        run: cargo build --locked --release -p puppyone-host
+      - name: Package
+        run: |
+          asset="puppyone-host-linux-${{ matrix.arch }}.tar.gz"
+          tar -czf "$asset" -C target/release puppyone-host
+          sha256sum "$asset" | tee "$asset.sha256"
+          # The image runs it on Debian 12: no newer glibc than bookworm's.
+          ldd target/release/puppyone-host
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: puppyone-host-linux-${{ matrix.arch }}
+          path: |
+            puppyone-host-linux-${{ matrix.arch }}.tar.gz
+            puppyone-host-linux-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
