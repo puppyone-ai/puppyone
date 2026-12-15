@@ -199,6 +199,7 @@ fn documented_product_fallbacks_remain_available_without_path() {
     crate::install();
     run_local(async {
         for (id, path) in [
+            ("antigravity", ".local/bin/agy"),
             ("codex", ".local/bin/codex"),
             ("claude", ".local/bin/claude"),
             ("claude", ".claude/local/claude"),

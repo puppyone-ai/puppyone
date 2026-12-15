@@ -19,6 +19,24 @@ fn strings(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| id.to_string()).collect()
 }
 
+// Only a bundled CLI command adds a discovery target. Keep the hand-written
+// product snapshots stable as data-only products are added.
+pub(super) fn bundled_command_ids() -> Vec<&'static str> {
+    po_contracts::acp_agents::builtin_acp_agents()
+        .iter()
+        .filter_map(|agent| {
+            let entry: serde_json::Value = serde_json::from_str(agent.agent_json().unwrap()).unwrap();
+            entry["distribution"]["command"]["cmd"].as_str().map(|_| agent.id)
+        })
+        .collect()
+}
+
+fn with_bundled_commands(ids: &[&str]) -> Vec<String> {
+    let mut ids = strings(ids);
+    ids.extend(strings(&bundled_command_ids()));
+    sorted(ids)
+}
+
 #[test]
 fn the_catalog_lists_every_product_in_its_order() {
     let ids: Vec<String> = builtin_provider_specs()
@@ -42,7 +60,7 @@ fn every_product_layer_names_the_same_products_as_before() {
         .into_iter()
         .map(|d| d.id)
         .collect();
-    assert_eq!(sorted(installations), sorted(strings(&ACTUAL_INSTALLATIONS)));
+    assert_eq!(sorted(installations), with_bundled_commands(&ACTUAL_INSTALLATIONS));
     let tools = builtin_local_agent_tools().into_iter().map(|t| t.id).collect();
     assert_eq!(sorted(tools), sorted(strings(&ACTUAL_TOOLS)));
     let adapters = builtin_activity_adapters()
@@ -59,7 +77,7 @@ fn every_product_layer_names_the_same_products_as_before() {
         .into_iter()
         .map(|a| a.id.to_string())
         .collect();
-    assert_eq!(sorted(agents), sorted(strings(&ACTUAL_LOCAL_AGENTS)));
+    assert_eq!(sorted(agents), with_bundled_commands(&ACTUAL_LOCAL_AGENTS));
     let routes: Vec<String> = builtin_setup_routes()
         .into_iter()
         .map(|r| r.id.to_string())
@@ -71,10 +89,10 @@ fn every_product_layer_names_the_same_products_as_before() {
 fn the_lists_people_see_keep_their_order() {
     ensure_builtin_providers_registered();
     // The chat inventory sorts by label, setup routes by display name.
-    let agents: Vec<&str> = crate::agent::tooling::connections::legacy_local_agent_inventory::local_agents()
-        .iter()
-        .map(|a| a.id)
-        .collect();
+    let inventory = crate::agent::tooling::connections::legacy_local_agent_inventory::local_agents();
+    assert!(inventory.iter().map(|a| a.label.to_lowercase()).is_sorted());
+    let data = bundled_command_ids();
+    let agents: Vec<&str> = inventory.iter().map(|a| a.id).filter(|id| !data.contains(id)).collect();
     assert_eq!(agents, ACTUAL_LOCAL_AGENTS);
     let routes: Vec<&str> = crate::platform::local_agent_setup::routes()
         .iter()

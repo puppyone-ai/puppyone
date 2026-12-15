@@ -201,7 +201,8 @@ fn native_settings_show_fast_evidence_while_siblings_wait_and_view_closure_does_
     let store = cx.update(|cx| discovery::install(host, events, cx));
     let prefs = cx.new(|_| PreferencesStore::memory());
     let first = cx.add_window(|window, cx| AgentSettings::new(prefs.clone(), window, cx));
-    until(cx, |_| calls.load(Ordering::SeqCst) == 8);
+    let expected_calls = releases.len();
+    until(cx, |_| calls.load(Ordering::SeqCst) == expected_calls);
     releases
         .remove("hermes")
         .unwrap()
@@ -250,7 +251,7 @@ fn native_settings_show_fast_evidence_while_siblings_wait_and_view_closure_does_
             assert_eq!(s.installations.as_ref().unwrap().len(), 2);
         })
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 8);
+    assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
     cx.update(App::shutdown);
 }
 

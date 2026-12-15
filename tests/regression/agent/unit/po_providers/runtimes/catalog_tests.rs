@@ -241,6 +241,11 @@ fn derived_lists_match_the_lists_they_replace() {
     assert!(catalog::sandbox_env_prefixes("shell").is_empty());
     // `LOCAL_AGENT_INSTALLATION_IDS`.
     let mut ids = catalog::local_installation_ids();
+    let data = inventory::bundled_command_ids();
+    for id in &data {
+        assert_eq!(ids.iter().filter(|name| name == id).count(), 1, "{id}");
+    }
+    ids.retain(|id| !data.contains(&id.as_str()));
     ids.sort();
     assert_eq!(
         ids,
@@ -280,7 +285,8 @@ fn derived_lists_match_the_lists_they_replace() {
 fn the_local_inventory_is_every_product_entry_in_label_order() {
     use crate::agent::connections::legacy_local_agent_inventory::{Locator, local_agents};
     let agents = local_agents();
-    let ids: Vec<&str> = agents.iter().map(|a| a.id).collect();
+    let data = inventory::bundled_command_ids();
+    let ids: Vec<&str> = agents.iter().map(|a| a.id).filter(|id| !data.contains(id)).collect();
     assert_eq!(
         ids,
         [
