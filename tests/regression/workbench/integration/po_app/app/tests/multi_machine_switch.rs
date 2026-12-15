@@ -499,8 +499,7 @@ fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_int
         "syncing sidebar Cloud sessions must NEVER wake the sandbox"
     );
 
-    // 2. Clicking a sleeping Cloud Card opens the conversation immediately over Host
-    //    with ZERO `/workbench` calls!
+    // 2. Read the Host's durable record via Cloud without opening a live session.
     let cloud_card_id = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sess, _| {
             sess.insert_saved_cloud_for_test("project-a", "cloud-ro-1", "Historical Thread")
@@ -514,18 +513,20 @@ fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_int
     settle_cloud(
         &view,
         cx,
-        "read-only Cloud chat fetched transcript over Host Channel 1",
+        "read-only Cloud chat fetched the owner history",
         &|s, cx| {
             s.agent.sessions.read(cx).is_open_for_test(&cloud_card_id)
                 && comp
-                    .host
-                    .opened_sessions
+                    .cloud
+                    .history_reads
                     .lock()
                     .unwrap()
                     .iter()
                     .any(|id| id == "cloud-ro-1")
         },
     );
+    assert!(comp.host.opened_sessions.lock().unwrap().is_empty());
+    assert_eq!(comp.cloud.opened.load(Ordering::SeqCst), 0);
     draw(cx);
     assert!(cx.debug_bounds("ade-pending-card").is_none());
     view.read_with(cx, |s, cx| {
