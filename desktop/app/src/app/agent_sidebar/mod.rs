@@ -114,7 +114,7 @@ pub(in crate::app) enum AgentSidebarEvent {
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
-    /// Opens a Settings page (Account or General) from the sidebar's account menu.
+    /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
 }
 impl EventEmitter<AgentSidebarEvent> for AgentSidebar {}
@@ -929,9 +929,32 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    /// Shared User / Account footer decoupled from IDE View's chrome and
-    /// powered by [`crate::app::user_account`].
-    fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The required footer slot keeps local settings available even while
+    /// the account is restoring or the account service is disabled.
+    fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let settings = SidebarRow::new("agent-sidebar-settings")
+            .debug_selector(|| "agent-sidebar-settings".into())
+            .variant(RowVariant::Launcher)
+            .icon(Icon::new("settings").small().stroke(1.75))
+            .label(tr("shell.navigation.settings"))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                s.account_menu_open = false;
+                cx.emit(AgentSidebarEvent::OpenSettings(Page::General));
+                cx.notify();
+            }));
+        v_flex()
+            .id("agent-sidebar-account-footer")
+            .w_full()
+            .flex_shrink_0()
+            .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+            .py(px(6.))
+            .child(settings)
+            .children(self.render_account_control(t, cx))
+            .into_any_element()
+    }
+
+    fn render_account_control(&self, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let content: AnyElement = match user_account::state(cx) {
             UserAccountState::Unavailable => return None,
             UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
@@ -1018,16 +1041,7 @@ impl AgentSidebar {
                 popover.into_any_element()
             }
         };
-        Some(
-            div()
-                .id("agent-sidebar-account-footer")
-                .w_full()
-                .flex_shrink_0()
-                .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
-                .py(px(6.))
-                .child(content)
-                .into_any_element(),
-        )
+        Some(content)
     }
 
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {

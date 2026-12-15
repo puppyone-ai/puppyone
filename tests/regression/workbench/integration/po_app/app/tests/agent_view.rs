@@ -2225,6 +2225,67 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
 }
 
 #[gpui::test]
+fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestAppContext) {
+    use crate::cloud::auth::{Status, sign_in_fixture};
+    use crate::features::cloud::account;
+    use crate::features::settings::{LeftSidebarLayout, Page};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let open_settings = |cx: &mut VisualTestContext| {
+        let settings = cx
+            .debug_bounds("agent-sidebar-settings")
+            .expect("Settings is always available in the Agent sidebar");
+        cx.simulate_click(settings.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-sign-in-dialog").is_none());
+        view.read_with(cx, |s, cx| {
+            assert!(s.has_dialog("Task(Settings)", cx));
+            assert!(s.dialogs.read(cx).settings.read(cx).page_shown(Page::General));
+        });
+    };
+
+    // No account service at all, including while the account is restoring.
+    assert!(cx.debug_bounds("agent-sidebar-sign-in").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-account").is_none());
+    open_settings(cx);
+    command(&view, cx, Command::Escape);
+
+    let (broker, browser, control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    for layout in [
+        LeftSidebarLayout::Tree,
+        LeftSidebarLayout::MachineSections,
+        LeftSidebarLayout::TwoLine,
+        LeftSidebarLayout::ComputerRail,
+        LeftSidebarLayout::ComputerGrid,
+    ] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(|p| p.experimental.left_sidebar_layout = layout, cx)
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let settings = cx.debug_bounds("agent-sidebar-settings").unwrap();
+        let login = cx.debug_bounds("agent-sidebar-sign-in").unwrap();
+        assert!(settings.bottom() <= login.top(), "{layout:?}");
+        assert!(login.bottom() <= cx.update(|w, _| w.viewport_size().height));
+    }
+    open_settings(cx);
+    let appearance = cx.debug_bounds("settings-nav-Appearance").unwrap();
+    cx.simulate_click(appearance.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("style-new").is_some());
+    assert_eq!(control.starts(), 0);
+}
+
+#[gpui::test]
 fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     cx: &mut TestAppContext,
 ) {
@@ -2269,6 +2330,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     let account_row = cx
         .debug_bounds("agent-sidebar-account")
         .expect("ADE sidebar paints shared signed-in Account footer");
+    assert!(cx.debug_bounds("agent-sidebar-settings").unwrap().bottom() <= account_row.top());
     cx.simulate_click(account_row.center(), Modifiers::none());
     draw(cx);
     draw(cx);
