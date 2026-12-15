@@ -63,7 +63,10 @@ impl AgentBench {
             let leading = edges.left.then_some(top_chrome.leading).flatten();
             let trailing = edges.right.then_some(top_chrome.trailing).flatten();
             if panes {
-                let content_size = (width, (height - theme::HEADER).max(0.));
+                let content_size = (
+                    width,
+                    (height - super::pane::CONVERSATION_BAR_HEIGHT).max(0.),
+                );
                 self.render_pane_bar(
                     id,
                     g.active,

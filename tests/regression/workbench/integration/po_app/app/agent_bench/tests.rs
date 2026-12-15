@@ -519,11 +519,9 @@ fn startup_warms_only_the_selected_local_agent_once(cx: &mut TestAppContext) {
 /// one that needs a sign-in wears a "!" on the composer's trigger and on its
 /// mark in the rail, and its card offers the sign-in in place of models.
 #[gpui::test]
-fn invalid_roots_skip_prewarm_and_a_missing_sign_in_shows_a_mark(
-    cx: &mut TestAppContext,
-) {
-    use crate::agent::contract::runtime::Runtime;
+fn invalid_roots_skip_prewarm_and_a_missing_sign_in_shows_a_mark(cx: &mut TestAppContext) {
     use crate::agent::contract::dto::{RuntimeInspection, RuntimeReadiness};
+    use crate::agent::contract::runtime::Runtime;
 
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
@@ -611,7 +609,9 @@ fn invalid_roots_skip_prewarm_and_a_missing_sign_in_shows_a_mark(
     assert_eq!(checks(cx), vec!["cursor".to_owned(), "cursor".to_owned()]);
 
     // Choosing Codex, which nothing marks, reads Codex; the trigger is calm.
-    launcher.update(cx, |l, cx| l.select_agent_live(LauncherSlot::Tab(tab), "codex".into(), cx));
+    launcher.update(cx, |l, cx| {
+        l.select_agent_live(LauncherSlot::Tab(tab), "codex".into(), cx)
+    });
     draw(cx);
     assert_eq!(checks(cx).last().map(String::as_str), Some("codex"));
     assert!(cx.debug_bounds("launcher-agent-picker-attention").is_none());
@@ -2152,8 +2152,8 @@ fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut T
 fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and_switches_cleanly(
     cx: &mut TestAppContext,
 ) {
-    use crate::agent::contract::runtime::Runtime;
     use crate::agent::contract::dto::{Capabilities, Mode, Model, RuntimeInspection};
+    use crate::agent::contract::runtime::Runtime;
 
     crate::localization::set_current("en");
     let (workbench, launcher, cx) = compose(cx);
@@ -2865,4 +2865,27 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
     // The computer was not woken or touched.
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);
     assert_eq!(computer.cloud.reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn conversation_locations_use_the_target_computers_path_syntax() {
+    use super::location::display_segments;
+    for (path, cloud, expected) in [
+        ("~", false, ""),
+        ("/Users/li", false, ""),
+        ("/home/li/code/puppyone", false, "code › puppyone"),
+        ("/Volumes/T7/raw", false, "T7 › raw"),
+        (r"C:\Users\li\Documents\site", false, "Documents › site"),
+        (r"D:\work\site", false, "D: › work › site"),
+        ("~/code/clients/acme/site", false, "… › acme › site"),
+        ("/workspace", true, ""),
+        ("/workspace/app", true, "app"),
+        ("/workspace/app", false, "workspace › app"),
+    ] {
+        assert_eq!(
+            display_segments(path, cloud).join(" › "),
+            expected,
+            "{path}"
+        );
+    }
 }

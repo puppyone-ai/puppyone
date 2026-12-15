@@ -268,35 +268,46 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> SidebarLayout {
         let target_machine = s.active_machine();
-        let mut builder = LayoutBuilder::new(mode, stride, heading_height)
-            .with_rail_machines(machines.to_vec());
+        let mut builder =
+            LayoutBuilder::new(mode, stride, heading_height).with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
-            let chats_key = format!("rail-chats-{}", desc.key);
-            let align_to_machine = !mode.rail;
-            let empty_indent = if align_to_machine {
-                SECTION_ICON_ALIGN_INSET
-            } else {
-                0.
-            };
-            if !self.append_path_groups(
-                &mut builder, s, desc, style, stride, query, &mut display_index, cx,
-            ) {
-                self.append_section_machine_body(
+            let paths = self.append_path_groups(
+                &mut builder,
+                s,
+                desc,
+                style,
+                stride,
+                query,
+                &mut display_index,
+                cx,
+            );
+            if !desc.is_remote() {
+                let spaces: Vec<_> = s.library().spaces_of(&desc.machine).cloned().collect();
+                let saved = self.append_spaces(
                     &mut builder,
                     s,
-                    &desc.machine,
-                    &desc.key,
-                    &chats_key,
+                    &spaces,
                     style,
                     stride,
-                    align_to_machine,
-                    empty_indent,
-                    false,
+                    0.,
+                    0.,
+                    true,
                     query,
                     &mut display_index,
                 );
+                if !paths && !saved && query.is_none() {
+                    builder.push_row(
+                        format!("machine-empty:{}", desc.key),
+                        SPACE_EMPTY_HEIGHT,
+                        SidebarRowKind::EmptyMachine {
+                            machine: desc.machine.clone(),
+                            key: desc.key.clone(),
+                            indent: 0.,
+                        },
+                    );
+                }
             }
         }
 
@@ -449,38 +460,32 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
+        builder.push_row(
+            "list:bottom-pad".into(),
+            BOTTOM_PAD,
+            SidebarRowKind::BottomPad,
+        );
         builder.finish()
     }
 
-    /// Appends one computer's Spaces and cards cleanly without vertical indent
-    /// guides (shared by `ComputerRail` single-machine view, `MachineSections`,
-    /// and `TwoLine`).
+    /// Saved groups stay peers of path groups. A chat belongs to one list only.
     #[allow(clippy::too_many_arguments)]
-    fn append_section_machine_body(
+    fn append_spaces(
         &self,
         builder: &mut LayoutBuilder,
         s: &Sessions,
-        machine: &Machine,
-        machine_key: &str,
-        chats_key: &str,
+        spaces: &[Space],
         row_style: CardRowStyle,
         card_stride: f32,
-        align_to_machine: bool,
+        section_indent: f32,
         empty_indent: f32,
-        cap_loose_cards: bool,
+        flat: bool,
         query: Option<&str>,
         display_index: &mut usize,
     ) -> bool {
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
         let mut shown_spaces = false;
 
-        let section_indent = if align_to_machine {
-            SECTION_ICON_ALIGN_INSET
-        } else {
-            0.
-        };
-        for space in &spaces {
+        for space in spaces {
             let place = Place {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
@@ -502,7 +507,7 @@ impl AgentSidebar {
             };
             builder.push_row(
                 format!("space-heading:{}", space.id),
-                SUBHEADING_HEIGHT,
+                SUBHEADING_HEIGHT + if flat { 8. } else { 0. },
                 SidebarRowKind::SpaceHeading {
                     space_id: space.id.clone(),
                     machine: space.machine.clone(),
@@ -538,13 +543,51 @@ impl AgentSidebar {
                         place: place.clone(),
                         display_index: idx,
                         style: row_style,
-                        indent: SPACE_BODY_INSET,
+                        indent: if flat { 12. } else { SPACE_BODY_INSET },
                         subtitle: None,
                     },
                 );
             }
         }
 
+        shown_spaces
+    }
+
+    /// Other presets can still put a capped loose-chat section after Spaces.
+    #[allow(clippy::too_many_arguments)]
+    fn append_section_machine_body(
+        &self,
+        builder: &mut LayoutBuilder,
+        s: &Sessions,
+        machine: &Machine,
+        machine_key: &str,
+        chats_key: &str,
+        row_style: CardRowStyle,
+        card_stride: f32,
+        align_to_machine: bool,
+        empty_indent: f32,
+        cap_loose_cards: bool,
+        query: Option<&str>,
+        display_index: &mut usize,
+    ) -> bool {
+        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let section_indent = if align_to_machine {
+            SECTION_ICON_ALIGN_INSET
+        } else {
+            0.
+        };
+        let shown_spaces = self.append_spaces(
+            builder,
+            s,
+            &spaces,
+            row_style,
+            card_stride,
+            section_indent,
+            empty_indent,
+            false,
+            query,
+            display_index,
+        );
         let loose = Place::loose(machine.clone());
         let cards: Vec<Card> = self
             .visible_rows(s, &loose)

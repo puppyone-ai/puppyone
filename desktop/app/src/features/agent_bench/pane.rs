@@ -79,13 +79,15 @@ const PANE_ACTION_STROKE: f32 = 1.4;
 /// Quiet icon size for secondary pane header controls (`22×22px` button).
 const PANE_ACTION_ICON: f32 = 13.;
 
+pub(super) const CONVERSATION_BAR_HEIGHT: f32 = 52.;
+
 /// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
 /// reads any other key as the shell), or a chat bubble for none: tinted to the
 /// exact `color` of the chat header title so logo and title share one quiet tone.
 pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement {
     match icon_key.map(LauncherIdentity::brand) {
         Some(LauncherIdentity::Brand(runtime)) => {
-            monochrome_mark(runtime, t.dark, 14., color, t.agent()).into_any_element()
+            monochrome_mark(runtime, t.dark, 16., color, t.agent()).into_any_element()
         }
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
             .with_size(px(14.))
@@ -234,7 +236,7 @@ impl AgentBench {
                 bar.bg(theme::template_color(bg))
             })
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
-            .h(px(theme::HEADER))
+            .h(px(CONVERSATION_BAR_HEIGHT))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
@@ -275,8 +277,8 @@ impl AgentBench {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .pl(px(if has_leading || compact { 0. } else { 8. }))
-                .pr(px(if has_trailing { 0. } else { 8. }))
+                .pl(px(if has_leading || compact { 0. } else { 16. }))
+                .pr(px(if has_trailing { 0. } else { 14. }))
                 .gap(px(2.))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -284,13 +286,10 @@ impl AgentBench {
                 );
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
-                // Match left-sidebar card ink (`t.sidebar_text`) for both the
-                // chat title and its monochrome Agent logo so the pane header
-                // feels calm and unified with the sidebar.
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
-                    t.sidebar_text
+                    t.text
                 } else {
                     t.muted
                 };
@@ -357,12 +356,60 @@ impl AgentBench {
                 } else {
                     title
                 };
+                let location = self
+                    .host
+                    .as_ref()
+                    .and_then(|host| host.pane_location(tab, cx));
                 let name = div()
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().left.content))
                     .text_color(header_color)
                     .child(name_text);
+                let location = location.map(|place| {
+                    // A narrow pane can fit a machine name, but not a string of
+                    // individually ellipsized path segments. Keep a single label.
+                    let narrow = content_size.0 < 520. * theme::ty().left.content / 14.;
+                    let mut label = place.machine;
+                    if !narrow {
+                        for segment in place.segments {
+                            label.push_str(" › ");
+                            label.push_str(&segment);
+                        }
+                    }
+                    let row = h_flex()
+                        .id(("pane-location", group))
+                        .debug_selector(move || format!("workbench-pane-location-{group}"))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .items_center()
+                        .ml(px(if narrow { 12. } else { 24. }))
+                        .gap(px(6.))
+                        .text_size(px((theme::ty().left.content - 1.).max(11.)))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(ink.unwrap_or_else(|| theme::location_ink(&t)))
+                        .cursor(CursorStyle::Arrow)
+                        .child(
+                            crate::ui::components::ComputerMark::from_identity(&place.identity)
+                                .size(14.)
+                                .ink(ink.unwrap_or(t.ink_tertiary()), t.dark),
+                        )
+                        .child(div().min_w_0().truncate().child(label));
+                    row.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |s, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            s.open_context_menu(
+                                super::menus::ContextMenu::Tab {
+                                    tab,
+                                    at: event.position,
+                                    previous_focus: window.focused(cx),
+                                },
+                                cx,
+                            );
+                        }),
+                    )
+                });
                 pane_bar = pane_bar.child(div().pl(px(3.)).child(handle)).child(
                     title_bar
                         .debug_selector(move || format!("workbench-pane-name-{group}"))
@@ -370,8 +417,9 @@ impl AgentBench {
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .pl(px(4.))
-                        .child(name),
+                        .pl(px(7.))
+                        .child(name)
+                        .children(location),
                 );
             } else {
                 pane_bar = pane_bar.child(

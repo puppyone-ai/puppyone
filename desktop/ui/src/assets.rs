@@ -16,6 +16,8 @@ macro_rules! embedded {
     };
 }
 embedded! {
+    "icons" / "os-apple.svg",
+    "icons" / "os-win.svg",
     "icons" / "agent-entry.svg",
     "icons" / "agent-glyph-edit.svg",
     "icons" / "agent-glyph-edit-base.svg",

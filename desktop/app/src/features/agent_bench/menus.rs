@@ -54,6 +54,32 @@ impl AgentBench {
                             focus.focus(window, cx);
                         }
                     });
+                let surface = if let Some(path) = self
+                    .host
+                    .as_ref()
+                    .and_then(|h| h.pane_location(tab, cx))
+                    .and_then(|p| p.path)
+                {
+                    let owner = host.clone();
+                    surface.item(
+                        MenuItem::new(crate::localization::t("workspace.node.copyPath"))
+                            .selector("workbench-menu-copy-path")
+                            .on_click(move |_, cx| {
+                                // Stale menus cannot copy a previous computer's path.
+                                let current = owner
+                                    .read_with(cx, |bench, cx| {
+                                        bench.host.as_ref()?.pane_location(tab, cx)?.path
+                                    })
+                                    .ok()
+                                    .flatten();
+                                if current.as_ref() == Some(&path) {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                                }
+                            }),
+                    )
+                } else {
+                    surface
+                };
                 let host = host.clone();
                 let close =
                     crate::localization::tf("terminal.closeSession", &[("title", title.into())]);

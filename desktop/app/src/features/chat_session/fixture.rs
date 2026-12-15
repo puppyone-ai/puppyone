@@ -1099,18 +1099,24 @@ impl UnifiedChatConversation {
         let events = conversation();
         let models = models();
         #[cfg(feature = "dev-capture")]
-        let models = {
+        let (models, root) = {
             let mut models = models;
-            if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
-                .is_ok_and(|s| s.split(';').any(|step| step == "preset-fixture"))
-            {
+            let steps = std::env::var("PUPPYONE_CAPTURE_SCENARIO").unwrap_or_default();
+            if steps.split(';').any(|step| step == "preset-fixture") {
                 models[0]["displayName"] = json!("GPT-5.5");
             }
-            models
+            let root = if steps.split(';').any(|step| step == "location-fixture") {
+                crate::platform::paths::home_dir().join("code").join("puppyone").to_string_lossy().into_owned()
+            } else {
+                "/visual-reference-only".to_owned()
+            };
+            (models, root)
         };
+        #[cfg(not(feature = "dev-capture"))]
+        let root = "/visual-reference-only".into();
         Self::fixture(
             FixtureConfig {
-                root: "/visual-reference-only".into(),
+                root,
                 snapshot: populated
                     .then(|| snapshot(&events, &models, Some("Markdown editor review"))),
                 fresh: snapshot(&events[..1], &models, None),

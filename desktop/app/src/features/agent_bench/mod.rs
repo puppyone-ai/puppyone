@@ -26,7 +26,7 @@ mod template;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
-pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
+pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PaneLocation, PendingCard};
 pub use item::{
     AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
 };

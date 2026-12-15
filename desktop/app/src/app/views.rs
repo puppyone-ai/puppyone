@@ -73,7 +73,7 @@ pub(super) struct AdeShellHandles<'a> {
     pub panes: &'a Entity<panes::PaneLayout>,
     pub home: &'a Entity<home::Homepage>,
     pub project: &'a Entity<project::ProjectLifecycle>,
-    pub chat_notice: Option<&'static str>,
+    pub chat_notice: Option<super::sessions::ChatNotice>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub explorer_session: &'a Entity<explorer::ExplorerSession>,
@@ -430,20 +430,29 @@ fn render_agent_body(
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
     // Resolve the native slot once, before either layout places it. Hidden
     // editors retain their entity and draft, but have no input or paint path.
-    let notice = handles.chat_notice.map(|message| {
+    let notice = handles.chat_notice.as_ref().map(|message| {
         use crate::ui::appearance::ActiveAppearance;
-        div()
+        use super::sessions::ChatNotice;
+        let t = cx.palette();
+        let base = div()
             .id("ade-workspace-notice")
             .debug_selector(|| "ade-workspace-notice".into())
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .p_6()
-            .text_color(cx.palette().ink_secondary())
-            .text_sm()
-            .child(message)
-            .into_any_element()
+            .p_6();
+        match message {
+            ChatNotice::Status(text) => base.text_color(t.ink_secondary()).text_sm().child(*text),
+            ChatNotice::Offline { platform, name } => {
+                let identity = super::agent_sidebar::peer_identity(platform, name);
+                base.flex_col().gap(px(12.)).text_color(t.muted)
+                    .text_size(px(crate::theme::ty().left.content + 1.))
+                    .child(crate::ui::components::ComputerMark::from_identity(&identity)
+                        .size(44.).ink(t.ink_faint(), t.dark))
+                    .child(crate::localization::tf("hosts.home.computerOffline", &[("host", name.as_str().into())]))
+            }
+        }.into_any_element()
     });
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {

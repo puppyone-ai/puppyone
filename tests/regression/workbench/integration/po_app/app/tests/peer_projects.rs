@@ -315,7 +315,7 @@ fn check(here: usize, cx: &mut TestAppContext) {
         view.read_with(cx, |s, cx| {
             let badge = s.sidebar.read(cx).active_computer_badge(None, false, cx);
             assert!(
-                badge.location.0.ends_with(" / product"),
+                badge.location.0.ends_with(" › product"),
                 "{:?}",
                 badge.location
             );
