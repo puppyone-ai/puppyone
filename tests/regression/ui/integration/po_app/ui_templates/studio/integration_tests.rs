@@ -432,3 +432,30 @@ fn authoring_two_styles_keeps_trial_output_private_until_apply() {
     assert!(w.create().is_err());
     assert!(w.prepare().is_err());
 }
+
+#[test]
+fn blank_draft_editable_default_and_embedded_recovery_have_the_same_views() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    w.create().unwrap();
+    crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
+    w.prepare().unwrap();
+    w.build(
+        w.signature().unwrap(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let store = scan(w.output().parent().unwrap(), &Catalog::default());
+    assert!(store.errors.is_empty(), "{:?}", store.errors);
+    let fallback = crate::features::ui_templates::official();
+    for id in ["default", ID] {
+        let style = &store.bundles[id];
+        for skin in [&style.skin, &style.dark.as_ref().unwrap().1] {
+            assert_eq!(skin.layouts, fallback.layouts, "{id}");
+            assert_eq!(skin.activity, fallback.activity, "{id}");
+            assert_eq!(skin.panels, fallback.panels, "{id}");
+            assert!(skin.program.is_none());
+        }
+    }
+}

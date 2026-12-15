@@ -52,6 +52,138 @@
         ]
       }
     },
+    "new_machine": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "machine_header",
+            "paint": {
+              "padding": [
+                null,
+                18,
+                null,
+                18
+              ]
+            }
+          },
+          {
+            "slot": "machine_hero",
+            "paint": {
+              "padding": [
+                12,
+                null,
+                4,
+                null
+              ]
+            }
+          },
+          {
+            "slot": "machine_body",
+            "paint": {
+              "padding": [
+                null,
+                18,
+                null,
+                18
+              ]
+            }
+          }
+        ],
+        "paint": {
+          "padding": [
+            14,
+            null,
+            18,
+            null
+          ],
+          "radius": 14
+        }
+      },
+      "metrics": {
+        "width": 432,
+        "gutter": null
+      }
+    },
+    "session_menu": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "provider_rail",
+            "paint": {
+              "width": 48,
+              "padding": [
+                8,
+                8,
+                8,
+                8
+              ]
+            }
+          },
+          {
+            "slot": "provider_button",
+            "paint": {
+              "width": 32,
+              "height": 32,
+              "radius": 8
+            }
+          }
+        ],
+        "gap": 4
+      },
+      "metrics": {
+        "menu_height": 340,
+        "width": 308,
+        "gutter": null
+      }
+    },
+    "session_history": {
+      "root": {
+        "slot": "column",
+        "children": [
+          {
+            "slot": "history_toolbar",
+            "paint": {
+              "padding": [
+                null,
+                12,
+                null,
+                12
+              ]
+            }
+          },
+          {
+            "slot": "history_viewport"
+          },
+          {
+            "slot": "history_footer",
+            "paint": {
+              "padding": [
+                null,
+                12,
+                8,
+                12
+              ]
+            }
+          },
+          {
+            "slot": "conversation_row",
+            "paint": {
+              "height": 32,
+              "padding": [
+                null,
+                6,
+                null,
+                6
+              ],
+              "radius": 6
+            }
+          }
+        ],
+        "gap": 6
+      }
+    },
     "layout": {
       "root": {
         "slot": "column",
@@ -60,7 +192,15 @@
             "slot": "task_bar"
           },
           {
-            "slot": "status_region"
+            "slot": "status_region",
+            "paint": {
+              "padding": [
+                10,
+                null,
+                null,
+                null
+              ]
+            }
           },
           {
             "slot": "transcript"
@@ -69,7 +209,15 @@
             "slot": "empty_state"
           },
           {
-            "slot": "dock"
+            "slot": "dock",
+            "paint": {
+              "padding": [
+                8,
+                null,
+                20,
+                null
+              ]
+            }
           }
         ]
       },
@@ -521,6 +669,125 @@
       }
     }
   },
+  "activity": [
+    {
+      "cases": [
+        [
+          "Timeline",
+          "Running"
+        ],
+        [
+          "Timeline",
+          "Completed"
+        ]
+      ],
+      "view": {
+        "kind": "Row",
+        "style": {
+          "w": null,
+          "h": null,
+          "max_w": null,
+          "gutter": null,
+          "pad": 0.0,
+          "gap": 10.0,
+          "mb": 0.0,
+          "corners": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "font": null,
+          "scroll": false,
+          "full": false,
+          "flex": false,
+          "centered": false,
+          "wrap": false,
+          "bold": false,
+          "bg": null,
+          "gradient": null,
+          "ink": null,
+          "hover": null,
+          "shadow": null,
+          "resizable": false,
+          "align": "Center"
+        },
+        "children": [
+          {
+            "kind": {
+              "ActivityPart": "Title"
+            },
+            "style": {
+              "w": null,
+              "h": null,
+              "max_w": null,
+              "gutter": null,
+              "pad": 0.0,
+              "gap": 0.0,
+              "mb": 0.0,
+              "corners": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "font": null,
+              "scroll": false,
+              "full": false,
+              "flex": false,
+              "centered": false,
+              "wrap": false,
+              "bold": false,
+              "bg": null,
+              "gradient": null,
+              "ink": null,
+              "hover": null,
+              "shadow": null,
+              "resizable": false
+            },
+            "children": [],
+            "action": null
+          },
+          {
+            "kind": {
+              "ActivityPart": "Ribbon"
+            },
+            "style": {
+              "w": 120.0,
+              "h": 6.0,
+              "max_w": null,
+              "gutter": null,
+              "pad": 0.0,
+              "gap": 2.0,
+              "mb": 0.0,
+              "corners": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "font": null,
+              "scroll": false,
+              "full": false,
+              "flex": false,
+              "centered": false,
+              "wrap": false,
+              "bold": false,
+              "bg": null,
+              "gradient": null,
+              "ink": null,
+              "hover": null,
+              "shadow": null,
+              "resizable": false
+            },
+            "children": [],
+            "action": null
+          }
+        ],
+        "action": null
+      }
+    }
+  ],
   "panels": {},
   "sidebar": {
     "computer_grid": {

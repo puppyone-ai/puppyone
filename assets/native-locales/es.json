@@ -960,6 +960,7 @@
   "settings.templates.open": "Abrir código",
   "settings.templates.packages": "Resultados",
   "settings.templates.preview": "Vista previa en vivo",
+  "settings.templates.trust": "La vista previa compila y ejecuta el código Rust de esta carpeta cada vez que guardas hasta que la detengas. Puede acceder a archivos con tus permisos. Iníciala solo si confías en el código y en quienes lo editan.",
   "settings.templates.start": "Iniciar vista previa",
   "settings.templates.stop": "Detener",
   "settings.templates.apply": "Usar plantilla",

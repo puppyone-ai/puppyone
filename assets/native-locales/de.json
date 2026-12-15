@@ -960,6 +960,7 @@
   "settings.templates.open": "Quellordner",
   "settings.templates.packages": "Ergebnisse",
   "settings.templates.preview": "Live-Vorschau",
+  "settings.templates.trust": "Bis zum Beenden der Vorschau wird bei jedem Speichern der Rust-Code in diesem Ordner kompiliert und ausgeführt. Er kann mit deinen Rechten auf Dateien zugreifen. Starte die Vorschau nur, wenn du dem Code und allen Bearbeitern vertraust.",
   "settings.templates.start": "Vorschau starten",
   "settings.templates.stop": "Stopp",
   "settings.templates.apply": "Übernehmen",

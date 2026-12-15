@@ -473,7 +473,6 @@ impl AgentBenchLauncher {
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });
 
-        let _ = stage_width;
         Some(
             div()
                 .flex_shrink_0()
@@ -485,7 +484,7 @@ impl AgentBenchLauncher {
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(crate::features::chat_session::CHAT_COLUMN_MAX))
+                        .max_w(px(stage_width))
                         .items_center()
                         .justify_between()
                         .pt(px(8.))
@@ -569,7 +568,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(history) = context.tab.and_then(|tab| self.render_history(tab)) {
+        if let Some(history) = context
+            .tab
+            .and_then(|tab| self.render_history(tab, &context.skin, cx))
+        {
             return history;
         }
         self.launcher(context, window, cx).into_any_element()

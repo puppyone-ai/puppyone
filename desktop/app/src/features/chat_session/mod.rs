@@ -36,23 +36,9 @@ pub fn bind_keys(cx: &mut App) {
     ui::transcript::bind_keys(cx);
 }
 
-/// Shared max column width for every chat surface (transcript, composer, docks,
-/// status cards, task bar, and the L1 New Thread launcher stage).
-pub const CHAT_COLUMN_MAX: f32 = 680.;
-
-/// Horizontal gutter between the centered chat column and pane edges when
-/// narrow — identical across transcript, status cards, task bar, dock, and
-/// launcher.
-pub const CHAT_GUTTER: f32 = 24.;
-
-/// Top padding of the status / banner region above the conversation.
-pub const STATUS_TOP_PADDING: f32 = 10.;
-
-/// Top padding above the bottom dock region.
-pub const DOCK_TOP_PADDING: f32 = 8.;
-
-/// Bottom breathing room beneath the composer or read-only dock.
-pub const DOCK_BOTTOM_PADDING: f32 = 20.;
+/// Fixed reference for the native geometry regression tests only.
+#[cfg(test)]
+pub(crate) const CHAT_COLUMN_MAX: f32 = 680.;
 
 // Provider-scoped compute / billing dock & snapshot helpers
 pub use compute_dock::filter_launcher_inspection;

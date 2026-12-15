@@ -144,6 +144,11 @@ pub struct UnifiedChatConversation {
 }
 
 impl UnifiedChatConversation {
+    pub(crate) fn session_menu_layout(&self) -> po_ui_templates::surface::Layout {
+        self.skin
+            .layout(po_ui_templates::surface::Region::SessionMenu)
+            .clone()
+    }
     pub(super) fn apply_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -223,7 +228,8 @@ impl UnifiedChatConversation {
             s.composer_event(event, window, cx);
         })
         .detach();
-        let docks = cx.new(|_| DocksView::default());
+        let skin = crate::features::ui_templates::official();
+        let docks = cx.new(|_| DocksView::new(skin.width()));
         cx.subscribe_in(&docks, window, |s: &mut Self, _, event, window, cx| {
             s.dock_event(event, cx);
             // Hand typing back at the local click, not when a delayed receipt
@@ -234,7 +240,7 @@ impl UnifiedChatConversation {
         })
         .detach();
         Self {
-            skin: crate::features::ui_templates::official(),
+            skin,
             _session_listener: listener,
             session,
             presented: true,

@@ -960,6 +960,7 @@
   "settings.templates.open": "Ouvrir les sources",
   "settings.templates.packages": "Résultats",
   "settings.templates.preview": "Aperçu en direct",
+  "settings.templates.trust": "Tant que l’aperçu est actif, le code Rust de ce dossier est compilé et exécuté à chaque enregistrement. Il peut accéder aux fichiers avec vos droits. Ne lancez l’aperçu que si vous faites confiance au code et aux personnes qui le modifient.",
   "settings.templates.start": "Démarrer",
   "settings.templates.stop": "Arrêter",
   "settings.templates.apply": "Appliquer",

@@ -152,6 +152,10 @@ impl Paint {
         self.shadow = self.shadow.or(base.shadow);
         self.background = self.background.or(base.background);
     }
+    pub(crate) fn inherit_size(&mut self, base: &Self) {
+        self.width = self.width.or(base.width);
+        self.height = self.height.or(base.height);
+    }
     pub fn radius_px(&self) -> Option<u8> {
         self.radius
     }

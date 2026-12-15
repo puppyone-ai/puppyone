@@ -49,9 +49,20 @@ impl Frame {
             && root.action.is_none()
             && root.style == ui::row().size_full().bg(input.canvas).style
             && (!input.sidebar
-                || columns.next() == Some(&ui::Kind::Sidebar.view().resizable(320.)))
+                || columns.next()
+                    == Some(
+                        &ui::Kind::Sidebar
+                            .view()
+                            .resizable(ui::official::panes::DEFAULT_EXPLORER_WIDTH),
+                    ))
             && columns.next() == Some(&ui::Kind::Workbench.view().flex_1())
-            && (!input.drawer || columns.next() == Some(&ui::Kind::Drawer.view().resizable(560.)))
+            && (!input.drawer
+                || columns.next()
+                    == Some(
+                        &ui::Kind::Drawer
+                            .view()
+                            .resizable(ui::official::panes::DEFAULT_RIGHT_SIDEBAR_WIDTH),
+                    ))
             && columns.next().is_none();
         Self {
             scene,
@@ -69,6 +80,13 @@ impl Frame {
     }
 }
 impl Live {
+    pub(super) fn displayed_module(&self) -> Option<&str> {
+        if self.running || self.displayed != self.generation || self.last.is_none() {
+            return None;
+        }
+        Some(self.applied.as_ref()?.program.as_ref()?.digest.as_str())
+    }
+
     pub(super) fn clear_toggles(&mut self) {
         self.binding = None;
         self.local = 0;
@@ -293,6 +311,9 @@ impl AgentCore {
             self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
         input.local = live.local;
+        let resolved = crate::theme::resolved(input.dark);
+        input.colors =
+            ui::Colors::from_fn(|key| resolved.style.get(key).expect("shared style role").packed());
         let sessions = self.sessions.read(cx);
         if sessions.chat_visible(cx) {
             project(sessions, win, &mut input);

@@ -105,6 +105,12 @@ impl HistoryBrowser {
             .unwrap_or_default();
         let target = create_agent_chat_history_target(session);
         let hover = t.hover;
+        let row = &self
+            .layout
+            .root
+            .find(Slot::ConversationRow)
+            .expect("validated session row")
+            .paint;
         let text = a.text;
         div()
             .py(px(1.))
@@ -112,16 +118,14 @@ impl HistoryBrowser {
                 div()
                     .id(("history-option", index))
                     .debug_selector(move || format!("history-option:{locator}"))
-                    .h(px(ROW))
                     .w_full()
-                    .px(px(6.))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .rounded(px(6.))
+                    .gap(px(self.layout.root.gap_px().into()))
                     .text_color(a.text_muted)
                     .text_size(px(theme::ty().right.content))
                     .line_height(px(theme::ty().right.control_line_height))
+                    .map(|d| row.apply(d, true))
                     .when(disabled, |d| d.opacity(0.5))
                     .when(!disabled, |d| {
                         d.hover(move |s| s.bg(hover).text_color(text))
@@ -246,8 +250,14 @@ impl HistoryBrowser {
             .flex_col()
             .items_center()
             .gap(px(3.))
-            .px(px(12.))
-            .pb(px(8.));
+            .map(|d| {
+                self.layout
+                    .root
+                    .find(Slot::HistoryFooter)
+                    .expect("validated session footer")
+                    .paint
+                    .apply(d, false)
+            });
         for (id, source) in &state.sources {
             if source.status == "failed" {
                 footer = footer.child(warning(format!(
@@ -326,13 +336,16 @@ impl HistoryBrowser {
         if state.error.is_some() && !history.sessions.is_empty() && !failed {
             footer = footer.child(warning(tr("agent.history.refreshFailed").into()));
         }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(a.canvas)
-            .child(self.toolbar(false, a, cx))
-            .child(div().flex_1().min_h_0().child(body))
+        let toolbar = self.toolbar(false, a, cx);
+        let root = &self.layout.root;
+        let viewport = &root
+            .find(Slot::HistoryViewport)
+            .expect("validated session viewport")
+            .paint;
+        root.paint
+            .apply(div().size_full().flex().flex_col().bg(a.canvas), false)
+            .child(toolbar)
+            .child(viewport.apply(div().flex_1().min_h_0(), false).child(body))
             .child(footer)
     }
 }

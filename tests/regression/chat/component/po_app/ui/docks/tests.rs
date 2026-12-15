@@ -25,7 +25,7 @@ type Decisions = Rc<RefCell<Vec<&'static str>>>;
 fn setup(cx: &mut TestAppContext) -> (Entity<DocksView>, Decisions, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     crate::localization::set_current("en");
-    let (view, cx) = cx.add_window_view(|_, _| DocksView::default());
+    let (view, cx) = cx.add_window_view(|_, _| DocksView::new(super::super::CHAT_COLUMN_MAX));
     let decisions: Decisions = Rc::default();
     let seen = decisions.clone();
     view.update(cx, |_, cx| {

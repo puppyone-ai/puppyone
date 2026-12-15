@@ -1,6 +1,8 @@
 //! Public, portable Rust view functions. No GPUI entities or host handles cross this boundary.
 extern crate self as puppyone_ui;
 use serde::{Deserialize, Serialize};
+mod colors;
+pub use colors::Colors;
 mod activity;
 pub use activity::*;
 mod validate;
@@ -10,9 +12,9 @@ pub mod examples;
 pub mod official;
 pub mod prelude {
     pub use crate::{
-        Action, Activity, ActivityKind, ActivityStatus, Appearance, LaneColors, SessionId, State,
-        Theme, Turn, Ui, View, column, div, drop_shadow, official, polyline, px, rgb, rgba, row,
-        text,
+        Action, Activity, ActivityKind, ActivityStatus, Appearance, Colors, LaneColors, SessionId,
+        State, Theme, Turn, Ui, View, column, div, drop_shadow, official, polyline, px, rgb, rgba,
+        row, text,
     };
 }
 
@@ -70,6 +72,8 @@ pub struct Input {
     pub height: u16,
     pub sidebar: bool,
     pub drawer: bool,
+    #[serde(default)]
+    pub colors: Colors,
     pub canvas: u32,
     pub accent: u32,
 }
@@ -84,6 +88,7 @@ impl Default for Input {
             height: 800,
             sidebar: true,
             drawer: false,
+            colors: Colors::default(),
             canvas: 0xf7f7f7ff,
             accent: 0x4565eeff,
         }
@@ -164,6 +169,10 @@ impl Ui<'_> {
     }
     pub fn actions(&self) -> Actions {
         Actions
+    }
+    /// The active theme.rs after inheritance and light/dark resolution.
+    pub fn colors(&self) -> &Colors {
+        &self.input.colors
     }
     pub fn theme(&self) -> Theme {
         self.theme
@@ -263,6 +272,8 @@ impl Scene {
 #[macro_export]
 macro_rules! export_views {
     ($overrides:expr) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn puppyone_colors_v1() {}
         #[unsafe(no_mangle)]
         pub extern "C" fn alloc(n: u32) -> u32 {
             vec![0u8; n as usize].leak().as_mut_ptr() as u32

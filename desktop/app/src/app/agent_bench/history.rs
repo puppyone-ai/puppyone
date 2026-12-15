@@ -397,8 +397,15 @@ impl AgentBenchLauncher {
         }
     }
     /// A History browser in place of the launcher of `tab`.
-    pub(super) fn render_history(&self, tab: Id) -> Option<AnyElement> {
+    pub(super) fn render_history(
+        &self,
+        tab: Id,
+        skin: &crate::features::ui_templates::Skin,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         let browser = self.history.get(&tab)?.clone();
+        let layout = skin.layout(po_ui_templates::surface::Region::SessionHistory);
+        browser.update(cx, |browser, cx| browser.update_layout(layout, cx));
         Some(div().size_full().child(browser).into_any_element())
     }
 }

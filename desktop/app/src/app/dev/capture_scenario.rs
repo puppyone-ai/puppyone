@@ -353,6 +353,7 @@ fn parse(text: &str) -> VecDeque<Step> {
 }
 pub(in crate::app) struct CaptureScenario {
     steps: VecDeque<Step>,
+    standalone_preset: bool,
     /// When the current `wait:` step began.
     waiting: Option<std::time::Instant>,
     /// Frames painted since the last step, so anchors and layout settle.
@@ -364,8 +365,27 @@ pub(in crate::app) struct CaptureScenario {
 impl CaptureScenario {
     pub fn from_env() -> Option<Self> {
         let text = std::env::var("PUPPYONE_CAPTURE_SCENARIO").ok()?;
+        let steps = parse(&text);
+        // Presets supply their own sessions and chat. There is no project
+        // or Git snapshot to wait for. Mixed scenarios keep the normal gate.
+        let standalone_preset = steps.iter().any(|s| matches!(s, Step::PresetFixture))
+            && steps.iter().all(|s| {
+                matches!(
+                    s,
+                    Step::PresetFixture
+                        | Step::ChatFixture
+                        | Step::ShowContextDrawer
+                        | Step::WorkbenchTemplate(_)
+                        | Step::SidebarTemplate(_, _)
+                        | Step::Wait(_)
+                        | Step::Command(crate::app::Command::SetWorkspaceView(
+                            crate::features::settings::WorkspaceView::Agent
+                        ))
+                )
+            });
         Some(Self {
-            steps: parse(&text),
+            steps,
+            standalone_preset,
             waiting: None,
             frames: 0,
             applying: false,
@@ -413,7 +433,7 @@ impl Shell {
                 && !self.files(cx).busy()
                 && !self.files(cx).folder_busy;
         let git_ready = file || self.context.source_control.read(cx).snapshot.is_some();
-        if !(workspace_ready && git_ready) && !timed_out {
+        if !scenario.standalone_preset && !(workspace_ready && git_ready) && !timed_out {
             return false;
         }
         scenario.frames += 1;
@@ -423,7 +443,7 @@ impl Shell {
         let Some(step) = scenario.steps.front().cloned() else {
             let reading =
                 self.home.read(cx).reading || self.context.source_control.read(cx).reading_detail();
-            return !reading || timed_out;
+            return scenario.standalone_preset || !reading || timed_out;
         };
         if let Step::Wait(ms) = step {
             let began = *scenario.waiting.get_or_insert_with(std::time::Instant::now);

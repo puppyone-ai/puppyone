@@ -316,7 +316,7 @@ fn the_embedded_workbench_is_a_public_v2_package() {
         "official",
     )
     .unwrap();
-    assert_eq!(bundle.templates.len(), 29);
+    assert_eq!(bundle.templates.len(), 32);
     assert_eq!(bundle.sidebar.len(), 5);
     let mut invalid = serde_json::to_value(&bundle).unwrap();
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
@@ -359,7 +359,17 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
     compare!("chat", composer, Composer);
     compare!("chat", user_message, UserMessage);
     compare!("chat", assistant_message, AssistantMessage);
-    compare!("chat", activity, Activity);
+    compare!("agent_bench", new_machine, NewMachine);
+    compare!("chat", session_menu, SessionMenu);
+    compare!("chat", history, SessionHistory);
+    mod activity {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/chat/activity.rs"
+        ));
+    }
+    let expected = puppyone_ui::ActivityLayouts::compile(false, activity::view).unwrap();
+    assert_eq!(embedded.activity.as_ref(), Some(&expected));
     compare!("chat", markdown, Markdown);
     compare!("agent_sidebar/components", chat_card, ChatCard);
     compare!("agent_sidebar/components", computer_tile, ComputerTile);
@@ -1308,4 +1318,144 @@ fn the_published_default_matches_recovery_in_both_modes_and_keeps_one_mode_edits
             assert_eq!(edited.is_neutral(dark), !dark);
         });
     }
+}
+
+#[test]
+fn agent_dialogs_preserve_native_controls_and_reject_unusable_geometry() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px};
+    let page = || new_machine().child(machine_header()).child(machine_hero());
+    assert!(page().export(Region::NewMachine).is_err());
+    assert!(
+        page()
+            .child(machine_body())
+            .child(machine_body())
+            .export(Region::NewMachine)
+            .is_err()
+    );
+    assert!(
+        page()
+            .column_width(px(1100.))
+            .child(machine_body())
+            .export(Region::NewMachine)
+            .is_err()
+    );
+    let menu = || {
+        session_menu()
+            .child(provider_rail().w(px(48.)).p(px(8.)))
+            .child(provider_button().size(px(32.)))
+    };
+    assert!(
+        menu()
+            .column_width(px(320.))
+            .menu_height(px(390.))
+            .export(Region::SessionMenu)
+            .is_ok()
+    );
+    assert!(
+        menu()
+            .menu_height(px(1.))
+            .export(Region::SessionMenu)
+            .is_err()
+    );
+    assert!(menu().menu_height(px(420.)).export(Region::Layout).is_err());
+    let history = || {
+        session_history()
+            .child(history_toolbar())
+            .child(history_viewport())
+            .child(history_footer())
+    };
+    assert!(
+        history()
+            .child(conversation_row().h(px(3.)))
+            .export(Region::SessionHistory)
+            .is_err()
+    );
+    assert!(
+        history()
+            .child(conversation_row().h(px(36.)))
+            .export(Region::SessionHistory)
+            .is_ok()
+    );
+}
+
+mod editable_variants {
+    use crate::theme::*;
+    mod warm {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/warm.rs"
+        ));
+    }
+    mod github {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/github.rs"
+        ));
+    }
+    mod graphite {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/graphite.rs"
+        ));
+    }
+    mod newspaper {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/variants/newspaper.rs"
+        ));
+    }
+
+    #[test]
+    fn author_variants_and_builtin_menu_resolve_to_the_same_values() {
+        let registry = po_theme::Registry::builtin();
+        for dark in [false, true] {
+            crate::for_appearance(dark, || {
+                let appearance = po_theme::Appearance::from_dark(dark);
+                let check = |id: &str, render: fn(&mut Theme)| {
+                    let actual = Snapshot::capture(render).unwrap().entry(dark).unwrap();
+                    let expected = registry.family(id).unwrap().theme(appearance).unwrap();
+                    assert_eq!(
+                        po_theme::resolve::resolve_all(&[&actual], appearance).0,
+                        po_theme::resolve::resolve_all(&[expected], appearance).0,
+                        "{id}"
+                    );
+                };
+                check("default.warm", |t| warm::apply(t, is_dark(), rgba));
+                check("default.graphite", |t| graphite::apply(t, is_dark(), rgba));
+                check("default.github", |t| github::apply(t, is_dark(), rgba));
+                check("default.newspaper", |t| {
+                    newspaper::apply(t, is_dark(), rgba)
+                });
+            });
+        }
+    }
+}
+
+#[test]
+fn a_dock_can_override_default_spacing_but_cannot_constrain_the_editor() {
+    use crate::surface::*;
+    let page = |dock| {
+        chat_page()
+            .child(task_bar())
+            .child(status_region())
+            .child(transcript_region().flex_1())
+            .child(dock)
+    };
+    assert!(page(dock().h(px(2.))).export(Region::Layout).is_err());
+    assert!(page(dock().pt(px(50.))).export(Region::Layout).is_err());
+    let base = page(dock().pt(px(8.)).pb(px(20.)))
+        .export(Region::Layout)
+        .unwrap();
+    let mut changed = page(dock().pb(px(0.))).export(Region::Layout).unwrap();
+    changed.inherit(&base, Region::Layout).unwrap();
+    assert_eq!(
+        changed
+            .root
+            .find(Slot::Dock)
+            .unwrap()
+            .paint
+            .vertical_inset(),
+        8
+    );
 }

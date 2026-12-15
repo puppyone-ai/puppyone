@@ -516,3 +516,32 @@ fn shipped_rust_presets_use_the_regular_loader_and_can_be_overridden() {
     assert!(catalog.bundles["soda"].family.is_none());
     assert!(!root.path().join("styles/soda").exists());
 }
+
+#[test]
+fn a_dynamic_decoration_inherits_static_chat_metrics_and_can_override_them() {
+    use po_ui_templates::{
+        surface::Region,
+        ui::{Input, Kind, Scene},
+    };
+    let mut skin = super::skin::official().as_ref().clone();
+    let metrics = &mut skin.layouts.get_mut(&Region::Layout).unwrap().metrics;
+    metrics.width = Some(744);
+    metrics.gutter = Some(17);
+    let mut scene = Scene::render(&Input::default(), Default::default());
+    scene.chat = po_ui_templates::ui::column().child(scene.chat);
+    skin.scene = Some(Arc::new(scene.clone()));
+    assert!(skin.chat_layout().is_some());
+    assert_eq!(
+        (skin.width(), skin.gutter(), skin.composer_width()),
+        (744., 17., 744.)
+    );
+    skin.layouts
+        .get_mut(&Region::Layout)
+        .unwrap()
+        .metrics
+        .composer_width = Some(801);
+    assert_eq!(skin.composer_width(), 801.);
+    scene.chat = po_ui_templates::ui::column().child(Kind::Composer.view().max_w(512.));
+    skin.scene = Some(Arc::new(scene));
+    assert_eq!(skin.composer_width(), 512.);
+}

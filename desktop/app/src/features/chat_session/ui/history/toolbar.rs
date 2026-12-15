@@ -51,7 +51,14 @@ impl HistoryBrowser {
             .h(px(TOOLBAR))
             .flex_shrink_0()
             .w_full()
-            .px(px(12.))
+            .map(|d| {
+                self.layout
+                    .root
+                    .find(Slot::HistoryToolbar)
+                    .expect("validated session toolbar")
+                    .paint
+                    .apply(d, false)
+            })
             .flex()
             .items_center()
             .gap(px(6.))

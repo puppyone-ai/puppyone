@@ -14,6 +14,9 @@ pub enum Region {
     Pane,
     PaneHeader,
     Launcher,
+    NewMachine,
+    SessionMenu,
+    SessionHistory,
     Layout,
     Composer,
     UserMessage,
@@ -46,7 +49,9 @@ pub enum Region {
 impl Region {
     pub fn area(self) -> &'static str {
         match self {
-            Self::Workbench | Self::Pane | Self::PaneHeader | Self::Launcher => "agent_bench",
+            Self::Workbench | Self::Pane | Self::PaneHeader | Self::Launcher | Self::NewMachine => {
+                "agent_bench"
+            }
             Self::Panel => "panels",
             Self::ChatCard | Self::ComputerTile => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
@@ -93,6 +98,9 @@ impl Region {
             ("agent_bench", "pane") => Pane,
             ("agent_bench", "pane_header") => PaneHeader,
             ("agent_bench", "launcher") => Launcher,
+            ("agent_bench", "new_machine") => NewMachine,
+            ("chat", "session_menu") => SessionMenu,
+            ("chat", "history") => SessionHistory,
             ("chat", "layout") => Layout,
             ("chat", "composer") => Composer,
             ("chat", "user_message") => UserMessage,
@@ -224,6 +232,12 @@ pub enum Slot {
     RecordTitle,
     RecordMeta,
     RecordStatus,
+    MachineHeader,
+    MachineHero,
+    MachineBody,
+    ProviderRail,
+    ProviderButton,
+    ConversationRow,
     ComputerDetails,
     AppearanceSettings,
     FilePreferences,
@@ -245,6 +259,8 @@ pub struct Metrics {
     /// Keep each host-provided activity step visible in the summary.
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub show_steps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_height: Option<u16>,
     pub width: Option<u16>,
     pub gutter: Option<u8>,
     /// Zero means the available width. None follows the transcript.
@@ -275,7 +291,9 @@ impl Slot {
         use Slot::*;
         matches!(
             self,
-            Text | Greeting
+            ConversationRow
+                | Text
+                | Greeting
                 | Clock
                 | RunningCount
                 | WaitingCount
@@ -317,7 +335,13 @@ impl Layout {
             node.paint.inherit_frame(&base.paint);
             node.gap = node.gap.or(base.gap);
         }
-        if region == Region::Layout {
+        if region == Region::SessionMenu {
+            self.metrics.menu_height = self.metrics.menu_height.or(base.metrics.menu_height);
+        }
+        if matches!(
+            region,
+            Region::Layout | Region::NewMachine | Region::SessionMenu
+        ) {
             self.metrics.width = self.metrics.width.or(base.metrics.width);
             self.metrics.gutter = self.metrics.gutter.or(base.metrics.gutter);
         }
@@ -342,6 +366,9 @@ impl Layout {
                 };
                 if let Some(base) = reference {
                     merge(child, base);
+                    if matches!(region, Region::SessionHistory | Region::SessionMenu) {
+                        child.paint.inherit_size(&base.paint);
+                    }
                 }
                 inherit_children(child, root, region);
             }
@@ -360,6 +387,9 @@ impl Layout {
         }
         if region == Region::TerminalTheme {
             return self.validate_theme();
+        }
+        if self.metrics.menu_height.is_some() && region != Region::SessionMenu {
+            return Err("menu_height belongs to the session menu".into());
         }
         if self.metrics.terminal.is_some()
             || self.root.slot != Column
@@ -383,10 +413,11 @@ impl Layout {
                             | Region::Files
                             | Region::Terminal
                     ))
-            || self
-                .metrics
-                .width
-                .is_some_and(|w| !(400..=1440).contains(&w))
+            || self.metrics.width.is_some_and(|w| match region {
+                Region::NewMachine => !(360..=720).contains(&w),
+                Region::SessionMenu => !(260..=560).contains(&w),
+                _ => !(400..=1440).contains(&w),
+            })
             || (region != Region::Layout
                 && (self.metrics.composer_width.is_some() || self.metrics.user_left.is_some()))
             || self
@@ -394,6 +425,14 @@ impl Layout {
                 .composer_width
                 .is_some_and(|w| w != 0 && !(200..=4096).contains(&w))
             || match region {
+                Region::NewMachine => self.metrics.gutter.is_some(),
+                Region::SessionMenu => {
+                    self.metrics.gutter.is_some()
+                        || self
+                            .metrics
+                            .menu_height
+                            .is_some_and(|h| !(260..=640).contains(&h))
+                }
                 Region::Layout => self.metrics.gutter.is_some_and(|g| g > 40),
                 // Leave room for the block drag handle and editable table controls.
                 Region::FileMarkdown => {
@@ -463,6 +502,9 @@ impl Layout {
                     && slots.iter().all(|s| {
                         matches!(s, TaskBar | StatusRegion | Transcript | EmptyState | Dock)
                     })
+            }
+            Region::NewMachine | Region::SessionMenu | Region::SessionHistory => {
+                self.validate_agent_controls(region, &slots)
             }
             Region::Composer => self.composer_valid(&slots),
             Region::UserMessage
@@ -655,6 +697,11 @@ impl Node {
                     && !ink
                     && !matches!(self.slot, Row | CodeBlock | Table | EmptyState)
                     && self.paint != Paint::default()
+                    && !(r == Region::Layout
+                        && matches!(self.slot, StatusRegion | Dock)
+                        && self.paint.padding_only()
+                        && self.paint.vertical_inset() <= 48
+                        && self.paint.horizontal_inset() <= 80)
                 || !root && !label && self.paint.has_size()
                 || r == Region::Launcher && out.len() > 3
             {
@@ -766,6 +813,9 @@ pub use panel as composer;
 pub use panel as assistant_message;
 pub use panel as user_message;
 pub use panel as launcher;
+pub use panel as new_machine;
+pub use panel as session_menu;
+pub use panel as session_history;
 pub use panel as activity;
 pub use panel as markdown;
 pub use panel as header_actions;
@@ -802,6 +852,12 @@ slots! {
     history_toolbar => HistoryToolbar,
     history_viewport => HistoryViewport,
     history_footer => HistoryFooter,
+    machine_header => MachineHeader,
+    machine_hero => MachineHero,
+    machine_body => MachineBody,
+    provider_rail => ProviderRail,
+    provider_button => ProviderButton,
+    conversation_row => ConversationRow,
     record_title => RecordTitle,
     record_meta => RecordMeta,
     record_status => RecordStatus,
@@ -872,6 +928,11 @@ impl Widget {
     pub fn column_width(mut self, w: Pixels) -> Self {
         let v = f32::from(w);
         self.metrics.width = Some(if v.fract() == 0. { v as u16 } else { 0 });
+        self
+    }
+    pub fn menu_height(mut self, h: Pixels) -> Self {
+        let v = f32::from(h);
+        self.metrics.menu_height = Some(if v.fract() == 0. { v as u16 } else { 0 });
         self
     }
     pub fn gutter(mut self, g: Pixels) -> Self {

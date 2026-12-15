@@ -447,3 +447,63 @@ fn activity_templates_cannot_replace_interactions_or_mount_foreign_views() {
         .push(Kind::ActivityPart(puppyone_ui::ActivityPart::Title).view());
     assert!(scene.validate(&data).is_err());
 }
+
+#[test]
+fn live_views_receive_the_same_named_roles_as_static_themes() {
+    use puppyone_ui::Colors;
+    assert_eq!(Colors::KEYS, po_theme::STYLE_KEYS);
+    let data = Input {
+        colors: Colors::from_fn(|key| if key == "text.muted" { 0x116699ff } else { 0 }),
+        ..Input::default()
+    };
+    let restored: Input = serde_json::from_slice(&serde_json::to_vec(&data).unwrap()).unwrap();
+    let scene = Scene::render(
+        &restored,
+        Overrides {
+            root: |cx| {
+                assert_eq!(cx.colors().text_muted, 0x116699ff);
+                puppyone_ui::official::root(cx)
+            },
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.root, Scene::render(&data, Overrides::default()).root);
+}
+
+#[test]
+fn worker_negotiates_the_palette_for_modules_that_reject_unknown_fields() {
+    let mut data = input();
+    data.colors.sidebar = 0x5173afff;
+    let scene = Scene::render(&data, Overrides::default());
+    let output = serde_json::to_vec(&scene).unwrap();
+    let payload = output
+        .iter()
+        .map(|b| format!("\\{b:02x}"))
+        .collect::<String>();
+    for with_roles in [true, false] {
+        let mut fields = serde_json::to_value(&data).unwrap();
+        let marker = if with_roles {
+            r#"(func (export "puppyone_colors_v1"))"#
+        } else {
+            fields.as_object_mut().unwrap().remove("colors");
+            ""
+        };
+        let expected = serde_json::to_vec(&fields).unwrap().len();
+        let module = wat::parse_str(format!(
+            r#"(module
+            (memory (export "memory") 2)
+            {marker}
+            (data (i32.const 65536) "{payload}")
+            (func (export "alloc") (param i32) (result i32) i32.const 0)
+            (func (export "render") (param i32 i32) (result i64)
+                local.get 1 i32.const {expected} i32.ne if unreachable end
+                i64.const {}))"#,
+            (65536u64 << 32) | output.len() as u64
+        ))
+        .unwrap();
+        assert_eq!(
+            live::evaluate(template_worker(), &module, &data).unwrap(),
+            scene
+        );
+    }
+}

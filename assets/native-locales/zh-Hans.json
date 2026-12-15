@@ -960,6 +960,7 @@
   "settings.templates.open": "打开源码",
   "settings.templates.packages": "成品目录",
   "settings.templates.preview": "实时预览",
+  "settings.templates.trust": "预览期间每次保存都会在本机编译并运行这个文件夹中的 Rust 代码，可能以你的权限访问文件。请确认你信任代码及编辑者，再开始预览。",
   "settings.templates.start": "开始预览",
   "settings.templates.stop": "停止",
   "settings.templates.apply": "应用模板",

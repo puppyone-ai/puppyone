@@ -368,6 +368,8 @@ pub struct Menu {
     variant: MenuVariant,
     palette: Option<Theme>,
     elevation: Option<SurfaceElevation>,
+    fill: Option<Rgba>,
+    radius: Option<f32>,
     leading: Option<AnyElement>,
     header: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -397,6 +399,8 @@ impl Menu {
             variant: MenuVariant::Default,
             palette: None,
             elevation: None,
+            fill: None,
+            radius: None,
             leading: None,
             header: None,
             footer: None,
@@ -430,6 +434,14 @@ impl Menu {
     }
     /// A fixed column before the header, rows and footer (such as a rail of
     /// choices the rows depend on), running the surface's full height.
+    pub fn fill(mut self, fill: Rgba) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
         self.leading = Some(leading.into_any_element());
         self
@@ -635,6 +647,8 @@ impl RenderOnce for Menu {
         }
         let mut frame = SurfaceFrame::new(self.id)
             .variant(self.variant.surface_variant())
+            .when_some(self.fill, |frame, fill| frame.fill(fill))
+            .when_some(self.radius, |frame, radius| frame.radius(radius))
             .palette(t)
             .max_h(max_height);
         if let Some(elevation) = self.elevation {

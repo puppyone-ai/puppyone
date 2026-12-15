@@ -139,6 +139,9 @@ pub fn available(cache: &Path, cancel: &AtomicBool) -> bool {
             .is_ok()
 }
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// Run the embedded workspace from a private cache. No executable, command
 /// arguments, Cargo files or working directory are taken from installed packs.
 pub fn build(
@@ -150,39 +153,46 @@ pub fn build(
 ) -> Result<(), String> {
     let tools = Tools::discover(cache).ok_or("Cargo unavailable")?;
     let target = cache.join("build");
-    let src = source.to_str().ok_or("invalid template path")?;
-    let out = output.to_str().ok_or("invalid output path")?;
-    let env = [
-        (
-            "CARGO_TARGET_DIR",
-            target.to_str().ok_or("invalid cache path")?,
-        ),
-        ("PUPPYONE_TEMPLATE_SOURCE", src),
-        ("CARGO_TERM_COLOR", "never"),
-    ];
-    tools.run(
-        &tools.cargo,
-        &[
-            "build",
-            "--quiet",
-            "--jobs",
-            "6",
-            "--bin",
-            "puppyone-template",
-        ],
-        sdk,
-        &env,
-        1800,
-        cancel,
-    )?;
-    tools.run(
-        &target.join("debug").join(binary("puppyone-template")),
-        &[out, "--adaptive"],
-        sdk,
-        &[],
-        20,
-        cancel,
-    )
+    #[cfg(target_os = "macos")]
+    {
+        sandbox::export(&tools, sdk, source, output, &target, cancel)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let src = source.to_str().ok_or("invalid template path")?;
+        let out = output.to_str().ok_or("invalid output path")?;
+        let env = [
+            (
+                "CARGO_TARGET_DIR",
+                target.to_str().ok_or("invalid cache path")?,
+            ),
+            ("PUPPYONE_TEMPLATE_SOURCE", src),
+            ("CARGO_TERM_COLOR", "never"),
+        ];
+        tools.run(
+            &tools.cargo,
+            &[
+                "build",
+                "--quiet",
+                "--jobs",
+                "6",
+                "--bin",
+                "puppyone-template",
+            ],
+            sdk,
+            &env,
+            1800,
+            cancel,
+        )?;
+        tools.run(
+            &target.join("debug").join(binary("puppyone-template")),
+            &[out, "--adaptive"],
+            sdk,
+            &[],
+            20,
+            cancel,
+        )
+    }
 }
 
 // SHA-256 from the versioned rustup 1.29.0 archive, not a moving release URL.
