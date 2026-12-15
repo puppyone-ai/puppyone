@@ -8,6 +8,11 @@ spec.loader.exec_module(gate)
 
 
 class RuntimeScope(unittest.TestCase):
+    def test_staging_checks_all_installed_clis_without_model_keys(self):
+        names = ['claude-init', 'codex-discovery', 'codex-inspect', 'handshake-claude', 'handshake-codex']
+        self.assertEqual(gate.select_checks(names), names)
+        self.assertTrue(set(names).isdisjoint(gate.INFERENCE))
+
     def test_default_runs_each_handshake_without_inference(self):
         selected = gate.select_checks()
         self.assertEqual(set(selected), {'puppyone-native', 'pty', *gate.HANDSHAKES})

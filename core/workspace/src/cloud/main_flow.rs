@@ -171,30 +171,34 @@ pub(super) fn run_cloud_main_flow(
     let created = client
         .create_project(&project_name, &personal.id, &operation)
         .expect("create disposable cloud project");
-    let retried = client
-        .create_project(&project_name, &personal.id, &operation)
-        .expect("idempotent create_project retry");
-    assert_eq!(
-        created.id, retried.id,
-        "idempotent create_project retry must return the same project id"
-    );
     let project_id = created.id.clone();
-
-    let listed = catalog::parse_projects(
-        &broker
-            .request(&binding, &catalog::projects_request())
-            .expect("list cloud projects after creation"),
-    );
-    assert!(
-        listed.iter().any(|entry| entry.id == project_id),
-        "newly created project {project_id} must appear in catalog"
-    );
-    step(&format!("2 created project {project_id} in space {}", personal.id));
-
-    // 3 & 4. Open Cloud Computer, write a file, read it back. Always clean up on unwind.
+    // Everything after creation (including the idempotency and catalog assertions)
+    // belongs inside the cleanup boundary.
     let mut phases = Vec::new();
     let mut written_path = String::new();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let retried = client
+            .create_project(&project_name, &personal.id, &operation)
+            .expect("idempotent create_project retry");
+        assert_eq!(
+            created.id, retried.id,
+            "idempotent create_project retry must return the same project id"
+        );
+
+        let listed = catalog::parse_projects(
+            &broker
+                .request(&binding, &catalog::projects_request())
+                .expect("list cloud projects after creation"),
+        );
+        assert!(
+            listed.iter().any(|entry| entry.id == project_id),
+            "newly created project {project_id} must appear in catalog"
+        );
+        step(&format!(
+            "2 created project {project_id} in space {}",
+            personal.id
+        ));
+
         let prepared = opening::prepare(
             broker.clone(),
             binding.clone(),
@@ -252,7 +256,7 @@ pub(super) fn run_cloud_main_flow(
     }));
 
     // 5. Delete project unconditionally and confirm removal from catalog.
-    let delete_result = client.delete_project(&project_id);
+    let delete_result = client.remove_test_project(&project_id);
     if let Err(panic) = outcome {
         if let Err(err) = delete_result {
             eprintln!("[cloud-main-flow] cleanup failed after test panic for {project_id}: {err:?}");

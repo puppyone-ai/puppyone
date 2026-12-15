@@ -1,6 +1,40 @@
 use super::*;
 use core::prelude::v1::test;
 
+impl Client {
+    /// Only for disposable projects created by this test. Production deletion
+    /// must retain the owner's chat history. Revoke before losing the binding.
+    pub(crate) fn remove_test_project(&self, id: &str) -> Result<()> {
+        let endpoint = format!("/projects/{}/agent-compute", segment(id)?);
+        let status = unwrap(self.get(endpoint)?);
+        let machine = status
+            .get("personal_agent")
+            .ok_or(Error::Invalid("agent status"))?;
+        if let Some(raw) = machine.get("host_device_id").filter(|v| !v.is_null()) {
+            if machine["project_id"] != id
+                || !matches!(
+                    machine["workbench_kind"].as_str(),
+                    Some("project_host" | "personal_agent")
+                )
+            {
+                return Err(Error::Invalid("test computer binding"));
+            }
+            let device = uuid::Uuid::parse_str(raw.as_str().unwrap_or_default())
+                .map_err(|_| Error::Invalid("test device"))?;
+            let revoked = self.send(
+                Method::DELETE,
+                format!("/hosts/devices/{device}"),
+                None,
+                None,
+            )?;
+            if unwrap(revoked)["revoked"] != true {
+                return Err(Error::Invalid("test device revocation"));
+            }
+        }
+        self.delete_project(id)
+    }
+}
+
 struct Reply(Value);
 impl Transport for Reply {
     fn request(&self, _: ApiRequest) -> Result<Value> {
@@ -316,4 +350,25 @@ fn project_appearance_round_trips_extensible_keys_and_falls_back_on_legacy_422()
     assert_eq!(calls.len(), 2);
     assert!(calls[0].as_ref().unwrap().get("appearance").is_some());
     assert!(calls[1].as_ref().unwrap().get("appearance").is_none());
+}
+
+#[test]
+fn fixture_cleanup_rejects_unbound_or_foreign_devices() {
+    let device = "aaaaaaaa-1111-4111-8111-111111111111";
+    for machine in [
+        json!({"project_id": "other", "workbench_kind": "project_host", "host_device_id": device}),
+        json!({"project_id": "p", "workbench_kind": "personal_device", "host_device_id": device}),
+        json!({"project_id": "p", "workbench_kind": "project_host", "host_device_id": "../p"}),
+    ] {
+        assert!(
+            client(json!({"personal_agent": machine}))
+                .remove_test_project("p")
+                .is_err()
+        );
+    }
+    assert!(
+        client(json!({"personal_agent": null}))
+            .remove_test_project("p")
+            .is_ok()
+    );
 }

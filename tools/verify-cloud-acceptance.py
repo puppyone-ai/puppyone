@@ -6,6 +6,7 @@ from test_runner import run_gate
 
 PREFIX = 'workspace::e2e_live_tests::'
 CHECKS = {
+    'main-flow': dict(test='cloud::e2e_live_tests::cloud_main_flow_login_create_open_write_read_delete', timeout=900),
     'project': dict(test=PREFIX + 'the_cloud_flows_work_against_the_real_deployment', timeout=900),
     'computers': dict(test='workspace::hosts::e2e_live_tests::two_computers_share_a_folder_through_the_real_cloud', timeout=600),
     # The deployment retains deleted projects for one hour before removing a space.

@@ -108,7 +108,7 @@ class RoutingTests(unittest.TestCase):
         result = select('mobile/ios/Chat.swift')
         jobs = {name: {'result': outcome} for name, outcome in
                 [('fast-gate', 'success'), ('macos', 'skipped'), ('cross-platform', 'skipped'),
-                 ('receipt', 'skipped'), ('mobile', 'success')]}
+                 ('receipt', 'skipped'), ('host', 'skipped'), ('mobile', 'success')]}
         ci_plan.validate_jobs(result, jobs)
         for name in jobs:
             for state in ('failure', 'cancelled', 'skipped' if jobs[name]['result'] == 'success' else 'success'):
@@ -117,11 +117,29 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_plan.validate_jobs(select('Cargo.lock', event='push', full=True), jobs)
         release = select('Cargo.lock', event='push', full=True)
-        selected = {k: {'result': 'skipped' if k == 'mobile' else 'success'} for k in jobs}
+        selected = {k: {'result': 'skipped' if k in ('mobile', 'host') else 'success'} for k in jobs}
         ci_plan.validate_jobs(release, selected)
         for name in ('receipt', 'macos', 'cross-platform'):
             with self.assertRaises(ValueError):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': 'skipped'}})
+
+    def test_host_is_required_on_affected_pr_and_has_one_owner_on_push(self):
+        for path in ('host/app/src/lib.rs', 'core/workspace/src/lib.rs',
+                     'tests/regression/agent/integration/puppyone_host/bridge.rs',
+                     'core/platform/src/platform/updates/installer/windows.rs',
+                     'tests/regression/release/integration/po_platform/updates/installer/linux.rs',
+                     'vendor/gpui/src/lib.rs', '.github/workflows/host-tests.yml', 'Cargo.lock'):
+            self.assertTrue(select(path)['host'], path)
+            self.assertFalse(select(path, event='push')['host'], path)
+        self.assertFalse(select('desktop/app/src/lib.rs')['host'])
+        host = select('tests/regression/agent/integration/puppyone_host/bridge.rs')
+        expected = {'fast-gate': 'success', 'host': 'success', 'mobile': 'skipped',
+                    'macos': 'skipped', 'cross-platform': 'skipped', 'receipt': 'skipped'}
+        jobs = {k: {'result': v} for k, v in expected.items()}
+        ci_plan.validate_jobs(host, jobs)
+        for result in ('skipped', 'failure', 'cancelled'):
+            with self.assertRaisesRegex(ValueError, 'host'):
+                ci_plan.validate_jobs(host, {**jobs, 'host': {'result': result}})
 
     def test_quick_selection_cannot_add_arguments(self):
         self.assertIn('--workspace', ci_quick.command([]))

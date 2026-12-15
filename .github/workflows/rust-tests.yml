@@ -89,6 +89,11 @@ jobs:
           node scripts/check-macos-release-config.mjs
           node --test tests/regression/release/node/*.test.mjs
 
+  host:
+    needs: fast-gate
+    if: fromJSON(needs.fast-gate.outputs.plan).host
+    uses: ./.github/workflows/host-tests.yml
+
   mobile:
     needs: fast-gate
     if: fromJSON(needs.fast-gate.outputs.plan).mobile
@@ -276,7 +281,7 @@ jobs:
 
   build:
     name: Build
-    needs: [fast-gate, macos, cross-platform, mobile, receipt]
+    needs: [fast-gate, macos, cross-platform, mobile, host, receipt]
     if: always()
     runs-on: ubuntu-24.04
     steps:
