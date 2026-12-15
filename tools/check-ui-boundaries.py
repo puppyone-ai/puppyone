@@ -572,11 +572,14 @@ def declared_in(text):
 for crate in source_view.crate_dirs(real_root):
     src = crate / 'src'
     crate_root = src / 'main.rs' if (src / 'main.rs').is_file() else src / 'lib.rs'
-    text = re.sub(r'//[^\n]*', '', crate_root.read_text(encoding="utf-8"))
+    # A desktop crate may expose both a binary and a library. Inspect the
+    # declarations and external mounts in both standard Cargo roots.
+    roots = [src / file for file in ('main.rs', 'lib.rs') if (src / file).is_file()]
+    text = re.sub(r'//[^\n]*', '', '\n'.join(path.read_text(encoding="utf-8") for path in roots))
     declared = declared_in(text)
     for entry in sorted(src.iterdir()):
         name = entry.stem if entry.suffix == '.rs' else entry.name
-        if entry != crate_root and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
+        if entry not in roots and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
             errors.append(f'{entry.relative_to(real_root)}: declared by no crate root')
     for folder, body in inline_modules(text):
         if not (src / folder).is_dir():

@@ -1,4 +1,4 @@
-//! The active style and the folder being edited can differ until Apply.
+//! Authoring a local UI never replaces the application’s built-in selection.
 use super::super::settings_workspace_surface::SettingsEvent;
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::{
@@ -23,6 +23,11 @@ impl SettingsWorkspaceSurface {
         let id = store
             .author_id(&self.preferences.read(cx).state)
             .to_string();
+        if ui_templates::developer_mode() {
+            return SettingsSubsection::new()
+                .title(tr("settings.templates.preview"))
+                .child(div().child(tf("settings.templates.child", &[("name", id.into())])));
+        }
         let path = ui_templates::TemplateStore::author_path(&id);
         let prompt = tf(
             "settings.templates.prompt",
@@ -51,8 +56,6 @@ impl SettingsWorkspaceSurface {
             "start"
         };
         let start = templates.clone();
-        let apply = templates.clone();
-        let prefs = self.preferences.clone();
         let button = |name: &'static str| {
             Button::new(SharedString::from(format!("template-studio-{name}")))
                 .variant(ButtonVariant::Outline)
@@ -78,7 +81,6 @@ impl SettingsWorkspaceSurface {
                 }))
             });
         let folder = templates.clone();
-        let packages = templates.clone();
         let colours = templates.clone();
         let restore = templates.clone();
         let selected_id = id.clone();
@@ -101,10 +103,6 @@ impl SettingsWorkspaceSurface {
                 .item(
                     MenuItem::new(tr("settings.appearance.style.folder"))
                         .on_click(move |_, cx| folder.update(cx, |s, cx| s.open_directory(cx))),
-                )
-                .item(
-                    MenuItem::new(tr("settings.templates.packages"))
-                        .on_click(move |_, cx| packages.update(cx, |s, cx| s.open_packages(cx))),
                 )
                 .separator()
                 .item(
@@ -159,15 +157,6 @@ impl SettingsWorkspaceSurface {
         };
         let controls = h_flex()
             .gap(px(6.))
-            .when(status == Status::Live, |row| {
-                row.child(
-                    button("apply")
-                        .variant(ButtonVariant::OutlinePrimary)
-                        .on_click(move |_, _, cx| {
-                            apply.update(cx, |s, cx| s.save_preview(&prefs, cx))
-                        }),
-                )
-            })
             .child(button(action).on_click(move |_, window, cx| {
                 if running {
                     start.update(cx, |s, cx| s.stop_preview(cx));

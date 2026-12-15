@@ -1,15 +1,23 @@
 //! File work stays off the UI thread. Each package is read through directory
 //! handles, with a bounded number of views and bytes. Ignore all other assets.
-use super::{Artwork, Catalog, SidebarView, Views, builtin, watch::Revision};
+use super::{Artwork, Catalog, SidebarView, Views};
+#[cfg(test)]
+use super::{builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
+use po_ui_templates::bundle::{Bundle, IMAGE_LIMIT, PORTRAIT_AREA, image_name};
+use po_ui_templates::package;
+#[cfg(test)]
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle, IMAGE_LIMIT, PORTRAIT_AREA, asset_limit, image_name},
+    bundle::{Adaptive, asset_limit},
     live::{self, Package},
-    package::{self, MAX_BYTES, Manifest},
+    package::{MAX_BYTES, Manifest},
 };
-use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
+#[cfg(test)]
+use std::io::Read;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 // Preserve room for the previous 32 local installations after seeding.
+#[cfg(test)]
 const MAX_PACKAGES: usize = 48;
 
 pub(super) fn root_dir(path: &Path) -> Result<Dir, String> {
@@ -19,12 +27,14 @@ pub(super) fn root_dir(path: &Path) -> Result<Dir, String> {
     }
     Dir::open_ambient_dir(path, ambient_authority()).map_err(|e| e.to_string())
 }
+#[cfg(test)]
 fn directory(parent: &Dir, name: &str) -> Result<Dir, String> {
     if !parent.symlink_metadata(name).is_ok_and(|m| m.is_dir()) {
         return Err(format!("expected a regular directory: {name}"));
     }
     parent.open_dir(name).map_err(|e| e.to_string())
 }
+#[cfg(test)]
 fn read(parent: &Dir, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     let meta = parent
         .symlink_metadata(name)
@@ -45,6 +55,7 @@ fn read(parent: &Dir, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn artwork(
     dir: &Dir,
     previous: Option<&Arc<Artwork>>,
@@ -93,6 +104,7 @@ fn decode_image(
     Ok(Arc::new(Artwork { bytes, image }))
 }
 
+#[cfg(test)]
 fn load_package(
     root: &Dir,
     id: &str,
@@ -170,6 +182,7 @@ fn load_package(
 
 /// A failed edit retains exactly that package's last good version. Missing
 /// package directories are removals and must never retain the old selection.
+#[cfg(test)]
 pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result<Catalog, String> {
     revision.track(root, "");
     let mut catalog = Catalog::default();
@@ -214,6 +227,7 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
 
 /// All packages, including the shipped examples, use the same validation,
 /// image digest checks, size budgets and last-good snapshot.
+#[cfg(test)]
 pub(super) fn load_bundle(
     id: &str,
     data: &[u8],
@@ -256,6 +270,31 @@ pub(super) fn load_bundle(
     } else {
         (Bundle::parse(data, id)?, None)
     };
+    resolve(
+        id,
+        light,
+        dark,
+        program,
+        None,
+        version,
+        blake3::hash(data),
+        old,
+        asset,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve(
+    id: &str,
+    light: Bundle,
+    dark: Option<Bundle>,
+    program: Option<Arc<super::Program>>,
+    native: Option<super::native::Functions>,
+    version: u8,
+    manifest_hash: blake3::Hash,
+    old: &Catalog,
+    mut asset: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
+) -> Result<(Views, Option<super::skin::Installed>), String> {
     // A theme, its layouts and both sets of assets succeed or fail together.
     let family = if let Some(theme) = &light.theme {
         let night = dark
@@ -271,7 +310,11 @@ pub(super) fn load_bundle(
     } else {
         None
     };
-    let themed = program.is_some() || family.is_some() || !light.templates.is_empty();
+    let themed = super::native::is_developer_id(id)
+        || native.is_some()
+        || program.is_some()
+        || family.is_some()
+        || !light.templates.is_empty();
     let old = old.bundles.get(id);
     let mut total = 0;
     let mut assets = BTreeMap::new();
@@ -279,13 +322,14 @@ pub(super) fn load_bundle(
                        preview_name: &str,
                        previous: Option<&Arc<super::Skin>>|
      -> Result<_, String> {
-        let reference = if id == "default" {
+        let reference = if id == "default" || super::native::is_developer_id(id) {
             super::official()
         } else {
             super::skin::classic()
         };
         let mut skin = super::Skin {
             program: program.clone(),
+            native,
             activity: manifest
                 .activity
                 .map(Arc::new)
@@ -355,7 +399,7 @@ pub(super) fn load_bundle(
     Ok((
         views,
         Some(super::skin::Installed {
-            manifest: blake3::hash(data),
+            manifest: manifest_hash,
             themed,
             family,
             skin,

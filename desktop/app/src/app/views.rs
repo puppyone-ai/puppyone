@@ -218,19 +218,20 @@ pub(super) fn render_ide_shell(
         let editor_body = chrome::seam::editor_body(frame.layout.editor, frame.headerless);
         let end = frame.w - frame.layout.editor.right();
         let project_weak = handles.project.downgrade();
-        if let Some(n) = handles.project.read(cx).notices(
-            editor_body,
-            end,
-            handles.folder_notices,
-            project_weak,
-        ) {
+        if let Some(n) =
+            handles
+                .project
+                .read(cx)
+                .notices(editor_body, end, handles.folder_notices, project_weak)
+        {
             layers.push(n);
         }
         if let Some(n) = handles.editor.read(cx).notices(editor_body, end, cx) {
             layers.push(n.into_any_element());
         }
         let ew = frame.layout.explorer.w;
-        if let Some(n) = explorer::clipboard_notice::stack(handles.explorer_session, frame.w, ew, cx)
+        if let Some(n) =
+            explorer::clipboard_notice::stack(handles.explorer_session, frame.w, ew, cx)
         {
             layers.push(n.into_any_element());
         }
@@ -261,7 +262,10 @@ pub(super) fn render_ade_shell(
     cx: &App,
 ) -> (Vec<AnyElement>, bool) {
     debug_assert!(!frame.home, "only the IDE shell can show Home");
-    debug_assert_eq!(frame.rail, 0., "ADE Shell never reserves IDE ProjectSwitcherRail width");
+    debug_assert_eq!(
+        frame.rail, 0.,
+        "ADE Shell never reserves IDE ProjectSwitcherRail width"
+    );
     let mut layers = Vec::with_capacity(10);
     let (body, bench_has_header) = render_agent_body(&handles, &frame, window, cx);
     layers.push(body);
@@ -329,7 +333,8 @@ pub(super) fn render_ade_shell(
                 layers.push(n.into_any_element());
             }
         }
-        if let Some(n) = explorer::clipboard_notice::stack(handles.explorer_session, frame.w, 0., cx)
+        if let Some(n) =
+            explorer::clipboard_notice::stack(handles.explorer_session, frame.w, 0., cx)
         {
             layers.push(n.into_any_element());
         }
@@ -357,9 +362,9 @@ fn render_files_body(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let bar = frame.headerless.then(|| {
-        chrome::seam::PaneChrome::new(chrome, panes_entity, frame.panes, frame.rail)
-    });
+    let bar = frame
+        .headerless
+        .then(|| chrome::seam::PaneChrome::new(chrome, panes_entity, frame.panes, frame.rail));
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
@@ -371,14 +376,8 @@ fn render_files_body(
     if !frame.home
         && let Some(visible) = frame.panes.end
     {
-        let end = chrome::seam::end_column(
-            bar,
-            sidebar,
-            frame.opening,
-            frame.headerless,
-            window,
-            cx,
-        );
+        let end =
+            chrome::seam::end_column(bar, sidebar, frame.opening, frame.headerless, window, cx);
         stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let screen_shown = !frame.home && cloud.read(cx).screen_shown(cx);
@@ -415,8 +414,8 @@ fn render_agent_body(
     // Resolve the native slot once, before either layout places it. Hidden
     // editors retain their entity and draft, but have no input or paint path.
     let notice = handles.chat_notice.as_ref().map(|message| {
-        use crate::ui::appearance::ActiveAppearance;
         use super::sessions::ChatNotice;
+        use crate::ui::appearance::ActiveAppearance;
         let t = cx.palette();
         let base = div()
             .id("ade-workspace-notice")
@@ -430,13 +429,22 @@ fn render_agent_body(
             ChatNotice::Status(text) => base.text_color(t.ink_secondary()).text_sm().child(*text),
             ChatNotice::Offline { platform, name } => {
                 let identity = super::agent_sidebar::peer_identity(platform, name);
-                base.flex_col().gap(px(12.)).text_color(t.muted)
+                base.flex_col()
+                    .gap(px(12.))
+                    .text_color(t.muted)
                     .text_size(px(crate::theme::ty().left.content + 1.))
-                    .child(crate::ui::components::ComputerMark::from_identity(&identity)
-                        .size(44.).ink(t.ink_faint(), t.dark))
-                    .child(crate::localization::tf("hosts.home.computerOffline", &[("host", name.as_str().into())]))
+                    .child(
+                        crate::ui::components::ComputerMark::from_identity(&identity)
+                            .size(44.)
+                            .ink(t.ink_faint(), t.dark),
+                    )
+                    .child(crate::localization::tf(
+                        "hosts.home.computerOffline",
+                        &[("host", name.as_str().into())],
+                    ))
             }
-        }.into_any_element()
+        }
+        .into_any_element()
     });
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {
@@ -469,16 +477,28 @@ fn render_agent_body(
             &template.scene.root,
             cx,
         );
-        let body = crate::features::ui_templates::draw_scene(
-            &template.scene.root,
-            Some((&template.open, template.accent)),
-            |kind| match kind {
-                Kind::Sidebar => sidebar.take(),
-                Kind::Workbench | Kind::Chat(_) => main.take(),
-                Kind::Drawer => end.take(),
-                other => meta.element(other, cx),
-            },
-        );
+        let body = if let Some(render) = template.native {
+            let mut ui = po_ui_templates::native::Ui {
+                sidebar: frame.plane.is_some().then(|| sidebar.take().unwrap()),
+                workbench: main.take(),
+                drawer: end.take(),
+                dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
+            };
+            let body = render(&mut ui);
+            end = ui.drawer;
+            body
+        } else {
+            crate::features::ui_templates::draw_scene(
+                &template.scene.root,
+                Some((&template.open, template.accent)),
+                |kind| match kind {
+                    Kind::Sidebar => sidebar.take(),
+                    Kind::Workbench | Kind::Chat(_) => main.take(),
+                    Kind::Drawer => end.take(),
+                    other => meta.element(other, cx),
+                },
+            )
+        };
         let top = if frame.headerless {
             0.
         } else {
@@ -543,13 +563,7 @@ fn render_agent_body(
         agent_bench.cached(fill()).into_any_element()
     };
     let main = if let Some(b) = bar {
-        b.agent_main_pane(
-            frame.plane.is_none(),
-            main,
-            bench_has_header,
-            window,
-            cx,
-        )
+        b.agent_main_pane(frame.plane.is_none(), main, bench_has_header, window, cx)
     } else {
         main
     };

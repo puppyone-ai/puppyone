@@ -434,6 +434,9 @@ impl HostLink {
         if !start {
             return;
         }
+        // Temporary UI executables attach to the installed Host. Only the
+        // official application may start or replace it.
+        let manage_host = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
         let state = self.dir.clone();
@@ -477,7 +480,7 @@ impl HostLink {
                     // Dev builds can share the same version. Check the local
                     // control protocol once, before attaching to an older Host.
                     Ok(peer)
-                        if start
+                        if manage_host
                             && !cfg!(test)
                             && (!engine_current(&path).await
                                 || peer
@@ -498,7 +501,7 @@ impl HostLink {
                 };
                 let peer = match found {
                     Ok(peer) => peer,
-                    Err(_) if start && !cfg!(test) => {
+                    Err(_) if manage_host && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
                         let mut command = crate::platform::process::command(program);
                         command
@@ -1071,6 +1074,9 @@ impl HostLink {
     /// `host:autostart`: this installation's login entry, where the
     /// system has one.
     pub fn autostart() -> Option<crate::workspace::hosts::process::Autostart> {
+        if crate::features::ui_templates::developer_mode() {
+            return None;
+        }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
         Some(crate::workspace::hosts::process::Autostart::new(

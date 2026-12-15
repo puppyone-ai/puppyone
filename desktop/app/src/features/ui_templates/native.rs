@@ -1,0 +1,107 @@
+//! Built-in styles and the explicitly compiled developer entry share these
+//! constructors. This path does not read any installed package or evaluate Wasm.
+use super::{Catalog, load};
+use po_ui_templates::{
+    bundle::Bundle,
+    native::{Root, Style},
+    ui::Overrides,
+};
+use std::sync::OnceLock;
+
+include!(concat!(env!("OUT_DIR"), "/native_styles.rs"));
+
+pub(crate) static DEVELOPER: OnceLock<Style> = OnceLock::new();
+pub(crate) fn reject(error: &str) -> ! {
+    if let Some(ready) = std::env::var_os("PUPPYONE_NATIVE_READY") {
+        let _ = std::fs::write(
+            std::path::PathBuf::from(ready).with_extension("error"),
+            error,
+        );
+    }
+    eprintln!("Developer style failed: {error}");
+    std::process::exit(1);
+}
+pub(super) fn is_developer_id(id: &str) -> bool {
+    DEVELOPER.get().is_some_and(|s| s.id == id)
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Functions {
+    pub id: &'static str,
+    pub views: Overrides,
+    pub root: Option<Root>,
+}
+impl PartialEq for Functions {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl std::fmt::Debug for Functions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Native").field(&self.id).finish()
+    }
+}
+
+pub(super) fn default_bundle() -> Result<Bundle, String> {
+    preset_default::style().appearance(false)
+}
+
+fn install(
+    catalog: &mut Catalog,
+    style: &Style,
+    previews: &super::distribution::Files,
+) -> Result<(), String> {
+    let id = style.id;
+    let mut light = style.appearance(false)?;
+    let mut dark = style.appearance(true)?;
+    if light.theme.as_ref().is_some_and(|t| t.is_neutral(false))
+        && dark.theme.as_ref().is_some_and(|t| t.is_neutral(true))
+    {
+        light.theme = None;
+        dark.theme = None;
+    }
+    let assets = style.assets()?;
+    let functions = (style.views.is_some() || style.root.is_some()).then(|| Functions {
+        id,
+        views: style.views.unwrap_or_default(),
+        root: style.root,
+    });
+    let (views, installed) = load::resolve(
+        id,
+        light,
+        Some(dark),
+        None,
+        functions,
+        3,
+        blake3::hash(id.as_bytes()),
+        catalog,
+        |area, file| {
+            if area.is_empty() {
+                previews.get(&std::path::Path::new(id).join(file)).cloned()
+            } else {
+                assets.get(&format!("{area}/{file}")).map(|b| b.to_vec())
+            }
+            .ok_or_else(|| format!("No asset {area}/{file}"))
+        },
+    )?;
+    catalog.packages.insert(id.into(), views);
+    if let Some(installed) = installed {
+        catalog.bundles.insert(id.into(), installed);
+    }
+    Ok(())
+}
+
+pub(super) fn catalog() -> Result<Catalog, String> {
+    let mut c = Catalog::default();
+    let previews = super::presets::files()?;
+    for style in definitions() {
+        install(&mut c, &style, &previews).map_err(|e| format!("{}: {e}", style.id))?;
+    }
+    if let Some(style) = DEVELOPER.get() {
+        install(&mut c, style, &Default::default())?;
+    }
+    Ok(c)
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/native_styles.rs"]
+mod integration_tests;

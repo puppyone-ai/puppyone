@@ -70,12 +70,10 @@ def capture(options, task):
         expected = "default.neutral" if name == "default" else f"style:{name}"
         if geometry["palette"] != expected:
             raise RuntimeError(f"Expected {expected}, got {geometry['palette']} for {base}")
-        # A palette can already be active while the first view is still
-        # being evaluated, or if the worker fell back after a bad module.
-        manifest = PRESETS / name / "manifest.json"
-        digest = None if name == "default" else json.loads(manifest.read_bytes()).get("digest")
-        if geometry["displayedModule"] != digest:
-            raise RuntimeError(f"Expected active module {digest} for {base}: {geometry}")
+        # Native roots carry their source id, with no guest module digest.
+        root = name if (ROOT / "styles" / name / "main.rs").is_file() else None
+        if geometry["displayedModule"] != root:
+            raise RuntimeError(f"Expected native root {root} for {base}: {geometry}")
         if geometry["editor"][2] <= 0 or geometry["editor"][3] <= 0:
             raise RuntimeError(f"Clipped editor for {base}: {geometry}")
         if drawer and geometry["header"][2] >= 1400:

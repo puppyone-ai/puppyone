@@ -1,31 +1,43 @@
 //! File work for the author session. A template install is never a source directory.
+#[cfg(test)]
 use super::super::{Catalog, load, watch};
-use crate::platform::{paths, template_tools};
+use crate::platform::paths;
+#[cfg(test)]
+use crate::platform::template_tools;
+use po_ui_templates::areas::AREAS;
+#[cfg(test)]
 use po_ui_templates::{
-    areas::AREAS,
     bundle::{Adaptive, PAIR_LIMIT, PORTRAIT_AREA, asset_limit, image_name},
     live::{self, Package},
 };
+#[cfg(test)]
 use std::collections::BTreeSet;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
 };
 use tempfile::NamedTempFile;
 
+#[cfg(not(test))]
+pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reference-styles.tar.gz"));
+#[cfg(test)]
 pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-kit.tar.gz"));
 #[cfg(test)]
 pub(crate) const ID: &str = "my-template";
+#[cfg(test)]
 const OWNER: &str = ".puppyone-local";
-const MAX_SOURCE: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 
+#[cfg(test)]
 pub(super) struct Trial {
     stage: tempfile::TempDir,
     pub catalog: Catalog,
     signature: blake3::Hash,
 }
+#[cfg(test)]
 impl Trial {
     fn packages(&self) -> PathBuf {
         self.stage.path().join("packages")
@@ -155,6 +167,7 @@ impl Workspace {
             .transpose()
     }
 
+    #[cfg(test)]
     pub fn preview(
         &self,
         before: blake3::Hash,
@@ -176,6 +189,7 @@ impl Workspace {
         }))
     }
 
+    #[cfg(test)]
     fn validate(&self, stage: &Path) -> Result<Catalog, String> {
         let id = self.id.as_str();
         let catalog = load::scan(
@@ -192,6 +206,7 @@ impl Workspace {
         Ok(catalog)
     }
 
+    #[cfg(test)]
     pub fn apply(&self, trial: &Trial, cancel: &AtomicBool) -> Result<(), String> {
         if self.signature()? != trial.signature {
             return Err("Source changed. Restart preview to apply the new version.".into());
@@ -201,6 +216,7 @@ impl Workspace {
 
     /// Read only bounded, revalidated data. Write the manifest last, after
     /// both modes and all content-addressed assets have passed the host loader.
+    #[cfg(test)]
     pub(super) fn publish(
         &self,
         stage: &Path,
@@ -296,7 +312,7 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
-fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(super) fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if !path.symlink_metadata().map_err(err)?.is_file() {
         return Err("Expected a regular file".into());
     }
@@ -339,6 +355,7 @@ fn create_once(path: &Path, bytes: &[u8]) -> Result<(), String> {
         Err(e) => Err(err(e.error)),
     }
 }
+#[cfg(test)]
 fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let mut file = NamedTempFile::new_in(dir).map_err(err)?;
     file.write_all(bytes).map_err(err)?;
@@ -346,7 +363,7 @@ fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = vec![];
     let mut queue = vec![(root.to_path_buf(), 0usize)];
     let mut total = 0u64;
@@ -396,6 +413,7 @@ fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     files.sort();
     Ok(files)
 }
+#[cfg(test)]
 fn live_package(bytes: &[u8], id: &str) -> Result<Option<Package>, String> {
     #[derive(serde::Deserialize)]
     struct Version {
@@ -408,6 +426,7 @@ fn live_package(bytes: &[u8], id: &str) -> Result<Option<Package>, String> {
 }
 
 impl Workspace {
+    #[cfg(test)]
     fn export(&self, stage: &Path, out: &Path, cancel: &AtomicBool) -> Result<(), String> {
         let id = self.id.as_str();
         let src = self.source();
@@ -463,6 +482,7 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
 fn default_snapshot(id: &str) -> Result<Vec<u8>, String> {
     use po_ui_templates::{bundle::Bundle, surface::Region};
     let base = || {

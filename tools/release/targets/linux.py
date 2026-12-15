@@ -250,6 +250,8 @@ def package(args):
 
     appdir = stage_appdir(out / f'{stem}.AppDir', binary, release, cloud, policy)
     deb_root = stage_deb_root(out / f'{stem}.deb.staging', binary, release, cloud, policy, deb_arch=deb_arch)
+    import native_ui
+    native_ui.stage(target, stamps, appdir / 'usr/bin', deb_root / 'usr/bin', skip_build=args.skip_build)
 
     artifacts = []
     appimagetool = shutil.which('appimagetool')

@@ -1,4 +1,4 @@
-//! One request in flight per window. The UI never blocks on guest code.
+//! Recompute a native view only when its input changes. Legacy workers are test fixtures.
 use super::{
     Shell,
     active_context::WorkspaceTarget,
@@ -6,18 +6,20 @@ use super::{
     sessions::{Mark, Sessions},
     views::ViewFrame,
 };
-use crate::features::ui_templates::{self, ActionHandler, Program, Skin, template_worker};
+#[cfg(test)]
+use crate::features::ui_templates::template_worker;
+use crate::features::ui_templates::{self, ActionHandler, Program, Skin};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
-use po_ui_templates::{
-    live,
-    ui::{self, Input, Scene, SessionId, State},
-};
+#[cfg(test)]
+use po_ui_templates::live;
+use po_ui_templates::ui::{self, Input, Scene, SessionId, State};
 use std::{rc::Rc, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Live {
     pending: Option<(Arc<Program>, Input)>,
+    native: Option<(Arc<Skin>, Input)>,
     binding: Option<u64>,
     scope: Option<WorkspaceTarget>,
     // Only guest toggle bits are retained. Never cache an actionable scene.
@@ -36,6 +38,7 @@ pub(super) struct Frame {
     pub open: ActionHandler,
     pub accent: Rgba,
     pub standard: bool,
+    pub native: Option<po_ui_templates::native::Root>,
 }
 impl Frame {
     // The same native resizable pane fast path is available to every author.
@@ -71,6 +74,7 @@ impl Frame {
             open,
             accent: crate::theme::template_color(input.accent),
             standard,
+            native: None,
         }
     }
     fn official(input: &Input) -> Self {
@@ -85,6 +89,9 @@ impl Live {
     pub(super) fn displayed_module(&self) -> Option<&str> {
         if self.running || self.displayed != self.generation || self.last.is_none() {
             return None;
+        }
+        if let Some((skin, _)) = &self.native {
+            return Some(skin.native?.id);
         }
         Some(self.applied.as_ref()?.program.as_ref()?.digest.as_str())
     }
@@ -183,8 +190,9 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
 }
 impl AgentCore {
     pub(super) fn live_enabled(&self) -> bool {
-        self.live.pending.is_some()
+        self.live.pending.is_some() || self.live.native.is_some()
     }
+    #[cfg(test)]
     fn request_scene(&mut self, program: &Arc<Program>, input: &Input, cx: &mut Context<Shell>) {
         let state = &mut self.live;
         let changed = state
@@ -202,6 +210,7 @@ impl AgentCore {
         }
         self.start_scene(cx);
     }
+    #[cfg(test)]
     fn start_scene(&mut self, cx: &mut Context<Shell>) {
         let state = &mut self.live;
         let Some((program, input)) = state.pending.clone() else {
@@ -279,7 +288,20 @@ impl AgentCore {
         let custom = self.live.custom;
         #[cfg(not(test))]
         let custom: Option<ui::Root> = None;
-        if skin.program.is_none() && custom.is_none() {
+        if self
+            .live
+            .native
+            .as_ref()
+            .is_some_and(|(prev, _)| !Arc::ptr_eq(prev, &skin))
+        {
+            self.live.native = None;
+            self.live.applied = None;
+            self.live.clear_toggles();
+            self.live.last = None;
+            self.live.generation = self.live.generation.wrapping_add(1);
+            self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
+        }
+        if skin.native.is_none() && skin.program.is_none() && custom.is_none() {
             let live = &mut self.live;
             if live.pending.take().is_some() || live.last.take().is_some() {
                 live.generation = live.generation.wrapping_add(1);
@@ -309,6 +331,7 @@ impl AgentCore {
             live.pending = None;
             live.last = None;
             live.applied = None;
+            live.native = None;
             live.bind_scope(sessions.context().workspace());
             self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
@@ -320,7 +343,27 @@ impl AgentCore {
         if sessions.chat_visible(cx) {
             project(sessions, win, &mut input);
         }
-        if let Some(root) = custom {
+        if let Some(native) = skin.native {
+            if live.native.as_ref().is_none_or(|(_, prev)| *prev != input) {
+                let scene = Scene::render(&input, native.views);
+                if let Err(error) = scene.validate(&input) {
+                    if ui_templates::developer_mode() {
+                        ui_templates::reject_developer_style(&error);
+                    }
+                    store.update(cx, |s, cx| s.view_failure(Some(error), cx));
+                    return Frame::official(&input);
+                }
+                live.generation = live.generation.wrapping_add(1);
+                live.displayed = live.generation;
+                if live.last.as_ref().is_none_or(|old| {
+                    old.chat != scene.chat || old.turn != scene.turn || old.theme != scene.theme
+                }) {
+                    live.applied = None;
+                }
+                live.native = Some((skin.clone(), input.clone()));
+                live.last = Some(Arc::new(scene));
+            }
+        } else if let Some(root) = custom {
             let scene = Scene::render(
                 &input,
                 ui::Overrides {
@@ -333,7 +376,12 @@ impl AgentCore {
             }
             self.live.displayed = self.live.generation;
             self.live.last = Some(Arc::new(scene));
-        } else if let Some(p) = &skin.program {
+        }
+        #[cfg(test)]
+        if skin.native.is_none()
+            && custom.is_none()
+            && let Some(p) = &skin.program
+        {
             self.request_scene(p, &input, cx);
         }
         let live = &mut self.live;
@@ -351,7 +399,7 @@ impl AgentCore {
             next.scene = Some(scene.clone());
             self.bench
                 .update(cx, |b, cx| b.use_skin(Arc::new(next), cx));
-            live.applied = Some(skin);
+            live.applied = Some(skin.clone());
         }
         let generation = live.displayed;
         let shell = cx.entity().downgrade();
@@ -397,7 +445,10 @@ impl AgentCore {
             };
             sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx));
         });
-        Frame::bind(scene, open, &input)
+        let mut frame = Frame::bind(scene, open, &input);
+        frame.native = skin.native.and_then(|entry| entry.root);
+        frame.standard &= frame.native.is_none();
+        frame
     }
 }
 
