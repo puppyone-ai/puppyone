@@ -352,3 +352,80 @@ fn check(here: usize, cx: &mut TestAppContext) {
     }
     assert!(fleet.computers[here].tunnels.lock().unwrap().is_empty());
 }
+
+#[test]
+fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
+    use crate::agent::contract::session_port::{AgentSessionPort, ProviderCapability};
+    use crate::features::chat_session::UnifiedSessionController;
+    use crate::features::session_ports::LazyRemoteAgentSessionPort;
+    use crate::wake::Wake;
+    use crate::workspace::hosts::testing::{FOLDER, fake_with_handler};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    struct SlowHost {
+        requests: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Channel1Handler for SlowHost {
+        fn handle_with_root(
+            &self,
+            _: &str,
+            _: Option<std::path::PathBuf>,
+            req: Request,
+        ) -> Result<Response, SessionPortError> {
+            if !matches!(req, Request::Capabilities { .. }) {
+                return Err(SessionPortError::unsupported("unexpected request"));
+            }
+            self.requests.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let provider = ProviderCapability::from_catalog("codex", "Codex", None, vec![], vec![]);
+            let caps = MachineCapabilities::remote_host(vec![provider]);
+            Ok(Response::Capabilities { capabilities: caps })
+        }
+    }
+
+    let (requests, seen) = mpsc::channel();
+    let (allow, release) = mpsc::channel();
+    let dir = tempfile::tempdir().unwrap();
+    let handler = SlowHost {
+        requests,
+        release: Mutex::new(release),
+    };
+    let peer = fake_with_handler(dir.path().into(), Some(Arc::new(handler)));
+    let port = Arc::new(LazyRemoteAgentSessionPort::new(
+        Hosts::new(peer),
+        FOLDER.into(),
+        "Slow PC".into(),
+    ));
+    let (notified, ready) = mpsc::channel();
+    let unsubscribe = port
+        .subscribe_wake(Arc::new(move || {
+            let _ = notified.send(());
+        }))
+        .unwrap();
+    let (wake, _changes) = Wake::channel();
+    let controller = UnifiedSessionController::new(port.clone(), None, None, wake);
+    seen.recv_timeout(Duration::from_secs(3))
+        .expect("discovery started");
+    // The remote response is still withheld while the sidebar reads every tab.
+    for _ in 0..50 {
+        assert!(controller.snapshot().capabilities.providers.is_empty());
+    }
+    allow.send(()).unwrap();
+    ready
+        .recv_timeout(Duration::from_secs(3))
+        .expect("discovery woke UI");
+    assert_eq!(
+        controller.snapshot().selected_provider_id.as_deref(),
+        Some("codex")
+    );
+    assert_eq!(port.capabilities().providers[0].id, "codex");
+    assert!(seen.try_recv().is_err(), "only one discovery per cold port");
+    unsubscribe();
+}

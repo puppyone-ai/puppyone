@@ -20,7 +20,7 @@ use crate::features::chat_session::{
 };
 use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
-use crate::features::session_ports::LazyRemoteAgentSessionPort;
+use crate::features::session_ports::{HostClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
 use crate::workspace::hosts::remote::Hosts;
@@ -371,7 +371,8 @@ impl MachinePool {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<HistoryBrowser> {
-        let port: Arc<dyn AgentSessionPort> = Arc::new(LazyRemoteAgentSessionPort::new(
+        // PortHistory reads the catalog and sessions together on its worker.
+        let port: Arc<dyn AgentSessionPort> = Arc::new(HostClient::remote_ssh(
             hosts,
             folder_id.to_owned(),
             device_name.to_owned(),

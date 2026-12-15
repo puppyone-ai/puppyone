@@ -457,6 +457,12 @@ impl HostClient {
         self.shared.bound_session_id.lock().unwrap().clone()
     }
 
+    /// A retained chat can be inspected on every workbench notification.
+    /// Reading its last advertisement must never open a transport.
+    pub(crate) fn cached_capabilities(&self) -> Option<MachineCapabilities> {
+        self.shared.cached_capabilities.lock().unwrap().clone()
+    }
+
     /// Triggers an immediate capabilities discovery (populates local
     /// inspection): of the chat's Agent alone once it has one, `refresh`
     /// rereading it past the Host's caches.
@@ -1103,7 +1109,7 @@ fn provider_models(provider: &ProviderCapability) -> Vec<Model> {
 
 impl AgentSessionPort for HostClient {
     fn capabilities(&self) -> MachineCapabilities {
-        if let Some(cached) = self.shared.cached_capabilities.lock().unwrap().clone() {
+        if let Some(cached) = self.cached_capabilities() {
             return cached;
         }
         if self.shared.connector.machine_kind() == MachineKind::Local {
