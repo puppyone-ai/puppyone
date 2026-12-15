@@ -33,10 +33,10 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-back"].waitForExistence(timeout: 5))
         let reply = composerFrames(leading: "Attach", input: "composer")
         attach("Reply in chat")
+        // Same columns on both pages (on a computer's page the composer sits above its tabs).
         XCTAssertEqual(starter.leading.midX, reply.leading.midX, accuracy: 1)
         XCTAssertEqual(starter.field.minX, reply.field.minX, accuracy: 1)
         XCTAssertEqual(starter.send.midX, reply.send.midX, accuracy: 1)
-        XCTAssertEqual(starter.send.midY, reply.send.midY, accuracy: 1)
 
         let field = app.descendants(matching: .any)["composer"]
         field.tap()

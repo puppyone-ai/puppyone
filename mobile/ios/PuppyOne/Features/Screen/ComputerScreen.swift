@@ -1,43 +1,37 @@
 import SwiftUI
 
-/// Explore › Screen (cloud computers only): the computer's screen as a picture on the page, who is using it
-/// and on what, then Take Over and full screen. Asleep, the screen is dark with a breathing light.
-struct ExploreScreen: View {
+/// A computer's Screen tab (cloud computers only): the screen as a picture on the page, who is using it and on
+/// what, then Take Over and full screen. The stream opens only while this tab shows. Asleep, the screen is dark
+/// with a breathing light.
+struct ComputerScreen: View {
     @Environment(AppStore.self) private var store
     var c: Computer
-    /// Only a page on (or sliding onto) the screen opens the stream.
-    var near: Bool
     @State private var full = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                // Core's screen service owns its own wake/retry controls. A
-                // directory observation is not permission to fake a wake.
-                if store.capabilities.liveScreen {
-                    live
-                } else if c.status == .asleep {
-                    asleep
-                } else if !c.status.isUp {
-                    starting
-                } else {
-                    live
-                }
+        VStack(spacing: 0) {
+            // Core's screen service owns its own wake/retry controls. A
+            // directory observation is not permission to fake a wake.
+            if store.capabilities.liveScreen {
+                live
+            } else if c.status == .asleep {
+                asleep
+            } else if !c.status.isUp {
+                starting
+            } else {
+                live
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
         }
-        .scrollIndicators(.hidden)
+        .padding(.horizontal, 16)
+        .padding(.top, 22)
         .fullScreenCover(isPresented: $full) { FullScreenView(cid: c.id) }
     }
 
     private var live: some View {
         let mine = store.navigator.tookOver.contains(c.id)
         return VStack(spacing: 12) {
-            Group {
-                if near { ScreenWithControl(cid: c.id, radius: 10) } else { Color.black.aspectRatio(16 / 10, contentMode: .fit) }
-            }
-            .modifier(ShotFrame())
+            ScreenWithControl(cid: c.id, radius: 10)
+                .modifier(ShotFrame())
             .padding(.bottom, 12)
             using
             HStack(spacing: 10) {

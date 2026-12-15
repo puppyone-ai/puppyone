@@ -12,6 +12,8 @@ struct ChatStarter: View {
     var placeholder: String?
     var initialText = ""
     var demoOpenAgentMenu = false
+    /// Told whether the person is typing (a computer's page moves its tabs out of the keyboard's way).
+    var editing: Binding<Bool>?
     var sent: (String) -> Void
     @State private var agent: AgentKind = .puppy
     @State private var model: String?
@@ -38,6 +40,7 @@ struct ChatStarter: View {
             typing = !text.isEmpty
         }
         .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
+        .onChange(of: typing) { _, now in editing?.wrappedValue = now }
     }
 
     /// The Agent this computer last used (core remembers it per computer).

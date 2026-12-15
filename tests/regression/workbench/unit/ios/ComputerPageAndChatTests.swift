@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import PuppyOne
 
-/// The computer page and the chat as the phone shows them: an idle computer is just its name, exploring a
-/// computer is its files (and a cloud computer's screen) with Settings apart and History inside Settings, and
-/// a chat puts a time above a turn only when the day changes or after a long pause.
+/// The computer page and the chat as the phone shows them: an idle computer is just its name, a computer is its
+/// chats, its files and (a cloud computer's) screen as tabs with Settings apart, and a chat puts a time above a
+/// turn only when the day changes or after a long pause.
 @MainActor
 struct ComputerPageAndChatTests {
     @Test func anIdleComputerIsJustItsName() {
@@ -18,17 +18,17 @@ struct ComputerPageAndChatTests {
         #expect(store.directory.presence["todo"]?.text.isEmpty == false)
     }
 
-    @Test func exploringIsFilesAndScreenWithSettingsApart() throws {
+    @Test func aComputerIsChatsFilesAndScreenWithSettingsApart() throws {
         let store = AppStore.sample()
         let firstCloud = store.directory.computers.first { $0.isCloud }
         let cloud = try #require(firstCloud)
-        #expect(ComputerTab.tabs(for: cloud) == [.files, .screen])
+        #expect(ComputerTab.tabs(for: cloud) == [.chats, .files, .screen])
         if let own = store.directory.computers.first(where: { !$0.isCloud }) {
-            #expect(ComputerTab.tabs(for: own) == [.files])
+            #expect(ComputerTab.tabs(for: own) == [.chats, .files])
         }
         // Settings is its own page, and belongs to its computer.
         #expect(Route.computerSettings(cloud.id).computerId == cloud.id)
-        // History is its own page now, opened from Settings, and belongs to its computer.
+        // History is its own page, opened from the top of Files, and belongs to its computer.
         #expect(Route.history(cloud.id).computerId == cloud.id)
     }
 

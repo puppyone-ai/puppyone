@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Explore › Files, in desktop's file-browser look: one folder at a time as flat rows, each file one of desktop's
+// A computer's Files, in desktop's file-browser look: one folder at a time as flat rows, each file one of desktop's
 // desk-object tiles, when it last changed on the right. A folder opens in place; the path above goes back up.
 // Files come from the core (a cloud computer's live Workspace, opening it may wake it) or the sample.
 
@@ -70,43 +70,68 @@ extension AppStore {
     }
 }
 
-/// The Files page: starts in the computer's first folder.
-struct ExploreFiles: View {
+/// A computer's Files tab: one folder at a time, starting in its first folder; the path goes back up, and History
+/// (Changes, on your own computer) is at the top right. The folder is kept per computer, so it is still there
+/// after a chat or another tab.
+struct ComputerFiles: View {
     @Environment(AppStore.self) private var store
     var c: Computer
-    @State private var path: [String]?
     @State private var rootError: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if c.status == .offline && !store.capabilities.remoteFiles {
-                    Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
-                } else if c.status == .creating {
-                    Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
-                } else if !store.filesReady(c.id) {
-                    FilesWaiting(cid: c.id, name: c.name)
-                } else if let path {
-                    PathRow(parts: [c.name] + path) { n in withAnimation(.snappy) { self.path = Array(path.prefix(n)) } }
-                    FolderContents(cid: c.id, path: path) { name in withAnimation(.snappy) { self.path = path + [name] } }
-                        .id(path)
-                        .transition(.opacity)
-                } else if let rootError {
-                    Notice(title: "Couldn’t read files", text: rootError, retry: { Task { await start() } })
+        let path = store.navigator.filesPath[c.id]
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                if let path, store.filesReady(c.id) {
+                    PathRow(parts: [c.name] + path) { n in go(Array(path.prefix(n))) }
                 } else {
-                    Ring().frame(maxWidth: .infinity).padding(.top, 160)
+                    Spacer(minLength: 0)
+                }
+                if c.status != .creating {
+                    NavigationLink(value: Route.history(c.id)) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).foregroundStyle(PO.muted)
+                            Text(c.isCloud ? "History" : "Changes").foregroundStyle(PO.ink)
+                        }
+                        .font(PO.text)
+                        .frame(minHeight: 22)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -11)
+                    .padding(.trailing, 20)
+                    .accessibilityIdentifier("computer-history")
                 }
             }
-            .padding(.top, 6)
+            if c.status == .offline && !store.capabilities.remoteFiles {
+                Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
+            } else if c.status == .creating {
+                Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
+            } else if !store.filesReady(c.id) {
+                FilesWaiting(cid: c.id, name: c.name)
+            } else if let path {
+                FolderContents(cid: c.id, path: path) { name in go(path + [name]) }
+                    .id(path)
+                    .transition(.opacity)
+            } else if let rootError {
+                Notice(title: "Couldn’t read files", text: rootError, retry: { Task { await start() } })
+            } else {
+                Ring().frame(maxWidth: .infinity).padding(.top, 120)
+            }
         }
-        .scrollIndicators(.hidden)
+        .padding(.top, 18)
         .task(id: store.filesState[c.id]) {
             if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
                 store.openFiles(c.id)
-            } else if store.filesReady(c.id) && path == nil {
+            } else if store.filesReady(c.id) && store.navigator.filesPath[c.id] == nil {
                 await start()
             }
         }
+    }
+
+    private func go(_ path: [String]) {
+        withAnimation(.snappy) { store.navigator.filesPath[c.id] = path }
     }
 
     /// Into the first folder, as desktop opens a computer's first folder.
@@ -114,7 +139,7 @@ struct ExploreFiles: View {
         do {
             let root = try await store.folderItems(c.id, [])
             rootError = nil
-            path = root.first(where: \.folder).map { [$0.name] } ?? []
+            store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
         } catch {
             rootError = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }

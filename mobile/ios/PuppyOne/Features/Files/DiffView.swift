@@ -80,8 +80,7 @@ struct DiffView: View {
     private func showInFiles() {
         let folder = path.split(separator: "/").dropLast().map(String.init)
         if folder.isEmpty {
-            store.navigator.computerTab[cid] = .files
-            store.navigator.path.append(.computerDetails(cid))
+            store.navigator.openComputer(cid, tab: .files)
         } else {
             store.navigator.path.append(.folder(cid, folder))
         }

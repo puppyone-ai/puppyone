@@ -10,6 +10,7 @@ final class Preferences {
         static let notifyNeedsMe = "puppyone.pref.notifyNeedsMe"
         static let notifySleepWake = "puppyone.pref.notifySleepWake"
         static let askBeforeCommands = "puppyone.pref.askBeforeCommands"
+        static let lastComputer = "puppyone.nav.lastComputer"
     }
 
     @ObservationIgnored private let defaults: UserDefaults?
@@ -44,6 +45,14 @@ final class Preferences {
         }
     }
 
+    /// The computer the person was in when they left (nil: Home). The app opens there next time.
+    var lastComputer: String? {
+        didSet {
+            guard lastComputer != oldValue else { return }
+            defaults?.set(lastComputer, forKey: Key.lastComputer)
+        }
+    }
+
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
         if let raw = defaults?.string(forKey: Key.appearance), let parsed = Appearance(rawValue: raw) {
@@ -55,6 +64,7 @@ final class Preferences {
         self.notifyNeedsMe = defaults?.object(forKey: Key.notifyNeedsMe) as? Bool ?? true
         self.notifySleepWake = defaults?.object(forKey: Key.notifySleepWake) as? Bool ?? false
         self.askBeforeCommands = defaults?.object(forKey: Key.askBeforeCommands) as? Bool ?? true
+        self.lastComputer = defaults?.string(forKey: Key.lastComputer)
     }
 
     /// Ephemeral preferences that never read or write `UserDefaults` (used in sample mode and demos).
