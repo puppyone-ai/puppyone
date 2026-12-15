@@ -888,6 +888,15 @@ fn successful_repository_entry(
     crate::app::integration_tests::settle_cloud(&shell, cx, "shared isolated preferences", &|s, cx| {
         s.prefs.store.read(cx).loaded
     });
+    // The replacement profile defaults to ADE. Exercise the repository
+    // picker from the real IDE Homepage, not a Home overlay on the chat.
+    shell.update_in(cx, |s, w, cx| {
+        s.command(
+            Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files),
+            w,
+            cx,
+        );
+    });
     show_url_dialog(&shell, cx, provider);
     let (url, name, mark, placeholder) = match provider {
         Provider::GitHub => (

@@ -15,8 +15,8 @@ mod preparation;
 
 use super::session::DocumentSession;
 use crate::documents::Intent;
+use crate::features::settings::{PreferencesStore, WorkspaceView};
 use crate::file_bench::workbench::resource_operations::Outcome;
-use crate::features::settings::PreferencesStore;
 use crate::model::Node;
 use crate::workspace;
 use crate::workspace::Workspace;
@@ -771,8 +771,8 @@ impl ProjectLifecycle {
     }
     /// The hosted Project's authority under `current` (the account now, or
     /// `None` with Cloud off). When it no longer holds, the opening in
-    /// flight is cancelled; `Some(true)` when a Cloud project on screen
-    /// leaves for the Homepage.
+    /// flight is cancelled; `Some(true)` when an active workspace was
+    /// revoked. Only IDE returns to its Homepage.
     pub fn revoke_authority(
         &mut self,
         current: Option<String>,
@@ -789,7 +789,7 @@ impl ProjectLifecycle {
         let hosted = self.hosted(cx).is_some() || self.device(cx).is_some();
         if hosted {
             self.docs.update(cx, |d, _| d.deactivate());
-            self.home = true;
+            self.home = self.preferences.read(cx).state.workspace_view == WorkspaceView::Files;
         }
         self.record.cloud = None;
         self.record.device = None;

@@ -507,8 +507,17 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
                 .is_none()
         );
     });
-    // Home over it; the folder stays behind, like any project here.
+    // New Thread entered ADE. Revocation leaves its access notice visible;
+    // even a late Home request cannot cover it or reopen the revoked folder.
     command(&view, cx, Command::Home);
+    view.read_with(cx, |s, cx| {
+        assert!(s.is_agent_view(cx));
+        assert!(!s.home_visible(cx));
+        assert!(s.session.project.read(cx).device(cx).is_none());
+    });
+    assert!(cx.debug_bounds("ade-workspace-notice").is_some());
+    assert!(cx.debug_bounds("home-arc-dock").is_none());
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
     view.read_with(cx, |s, cx| assert!(s.home_visible(cx)));
 }
 

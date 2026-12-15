@@ -415,7 +415,7 @@ impl Shell {
             device: self.session.project.read(cx).device(cx),
             opening: self.opening(cx),
             file_mode: self.file_mode(),
-            home_requested: self.session.project.read(cx).home,
+            home_requested: !self.is_agent_view(cx) && self.session.project.read(cx).home,
             entries: self.session.project.read(cx).record.entries,
             fixture: self.session.project.read(cx).record.fixture,
         };

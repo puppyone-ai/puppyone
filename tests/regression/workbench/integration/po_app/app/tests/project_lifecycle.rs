@@ -381,8 +381,13 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
         gpui_kit::base::Root::new(view, w, cx)
     });
     let fresh_view = fresh_view.unwrap();
+    draw(vcx2);
+    assert!(vcx2.debug_bounds("home-arc-dock").is_none());
+    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while fresh_view.read_with(vcx2, |s, cx| s.restoring(cx)) {
+    while fresh_view.read_with(vcx2, |s, cx| {
+        s.restoring(cx) || s.agent.sessions.read(cx).shown().is_none()
+    }) {
         assert!(
             std::time::Instant::now() < deadline,
             "fresh profile never finished restoring"
@@ -397,4 +402,80 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
     });
     draw(vcx2);
     assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(vcx2.debug_bounds("home-arc-dock").is_none());
+}
+
+#[gpui::test]
+fn saved_ade_restores_the_project_without_a_home_frame(cx: &mut TestAppContext) {
+    check_ade_launch(cx, false);
+}
+
+#[gpui::test]
+fn reopening_ade_with_an_explicit_folder_keeps_it_beside_the_blank_chat(cx: &mut TestAppContext) {
+    check_ade_launch(cx, true);
+}
+
+fn check_ade_launch(cx: &mut TestAppContext, explicit: bool) {
+    use crate::features::settings::{Preferences, PreferencesStore};
+    cx.executor().allow_parking();
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(project.path()).unwrap();
+    let mut saved = Preferences::default();
+    if !explicit {
+        saved.remember_project(&root, 1);
+    }
+    std::fs::write(
+        data.path().join("preferences.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let mut view = None;
+    let (_, cx) = cx.add_window_view(|w, cx| {
+        let prefs = cx.new(|cx| PreferencesStore::isolated(data.path().to_owned(), cx));
+        let plan = windows::LaunchPlan {
+            file: None,
+            workspace: explicit.then(|| root.clone()),
+            open_first: None,
+            restore_last: !explicit,
+        };
+        let shell = cx.new(|cx| Shell::build(false, prefs, plan, w, cx));
+        view = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, w, cx)
+    });
+    let view = view.unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        draw(cx);
+        assert!(cx.debug_bounds("home-arc-dock").is_none());
+        let ready = view.read_with(cx, |s, cx| {
+            assert!(s.is_agent_view(cx) && !s.on_home(cx));
+            !s.restoring(cx)
+                && s.workspace_root(cx).as_deref() == Some(root.as_path())
+                && s.agent.sessions.read(cx).shown().is_some()
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "ADE restore did not settle"
+        );
+        // Let the real worker wake the window. A manual receive here could
+        // mask a launch that only settles after the user's next command.
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).matches_local(&root));
+        let tabs = s.agent.bench.read(cx).global_tabs(cx);
+        assert_eq!(tabs.len(), 1);
+        // The unsent global launcher keeps its own default location; it must
+        // neither inherit the restored folder nor replace it in the file pane.
+        assert!(tabs[0].launcher);
+        assert_eq!(tabs[0].root, crate::platform::paths::home_dir());
+        assert_eq!(s.session.project.read(cx).record.entries, 1);
+        assert!(!s.opening(cx));
+    });
 }

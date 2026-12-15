@@ -465,6 +465,9 @@ impl WindowChrome {
     ///   and the Agent entry, on the theme's own Header.
     fn header(&self, cx: &mut Context<Self>) -> header::TitleBar {
         let o = &self.owners;
+        if self.workspace_view(cx) == WorkspaceView::Agent {
+            return self.ade().header(cx);
+        }
         let session = &self.session;
         if session.home {
             let hidden = o.preferences.read(cx).state.experimental.hidden_header;
@@ -496,9 +499,6 @@ impl WindowChrome {
                 return bar.action(self.account(&email, cx));
             }
             return self.sign_in(bar, cx);
-        }
-        if self.workspace_view(cx) == WorkspaceView::Agent {
-            return self.ade().header(cx);
         }
         let cloud = o.cloud.read(cx);
         let members = (!session.opening || session.cloud_opening)

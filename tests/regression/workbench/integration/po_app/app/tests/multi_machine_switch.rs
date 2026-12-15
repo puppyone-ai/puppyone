@@ -651,9 +651,7 @@ fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut Te
 }
 
 #[gpui::test]
-fn homepage_cloud_entry_in_ade_view_opens_latest_chat_instantly_without_waking_sandbox(
-    cx: &mut TestAppContext,
-) {
+fn stale_ide_home_request_cannot_cover_ade_or_wake_a_saved_cloud_chat(cx: &mut TestAppContext) {
     let workbench_calls = Arc::new(AtomicUsize::new(0));
     let runs_fetched = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
@@ -699,7 +697,8 @@ fn homepage_cloud_entry_in_ade_view_opens_latest_chat_instantly_without_waking_s
             sess.insert_saved_cloud_for_test("project-a", "cloud-home-1", "Homepage Cloud Chat")
         })
     });
-    // Put window on Homepage in ADE View with right drawer closed.
+    // Simulate a stale lifecycle flag with the right drawer closed. Only IDE may
+    // project it as Home, even before the next machine selection clears it.
     view.update(cx, |s, cx| {
         s.session.project.update(cx, |p, cx| {
             p.home = true;
@@ -708,18 +707,21 @@ fn homepage_cloud_entry_in_ade_view_opens_latest_chat_instantly_without_waking_s
         s.sync_session_view(cx);
     });
     draw(cx);
-    assert!(view.read_with(cx, |s, cx| s.on_home(cx)));
+    view.read_with(cx, |s, cx| {
+        assert!(s.session.project.read(cx).home);
+        assert!(!s.on_home(cx));
+    });
+    assert!(cx.debug_bounds("home-arc-dock").is_none());
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
 
-    // User clicks `project-a` from Homepage -> must dismiss Homepage immediately,
-    // mount the saved Cloud Card over Control Plane, fetch `/runs`, and issue
-    // ZERO `/workbench` sandbox wake calls!
+    // Opening project-a must still fetch the saved chat without waking compute.
     view.update_in(cx, |s, w, cx| {
         s.open_cloud_entry("project-a".into(), w, cx);
     });
     settle_cloud(
         &view,
         cx,
-        "Homepage Cloud entry opened latest Cloud chat without waking sandbox",
+        "Cloud entry opened latest Cloud chat without waking sandbox",
         &|s, cx| {
             !s.on_home(cx)
                 && s.agent.sessions.read(cx).shown() == Some(cloud_card_id.as_str())
@@ -731,7 +733,7 @@ fn homepage_cloud_entry_in_ade_view_opens_latest_chat_instantly_without_waking_s
     assert_eq!(
         workbench_calls.load(Ordering::SeqCst),
         0,
-        "opening a Cloud Machine with saved history from Homepage in ADE View must issue ZERO /workbench calls while drawer is closed"
+        "opening a saved Cloud chat in ADE must issue ZERO /workbench calls while drawer is closed"
     );
     view.read_with(cx, |s, cx| {
         assert!(s.agent.launcher.read(cx).has_cloud_chat_plane("project-a"));

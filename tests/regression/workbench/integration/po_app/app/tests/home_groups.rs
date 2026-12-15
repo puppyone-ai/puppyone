@@ -54,6 +54,36 @@ fn home_with_spaces<'a>(
     (view, cx)
 }
 
+#[gpui::test]
+fn ide_arc_dock_cannot_cover_ade_even_when_home_arrives_after_the_switch(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let (view, cx) = home_with_spaces(cx, folder.path());
+    assert!(cx.debug_bounds("home-arc-dock:space:me").is_some());
+    assert!(cx.debug_bounds("home-arc-dock:space:team-1").is_some());
+    cx.simulate_keystrokes("secondary-shift-a");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
+    assert!(cx.debug_bounds("home-arc-dock").is_none());
+
+    // A delayed IDE navigation request must not dismiss ADE or arm Home for later.
+    command(&view, cx, Command::Home);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("home-arc-dock").is_none());
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.is_agent_view(cx));
+        assert!(!s.on_home(cx));
+        assert!(!s.session.project.read(cx).home);
+    });
+    cx.simulate_keystrokes("secondary-shift-a");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("home-arc-dock:space:team-1").is_some());
+    assert!(cx.debug_bounds("agent-sidebar").is_none());
+}
+
 /// Switches Home to the legacy stacked `Classic` layout for tests that
 /// inspect vertically stacked groups together.
 fn use_classic_home(view: &Entity<Shell>, cx: &mut VisualTestContext) {

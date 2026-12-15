@@ -91,7 +91,6 @@ impl Shell {
     pub(in crate::app) fn apply_workspace_view(
         &mut self,
         view: WorkspaceView,
-        user_triggered: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -114,7 +113,7 @@ impl Shell {
         self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx));
         let project_actions = self.chrome.read(cx).project_actions.clone();
         project_actions.update(cx, |a, cx| a.close(cx));
-        if user_triggered && is_agent {
+        if is_agent {
             self.session.project.update(cx, |p, cx| {
                 if p.home {
                     p.home = false;
@@ -169,7 +168,7 @@ impl Shell {
         let (appearance, panes) = self.prefs.changed(window, cx);
         let desired_view = self.prefs.store.read(cx).state.workspace_view;
         if self.applied_view != desired_view {
-            self.apply_workspace_view(desired_view, true, window, cx);
+            self.apply_workspace_view(desired_view, window, cx);
         } else if appearance {
             self.gate_editors(window, cx);
         }
@@ -196,14 +195,10 @@ impl Shell {
     /// The Header card or menu that is open: one at a time.
     ///
     /// IDE-only project/place popovers (`Popover::Project`, `Popover::Place`)
-    /// are rejected while active inside ADE View (`!home && is_agent_view`).
+    /// are rejected throughout ADE View.
     pub(in crate::app) fn set_popover(&mut self, popover: Option<Popover>, cx: &mut Context<Self>) {
         let popover = match popover {
-            Some(Popover::Project | Popover::Place)
-                if self.is_agent_view(cx) && !self.home_visible(cx) =>
-            {
-                None
-            }
+            Some(Popover::Project | Popover::Place) if self.is_agent_view(cx) => None,
             other => other,
         };
         if self.chrome.read(cx).popover != popover {
@@ -644,6 +639,9 @@ impl Shell {
     ) {
         use crate::features::settings::Page;
         use chrome::navigation::Navigate;
+        if self.is_agent_view(cx) && matches!(navigate, Navigate::Home | Navigate::ShowPlace(_)) {
+            return;
+        }
         self.set_popover(None, cx);
         match navigate {
             Navigate::Home => self.command(Command::Home, window, cx),
@@ -2236,8 +2234,8 @@ impl Shell {
     /// actions, and Cloud popovers:
     /// - In **IDE View** (`WorkspaceView::Files`) or before sign-in, opens the
     ///   Cloud workspace directly via [`Self::open_cloud`].
-    /// - In **ADE View** (`WorkspaceView::Agent`) when signed in, dismisses
-    ///   Homepage immediately at `0ms`, attaches the Chat Control Plane, and
+    /// - In **ADE View** (`WorkspaceView::Agent`) when signed in,
+    ///   attaches the Chat Control Plane and
     ///   opens that machine's latest saved card (0 `/workbench` wake while
     ///   right drawer is closed) or a blank Cloud composer (`NewChat` pre-warm).
     pub(in crate::app) fn open_cloud_entry(

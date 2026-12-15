@@ -299,7 +299,7 @@ impl Shell {
                     self.prefs
                         .store
                         .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                    self.apply_workspace_view(next, true, window, cx);
+                    self.apply_workspace_view(next, window, cx);
                 }
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 self.agent.sidebar.update(cx, |s, cx| {
@@ -327,7 +327,7 @@ impl Shell {
                 self.prefs
                     .store
                     .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                self.apply_workspace_view(next, true, window, cx);
+                self.apply_workspace_view(next, window, cx);
             }
             Command::ToggleWorkspaceView => {
                 let next = match self.workspace_view(cx) {
@@ -342,7 +342,7 @@ impl Shell {
                 self.prefs
                     .store
                     .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                self.apply_workspace_view(next, true, window, cx);
+                self.apply_workspace_view(next, window, cx);
             }
             Command::Settings => self.show_settings(None, None, false, window, cx),
             Command::Feedback => {
@@ -373,6 +373,8 @@ impl Shell {
                 let next = (open != Some(Popover::Place)).then_some(Popover::Place);
                 self.set_popover(next, cx);
             }
+            // A late IDE action must not leave a device or arm Home in ADE.
+            Command::Home if self.is_agent_view(cx) => return,
             Command::Home => {
                 self.set_popover(None, cx);
                 self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx));

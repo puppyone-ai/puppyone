@@ -71,7 +71,6 @@ pub(super) struct AdeShellHandles<'a> {
     pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
-    pub home: &'a Entity<home::Homepage>,
     pub project: &'a Entity<project::ProjectLifecycle>,
     pub chat_notice: Option<super::sessions::ChatNotice>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
@@ -250,8 +249,8 @@ pub(super) fn render_ide_shell(
 /// - Chrome: strictly [`chrome::ade::AdeChrome`] (sidebar toggle, app update
 ///   notice and `ComputerMark` drawer trigger). Zero `ProjectSwitcherRail`, zero
 ///   `project_context`, zero `HeaderCoachmarks`, zero active-workspace `ProjectActions`.
-/// - Overlays: Homepage (with Homepage-scoped `ProjectActions`), non-silent
-///   opening overlay, drawer-scoped file/clipboard/import notices.
+/// - Overlays: non-silent opening and drawer-scoped file/clipboard/import
+///   notices. Homepage and its project actions belong to IDE only.
 ///
 /// Returns `(layers, bench_has_header)`.
 pub(super) fn render_ade_shell(
@@ -261,15 +260,13 @@ pub(super) fn render_ade_shell(
     window: &mut Window,
     cx: &App,
 ) -> (Vec<AnyElement>, bool) {
+    debug_assert!(!frame.home, "only the IDE shell can show Home");
     debug_assert_eq!(frame.rail, 0., "ADE Shell never reserves IDE ProjectSwitcherRail width");
     let mut layers = Vec::with_capacity(10);
     let (body, bench_has_header) = render_agent_body(&handles, &frame, window, cx);
     layers.push(body);
     if let Some(live) = screens.live {
         layers.push(live);
-    }
-    if frame.home {
-        layers.push(handles.home.clone().into_any_element());
     }
     if frame.opening {
         let explorer_rect = handles
@@ -297,7 +294,7 @@ pub(super) fn render_ade_shell(
                 .into_any_element(),
         );
     }
-    if !frame.home && handles.template.standard {
+    if handles.template.standard {
         layers.extend(
             panes::edges(handles.panes, frame.panes, frame.w, 0., true, window, cx)
                 .into_iter()
@@ -307,7 +304,7 @@ pub(super) fn render_ade_shell(
     if let Some(flying) = screens.flying {
         layers.push(flying);
     }
-    if !frame.home && !frame.opening {
+    if !frame.opening {
         if frame.panes.end.is_some() {
             let drawer_body = chrome::seam::end_drawer_body(
                 frame.layout.auxiliary,
@@ -339,19 +336,6 @@ pub(super) fn render_ade_shell(
         if let Some(n) = handles.cloud.read(cx).import_notice_stack(frame.w, 0., cx) {
             layers.push(n.into_any_element());
         }
-    }
-    // Homepage project rows can still open ProjectActions while Homepage is up;
-    // inside active ADE workspace (`!home`), IDE ProjectActions and HeaderCoachmarks
-    // are never mounted.
-    if frame.home {
-        layers.push(
-            handles
-                .chrome
-                .read(cx)
-                .project_actions
-                .clone()
-                .into_any_element(),
-        );
     }
     (layers, bench_has_header)
 }
@@ -463,7 +447,7 @@ fn render_agent_body(
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let template = &handles.template;
-    if !template.standard && !frame.home && !frame.opening {
+    if !template.standard && !frame.opening {
         use po_ui_templates::ui::Kind;
         let mut main =
             Some(notice.unwrap_or_else(|| handles.agent_bench.clone().into_any_element()));
@@ -538,9 +522,7 @@ fn render_agent_body(
             .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
         stack = stack.start(plane, visible, column);
     }
-    if !frame.home
-        && let Some(visible) = frame.panes.end
-    {
+    if let Some(visible) = frame.panes.end {
         let end = chrome::seam::end_column(
             bar,
             handles.sidebar,
@@ -571,9 +553,7 @@ fn render_agent_body(
     } else {
         main
     };
-    let main = at(frame.layout.editor)
-        .when(frame.home, |d| d.invisible())
-        .child(main);
+    let main = at(frame.layout.editor).child(main);
     (
         stack.main(frame.layout.editor, main).into_any_element(),
         bench_has_header,

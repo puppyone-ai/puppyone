@@ -216,6 +216,15 @@ impl Lab {
             } else {
                 let shell_view = cx.new(|cx| {
                     let mut view = crate::app::Shell::new(window, cx);
+                    if shell.starts_with("home-") {
+                        view.command(
+                            crate::app::Command::SetWorkspaceView(
+                                crate::features::settings::WorkspaceView::Files,
+                            ),
+                            window,
+                            cx,
+                        );
+                    }
                     view.lab_home(shell.starts_with("home-empty"), cx);
                     if shell.starts_with("home-projects") {
                         view.lab_home_projects(shell, window, cx);

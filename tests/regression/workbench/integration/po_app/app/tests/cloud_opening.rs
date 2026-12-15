@@ -152,6 +152,44 @@ fn signing_out_revokes_the_hosted_selection_and_returns_home(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn revoking_a_hosted_project_in_ade_does_not_open_ide_home(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    view.update(cx, |s, cx| {
+        s.session
+            .project
+            .update(cx, |p, _| p.record.fixture = false);
+        s.prefs.store.update(cx, |p, _| {
+            p.state.experimental.cloud_workspace = true;
+            p.state.first_run_sign_in_completed = true;
+        });
+    });
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let account =
+        cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed in", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+    view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
+    settle_cloud(&view, cx, "hosted project", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a")
+    });
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
+    cx.update(|_, cx| account.update(cx, |a, _| a.sign_out()));
+    settle_cloud(&view, cx, "access revoked", &|s, cx| {
+        s.hosted_project(cx).is_none() && s.session.project.read(cx).record.authority.is_none()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(s.is_agent_view(cx));
+        assert!(!s.on_home(cx));
+        assert!(s.session.project.read(cx).record.cloud.is_none());
+    });
+    assert!(cx.debug_bounds("agent-sidebar").is_some());
+    assert!(cx.debug_bounds("home-arc-dock").is_none());
+}
+
+#[gpui::test]
 fn turning_cloud_off_cancels_an_opening_in_flight(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     // A responder that never answers the root read keeps the opening going.

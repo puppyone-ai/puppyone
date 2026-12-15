@@ -399,9 +399,14 @@ impl Shell {
         })
         .detach();
         s.hydrate_initial_preferences(window, cx);
+        if s.is_agent_view(cx) && s.launch_folder_pending(cx) {
+            s.agent
+                .sessions
+                .update(cx, |s, _| s.waiting_for_launch = true);
+        }
         let desired_view = s.workspace_view(cx);
         if s.applied_view != desired_view {
-            s.apply_workspace_view(desired_view, false, window, cx);
+            s.apply_workspace_view(desired_view, window, cx);
         }
         s.constrain_window(window, cx);
         s.push_explorer_host(window, cx);
@@ -433,7 +438,7 @@ impl Shell {
     pub(super) fn file_mode(&self) -> bool {
         self.file.is_some()
     }
-    /// Active outer workspace shell (`Files` in File Mode or by default).
+    /// Active outer workspace shell (always `Files` in File Mode).
     pub(super) fn workspace_view(&self, cx: &App) -> WorkspaceView {
         if self.file_mode() {
             WorkspaceView::Files
@@ -448,17 +453,14 @@ impl Shell {
     fn files<'a>(&self, cx: &'a App) -> &'a Documents {
         self.session.docs.read(cx)
     }
-    /// Web hides the workspace chrome on the homepage; so does the native shell.
+    /// Home is an IDE surface. A pending project navigation or loss of a
+    /// workspace must never replace the ADE canvas, even for one frame.
     fn home_visible(&self, cx: &App) -> bool {
-        let project = self.session.project.read(cx);
-        if project.record.fixture || self.file_mode() || self.opening(cx) {
+        if self.is_agent_view(cx) || self.file_mode() || self.opening(cx) {
             return false;
         }
-        if self.is_agent_view(cx) {
-            project.home
-        } else {
-            project.home || self.files(cx).workspace.is_none()
-        }
+        let project = self.session.project.read(cx);
+        !project.record.fixture && (project.home || self.files(cx).workspace.is_none())
     }
     fn restoring(&self, cx: &App) -> bool {
         self.session.project.read(cx).restoring(cx)
@@ -494,10 +496,18 @@ impl Shell {
         let focus = self.dialogs.read(cx).focus_handle().clone();
         focus.focus(window, cx);
     }
+    fn launch_folder_pending(&self, cx: &App) -> bool {
+        self.session.project.read(cx).record.restore_last || self.files(cx).opening_root()
+    }
     fn receive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::platform::watchdog::activity("shell.receive");
         let pumped = self.session.project.update(cx, |p, cx| p.pump(cx));
         self.route_pumped(pumped, window, cx);
+        if self.agent.sessions.read(cx).waiting_for_launch && !self.launch_folder_pending(cx) {
+            self.agent
+                .sessions
+                .update(cx, |s, cx| s.launch_settled(window, cx));
+        }
         self.push_explorer_host(window, cx);
         self.sync_editor(window, cx);
         self.sync_dialog_status(cx);
@@ -730,7 +740,6 @@ impl Render for Shell {
                     template,
                     chrome: &self.chrome,
                     panes: &self.panes,
-                    home: &self.home,
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
                     chat_notice: self.agent.sessions.read(cx).chat_notice(cx),

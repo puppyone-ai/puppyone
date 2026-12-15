@@ -117,6 +117,9 @@ pub(in crate::app) struct Sessions {
     library: Library,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
+    /// The automatic blank tab must not navigate to the OS home directory
+    /// while the window is resolving its launch folder.
+    pub(super) waiting_for_launch: bool,
     saved: Option<blake3::Hash>,
     wake: Wake,
     store_tx: mpsc::SyncSender<ResultEvent>,
@@ -218,6 +221,7 @@ impl Sessions {
             launcher,
             library: Library::default(),
             loaded: false,
+            waiting_for_launch: false,
             saved: None,
             wake,
             store_tx,
@@ -455,10 +459,20 @@ impl Sessions {
         }
     }
 
+    /// The initial draft needs both the library and the launch result. Either
+    /// can arrive first; an explicit selection made meanwhile wins.
+    pub(super) fn launch_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.waiting_for_launch = false;
+        if self.loaded {
+            self.ensure_started(window, cx);
+        }
+    }
+
     /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project
     /// or waiting on a clicked historical Cloud Card to finish connecting).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.context().machine(), Machine::Remote(_))
+        if self.waiting_for_launch
+            || matches!(self.context().machine(), Machine::Remote(_))
             || self.has_pending_card()
             || self.launcher.read(cx).is_cloud_target()
         {
