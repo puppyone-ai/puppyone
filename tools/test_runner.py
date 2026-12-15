@@ -114,7 +114,7 @@ def execute(command, *, env=None, timeout=240, cwd=ROOT):
         return 124, collected_output(output, diagnostics) + '\nVerification timed out.\n'
 
 
-def run_gate(name, required, *, env=None, metadata=None, jobs=1):
+def run_gate(name, required, *, env=None, metadata=None, jobs=1, lib_only=False):
     out = ROOT / 'artifacts' / name
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / 'result.json'
@@ -125,6 +125,8 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
     required = [item for item in required if not item.get('python')]
     packages = sorted({item['package'] for item in required})
     command = [CARGO, 'test', '--locked', '--offline', '--no-run', '--message-format=json']
+    if lib_only:
+        command.append('--lib')
     for package in packages:
         command += ['-p', package]
     features = sorted({feature for item in required for feature in item.get('features', [])})

@@ -21,11 +21,8 @@ on:
       packages:
         type: boolean
         required: true
-  # Standalone diagnostic runs are still available. Release branches and PRs
-  # enter through rust-tests.yml so a commit has a single Windows test owner.
+  # Pushes and PRs enter through rust-tests.yml. Keep manual diagnostics.
   workflow_dispatch:
-  push:
-    branches: [puppyone-rust]
 
 permissions:
   contents: read

@@ -1,9 +1,8 @@
 //! Centered fallback loading surface rendered on the ADE main canvas only when
 //! no authenticated Cloud Control Plane is available yet (or recovery is needed),
 //! matching PuppyOne's canonical page loading mark (`ProjectPreparation`,
-//! `EditorArea`, `FileMode`). Under the Dual-Plane Cloud Architecture
-//! (`src/app/ARCHITECTURE.md` §1), signed-in Cloud Cards open directly over the
-//! Chat Control Plane at `0ms` without waiting on sandbox boot.
+//! `EditorArea`, `FileMode`). Signed-in Cloud cards open via the chat control
+//! plane without waiting for sandbox boot.
 use super::{AgentBenchLauncher, machine_pool::ConnectionState};
 use crate::{
     features::agent_bench::PendingCard,

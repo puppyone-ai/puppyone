@@ -4,7 +4,7 @@ name: Mobile acceptance
 on:
   workflow_call:
   push:
-    branches: [qubits, main, 'release/**']
+    branches: [qubits, main]
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:

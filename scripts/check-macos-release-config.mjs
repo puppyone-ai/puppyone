@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,14 +45,17 @@ const errors = inspectMacReleaseReadiness({
 });
 
 const scripts = packageMetadata.scripts ?? {};
-if (stableMacConfig.beforePack !== "scripts/before-pack-macos-icon.mjs"
-  || stableMacConfig.afterPack !== "scripts/after-pack-macos-icon.mjs") {
-  errors.push("macOS packaging must prepare and verify the native channel ICNS");
-}
 const canonicalAppImagePath = resolveDesktopAppIcon("stable").source;
 const developmentAppImagePath = resolveDesktopAppIcon("dev").source;
-readFileSync(path.join(repoRoot, canonicalAppImagePath));
-readFileSync(path.join(repoRoot, developmentAppImagePath));
+// Recompute the blue GPUI development badge as well as checking channel art.
+// The native packager builds and verifies the ICNS with tools/release/icon.py.
+execFileSync(process.platform === "win32" ? "python" : "python3",
+  ["-B", "tools/import-release-assets.py", "--check"], { cwd: repoRoot, stdio: "inherit" });
+for (const source of [canonicalAppImagePath, developmentAppImagePath]) {
+  const artwork = readFileSync(path.join(repoRoot, source));
+  const native = readFileSync(path.join(repoRoot, "assets/release", path.basename(source)));
+  if (!native.equals(artwork)) errors.push(`native release artwork differs from ${source}`);
+}
 if (stableMacConfig.mac?.icon !== resolveDesktopAppIcon("stable").macos) {
   errors.push("the macOS application icon must use the generated native ICNS");
 }

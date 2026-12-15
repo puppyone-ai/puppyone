@@ -5,7 +5,7 @@ name: Rust desktop acceptance
 on:
   pull_request:
   push:
-    branches: [qubits, main, 'release/**']
+    branches: [qubits, main]
   schedule:
     - cron: '30 17 * * *'
   workflow_dispatch:

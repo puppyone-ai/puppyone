@@ -1,7 +1,7 @@
 //! Window-level authoritative navigation state (`ActiveContext`) shared across
 //! ADE View (`WorkspaceView::Agent`) and IDE View (`WorkspaceView::Files`).
 //!
-//! Architecture (`src/app/ARCHITECTURE.md`):
+//! Context switching invariants:
 //! - Single Source of Truth for `(generation, machine, workspace, card, intent)`.
 //! - Every user-initiated navigation synchronously advances `generation` on frame 0.
 //! - Late async completions (Cloud handshake, history fetch, directory listing)

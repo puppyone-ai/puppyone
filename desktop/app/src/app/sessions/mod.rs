@@ -594,7 +594,7 @@ impl Sessions {
     }
 
     /// Dual-Plane entry when switching to a Cloud Machine from Homepage, Header
-    /// place menu, or Cloud popovers in ADE View (`src/app/ARCHITECTURE.md` §1):
+    /// place menu, or Cloud popovers in ADE View:
     /// opens that Cloud Machine's most recently active listed card over the
     /// Control Plane at `0ms` (zero sandbox wake while right drawer is closed),
     /// or starts a fresh blank Cloud composer if no saved card exists yet.

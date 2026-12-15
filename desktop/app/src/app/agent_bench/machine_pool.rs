@@ -1,5 +1,5 @@
 //! Multi-machine Dual-Plane Cloud runtime pool (`MachinePool`) shared by IDE
-//! View and ADE View (`src/app/ARCHITECTURE.md` §1 & §3).
+//! View and ADE View.
 //!
 //! Strictly separates two independent planes per Cloud Machine:
 //! 1. **Chat Plane (`CloudComputerChats`)**: registered synchronously at `0ms`

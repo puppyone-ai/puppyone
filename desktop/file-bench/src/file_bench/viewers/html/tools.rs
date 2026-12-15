@@ -4,7 +4,7 @@
 //! - Document-anchored Retina `<canvas>` Annotation (`Annotate` / 画笔批注 & `Laser`)
 //! - Region / DOM-Card-Snap / Viewport / Full-Page Screenshot (`Screenshot` / 截屏)
 //!
-//! This module lives inside `po-editor` and communicates with `po-app` strictly
+//! This module lives inside `po-file-bench` and communicates with `po-app` strictly
 //! through [`HtmlToolMode`], [`HtmlToolSnapshot`], [`HtmlToolAction`], and
 //! [`HtmlToolEvent`] on [`crate::file_bench::registry::ViewerSurface`].
 

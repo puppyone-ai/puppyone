@@ -1,6 +1,5 @@
 {
   "commit": "5e87974efcfae0c9a83801ccc9add2f2deceb395",
-  "checkout": "../../puppyone-baseline-5e87974ef",
   "note": "Actual dirty working-tree inputs, read-only reference. No claim that recorded HEAD alone reproduces these bytes.",
   "inputs": {
     "src/styles/titlebar.css": "817eac32e7115c085441635217e570cc0badc0360a8d86963e5ae1e56f91fe98",

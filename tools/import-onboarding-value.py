@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = '../../puppyone-qubits'
+CHECKOUT = '.'
 COMMIT = '67b1e3865558b7b8fb62f0d79c3aa49a8909ad0b'
 LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'ja', 'ko', 'zh-Hans']
 OUTPUT = ROOT / 'assets/onboarding-value.json'

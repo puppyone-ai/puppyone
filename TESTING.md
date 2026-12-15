@@ -4,6 +4,18 @@ Product tests live under `tests/`. In the Rust workspace, core, desktop, host an
 [`tests/config/testing-contract.toml`](tests/config/testing-contract.toml) and enforced by
 [`tools/check-test-layout.py`](tools/check-test-layout.py) (backed by `tools/source-index`).
 
+## Historical fixtures
+
+`python3 -B tools/verify-native-oracles.py` checks three exact Rust tests against
+`fixtures/test-parity-oracle.json`. `--inventory-only` lists the bindings without
+issuing a receipt. These checks do not replace the workspace suites or certify
+whole-product parity. `tools/verify-native-editor.py` checks the production editor.
+
+Only explicit historical drills need an external checkout. Host and installer
+interoperability use `PUPPYONE_PARITY_ROOT` pinned by `fixtures/test-parity-reference.json`;
+asset importers that consume the original product use `PUPPYONE_PRODUCT_ROOT`
+pinned by `tools/product-source.json`. These are distinct revisions.
+
 ## Finding and running tests
 
 | Directory | Who runs it |

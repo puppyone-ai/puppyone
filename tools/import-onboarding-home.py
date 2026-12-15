@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = '../../puppyone-qubits'
+CHECKOUT = '.'
 COMMIT = 'dc8468ccca89a3f75a0ebadbbe0de5688e4dc2e2'
 LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'ja', 'ko', 'zh-Hans']
 PREFIXES = ('agents.', 'agentStart.', 'sharing.thisMac')

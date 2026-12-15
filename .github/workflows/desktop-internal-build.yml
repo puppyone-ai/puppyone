@@ -31,16 +31,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # qubits carries the Rust GPUI app until it replaces main; release/*
-          # branches freeze a candidate for Stable promotion.
           case "${GITHUB_REF}" in
-            refs/heads/main | refs/heads/qubits | refs/heads/release/*) ;;
+            refs/heads/main | refs/heads/qubits) ;;
             *)
-              echo "Internal releases must be built from main, qubits or a release/* branch." >&2
+              echo "Internal releases must be built from main or qubits." >&2
               exit 1
               ;;
           esac
-          # Rust desktop acceptance runs verify.py on every push to these
+          # Rust desktop acceptance runs on every push to these
           # branches. The server-side status index can lag behind a completed
           # run. Match exact source, event and terminal success in the returned
           # run records.

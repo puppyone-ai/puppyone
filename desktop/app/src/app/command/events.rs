@@ -1171,7 +1171,7 @@ impl Shell {
             .docs
             .update(cx, |d, _| d.prewarm_cloud(broker, binding, project_id));
     }
-    /// `IntentWakeRouter` (`src/app/ARCHITECTURE.md` §1): wakes a Cloud
+    /// `IntentWakeRouter`: wakes a Cloud
     /// Machine's Compute / Sandbox Plane only for explicit compute intents
     /// (`NewChat`, debounced `TypingIntent`, open right-drawer compute surface,
     /// or `Submit`) while keeping read-only history browsing zero-cost.
@@ -2224,7 +2224,7 @@ impl Shell {
         }
     }
     /// Unified Cloud Machine entry for Homepage, Header place menu, Audience
-    /// actions, and Cloud popovers (`src/app/ARCHITECTURE.md` §1):
+    /// actions, and Cloud popovers:
     /// - In **IDE View** (`WorkspaceView::Files`) or before sign-in, opens the
     ///   Cloud workspace directly via [`Self::open_cloud`].
     /// - In **ADE View** (`WorkspaceView::Agent`) when signed in, dismisses

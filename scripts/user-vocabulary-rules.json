@@ -1,7 +1,7 @@
 {
   "generated": "node scripts/check-user-vocabulary.mjs --sync",
   "source": {
-    "provenance": "puppy-issues@d1618f5:document/product-philosophy.md#vocabulary",
+    "provenance": "puppy-docs@baf65c68:puppyone/product-philosophy.md#vocabulary",
     "tableDigest": "e088b337223286c7a83cd42679897f37e9bb58d5ee656bd041421a0f151755d0"
   },
   "rules": [

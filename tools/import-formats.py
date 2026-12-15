@@ -6,7 +6,8 @@ native runtime.
 table (extensions, MIME types, category, default viewer, editability) and
 `shared/presetViewerManifest.json` the
 process-neutral contract of every viewer that ships with the product. The
-native registries (`src/formats`, `src/editor/registry`) read these copies.
+native registries (`core/contracts/src/formats` and
+`desktop/file-bench/src/file_bench/registry`) read these copies.
 DuckDB files (`.duckdb`, `.ddb`) are projected as raw binary files
 (`binary-placeholder`) so the native bundle stays free of the 55 MiB DuckDB C++
 library while keeping SQLite preview native.
@@ -17,8 +18,6 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-from product_source import product_root
-repo = product_root()
 DUCKDB_EXTENSIONS = ('.duckdb', '.ddb')
 DUCKDB_MIMES = ('application/vnd.duckdb',)
 
@@ -67,7 +66,7 @@ sources = {
 stale = []
 for source, (target, transform) in sources.items():
     # Normalised JSON keeps the copy byte-stable across editors.
-    raw = json.loads((repo / source).read_text())
+    raw = json.loads((root / source).read_text())
     content = json.dumps(transform(raw), ensure_ascii=False, indent=1) + '\n'
     if '--check' in sys.argv:
         if not target.exists() or target.read_text() != content:

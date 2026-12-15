@@ -985,8 +985,7 @@ impl Library {
     }
 
     /// Returns `true` if a different session on `machine` already owns
-    /// `thread_id` (`src/app/ARCHITECTURE.md` §1.6: 1:1 Card-to-thread
-    /// ownership invariant).
+    /// `thread_id` (one card per thread on each machine).
     pub fn thread_owned_by_other(
         &self,
         session_id: &str,
