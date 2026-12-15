@@ -20,6 +20,35 @@ final class ChatUITests: XCTestCase {
         }
     }
 
+    func testStartingAndReplyingKeepTheSameComposerGeometry() {
+        app.buttons["computer-todo"].tap()
+        let starter = composerFrames(leading: "agent-menu", input: "starter-composer")
+        attach("Start on computer")
+        let menu = app.buttons["agent-menu"]
+        menu.tap()
+        app.buttons["Codex"].tap()
+        XCTAssertTrue(menu.wait(for: \.label, toEqual: "Codex", timeout: 5))
+        XCTAssertEqual(menu.frame.midX, starter.leading.midX, accuracy: 1)
+        app.buttons["chat-c1"].tap()
+        XCTAssertTrue(app.buttons["chat-back"].waitForExistence(timeout: 5))
+        let reply = composerFrames(leading: "Attach", input: "composer")
+        attach("Reply in chat")
+        XCTAssertEqual(starter.leading.midX, reply.leading.midX, accuracy: 1)
+        XCTAssertEqual(starter.field.minX, reply.field.minX, accuracy: 1)
+        XCTAssertEqual(starter.send.midX, reply.send.midX, accuracy: 1)
+        XCTAssertEqual(starter.send.midY, reply.send.midY, accuracy: 1)
+
+        let field = app.descendants(matching: .any)["composer"]
+        field.tap()
+        field.typeText("First line\nSecond line")
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertGreaterThan(field.frame.height, reply.field.height)
+        XCTAssertEqual(app.buttons["Attach"].frame.midY, send.frame.midY, accuracy: 1)
+        XCTAssertEqual(send.frame.midX, reply.send.midX, accuracy: 1)
+        attach("Multiline draft")
+    }
+
     func testWhatYouSendRisesToTheTopAndTheAnswerGrowsUnderIt() {
         openChat("c1", on: "todo")
         let text = "再看一下哪些文件超过 1 MB"
@@ -148,6 +177,23 @@ final class ChatUITests: XCTestCase {
     }
 
     // MARK: helpers
+
+    private func composerFrames(leading: String, input: String) -> (leading: CGRect, field: CGRect, send: CGRect) {
+        let field = app.descendants(matching: .any)[input]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let left = app.buttons[leading].frame
+        let right = app.buttons["Send"].frame
+        let screen = app.windows.firstMatch.frame
+        for rect in [left, right] {
+            XCTAssertGreaterThanOrEqual(rect.width, 44)
+            XCTAssertGreaterThanOrEqual(rect.height, 44)
+            XCTAssertEqual(rect.midY, field.frame.midY, accuracy: 1)
+        }
+        XCTAssertEqual(left.midX - screen.minX, 38, accuracy: 1)
+        XCTAssertEqual(screen.maxX - right.midX, 38, accuracy: 1)
+        XCTAssertEqual(field.frame.minX - screen.minX, 66, accuracy: 1)
+        return (left, field.frame, right)
+    }
 
     private func openChat(_ chat: String, on computer: String) {
         let tile = app.buttons["computer-\(computer)"]
