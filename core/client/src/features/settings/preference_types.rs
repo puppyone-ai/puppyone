@@ -308,7 +308,9 @@ impl Default for Experimental {
             start_with_agent: false,
             markdown_block_drag: false,
             other_app_imports: false,
-            cloud_workspace: false,
+            // Cloud machine creation is available by default. A saved opt-out
+            // still disables Cloud without changing the account or its plan.
+            cloud_workspace: true,
             cloud_computer_screen: false,
             isolated_agent_sandboxes: false,
             computer_mode: false,

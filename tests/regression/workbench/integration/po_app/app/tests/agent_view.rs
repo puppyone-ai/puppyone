@@ -67,6 +67,86 @@ fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use crate::features::settings::{LeftSidebarLayout, Page};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        assert!(!crate::features::flags::cloud_enabled(&s.prefs.store, cx));
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid,
+                cx,
+            )
+        });
+    });
+    let add = |cx: &mut VisualTestContext| {
+        let add = cx
+            .debug_bounds("agent-sidebar-grid-add")
+            .expect("add computer");
+        cx.simulate_click(add.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(account::Status::SignedOut)
+    });
+    add(cx);
+    assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
+    command(&view, cx, Command::Escape);
+
+    let creates = Arc::new(AtomicUsize::new(0));
+    let seen = creates.clone();
+    let responder = with_catalog(cloud_project_responder());
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(Arc::new(move |request| {
+            if request.path == "/organizations/" {
+                return Ok(serde_json::json!([
+                    {"id":"me", "name":"Personal", "is_default":true, "can_create_projects":true},
+                    {"id":"other", "name":"Read only", "can_create_projects":false}
+                ]));
+            }
+            if request.method == "POST" && request.path.trim_end_matches('/') == "/projects" {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }
+            responder(request)
+        }));
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
+    add(cx);
+    assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
+    settle_cloud(
+        &view,
+        cx,
+        "personal and read-only organizations",
+        &|_, cx| {
+            crate::features::cloud::global_machines_read(cx)
+                .is_some_and(|m| m.machines().len() == 2)
+        },
+    );
+    assert!(cx.debug_bounds("ade-new-machine-owner-me").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-owner-team").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(!s.has_dialog("Task(Settings)", cx));
+        assert!(
+            s.dialogs
+                .read(cx)
+                .settings
+                .read(cx)
+                .page_available(Page::Plan, cx)
+        );
+    });
+    command(&view, cx, Command::Escape);
+    assert_eq!(creates.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
 fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestAppContext) {
     use crate::cloud::auth::{Status, sign_in_fixture};
     use crate::features::cloud::account;
@@ -3793,9 +3873,9 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
 /// ADE View's "New cloud machine…" opens its own dedicated computer-claiming
 /// sheet (`ade-new-machine/v1.html`, completely separate from IDE's
 /// `CreateProject`): auto-picks the next unused Hall-of-Fame computer, updates
-/// the hero/name on shape click, shows team livery & member avatars when "For"
-/// switches to a team, supports "With a screen" (`desktop: true`), boots via
-/// the 3-step live progress card, saves `ComputerIdentity`, and connects live.
+/// the hero/name on shape click, allows inviting selected teammates, and
+/// boots a unified Cloud Computer without a separate desktop patch. It saves
+/// `ComputerIdentity` and connects live.
 #[gpui::test]
 fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_ide_create_project(
     cx: &mut TestAppContext,
@@ -3935,11 +4015,7 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(900.)));
     let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.experimental.cloud_workspace = true, cx)
-        });
-    });
+    // Exercise the shipped defaults through creation and boot, not a forced opt-in.
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog and spaces ready", &|s, cx| {
         account::has_account(cx)
