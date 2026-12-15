@@ -221,25 +221,19 @@ impl AgentSidebar {
         if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
             let feed = crate::features::hosts::read_status_feed(cx);
             if let Some(catalog) = crate::features::hosts::current(cx) {
-                // An offline machine can keep its history but cannot open new
-                // channels. Ignore stale registrations without any shared path.
+                // Identity, liveness and path consent are independent. Only
+                // a provider's actual Host ID can collapse a Cloud alias.
+                let linked: std::collections::HashSet<_> = cloud_ids.iter()
+                    .filter_map(|id| crate::features::cloud::agent_compute::store::linked_host(cx, id))
+                    .map(str::to_ascii_lowercase)
+                    .collect();
                 for dev in catalog.others() {
-                    if dev.shared_paths().next().is_none() {
+                    let dev_id = dev.id.to_ascii_lowercase();
+                    if linked.contains(&dev_id) {
                         continue;
                     }
-                    let dev_id = dev.id.to_lowercase();
                     let online = catalog.reachable(dev, cx);
                     let machine = Machine::Remote(dev_id.clone());
-                    if !online
-                        && s.selected_remote_folder(&dev_id).is_none()
-                        && !s
-                            .library()
-                            .cards
-                            .iter()
-                            .any(|c| c.machine == machine && s.listed(c))
-                    {
-                        continue;
-                    }
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
                     let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
                     let name = catalog.device_label(dev);

@@ -95,6 +95,16 @@ impl Sessions {
         }
         self.navigation.remember(&target);
         self.navigation.active.browse_workspace(target);
+        self.finish_browse(cx);
+    }
+
+    pub fn browse_remote_machine(&mut self, device: &str, cx: &mut Context<Self>) {
+        self.navigation.authority = crate::app::cloud_authority::account_key(cx);
+        self.navigation.active.browse_remote_machine(device);
+        self.finish_browse(cx);
+    }
+
+    fn finish_browse(&mut self, cx: &mut Context<Self>) {
         if self.pending_cloud_card.take().is_some() {
             self.workbench
                 .update(cx, |b, cx| b.set_pending_card(None, cx));
@@ -148,6 +158,7 @@ impl Sessions {
                     .as_deref()
                     .is_some_and(|f| f.eq_ignore_ascii_case(folder_id))
             }),
+            None if card.machine.is_remote() => false,
             _ => true,
         }
     }
@@ -180,13 +191,17 @@ impl Sessions {
             Machine::Remote(id) if self.remote_chat_folder(id, cx).is_none() => {
                 if let Some(catalog) = crate::features::hosts::current(cx)
                     && let Some(device) = catalog.other_device(id)
-                    && crate::ui::appearance::ActiveAppearance::palette(cx).group_by_path
                     && !catalog.reachable(device, cx)
                 {
                     return Some(ChatNotice::Offline {
                         platform: device.platform.clone(),
                         name: catalog.device_label(device),
                     });
+                }
+                if self.context().workspace().is_none() {
+                    return Some(ChatNotice::Status(crate::localization::t(
+                        crate::features::hosts::machine_notice(id, cx),
+                    )));
                 }
                 let folder = self.selected_remote_folder(id);
                 if crate::features::hosts::current(cx)

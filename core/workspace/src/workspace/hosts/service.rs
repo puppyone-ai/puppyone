@@ -49,6 +49,13 @@ pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
+    /// Registration must be scoped to the session that owns the key.
+    fn register_device(&self, expected: &PersonSession, body: Value) -> Result<Value, String> {
+        if self.session().as_ref() != Some(expected) {
+            return Err("The sign-in changed.".into());
+        }
+        self.api("POST", "/hosts/devices", Some(body))
+    }
     /// A short-lived model token for this computer's Host, issued to the
     /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Host
     /// spends PuppyOne compute with it and never holds their credential.
@@ -88,6 +95,10 @@ struct Sharing {
     #[serde(default)]
     paused: bool,
     active: Option<Owner>,
+    /// Remote removal requires a new explicit share. Losing the old key
+    /// must never turn a removed installation into a first-time sign-in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<(String, String)>,
 }
 
 /// The Cloud's SSH certificate authority: public, fetched, refreshed when
@@ -133,6 +144,9 @@ struct Services {
     deployment: String,
     identity: Arc<DeviceIdentity>,
     registry: Arc<Registry>,
+    // A login alone may announce the machine, never restore old path grants.
+    // Unlike active sharing, this is not resumed by the daemon on its own.
+    presence: Mutex<Option<Owner>>,
     owner: Arc<Mutex<Option<Owner>>>,
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
@@ -378,6 +392,7 @@ impl HostService {
             deployment: deployment.to_owned(),
             identity,
             registry,
+            presence: Mutex::default(),
             owner: Arc::default(),
             connector,
             authorities: Arc::new(CachedAuthorities {
@@ -392,15 +407,41 @@ impl HostService {
         let Ok(services) = self.services() else {
             return;
         };
-        if self.sharing().active.as_ref() == Some(owner) {
-            let _ = self.save(|s| s.active = None);
+        let _serial = self.serial.lock().unwrap();
+        if self
+            .services()
+            .ok()
+            .is_none_or(|current| !Arc::ptr_eq(&services, &current))
+            || services.identity.existing_for(&owner.account_id).as_ref() != Some(owner)
+        {
+            return;
         }
-        *services.owner.lock().unwrap() = None;
+        let removed = (services.deployment.clone(), owner.account_id.clone());
+        let saved = self.save(|s| {
+            if s.active.as_ref() == Some(owner) {
+                s.active = None;
+            }
+            if !s.removed.contains(&removed) {
+                s.removed.push(removed);
+            }
+        });
+        let mut presence = services.presence.lock().unwrap();
+        if presence.as_ref() == Some(owner) {
+            *presence = None;
+        }
+        drop(presence);
+        let mut active = services.owner.lock().unwrap();
+        if active.as_ref() == Some(owner) {
+            *active = None;
+        }
+        drop(active);
         if let Some(ssh) = services.ssh.lock().unwrap().take() {
             ssh.close_all();
         }
         let roots = services.registry.forget_device(owner);
-        services.identity.forget(owner);
+        if saved.is_ok() {
+            services.identity.forget(owner);
+        }
         self.emit(
             "revoked",
             json!({"accountId": owner.account_id, "deviceId": owner.device_id, "roots": roots}),
@@ -409,12 +450,16 @@ impl HostService {
     }
     fn connect_active(&self, services: &Services) {
         let sharing = self.sharing();
-        let Some(owner) = sharing.active.clone().filter(|_| !sharing.paused) else {
-            return;
-        };
-        if services.connector.is_active() || !services.registry.has_active(&owner) {
+        if sharing.paused || services.connector.is_active() {
             return;
         }
+        let Some(owner) = sharing.active.filter(|o| services.registry.has_active(o)) else {
+            let presence = services.presence.lock().unwrap().clone();
+            if let Some(owner) = presence {
+                services.connector.announce(owner);
+            }
+            return;
+        };
         let Ok(key) = services.identity.key(&owner) else {
             return;
         };
@@ -520,6 +565,7 @@ impl HostService {
                 .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
+            "registered": services.as_ref().and_then(|s| s.presence.lock().unwrap().clone()),
             "supported": self.supported,
             "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
                 && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
@@ -552,10 +598,9 @@ impl HostService {
         let (person, session) = self.session(&services)?;
         let name: String = name.chars().take(120).collect();
         services.identity.register(&session.user_id, |public_key| {
-            let reply = person.api(
-                "POST",
-                "/hosts/devices",
-                Some(json!({"public_key": public_key, "name": name, "platform": platform})),
+            let reply = person.register_device(
+                &session,
+                json!({"public_key": public_key, "name": name, "platform": platform}),
             )?;
             reply["device_id"]
                 .as_str()
@@ -563,6 +608,63 @@ impl HostService {
                 .ok_or_else(|| "Device registration returned an invalid ID.".into())
         })
     }
+    /// Authenticate the personal desktop independently of its shared paths.
+    /// The App's API broker and the lease each prove their own identity.
+    fn ensure_presence(
+        &self,
+        account: &str,
+        generation: &str,
+        name: &str,
+    ) -> Result<Value, String> {
+        if self.authority != super::access::AgentAuthority::PersonalOwner {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let check = || {
+            let (_, session) = self.session(&services)?;
+            if session.user_id != account || session.session_generation != generation {
+                return Err("The sign-in changed.".to_owned());
+            }
+            Ok(())
+        };
+        check()?;
+        let sharing = self.sharing();
+        let previous = services.presence.lock().unwrap().clone();
+        if sharing
+            .active
+            .as_ref()
+            .or(previous.as_ref())
+            .is_some_and(|o| o.account_id != account)
+        {
+            self.disconnect(&services);
+            self.save(|s| s.active = None)?;
+        }
+        if sharing
+            .removed
+            .contains(&(services.deployment.clone(), account.to_owned()))
+        {
+            return Err("This computer was removed. Share a folder here to add it again.".into());
+        }
+        let owner = self.identity_register(name, platform())?;
+        check()?;
+        if owner.account_id != account {
+            return Err("The sign-in changed.".into());
+        }
+        *services.presence.lock().unwrap() = Some(owner);
+        self.connect_active(&services);
+        Ok(self.status())
+    }
+
+    fn disconnect(&self, services: &Services) {
+        *services.presence.lock().unwrap() = None;
+        *services.owner.lock().unwrap() = None;
+        services.connector.stop();
+        if let Some(ssh) = services.ssh.lock().unwrap().take() {
+            ssh.close_all();
+        }
+    }
+
     /// The device this computer enrolled as (a cloud computer), if it has.
     pub fn enrolled(&self) -> Option<Owner> {
         self.services().ok()?.identity.enrolled()
@@ -720,7 +822,13 @@ impl HostService {
                 .map(|_| ())
         });
         if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
+            *services.owner.lock().unwrap() = None;
             services.connector.stop();
+            if let Some(ssh) = services.ssh.lock().unwrap().take() {
+                ssh.close_all();
+            }
+            self.save(|s| s.active = None)?;
+            self.connect_active(&services);
         }
         self.emit("status", self.status_value(false));
         removed
@@ -734,7 +842,14 @@ impl HostService {
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
                 ssh.close_all();
             }
-            self.save(|s| s.active = Some(owner.clone()))?;
+            self.save(|s| {
+                s.removed
+                    .retain(|(api, user)| api != &services.deployment || user != &owner.account_id);
+                s.active = Some(owner.clone());
+            })?;
+            if self.authority == super::access::AgentAuthority::PersonalOwner {
+                *services.presence.lock().unwrap() = Some(owner.clone());
+            }
         }
         if self.sharing().paused {
             self.emit("status", self.status_value(false));
@@ -747,11 +862,7 @@ impl HostService {
     pub fn stop_sharing(&self) -> Result<bool, String> {
         let _serial = self.serial.lock().unwrap();
         if let Ok(services) = self.services() {
-            services.connector.stop();
-            if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
-            }
-            *services.owner.lock().unwrap() = None;
+            self.disconnect(&services);
         }
         self.save(|s| s.active = None)?;
         self.emit("status", self.status_value(false));
@@ -834,6 +945,7 @@ impl HostService {
         match method {
             "configure" => self.configure(&text("apiBase")),
             "status" => Ok(self.status()),
+            "ensurePresence" => self.ensure_presence(&text("accountId"), &text("generation"), &text("name")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
             "registryList" => {

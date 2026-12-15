@@ -1,6 +1,6 @@
 //! The App's half of sharing this computer's folders (`host-ipc.mjs`):
 //! PuppyOne Host runs on its own and serves them; the App finds it (and
-//! starts it when the person shares something), lends it the signed-in
+//! starts it on sign-in), lends it the signed-in
 //! person for the few Cloud calls that need one, reconciles the owner's
 //! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
@@ -43,6 +43,8 @@ pub struct HostStatus {
     pub device_id: Option<String>,
     #[serde(default)]
     pub paused: bool,
+    /// Presence is independent of active path sharing.
+    pub registered: Option<crate::workspace::hosts::identity::Owner>,
     pub active: Option<crate::workspace::hosts::identity::Owner>,
     pub sandbox: Option<String>,
     #[serde(default)]
@@ -138,6 +140,9 @@ type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 pub struct HostLink {
     peer: Option<Peer>,
     connecting: bool,
+    announcing: bool,
+    discovery_enabled: bool,
+    presence_retry: Option<std::time::Instant>,
     /// The account the host may borrow, as the App last saw it.
     account: Account,
     pub status: Option<HostStatus>,
@@ -170,6 +175,9 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
     let link = cx.new(|_| HostLink {
         peer: None,
         connecting: false,
+        announcing: false,
+        discovery_enabled: false,
+        presence_retry: None,
         account: Arc::default(),
         status: None,
         status_events: 0,
@@ -254,6 +262,14 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                     .map_err(|e| e.to_string())?
                 }
                 "api" => {
+                    if let Some(expected) = params.get("expected")
+                        && (expected["user_id"] != binding.user
+                            || expected["api_base_url"] != binding.environment.api()
+                            || expected["session_generation"]
+                                != format!("{}:{}", binding.instance, binding.epoch))
+                    {
+                        return Err("The sign-in changed.".into());
+                    }
                     let route = params["route"].as_str().unwrap_or_default().to_owned();
                     let method = params["init"]["method"]
                         .as_str()
@@ -298,7 +314,12 @@ impl HostLink {
             .as_ref()
             .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
         *self.account.lock().unwrap() = next;
-        if self.lent.replace(sign_in.clone()).is_some_and(|lent| lent != sign_in) {
+        if self
+            .lent
+            .replace(sign_in.clone())
+            .is_some_and(|lent| lent != sign_in)
+        {
+            self.presence_retry = None;
             self.models_changed();
         }
         let previous = self.last_user.replace(user.clone());
@@ -309,14 +330,87 @@ impl HostLink {
         if previous.is_none() || previous.as_ref() == Some(&user) {
             return;
         }
-        let sharing_for = self
-            .status
-            .as_ref()
-            .and_then(|s| s.active.as_ref())
-            .map(|a| a.account_id.clone());
-        if sharing_for.is_some() && sharing_for != user {
+        // Switching directly is serialized inside ensurePresence. A delayed
+        // stop for the old user must not disconnect the next one.
+        if (user.is_none() || !self.discovery_enabled) && self.peer.is_some() {
             self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
         }
+    }
+    /// Called from account/link changes and the catalog timer. One attempt
+    /// per sign-in, with bounded retries on unavailable key stores or network.
+    pub fn ensure_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.sync_account(cx);
+        if std::mem::replace(&mut self.discovery_enabled, enabled) && !enabled {
+            self.presence_retry = None;
+            self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
+        }
+        if !enabled || self.announcing || self.connecting || (cfg!(test) && !self.dir.is_dir()) {
+            return;
+        }
+        let Some((_, binding)) = self.account.lock().unwrap().clone() else {
+            return;
+        };
+        let api = binding.environment.api().trim_end_matches('/').to_owned();
+        if self
+            .presence_retry
+            .is_some_and(|t| t.elapsed() < super::REFRESH)
+        {
+            return;
+        }
+        if !self.peer.as_ref().is_some_and(|p| !p.is_closed()) {
+            self.presence_retry = Some(std::time::Instant::now());
+            self.ensure(true, cx);
+            return;
+        }
+        if self.status.as_ref().is_some_and(|status| {
+            status.deployment.as_deref() == Some(&api)
+                && status
+                    .registered
+                    .as_ref()
+                    .is_some_and(|o| o.account_id == binding.user)
+        }) {
+            return;
+        }
+        let scope = self.lent.clone();
+        self.announcing = true;
+        let generation = format!("{}:{}", binding.instance, binding.epoch);
+        let params =
+            json!({"accountId": binding.user, "generation": generation, "name": hostname()});
+        if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
+            self.call(
+                "configure",
+                json!({"apiBase":api}),
+                cx,
+                move |s, reply, _| {
+                    s.announcing = false;
+                    if scope == s.lent {
+                        if let Some(status) =
+                            reply.ok().and_then(|r| serde_json::from_value(r).ok())
+                        {
+                            s.status = Some(status);
+                        } else {
+                            s.presence_retry = Some(std::time::Instant::now());
+                        }
+                    }
+                },
+            );
+            return;
+        }
+        let since = self.status_events;
+        self.call("ensurePresence", params, cx, move |s, reply, cx| {
+            s.announcing = false;
+            if scope != s.lent {
+                return;
+            }
+            if let Some(status) = reply.ok().and_then(|r| serde_json::from_value(r).ok()) {
+                if since == s.status_events {
+                    s.status = Some(status);
+                }
+                s.sync_owner_paths(cx);
+            } else {
+                s.presence_retry = Some(std::time::Instant::now());
+            }
+        });
     }
     /// Tells the Host to read this App's model connections and sign-in
     /// again (it bills PuppyOne compute to the person signed in here).
@@ -389,7 +483,7 @@ impl HostLink {
                                 || peer
                                     .call("status", json!({}))
                                     .await
-                                    .is_ok_and(|s| s.get("personalOwner").is_none())) =>
+                                    .is_ok_and(|s| s.get("registered").is_none())) =>
                     {
                         let _ = peer.call("shutdown", json!({})).await;
                         for _ in 0..150 {
@@ -455,6 +549,7 @@ impl HostLink {
                         super::status_reporter::start_status_reporter(cx, s.statuses.clone(), scope);
                     }
                     s.peer = Some(peer);
+                    s.presence_retry = None;
                     s.status = serde_json::from_value(status).ok();
                     s.sync_owner_paths(cx);
                     super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
@@ -469,12 +564,14 @@ impl HostLink {
             "status" => {
                 self.status_events += 1;
                 // A status event carries no folder list; keep the last one.
-                let folders = self.status.as_ref().map(|s| s.folders.clone());
                 if let Ok(mut status) = serde_json::from_value::<HostStatus>(data) {
                     if status.folders.is_empty()
-                        && let Some(folders) = folders
+                        && status.active.is_some()
+                        && let Some(old) = &self.status
+                        && status.active == old.active
+                        && status.deployment == old.deployment
                     {
-                        status.folders = folders;
+                        status.folders = old.folders.clone();
                     }
                     self.status = Some(status);
                     super::agent_scope::shared_agent_scope(cx)
@@ -548,13 +645,21 @@ impl HostLink {
             self.status = Some(status);
         }
     }
-    /// This computer's id once it shares, for the signed-in account.
+    /// Neither an old deployment nor another account can hide a peer as "me".
     pub fn device_for(&self, account: &str) -> Option<String> {
         let status = self.status.as_ref()?;
-        (status.active.as_ref()?.account_id == account)
-            .then(|| status.device_id.clone())
-            .flatten()
-            .or_else(|| status.active.as_ref().map(|a| a.device_id.clone()))
+        let (_, binding) = self.account.lock().unwrap().clone()?;
+        if binding.user != account
+            || status.deployment.as_deref() != Some(binding.environment.api().trim_end_matches('/'))
+        {
+            return None;
+        }
+        status
+            .registered
+            .as_ref()
+            .or(status.active.as_ref())
+            .filter(|owner| owner.account_id == account)
+            .map(|owner| owner.device_id.clone())
     }
     pub fn take_marks(&mut self) -> Vec<(PathBuf, Option<String>)> {
         std::mem::take(&mut self.marks)

@@ -104,6 +104,16 @@ impl ActiveContext {
         self.generation
     }
 
+    /// A selected computer need not expose a workspace. No target here is
+    /// deliberately different from the local home directory.
+    pub fn browse_remote_machine(&mut self, device: &str) {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.machine = MachineId::remote(device);
+        self.workspace = None;
+        self.card = None;
+        self.intent = ContextIntent::BrowseFiles;
+    }
+
     /// Synchronously advances the window's active context to browse `workspace`
     /// directly (IDE View or explicit folder/Cloud project navigation).
     pub fn browse_workspace(&mut self, workspace: WorkspaceTarget) -> u64 {

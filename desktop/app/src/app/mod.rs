@@ -147,6 +147,11 @@ impl Shell {
             s.sync_host_tools(cx);
         })
         .detach();
+        let feed = crate::features::hosts::host_status_feed(cx);
+        cx.observe_in(&feed, window, |s, _, window, cx| {
+            s.guard_device_binding(window, cx);
+        })
+        .detach();
         let explorer_session = cx.new(|cx| ExplorerSession::new(fixture, preferences.clone(), cx));
         let key = crate::features::agent_presence::owner(window);
         let docs = cx.new(|cx| session::DocumentSession::new(fixture, key.clone(), cx));

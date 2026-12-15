@@ -12,12 +12,19 @@ impl AgentSidebar {
     ) {
         self.customizing = None;
         self.menu = None;
-        let Some(host) = crate::features::hosts::current(cx)
-            .and_then(|c| c.other_device(device).filter(|d| c.reachable(d, cx)))
-        else {
-            return;
-        };
+        let Some(catalog) = crate::features::hosts::current(cx) else { return };
+        let Some(host) = catalog.other_device(device) else { return };
         let s = self.sessions.read(cx);
+        if !catalog.reachable(host, cx) || host.readable_projects().next().is_none() {
+            if let Some(authority) = crate::app::cloud_authority::account_key(cx) {
+                cx.emit(AgentSidebarEvent::SelectRemoteMachine {
+                    device: device.to_owned(),
+                    authority,
+                    generation: s.context().generation(),
+                });
+            }
+            return;
+        }
         let remembered = s.selected_remote_folder(device);
         let already_here = s.active_machine() == Machine::remote(device);
         let direct = host.entry_project(remembered.as_deref());

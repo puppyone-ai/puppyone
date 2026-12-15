@@ -98,7 +98,7 @@ impl SettingsWorkspaceSurface {
             hosts::no_folders(rows.as_deref(), sharing.as_ref(), this_device.as_deref());
         let pending = catalog.is_some_and(|c| c.pending);
         let outdated = sharing.as_ref().is_some_and(|s| s.state == "outdated");
-        let can_pause = this_device.is_some() && !no_folders && !outdated;
+        let can_pause = this_device.is_some() && !outdated;
         let paused = sharing.as_ref().is_some_and(|s| s.paused);
         let presence = hosts::sharing_status(sharing.as_ref(), rows.as_ref().map(Vec::len));
         let mut device = computer_row(t, "this-computer", local_name.clone(), presence);

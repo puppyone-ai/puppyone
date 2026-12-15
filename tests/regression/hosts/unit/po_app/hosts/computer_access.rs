@@ -65,6 +65,15 @@ fn sharing_status_and_presence_follow_the_page() {
         sharing_status(Some(&online), Some(2)),
         tf("hosts.settings.folderCount", &[("count", 2i64.into())])
     );
+    let mut discovered = online.clone();
+    discovered.registered = Some(crate::workspace::hosts::identity::Owner {
+        account_id: "me".into(),
+        device_id: "here".into(),
+    });
+    assert_eq!(
+        sharing_status(Some(&discovered), Some(0)),
+        format!("{} · {}", t("hosts.catalog.online"), t("hosts.paths.none"))
+    );
     let now = 1_800_000_000;
     assert_eq!(presence(true, None, now), t("hosts.catalog.online"));
     assert_eq!(presence(false, None, now), t("hosts.catalog.offline"));

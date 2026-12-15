@@ -491,10 +491,15 @@ impl ContextDrawer {
                 running: remote.is_some_and(|(catalog, d)| catalog.reachable(d, cx)),
                 hosted: false,
                 can_delete: false,
-                workspace_label: remote.and_then(|(_, host)| {
-                    let folder = sessions.read(cx).selected_remote_folder(&device)?;
-                    host.shared_paths().find(|p| p.id == folder).map(|p| host.path_label(p))
-                }).unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned()),
+                workspace_label: remote
+                    .and_then(|(_, host)| {
+                        let (_, folder) =
+                            sessions.read(cx).context().workspace()?.remote_target()?;
+                        host.shared_paths()
+                            .find(|p| p.id == folder)
+                            .map(|p| host.path_label(p))
+                    })
+                    .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned()),
             };
         }
         if let Some(project_id) = hosted_project {
@@ -600,6 +605,26 @@ impl Render for ContextDrawer {
         // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
         // never paint over the visible vertical divider on macOS or Windows.
         let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
+        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
+            && let Machine::Remote(id) = sessions.read(cx).active_machine()
+            && sessions.read(cx).context().workspace().is_none()
+        {
+            let computer = self.resolve_computer(cx);
+            return v_flex()
+                .size_full()
+                .pl(seam_inset)
+                .bg(self.surface_bg(cx))
+                .p_4()
+                .gap_2()
+                .child(computer.label)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.palette().muted)
+                        .child(tr(crate::features::hosts::machine_notice(&id, cx)).to_owned()),
+                )
+                .into_any_element();
+        }
         if self.surface == Surface::HostTools {
             return v_flex()
                 .size_full()
