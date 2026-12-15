@@ -78,7 +78,7 @@ impl Bundle {
         Ok(b)
     }
 
-    fn validate(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn validate(&self, id: &str) -> Result<(), String> {
         let b = self;
         if b.schema_version != 2
             || b.id != id

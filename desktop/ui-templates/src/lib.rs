@@ -1,4 +1,4 @@
-//! Static snapshots and isolated Wasm views. Author source is never linked into the desktop.
+//! Rust UI components shared by built-in styles and trusted developer windows.
 pub mod areas;
 mod author;
 pub mod bundle;
@@ -38,5 +38,10 @@ pub fn for_appearance<T>(dark: bool, render: impl FnOnce() -> T) -> T {
 }
 
 pub use puppyone_ui as ui;
+#[cfg(feature = "legacy-packages")]
 pub mod live;
+pub mod native;
+#[cfg(feature = "legacy-packages")]
+mod signature;
+#[cfg(feature = "legacy-packages")]
 pub mod source;
