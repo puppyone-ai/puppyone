@@ -197,30 +197,8 @@ impl AgentSidebar {
             .map(build_tile)
             .collect();
 
-        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
-            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let add_tile = cloud_ready.then(|| {
-            self.tile_frame(
-                "agent-sidebar-rail-add".into(),
-                "agent-sidebar-rail-add".into(),
-                RAIL_TILE_SIZE,
-                false,
-                t,
-            )
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                }))
-                .child(
-                    Icon::new("plus")
-                        .with_size(px(15.))
-                        .stroke(1.8)
-                        .color(t.ink_tertiary()),
-                )
-        });
-
-        let show_divider = !local_tiles.is_empty() && (!cloud_tiles.is_empty() || add_tile.is_some());
+        let add_tile = self.add_computer_tile("agent-sidebar-rail-add", RAIL_TILE_SIZE, t, cx);
+        let show_divider = !local_tiles.is_empty();
         let divider = show_divider.then(|| {
             div()
                 .debug_selector(|| "agent-sidebar-rail-divider".into())
@@ -254,9 +232,35 @@ impl AgentSidebar {
                     .gap(px(4.))
                     .items_center()
                     .children(cloud_tiles)
-                    .children(add_tile),
+                    .child(add_tile),
             )
             .into_any_element()
+    }
+
+    /// Keep the entry point visible even before setup. The shell routes the
+    /// click to sign-in, preferences or the creation dialog using live state.
+    fn add_computer_tile(
+        &self,
+        id: &'static str,
+        size: f32,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let group = SharedString::from(id);
+        self.tile_frame(group.clone(), id.into(), size, false, t)
+            .group(group.clone())
+            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.emit(AgentSidebarEvent::NewCloudMachine);
+            }))
+            .child(
+                Icon::new("plus")
+                    .with_size(px(15.))
+                    .stroke(1.8)
+                    .color(t.ink_tertiary())
+                    .group_hover_color(group, t.text),
+            )
     }
 
     /// A computer tile's side and its mark's: the skin's `computer_tile`
@@ -429,32 +433,8 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
 
-        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
-            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
         let (tile_size, mark_size) = self.tile_metrics(GRID_TILE_SIZE, GRID_MARK_SIZE);
-        let add_tile = cloud_ready.then(|| {
-            let group: SharedString = "agent-sidebar-grid-add".into();
-            self.tile_frame(
-                "agent-sidebar-grid-add".into(),
-                "agent-sidebar-grid-add".into(),
-                GRID_TILE_SIZE,
-                false,
-                t,
-            )
-            .group(group.clone())
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                }))
-                .child(
-                    Icon::new("plus")
-                        .with_size(px(15.))
-                        .stroke(1.8)
-                        .color(t.ink_tertiary())
-                        .group_hover_color(group, t.text),
-                )
-        });
+        let add_tile = self.add_computer_tile("agent-sidebar-grid-add", GRID_TILE_SIZE, t, cx);
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
@@ -591,7 +571,7 @@ impl AgentSidebar {
                             .flex_wrap()
                             .gap(gap)
                             .children(tiles)
-                            .children(add_tile),
+                            .child(add_tile),
                     ),
             )
             .child(

@@ -67,6 +67,70 @@ fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestAppContext) {
+    use crate::cloud::auth::{Status, sign_in_fixture};
+    use crate::features::cloud::account;
+    use crate::features::settings::{LeftSidebarLayout, Page};
+
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, _control) = sign_in_fixture();
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        account::install_fixture(broker, browser, cx);
+    });
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    let configure = |layout, cloud, cx: &mut VisualTestContext| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_layout = layout;
+                        p.experimental.cloud_workspace = cloud;
+                        p.experimental.computer_mode = false;
+                        p.experimental.host_devices = true;
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let click_add = |selector: &'static str, cx: &mut VisualTestContext| {
+        let tile = cx.debug_bounds(selector).expect("add computer tile");
+        cx.simulate_click(tile.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    configure(LeftSidebarLayout::ComputerRail, false, cx);
+    click_add("agent-sidebar-rail-add", cx);
+    assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
+    command(&view, cx, Command::Escape);
+
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
+    configure(LeftSidebarLayout::ComputerGrid, false, cx);
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+    assert!(add.left() >= local.right());
+    assert_eq!(add.size, local.size);
+    click_add("agent-sidebar-grid-add", cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.has_dialog("Task(Settings)", cx));
+        assert!(s.dialogs.read(cx).settings.read(cx).page_shown(Page::Experimental));
+    });
+    command(&view, cx, Command::Escape);
+
+    configure(LeftSidebarLayout::ComputerGrid, true, cx);
+    click_add("agent-sidebar-grid-add", cx);
+    assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
+}
+
+#[gpui::test]
 fn agent_view_mounts_agent_sidebar_main_workbench_and_closed_inspector(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     let dir = tempfile::tempdir().unwrap();
