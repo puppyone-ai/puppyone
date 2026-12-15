@@ -274,6 +274,8 @@ impl HostCatalog {
             hosts.close_all();
         }
         self.devices.clear();
+        self.pending = false;
+        self.action_error = None;
         self.loaded = false;
         self.error = false;
         self.reading = false;
@@ -286,6 +288,9 @@ impl HostCatalog {
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str) {
         self.devices = crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default();
         self.this_device = Some(this_device.to_owned());
+        self.reading = false;
+        self.error = false;
+        self.epoch += 1;
         self.loaded = true;
         self.read_at = Some(Instant::now());
         self.fixture = true;
@@ -315,15 +320,31 @@ impl HostCatalog {
         self.pending = true;
         self.action_error = None;
         cx.notify();
+        let scope = hosts.clone();
+        let target = device.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(hosts.revoke(&device)) });
+            .spawn(async move { runtime().block_on(hosts.revoke(&target)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if !s.hosts.as_ref().is_some_and(|h| Arc::ptr_eq(h, &scope)) {
+                    return;
+                }
                 s.pending = false;
                 match result {
-                    Ok(()) => s.ensure(true, true, true, cx),
+                    Ok(()) => {
+                        // Supersede any GET started before the removal. Even
+                        // if the next read fails, an old row cannot return.
+                        s.epoch += 1;
+                        s.reading = false;
+                        if let Some(pos) = s.devices.iter().position(|d| d.id == device) {
+                            for folder in s.devices.remove(pos).folders {
+                                scope.close(&folder.id);
+                            }
+                        }
+                        s.ensure(true, true, true, cx);
+                    }
                     Err(_) => s.action_error = Some("hosts.settings.removeFailure"),
                 }
                 cx.notify();

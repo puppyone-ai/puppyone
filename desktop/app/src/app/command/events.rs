@@ -2355,9 +2355,10 @@ impl Shell {
         let catalog = crate::features::hosts::current(cx);
         let Some((catalog, device)) = catalog.and_then(|c| Some((c, c.other_device(&device_id)?)))
         else {
-            // Only a successful snapshot proves removal. A transport failure
-            // leaves the last known machines in the account catalog.
-            if catalog.is_some_and(|c| !c.error())
+            // A failed refresh keeps all previous rows. Once a loaded catalog
+            // no longer has this peer, an earlier network error cannot keep
+            // the window bound to it.
+            if catalog.is_some()
                 || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
             {
                 self.show_remote_machine(&device_id, window, cx);

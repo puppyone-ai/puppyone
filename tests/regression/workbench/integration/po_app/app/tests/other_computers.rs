@@ -98,7 +98,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
             }]
         }, {
             "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "state": "active",
-            "name": "Unused registration", "online": true, "folders": []
+            "name": "New Mac", "online": true, "folders": []
         }, {
             "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "state": "active",
             "name": "Offline", "online": false, "folders": [{
@@ -112,11 +112,12 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     });
     cx.run_until_parked();
     draw(cx);
-    for hidden in [
+    // Registered peers remain selectable without a path or an online lease.
+    for registered in [
         "agent-sidebar-grid-machine-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "agent-sidebar-grid-machine-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     ] {
-        assert!(cx.debug_bounds(hidden).is_none());
+        assert!(cx.debug_bounds(registered).is_some(), "{registered}");
     }
     let tile = cx.debug_bounds(heading).expect("shared computer in grid");
     // Check the pending frame before a fast in-process provider can complete.

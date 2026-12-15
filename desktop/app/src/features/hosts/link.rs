@@ -1095,7 +1095,12 @@ pub fn start_at_login(
 
 /// This computer's name, as the owner's other computers see it.
 fn hostname() -> String {
-    crate::platform::environment::hostname()
+    let name = crate::platform::environment::hostname();
+    if name.trim().is_empty() {
+        "PuppyOne".into()
+    } else {
+        name
+    }
 }
 
 #[cfg(test)]
