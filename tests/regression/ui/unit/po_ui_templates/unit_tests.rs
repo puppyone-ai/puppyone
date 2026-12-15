@@ -35,6 +35,36 @@ fn machine_path_groups_are_opt_in_for_existing_sidebar_packages() {
 }
 
 #[test]
+fn machine_type_uses_half_pixels_and_is_independent_of_path_grouping() {
+    let export = |title, count| {
+        sidebar()
+            .child(computer_grid())
+            .child(machine_header().title_size(px(title)).count_size(px(count)))
+            .child(search_box())
+            .child(chat_list(SelectedMachine, SingleLine).flex_1())
+            .child(account_footer())
+            .export()
+    };
+    let view = export(12.5, 11.5).unwrap();
+    let updated =
+        package::decode(br#"{"machine_header":{"group_by_path":true}}"#, Some(&view)).unwrap();
+    let original = view.machine_header.unwrap();
+    assert!(!original.group_by_path);
+    assert_eq!(original.title_size_half_px, Some(25));
+    assert_eq!(original.count_size_half_px, Some(23));
+    assert_eq!(
+        updated.machine_header,
+        Some(Header {
+            group_by_path: true,
+            ..original
+        })
+    );
+    assert!(export(12.25, 11.).is_err());
+    assert!(export(18.5, 11.).is_err());
+    assert!(export(12., 9.5).is_err());
+}
+
+#[test]
 fn public_sdk_round_trips_and_merges_only_requested_fields() {
     let official = grid();
     let bytes = serde_json::to_vec(&official).unwrap();
@@ -58,6 +88,8 @@ fn invalid_actions_styles_and_structures_never_reach_render() {
         r#"{"source":"machine_tree"}"#,
         r#"{"machine_header":{"height_px":0}}"#,
         r#"{"machine_header":{"height_px":49}}"#,
+        r#"{"machine_header":{"title_size_half_px":21}}"#,
+        r#"{"machine_header":{"count_size_half_px":33}}"#,
         r#"{"machine_header":{"trailing_gap_px":13}}"#,
         r#"{"machine_header":{"after_title":[]}}"#,
         r#"{"machine_header":{"after_title":["more"],"trailing":["more"]}}"#,
@@ -341,6 +373,89 @@ fn the_embedded_workbench_is_a_public_v2_package() {
     invalid["templates"]["pane"]["root"]["children"][1]["on_click"] = serde_json::json!("exec");
     assert!(
         crate::bundle::Bundle::parse(&serde_json::to_vec(&invalid).unwrap(), "official").is_err()
+    );
+}
+
+#[test]
+fn launcher_and_native_card_overrides_are_scoped_and_inherit_when_omitted() {
+    use crate::surface::*;
+    let tray = |button| {
+        launcher()
+            .place_button(button)
+            .child(launcher_body())
+            .export(Region::Launcher)
+    };
+    let button = PlaceButton {
+        height_px: 34,
+        fill: PlaceFill::Selected,
+        ..Default::default()
+    };
+    let base = tray(button).unwrap();
+    let mut old = launcher()
+        .child(launcher_body())
+        .export(Region::Launcher)
+        .unwrap();
+    assert!(old.metrics.place_button.is_none());
+    old.inherit(&base, Region::Launcher).unwrap();
+    assert_eq!(old.metrics.place_button, Some(button));
+    let mut explicit = tray(PlaceButton::default()).unwrap();
+    explicit.inherit(&base, Region::Launcher).unwrap();
+    assert_eq!(
+        explicit.metrics.place_button.unwrap().fill,
+        PlaceFill::Transparent
+    );
+    for invalid in [
+        PlaceButton {
+            height_px: 37,
+            ..button
+        },
+        PlaceButton {
+            height_px: 24,
+            icon_px: 24,
+            ..button
+        },
+        PlaceButton {
+            radius_px: 18,
+            ..button
+        },
+        PlaceButton {
+            gap_px: 13,
+            ..button
+        },
+    ] {
+        assert!(tray(invalid).is_err());
+    }
+    assert!(
+        chat_card()
+            .place_button(button)
+            .child(card_body())
+            .export(Region::ChatCard)
+            .is_err()
+    );
+    let card = |title| {
+        chat_card()
+            .title_color(title)
+            .child(card_body())
+            .export(Region::ChatCard)
+    };
+    let ink = TitleColor::Rgba(0x718293ff);
+    let primary = card(ink).unwrap();
+    let mut old = chat_card()
+        .child(card_body())
+        .export(Region::ChatCard)
+        .unwrap();
+    old.inherit(&primary, Region::ChatCard).unwrap();
+    assert_eq!(old.root.states.title, Some(ink));
+    let mut explicit = card(TitleColor::Text).unwrap();
+    explicit.inherit(&primary, Region::ChatCard).unwrap();
+    assert_eq!(explicit.root.states.title, Some(TitleColor::Text));
+    assert!(card(TitleColor::Rgba(0x71829300)).is_err());
+    assert!(
+        launcher()
+            .title_color(ink)
+            .child(launcher_body())
+            .export(Region::Launcher)
+            .is_err()
     );
 }
 

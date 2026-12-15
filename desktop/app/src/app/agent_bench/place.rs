@@ -825,16 +825,21 @@ impl AgentBenchLauncher {
     pub(super) fn place_trigger_and_menu(
         &mut self,
         slot: LauncherSlot,
-        group: Id,
-        tab: Option<Id>,
-        root: Option<&Path>,
-        ade_view: bool,
+        context: &LauncherContext,
         cx: &mut Context<Self>,
     ) -> Option<PlaceBarParts> {
+        use po_ui_templates::surface::{PlaceFill, Region};
         // Drawn inside the workbench's own update: it is never read here.
-        if !ade_view {
+        if !context.ade_view {
             return None;
         }
+        let (group, tab, root) = (context.group, context.tab, context.root.as_deref());
+        let button = context
+            .skin
+            .layout(Region::Launcher)
+            .metrics
+            .place_button
+            .unwrap_or_default();
         let active_cloud_id = self.slot_cloud_project(slot, root);
         let cloud_connecting = active_cloud_id
             .as_deref()
@@ -949,7 +954,7 @@ impl AgentBenchLauncher {
         } else {
             &local_identity
         })
-        .size(if t.group_by_path { 17. } else { 16. })
+        .size(f32::from(button.icon_px))
         .still(true);
         if let Some((dark, fg)) = livery_tone {
             icon = icon.ink(fg.icon_ink, dark);
@@ -980,6 +985,14 @@ impl AgentBenchLauncher {
                 .into_any_element()
         });
 
+        // Custom computer banners own their contrast; the button's resting
+        // fill belongs only to the neutral banner, never to its open state.
+        let fill = match button.fill {
+            PlaceFill::Transparent => None,
+            PlaceFill::Selected => Some(t.selected),
+            PlaceFill::Rgba(color) => Some(theme::template_color(color)),
+        }
+        .filter(|_| !open && livery_tone.is_none() && banner_surface.is_none());
         let mut trigger = h_flex()
             .id(("launcher-folder", slot.element_key()))
             .debug_selector(|| "launcher-folder".into())
@@ -987,20 +1000,13 @@ impl AgentBenchLauncher {
             .relative()
             .flex_shrink_0()
             .min_w_0()
-            .h(px(if t.group_by_path { 30. } else { 28. }))
-            .pl(px(if t.group_by_path { 9. } else { 8. }))
-            .pr(px(8.))
-            .gap(px(7.))
+            .h(px(button.height_px.into()))
+            .pl(px(button.left_px.into()))
+            .pr(px(button.right_px.into()))
+            .gap(px(button.gap_px.into()))
             .items_center()
-            .rounded(px(if t.group_by_path {
-                7.
-            } else {
-                theme::metric::CONTROL_RADIUS
-            }))
-            .when(
-                t.group_by_path && !open && livery_tone.is_none() && banner_surface.is_none(),
-                |d| d.bg(t.selected),
-            )
+            .rounded(px(button.radius_px.into()))
+            .when_some(fill, |d, color| d.bg(color))
             .when(open, |d| d.bg(hover_bg))
             .text_size(px(m.left.content))
             .line_height(px(m.left.line_height))
@@ -1030,7 +1036,7 @@ impl AgentBenchLauncher {
                     div()
                         .flex_shrink_0()
                         .text_color(slash)
-                        .child(if t.group_by_path { "›" } else { "/" }),
+                        .child(if button.chevron_separator { "›" } else { "/" }),
                 );
                 match bslot {
                     BreadcrumbSlot::Ellipsis => {

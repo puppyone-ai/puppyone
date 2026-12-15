@@ -264,7 +264,7 @@ impl AgentSidebar {
     }
 
     /// A computer tile's side and its mark's: the skin's `computer_tile`
-    /// template (the default skin's 40px card with a 22px mark), else the
+    /// template (the default skin's 32px card with an 18px mark), else the
     /// layout's own sizes.
     fn tile_metrics(&self, size: f32, mark: f32) -> (f32, f32) {
         use po_ui_templates::surface::{Region, Slot};
@@ -580,17 +580,16 @@ impl AgentSidebar {
                     .min_w_0()
                     .max_h(px(124f32.max(3. * tile_size + 2. * f32::from(gap) + 12.)))
                     .overflow_y_scroll()
-                    .when(flat, |d| d.px(px(12.)).pt(px(2.)).pb(px(12.)))
-                    .when(!flat, |d| {
-                        d.pl(px((metric::SIDEBAR_ROW_LEFT_GAP
-                            + 2.
-                            + GRID_TILE_SIZE / 2.
-                            - tile_size / 2.)
-                            .max(4.)))
-                            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-                            .pt(px(4.))
-                            .pb(px(8.))
-                    })
+                    // Keep the tile centred over the chat mark even when
+                    // the template changes its size.
+                    .pl(px((metric::SIDEBAR_ROW_LEFT_GAP
+                        + 2.
+                        + GRID_TILE_SIZE / 2.
+                        - tile_size / 2.)
+                        .max(4.)))
+                    .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                    .when(flat, |d| d.pt(px(2.)).pb(px(12.)))
+                    .when(!flat, |d| d.pt(px(4.)).pb(px(8.)))
                     .child(
                         h_flex()
                             .w_full()
@@ -692,13 +691,15 @@ impl AgentSidebar {
             }),
             _ => None,
         };
-        let name_color = if !flat {
-            t.ink_secondary()
-        } else if offline {
-            t.muted
-        } else {
-            t.text
+        let name_color = if offline { t.muted } else { t.ink_secondary() };
+        // Author at Medium; follow each ADE type role's own scale steps.
+        let left = &theme::ty().left;
+        let medium = &crate::typography::Scale::Medium.agent_metrics().left;
+        let size = |half_px: Option<u8>, role: f32, reference: f32| {
+            role + half_px.map_or(-0.5, |v| f32::from(v) / 2. - reference)
         };
+        let title_size = size(header.title_size_half_px, left.content, medium.content);
+        let count_size = size(header.count_size_half_px, left.meta, medium.meta);
         let new_shortcut =
             crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
         let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
@@ -758,15 +759,9 @@ impl AgentSidebar {
             div()
                 .debug_selector(move || count_sel.clone())
                 .flex_shrink_0()
-                .when(flat, |d| {
-                    d.text_size(px(theme::ty().left.content))
-                        .text_color(theme::location_ink(t))
-                })
-                .when(!flat, |d| {
-                    d.ml(px(4.))
-                        .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
-                        .text_color(t.ink_tertiary())
-                })
+                .ml(px(4.))
+                .text_size(px(count_size))
+                .text_color(t.ink_tertiary())
                 .child(m.summary.count.to_string())
         });
         // Each slot takes its existing bound element at most once. No event
@@ -816,7 +811,7 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(header.height_px as f32))
-            .when(!flat, |d| d.mt(px(4.)))
+            .mt(px(4.))
             .mb(px(2.))
             .pl(px(header_pl))
             .pr(px(
@@ -830,7 +825,7 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(if flat { 7. } else { 2. }))
+                    .gap(px(2.))
                     .child(
                         div()
                             .id("agent-sidebar-rail-header-inspect")
@@ -838,11 +833,7 @@ impl AgentSidebar {
                             .when_some(detail.filter(|_| flat), |d, text| d.tooltip(tooltip(text)))
                             .min_w_0()
                             .truncate()
-                            .text_size(px(if flat {
-                                theme::ty().left.content
-                            } else {
-                                (theme::ty().left.content - 0.5).max(11.5)
-                            }))
+                            .text_size(px(title_size))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(name_color)
                             .cursor(theme::clickable_cursor())
@@ -864,12 +855,9 @@ impl AgentSidebar {
                         row.child(
                             div()
                                 .flex_none()
+                                .ml(px(4.))
                                 .opacity(if offline { 0.5 } else { 1. })
-                                .child(
-                                    Icon::new(icon)
-                                        .with_size(px(12.))
-                                        .color(theme::location_ink(t)),
-                                ),
+                                .child(Icon::new(icon).with_size(px(11.)).color(t.ink_tertiary())),
                         )
                     })
                     .children(count_el)

@@ -251,11 +251,15 @@ pub enum Slot {
 
 mod controls;
 pub use crate::paint::drop_shadow;
-pub use controls::{ButtonColors, CursorShape, TerminalOptions};
+pub use controls::{
+    ButtonColors, CursorShape, PlaceButton, PlaceFill, TerminalOptions, TitleColor,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_button: Option<PlaceButton>,
     /// Keep each host-provided activity step visible in the summary.
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub show_steps: bool,
@@ -335,6 +339,9 @@ impl Layout {
             node.paint.inherit_frame(&base.paint);
             node.gap = node.gap.or(base.gap);
         }
+        if region == Region::Launcher && self.metrics.place_button.is_none() {
+            self.metrics.place_button = base.metrics.place_button;
+        }
         if region == Region::SessionMenu {
             self.metrics.menu_height = self.metrics.menu_height.or(base.metrics.menu_height);
         }
@@ -353,6 +360,9 @@ impl Layout {
         };
         if same_card {
             merge(&mut self.root, root);
+            if region == Region::ChatCard {
+                self.root.states.title = self.root.states.title.or(root.states.title);
+            }
         }
         fn inherit_children(node: &mut Node, root: &Node, region: Region) {
             for child in &mut node.children {
@@ -382,6 +392,11 @@ impl Layout {
     }
     pub fn validate(&self, region: Region) -> Result<(), String> {
         use Slot::*;
+        if let Some(button) = self.metrics.place_button
+            && (region != Region::Launcher || !button.valid())
+        {
+            return Err("invalid launcher place button".into());
+        }
         if self.metrics.show_steps && region != Region::Activity {
             return Err("show_steps is only supported on activity".into());
         }
@@ -425,6 +440,7 @@ impl Layout {
                 .composer_width
                 .is_some_and(|w| w != 0 && !(200..=4096).contains(&w))
             || match region {
+                Region::Launcher => self.metrics.width.is_some() || self.metrics.gutter.is_some(),
                 Region::NewMachine => self.metrics.gutter.is_some(),
                 Region::SessionMenu => {
                     self.metrics.gutter.is_some()
@@ -559,6 +575,12 @@ impl Node {
         let states = self.states;
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
+            || states.title.is_some_and(|color| {
+                r != Region::ChatCard
+                    || d != 0
+                    || self.find(CardBody).is_none()
+                    || matches!(color, TitleColor::Rgba(value) if value & 0xff == 0)
+            })
             || (states.selected_text.is_some() && !(r == Region::ChatCard && d == 0))
             || ((states.hover.is_some() || states.selected.is_some())
                 && !(d == 0
