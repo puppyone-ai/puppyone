@@ -5,7 +5,7 @@ use crate::{
     surface::{Region, Widget},
     ui::Overrides,
 };
-use gpui_kit::{AnyElement, IntoElement};
+use gpui_kit::{AnyElement, Div, IntoElement};
 use std::collections::BTreeMap;
 
 pub mod prelude {
@@ -16,13 +16,15 @@ pub mod prelude {
 /// Single-owner mounts. Taking a child twice returns an empty element instead
 /// of mounting an editor, focus handle or terminal twice.
 pub struct Ui {
-    pub sidebar: Option<AnyElement>,
+    pub sidebar: Option<Div>,
     pub workbench: Option<AnyElement>,
-    pub drawer: Option<AnyElement>,
+    pub drawer: Option<Div>,
     pub dark: bool,
 }
 impl Ui {
-    pub fn sidebar(&mut self) -> Option<AnyElement> {
+    /// A normal GPUI container at the saved width. Use e.g.
+    /// ui.sidebar().map(|pane| pane.w(px(240.))) to resize it.
+    pub fn sidebar(&mut self) -> Option<Div> {
         self.sidebar.take()
     }
     pub fn workbench(&mut self) -> AnyElement {
@@ -30,7 +32,8 @@ impl Ui {
             .take()
             .unwrap_or_else(|| gpui_kit::div().into_any_element())
     }
-    pub fn context_drawer(&mut self) -> Option<AnyElement> {
+    /// The visible drawer with its current native width.
+    pub fn context_drawer(&mut self) -> Option<Div> {
         self.drawer.take()
     }
     pub fn is_dark(&self) -> bool {

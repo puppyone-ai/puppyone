@@ -50,13 +50,16 @@ def check(binary, output, profile):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark'):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
                    PUPPYONE_SCREENSHOT_OFFSCREEN='1', PUPPYONE_SCREENSHOT=str(png),
                    PUPPYONE_THEME=mode, PUPPYONE_WIDTH='1200', PUPPYONE_HEIGHT='760',
                    PUPPYONE_CAPTURE_SCENARIO='view:agent;preset-fixture;chat-fixture;wait:1100')
+        if drawer:
+            env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
+                'show-context-drawer;wait:1150' + ';wait:0' * 12)
         args = [binary] + (['--capture-trusted-ui', style] if style else [])
         run = subprocess.run(args, cwd=profile, env=env, capture_output=True, timeout=240)
         if failure:
@@ -70,6 +73,8 @@ def check(binary, output, profile):
             bounds = json.loads(meta.read_text())
             if bounds['framework'] != 'GPUI' or bounds['dark'] != (mode == 'dark') or bounds['editor'][2] <= 0:
                 raise RuntimeError(f'Invalid frame for {name}: {bounds}')
+            if drawer and bounds['auxiliary'][2] <= 0:
+                raise RuntimeError(f'Drawer was not opened: {bounds}')
             for path in (png, meta):
                 shutil.copy2(path, output / path.name)
         print('PASS', name, flush=True)
@@ -80,6 +85,10 @@ def check(binary, output, profile):
     entry = draft / 'native.rs'
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
+    guide = (styles / 'default/AGENTS.md').read_text()
+    entry.write_text(guide.split(chr(96) * 3 + 'rust', 1)[1].split(chr(96) * 3, 1)[0])
+    capture('guide', 'my-style')
+    capture('guide-drawer', 'my-style', drawer=True)
     entry.write_text('compile_error!("intentional syntax error");')
     capture('compile-failure', 'my-style', failure='intentional syntax error')
     entry.write_text(EXIT)

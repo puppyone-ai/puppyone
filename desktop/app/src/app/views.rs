@@ -478,14 +478,33 @@ fn render_agent_body(
             cx,
         );
         let body = if let Some(render) = template.native {
+            // The mounted entities fill their parent. Give them the same
+            // visible widths as the native stack so a plain flex row leaves
+            // room for the workbench. Authors may style either container.
+            let pane = |width: f32, child: AnyElement| {
+                div()
+                    .flex_none()
+                    .w(px(width))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(child)
+            };
             let mut ui = po_ui_templates::native::Ui {
-                sidebar: frame.plane.is_some().then(|| sidebar.take().unwrap()),
+                sidebar: frame.plane.map(|plane| {
+                    pane(
+                        frame.panes.start.unwrap_or(plane).w,
+                        sidebar.take().unwrap(),
+                    )
+                }),
                 workbench: main.take(),
-                drawer: end.take(),
+                drawer: end
+                    .take()
+                    .zip(frame.panes.end)
+                    .map(|(drawer, visible)| pane(visible.w, drawer)),
                 dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
             };
             let body = render(&mut ui);
-            end = ui.drawer;
+            end = ui.drawer.map(IntoElement::into_any_element);
             body
         } else {
             crate::features::ui_templates::draw_scene(

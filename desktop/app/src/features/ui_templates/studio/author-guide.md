@@ -4,7 +4,7 @@
 
 ## 直接使用 GPUI
 
-只改一个区域时不需要根文件。要完全控制 Agent 界面，在此目录新建 `native.rs`，下面的例子增加一条横幅，保留侧栏、聊天工作台和右侧抽屉。每个原生组件只能取一次。`native.rs` 优先于 `main.rs` 的根布局。
+只改一个区域时不需要根文件。要完全控制 Agent 界面，在此目录新建 `native.rs`，下面的例子增加一条横幅，保留侧栏、聊天工作台和右侧抽屉。每个原生组件只能取一次。两侧栏沿用窗口宽度，可写 `ui.sidebar().map(|pane| pane.w(px(240.)))` 指定宽度。`native.rs` 优先于 `main.rs` 的根布局。
 
 ```rust
 use po_ui_templates::native::prelude::*;
