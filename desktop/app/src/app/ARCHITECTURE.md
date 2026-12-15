@@ -381,7 +381,7 @@ Shell (Window Composition Root — src/app/mod.rs, <= 800 lines)
       │
       └── AdeShell (WorkspaceView::Agent — views::render_ade_shell)
            ├── AdeChrome (chrome/ade.rs — zero imports/calls to IDE project/rail/coachmark APIs):
-           │    Sidebar expand/collapse toggle, window drag strip, top-right ComputerMark trigger
+           │    Sidebar toggle, drag strip, app update notice, top-right ComputerMark trigger
            ├── AdeBody: AgentSidebarColumn | AgentBench (multi-machine Cards) | ContextDrawer
            └── AdeOverlays: right-drawer CloudScreen stage, drawer-scoped notices (zero IDE chrome)
 ```
@@ -394,6 +394,10 @@ Shell (Window Composition Root — src/app/mod.rs, <= 800 lines)
      / `Popover::Project` / `"This Mac"` / `"This project"` menu) and IDE
      `titlebar_livery` are structurally absent from `AdeChrome` in both
      `hidden_header = true` and `hidden_header = false`.
+   - The app update notice belongs to the window, immediately before the
+     Computer trigger. Only the top-right pane supplies it when AgentBench owns
+     Row 1. It remains available when the drawer opens. The detail card observes
+     the shared update service; restarting uses the ordinary quit barriers.
 2. **Zero IDE Rail Width in ADE View**:
    - `WindowChrome::rail_shown_for(view)` / `rail_width_for(view)` and
      `Shell::active_rail_width(cx)` always return `false` / `0.0` outside IDE

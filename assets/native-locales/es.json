@@ -1055,5 +1055,15 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Cambiar variante (misma familia)",
   "settings.space.livery.title": "Librea del espacio",
-  "shell.navigation.projectSettings": "Configuración del proyecto"
+  "shell.navigation.projectSettings": "Configuración del proyecto",
+  "updates.notice.available": "Nueva versión",
+  "updates.notice.continue": "Seguir trabajando",
+  "updates.notice.download": "Las descargas automáticas están desactivadas. La descarga no interrumpirá el chat ni reiniciará la aplicación.",
+  "updates.notice.downloading": "Descargando {progress}",
+  "updates.notice.install": "Reinicia para usar la nueva versión o elige «Más tarde» para instalarla automáticamente al salir.",
+  "updates.notice.later": "Más tarde",
+  "updates.notice.ready": "Actualización lista",
+  "updates.notice.retry": "No se pudo completar la actualización. Puedes seguir usando esta versión e intentarlo más tarde.",
+  "updates.notice.running": "Hay tareas en curso",
+  "updates.notice.wait": "Reiniciar podría interrumpir las tareas. Espera a que terminen antes de actualizar."
 }

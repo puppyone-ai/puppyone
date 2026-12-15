@@ -1055,5 +1055,15 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Neu mischen (gleiche Familie)",
   "settings.space.livery.title": "Space-Design",
-  "shell.navigation.projectSettings": "Projekteinstellungen"
+  "shell.navigation.projectSettings": "Projekteinstellungen",
+  "updates.notice.available": "Update verfügbar",
+  "updates.notice.continue": "Weiterarbeiten",
+  "updates.notice.download": "Updates werden nicht automatisch geladen. Du kannst während des Ladens weiterchatten. Die App startet nicht von selbst neu.",
+  "updates.notice.downloading": "Update lädt · {progress}",
+  "updates.notice.install": "Starte neu, um die neue Version zu verwenden. Mit „Später“ wird das Update beim Beenden automatisch installiert.",
+  "updates.notice.later": "Später",
+  "updates.notice.ready": "Update bereit",
+  "updates.notice.retry": "Das Update konnte nicht abgeschlossen werden. Du kannst diese Version weiterverwenden und es später erneut versuchen.",
+  "updates.notice.running": "Es laufen noch Aufgaben",
+  "updates.notice.wait": "Ein Neustart kann laufende Aufgaben unterbrechen. Warte am besten, bis sie abgeschlossen sind."
 }

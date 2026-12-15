@@ -12,6 +12,9 @@ mod ade_files_browser;
 mod ade_files_browser_context_menu;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_files_browser_empty_state.rs"]
 mod ade_files_browser_empty_state;
+#[cfg(feature = "dev-capture")]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_updates.rs"]
+mod ade_updates;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/agent_view.rs"]
 mod agent_view;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/appearance_settings.rs"]

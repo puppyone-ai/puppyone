@@ -432,22 +432,51 @@ impl RenderOnce for UpdateButton {
         if !interactive {
             glyph = glyph.spinning("titlebar-update-spin");
         }
-        let ty = theme::ty().header;
-        let hover = theme::mix(accent, t.hover, 0.18);
         let on_click = self.on_click.filter(|_| interactive);
-        gpui_kit::base::Button::new("titlebar-update")
-            .accessibility_label(self.label)
-            .disabled(!interactive)
-            .flex_none()
-            .h(px(theme::control()))
-            .max_w(px(220.))
-            .gap(px(6.))
-            .px(px(6.))
-            .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
-            .bg(Rgba { a: 0.12, ..accent })
-            .when(interactive, |d| d.hover(move |d| d.bg(hover)))
-            .child(glyph)
-            .child(
+        update_pill(
+            self.label,
+            Some(tr(text).to_owned()),
+            glyph,
+            accent,
+            interactive,
+            cx,
+        )
+        .when_some(on_click, |d, handler| {
+            d.on_click(move |e, w, cx| handler(e, w, cx))
+        })
+    }
+}
+
+/// Common update styling, independent of whether the action is direct (IDE)
+/// or opens a detail card (ADE). Narrow panes keep the accessible label.
+pub(super) fn update_pill(
+    label: String,
+    text: Option<String>,
+    glyph: impl IntoElement,
+    accent: Rgba,
+    interactive: bool,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let t = cx.palette();
+    let ty = theme::ty().header;
+    let hover = theme::mix(accent, t.hover, 0.18);
+    gpui_kit::base::Button::new("titlebar-update")
+        .accessibility_label(label)
+        .disabled(!interactive)
+        .flex_none()
+        .h(px(theme::control()))
+        .max_w(px(220.))
+        .gap(px(6.))
+        .px(px(6.))
+        .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
+        .bg(Rgba { a: 0.12, ..accent })
+        .when(interactive, |d| {
+            d.cursor(theme::clickable_cursor())
+                .hover(move |d| d.bg(hover))
+        })
+        .child(glyph)
+        .when_some(text, |d, text| {
+            d.child(
                 div()
                     .min_w_0()
                     .max_w(px(180.))
@@ -455,13 +484,9 @@ impl RenderOnce for UpdateButton {
                     .text_size(px(ty.content))
                     .line_height(px(ty.line_height))
                     .text_color(theme::mix(accent, t.text, 0.72))
-                    .child(tr(text)),
+                    .child(text),
             )
-            .when_some(on_click, |d, handler| {
-                d.cursor(theme::clickable_cursor())
-                    .on_click(move |e, w, cx| handler(e, w, cx))
-            })
-    }
+        })
 }
 
 #[cfg(test)]

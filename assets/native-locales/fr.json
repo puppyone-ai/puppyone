@@ -1055,5 +1055,15 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Autre variante (même famille)",
   "settings.space.livery.title": "Livrée de l’espace",
-  "shell.navigation.projectSettings": "Paramètres du projet"
+  "shell.navigation.projectSettings": "Paramètres du projet",
+  "updates.notice.available": "Mise à jour disponible",
+  "updates.notice.continue": "Continuer à travailler",
+  "updates.notice.download": "Le téléchargement automatique est désactivé. Le téléchargement n’interrompra pas la discussion et ne redémarrera pas l’application.",
+  "updates.notice.downloading": "Téléchargement : {progress}",
+  "updates.notice.install": "Redémarrez pour utiliser la nouvelle version ou choisissez « Plus tard » pour l’installer automatiquement en quittant l’application.",
+  "updates.notice.later": "Plus tard",
+  "updates.notice.ready": "Mise à jour prête",
+  "updates.notice.retry": "Impossible de terminer la mise à jour. Vous pouvez continuer à utiliser cette version et réessayer plus tard.",
+  "updates.notice.running": "Des tâches sont en cours",
+  "updates.notice.wait": "Le redémarrage risque d’interrompre les tâches en cours. Attendez la fin de leur exécution avant de mettre à jour."
 }

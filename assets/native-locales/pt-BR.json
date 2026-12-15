@@ -1055,5 +1055,15 @@
   "settings.space.livery.family.topo": "Topo",
   "settings.space.livery.reroll": "Trocar variante (mesma família)",
   "settings.space.livery.title": "Pintura do espaço",
-  "shell.navigation.projectSettings": "Configurações do projeto"
+  "shell.navigation.projectSettings": "Configurações do projeto",
+  "updates.notice.available": "Nova versão",
+  "updates.notice.continue": "Continuar trabalhando",
+  "updates.notice.download": "Você optou por baixar as atualizações manualmente. Baixar a nova versão não interromperá a conversa nem reiniciará o aplicativo.",
+  "updates.notice.downloading": "Baixando {progress}",
+  "updates.notice.install": "Reinicie para usar a nova versão ou escolha “Mais tarde” para instalá-la automaticamente ao sair.",
+  "updates.notice.later": "Mais tarde",
+  "updates.notice.ready": "Atualização pronta",
+  "updates.notice.retry": "Não foi possível concluir a atualização. Você pode continuar usando esta versão e tentar novamente mais tarde.",
+  "updates.notice.running": "Há tarefas em andamento",
+  "updates.notice.wait": "Reiniciar pode interromper as tarefas em andamento. Aguarde a conclusão antes de atualizar."
 }

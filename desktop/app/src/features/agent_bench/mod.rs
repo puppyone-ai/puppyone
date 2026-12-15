@@ -170,7 +170,7 @@ pub struct WindowTopChrome {
 
 /// Supplies [`WindowTopChrome`] when the AgentBench is mounted on a headerless
 /// main canvas.
-pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome>;
+pub type TopChromeProvider = Rc<dyn Fn(f32, &mut Window, &mut App) -> WindowTopChrome>;
 
 /// Requests the workbench's items make of the window (routed by the shell):
 /// each opens something the workbench does not own.

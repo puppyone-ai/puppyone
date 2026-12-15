@@ -56,7 +56,7 @@ impl AgentBench {
         let header = show_header.then(|| {
             let top_chrome = edges
                 .top
-                .then(|| self.top_chrome.as_ref().map(|f| f(window, cx)))
+                .then(|| self.top_chrome.as_ref().map(|f| f(width, window, cx)))
                 .flatten()
                 .unwrap_or_default();
             let window_top = top_chrome.window_top;
