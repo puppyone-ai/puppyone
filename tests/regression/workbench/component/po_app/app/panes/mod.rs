@@ -1,5 +1,4 @@
 use super::*;
-use crate::theme::pane::DEFAULT_EXPLORER_WIDTH as INITIAL;
 use core::prelude::v1::test;
 use gpui::{TestAppContext, point, px};
 
@@ -28,11 +27,11 @@ fn a_drag_commits_on_release_and_rolls_back_on_cancel(cx: &mut TestAppContext) {
     let at = |x: f32| point(px(x), px(400.));
     panes.update(cx, |p, cx| {
         p.frames(1280., 800., 0., true);
-        p.begin_drag(Side::Start, at(INITIAL), cx);
+        p.begin_drag(Side::Start, at(320.), cx);
         assert!(p.move_drag(at(280.), cx));
         // The preview moves; the committed width does not.
         assert_eq!(p.frames(1280., 800., 0., true).layout.editor.x, 280.);
-        assert_eq!(p.explorer().width, INITIAL);
+        assert_eq!(p.explorer().width, 320.);
         assert_eq!(p.end_drag(true, cx), Some(true));
         assert_eq!(
             p.explorer(),
@@ -91,7 +90,7 @@ fn a_moving_frame_keeps_its_content_at_the_open_width(cx: &mut TestAppContext) {
         p.toggle_explorer(cx);
         // The first frame of the close shows the open pane…
         let first = p.frames(1280., 800., 0., false);
-        assert_eq!(first.start.unwrap().w, INITIAL);
+        assert_eq!(first.start.unwrap().w, 320.);
         p.motion
             .borrow_mut()
             .advance(std::time::Duration::from_millis(180));
@@ -99,11 +98,8 @@ fn a_moving_frame_keeps_its_content_at_the_open_width(cx: &mut TestAppContext) {
         // …then the frame narrows while the content keeps its width and
         // edge, and the editor follows the frame.
         let frame = mid.start.unwrap();
-        assert!(frame.w > 0. && frame.w < INITIAL);
-        assert_eq!(
-            (mid.layout.explorer.x, mid.layout.explorer.w),
-            (0., INITIAL)
-        );
+        assert!(frame.w > 0. && frame.w < 320.);
+        assert_eq!((mid.layout.explorer.x, mid.layout.explorer.w), (0., 320.));
         assert_eq!(mid.layout.editor.x, frame.right());
         p.motion
             .borrow_mut()
@@ -140,7 +136,7 @@ fn keys_on_an_edge_step_the_width_and_close_below_the_minimum(cx: &mut TestAppCo
         // → widens the Explorer, ← widens the right sidebar.
         p.resize_by_keyboard(Side::Start, ResizeIntent::Increase, false, cx);
         p.frames(1600., 800., 0., true);
-        assert_eq!(p.explorer().width, INITIAL + 12.);
+        assert_eq!(p.explorer().width, 332.);
         p.resize_by_keyboard(Side::End, ResizeIntent::Decrease, true, cx);
         p.frames(1600., 800., 0., true);
         assert_eq!(p.right().width, 584.);

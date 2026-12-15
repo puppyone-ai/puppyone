@@ -32,7 +32,7 @@
   "source": "selected_machine",
   "rows": "single_line",
   "machine_header": {
-    "height_px": 44,
+    "height_px": 32,
     "after_title": [
       "more"
     ],

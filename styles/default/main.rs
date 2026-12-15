@@ -8,7 +8,7 @@ pub fn view(cx: &Ui) -> View {
         .size_full()
         .bg(cx.theme().canvas)
         .when(cx.sidebar_open(), |r| {
-            r.child(cx.sidebar().resizable(px(panes::DEFAULT_EXPLORER_WIDTH)))
+            r.child(cx.sidebar().resizable(px(panes::DEFAULT_AGENT_WIDTH)))
         })
         .child(cx.workbench().flex_1())
         .when(cx.drawer_open(), |r| {

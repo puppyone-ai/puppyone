@@ -97,6 +97,11 @@ impl Sidebar {
         self.children.push(child);
         self
     }
+    /// Present the selected computer and its working directories in one list.
+    pub fn group_by_path(mut self) -> Self {
+        self.header.get_or_insert_default().group_by_path = true;
+        self
+    }
     pub fn after_title(mut self, actions: impl IntoIterator<Item = Button>) -> Self {
         self.header.get_or_insert_default().after_title = actions.into_iter().collect();
         self

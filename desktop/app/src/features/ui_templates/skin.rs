@@ -65,11 +65,47 @@ pub fn official() -> Arc<Skin> {
     });
     DEFAULT.clone()
 }
+/// Stable geometry for packages that omit or partially define a sidebar
+/// component. Explicit replacements continue to win through Layout::inherit.
+pub(super) fn classic() -> Arc<Skin> {
+    use gpui_kit::{Styled, px};
+    use po_ui_templates::surface::{card_body, chat_card, computer_icon, computer_tile};
+    static CLASSIC: LazyLock<Arc<Skin>> = LazyLock::new(|| {
+        let mut skin = (*official()).clone();
+        let card = chat_card().rounded(px(6.)).gap(px(6.)).child(card_body());
+        let tile = computer_tile()
+            .w(px(32.))
+            .h(px(32.))
+            .rounded(px(8.))
+            .items_center()
+            .justify_center()
+            .child(computer_icon().w(px(18.)).h(px(18.)));
+        for (region, widget) in [(Region::ChatCard, card), (Region::ComputerTile, tile)] {
+            skin.layouts.insert(
+                region,
+                widget.export(region).expect("built-in sidebar component"),
+            );
+        }
+        Arc::new(skin)
+    });
+    CLASSIC.clone()
+}
+
 impl Skin {
     /// Install one replacement against the reference, never against the last
     /// theme worn in this window. Validate the final insets before publishing.
-    pub(crate) fn set_layout(&mut self, region: Region, mut layout: Layout) -> Result<(), String> {
-        if let Some(base) = official().layouts.get(&region) {
+    #[cfg(test)]
+    pub(crate) fn set_layout(&mut self, region: Region, layout: Layout) -> Result<(), String> {
+        self.set_layout_from(&classic(), region, layout)
+    }
+
+    pub(super) fn set_layout_from(
+        &mut self,
+        reference: &Skin,
+        region: Region,
+        mut layout: Layout,
+    ) -> Result<(), String> {
+        if let Some(base) = reference.layouts.get(&region) {
             layout.inherit(base, region)?;
         }
         self.layouts.insert(region, layout);
@@ -377,6 +413,20 @@ impl TemplateStore {
             .filter(|(_, b)| b.themed)
             .map(|(id, _)| id.clone())
             .collect()
+    }
+    pub(crate) fn sidebar_skin(
+        &self,
+        choice: Option<&str>,
+        view: &super::SidebarView,
+    ) -> Arc<Skin> {
+        let skin = self.skin(choice);
+        if !view.groups_by_path()
+            && (Arc::ptr_eq(&skin, &official())
+                || matches!(self.workbench_choice(choice), Some("default")))
+        {
+            return classic();
+        }
+        skin
     }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
         self.workbench_choice(choice)

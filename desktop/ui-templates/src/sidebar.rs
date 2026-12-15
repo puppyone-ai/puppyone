@@ -45,6 +45,9 @@ pub enum Controls {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
+    /// One machine title with home chats and flat folder groups below it.
+    #[serde(default, skip_serializing_if = "crate::paint::is_default")]
+    pub group_by_path: bool,
     pub height_px: u8,
     pub after_title: Vec<Button>,
     pub trailing: Vec<Button>,
@@ -54,6 +57,7 @@ pub struct Header {
 impl Default for Header {
     fn default() -> Self {
         Self {
+            group_by_path: false,
             height_px: 32,
             after_title: vec![More],
             trailing: vec![NewChat],

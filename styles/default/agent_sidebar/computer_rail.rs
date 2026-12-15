@@ -18,7 +18,7 @@ pub fn view() -> Sidebar {
                         .flex_1()
                         .child(
                             machine_header()
-                                .h(px(44.))
+                                .h(px(32.))
                                 .after_title([More])
                                 .trailing([Search, NewChat]),
                         )

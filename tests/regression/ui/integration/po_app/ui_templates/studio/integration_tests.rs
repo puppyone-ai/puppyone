@@ -356,7 +356,7 @@ fn sparse_draft_rejects_build_hooks_and_linked_modules() {
 }
 
 #[test]
-fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
+fn sparse_preview_inherits_classic_instead_of_mixing_the_previous_packages() {
     use super::super::{official, presets};
     let mut store = TemplateStore {
         catalog: presets::catalog().unwrap(),
@@ -382,8 +382,14 @@ fn sparse_preview_inherits_official_instead_of_mixing_the_previous_packages() {
     store.catalog.bundles.extend(draft.bundles);
     store.author = Some(ID.into());
     store.studio.preview = true;
-    assert_eq!(store.resolve(&prefs), *builtin("computer_grid").unwrap());
-    assert_eq!(store.skin(selected), official());
+    assert_eq!(
+        store.resolve(&prefs),
+        crate::features::ui_templates::classic_grid()
+    );
+    assert_eq!(
+        store.skin(selected),
+        crate::features::ui_templates::skin::classic()
+    );
 
     // A sidebar-only draft must remain visible even if the previous
     // root omitted the sidebar. A panel-only package changes neither.
@@ -434,7 +440,7 @@ fn authoring_two_styles_keeps_trial_output_private_until_apply() {
 }
 
 #[test]
-fn blank_draft_editable_default_and_embedded_recovery_have_the_same_views() {
+fn blank_drafts_inherit_classic_geometry_and_default_matches_embedded_recovery() {
     let tmp = tempfile::tempdir().unwrap();
     let w = folder(tmp.path());
     w.create().unwrap();
@@ -448,8 +454,17 @@ fn blank_draft_editable_default_and_embedded_recovery_have_the_same_views() {
     .unwrap();
     let store = scan(w.output().parent().unwrap(), &Catalog::default());
     assert!(store.errors.is_empty(), "{:?}", store.errors);
-    let fallback = crate::features::ui_templates::official();
-    for id in ["default", ID] {
+    let default = crate::features::ui_templates::official();
+    let classic = crate::features::ui_templates::skin::classic();
+    assert_eq!(
+        default.root(Region::ComputerTile).paint.width_px(),
+        Some(36)
+    );
+    assert_eq!(
+        classic.root(Region::ComputerTile).paint.width_px(),
+        Some(32)
+    );
+    for (id, fallback) in [("default", default), (ID, classic)] {
         let style = &store.bundles[id];
         for skin in [&style.skin, &style.dark.as_ref().unwrap().1] {
             assert_eq!(skin.layouts, fallback.layouts, "{id}");

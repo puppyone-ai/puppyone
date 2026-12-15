@@ -79,16 +79,23 @@ const PANE_ACTION_STROKE: f32 = 1.4;
 /// Quiet icon size for secondary pane header controls (`22×22px` button).
 const PANE_ACTION_ICON: f32 = 13.;
 
-pub(super) const CONVERSATION_BAR_HEIGHT: f32 = 52.;
+pub(super) fn conversation_bar_height(t: &Theme) -> f32 {
+    if t.group_by_path { 52. } else { theme::HEADER }
+}
 
 /// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
 /// reads any other key as the shell), or a chat bubble for none: tinted to the
 /// exact `color` of the chat header title so logo and title share one quiet tone.
 pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement {
     match icon_key.map(LauncherIdentity::brand) {
-        Some(LauncherIdentity::Brand(runtime)) => {
-            monochrome_mark(runtime, t.dark, 16., color, t.agent()).into_any_element()
-        }
+        Some(LauncherIdentity::Brand(runtime)) => monochrome_mark(
+            runtime,
+            t.dark,
+            if t.group_by_path { 16. } else { 14. },
+            color,
+            t.agent(),
+        )
+        .into_any_element(),
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
             .with_size(px(14.))
             .stroke(1.6)
@@ -236,7 +243,7 @@ impl AgentBench {
                 bar.bg(theme::template_color(bg))
             })
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
-            .h(px(CONVERSATION_BAR_HEIGHT))
+            .h(px(conversation_bar_height(&t)))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
@@ -277,8 +284,20 @@ impl AgentBench {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .pl(px(if has_leading || compact { 0. } else { 16. }))
-                .pr(px(if has_trailing { 0. } else { 14. }))
+                .pl(px(if has_leading || compact {
+                    0.
+                } else if t.group_by_path {
+                    16.
+                } else {
+                    8.
+                }))
+                .pr(px(if has_trailing {
+                    0.
+                } else if t.group_by_path {
+                    14.
+                } else {
+                    8.
+                }))
                 .gap(px(2.))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -289,7 +308,11 @@ impl AgentBench {
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
-                    t.text
+                    if t.group_by_path {
+                        t.text
+                    } else {
+                        t.sidebar_text
+                    }
                 } else {
                     t.muted
                 };
@@ -417,7 +440,7 @@ impl AgentBench {
                         .flex_1()
                         .min_w_0()
                         .items_center()
-                        .pl(px(7.))
+                        .pl(px(if t.group_by_path { 7. } else { 4. }))
                         .child(name)
                         .children(location),
                 );

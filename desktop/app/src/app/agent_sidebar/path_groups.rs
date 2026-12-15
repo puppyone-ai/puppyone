@@ -16,6 +16,7 @@ pub(super) enum PathHeading {
     Folder {
         name: String,
         parent: Option<String>,
+        path: std::path::PathBuf,
         card: String,
     },
 }
@@ -33,6 +34,8 @@ impl AgentSidebar {
         display_index: &mut usize,
         cx: &App,
     ) -> bool {
+        let flat = self.view.groups_by_path();
+        let heading_height = SUBHEADING_HEIGHT + if flat { 8. } else { 0. };
         let matches = |card: &Card| query.is_none_or(|q| Self::card_matches(s, card, q));
         let mut push_card = |builder: &mut LayoutBuilder, card: &Card, grouped: bool| {
             let index = *display_index;
@@ -48,7 +51,13 @@ impl AgentSidebar {
                     },
                     display_index: index,
                     style,
-                    indent: if grouped { 12. } else { 0. },
+                    indent: if !flat {
+                        SPACE_BODY_INSET
+                    } else if grouped {
+                        12.
+                    } else {
+                        0.
+                    },
                     subtitle: None,
                 },
             );
@@ -59,7 +68,7 @@ impl AgentSidebar {
             else {
                 return true;
             };
-            if machine.remote_online == Some(false) {
+            if flat && machine.remote_online == Some(false) {
                 let status = crate::features::hosts::presence(
                     false,
                     host.last_seen_at.as_deref(),
@@ -107,7 +116,7 @@ impl AgentSidebar {
                 }
                 builder.push_row(
                     format!("path:{device}:{}", path.id),
-                    SUBHEADING_HEIGHT + 8.,
+                    heading_height,
                     SidebarRowKind::PathHeading(PathHeading::Remote {
                         device: device.clone(),
                         folder: path.id.clone(),
@@ -124,6 +133,11 @@ impl AgentSidebar {
                 }
             }
             return true;
+        }
+        if !flat
+            && (!machine.is_local() || s.library().spaces_of(&machine.machine).next().is_some())
+        {
+            return false;
         }
         let home = crate::platform::paths::home_dir();
         let mut folders = std::collections::BTreeMap::<_, Vec<&Card>>::new();
@@ -154,11 +168,13 @@ impl AgentSidebar {
                 loose.push(card);
             }
         }
-        if folders.is_empty() && loose.is_empty() {
+        if folders.is_empty() && (!flat || loose.is_empty()) {
             return false;
         }
-        for card in loose {
-            push_card(builder, card, false);
+        if flat {
+            for card in loose.drain(..) {
+                push_card(builder, card, false);
+            }
         }
         let mut leaves = std::collections::HashMap::new();
         for path in folders.keys() {
@@ -180,14 +196,29 @@ impl AgentSidebar {
                 .into_owned();
             builder.push_row(
                 format!("local-path:{}", cards[0].id),
-                SUBHEADING_HEIGHT + 8.,
+                heading_height,
                 SidebarRowKind::PathHeading(PathHeading::Folder {
                     name,
                     parent,
+                    path,
                     card: cards[0].id.clone(),
                 }),
             );
             for card in cards {
+                push_card(builder, card, true);
+            }
+        }
+        if !loose.is_empty() {
+            builder.push_row(
+                "local:home".into(),
+                SUBHEADING_HEIGHT,
+                SidebarRowKind::ChatsHeading {
+                    machine: Machine::Local,
+                    key: "rail-chats-local".into(),
+                    indent: SECTION_ICON_ALIGN_INSET,
+                },
+            );
+            for card in loose {
                 push_card(builder, card, true);
             }
         }
@@ -210,7 +241,9 @@ impl AgentSidebar {
                 agent,
                 ..
             } => (format!("{device}-{folder}"), label, None, *online, !agent),
-            PathHeading::Folder { name, parent, card } => (
+            PathHeading::Folder {
+                name, parent, card, ..
+            } => (
                 format!("local-{card}"),
                 name,
                 parent.as_deref(),
@@ -218,6 +251,8 @@ impl AgentSidebar {
                 false,
             ),
         };
+        let flat = self.view.groups_by_path();
+        let hover = t.hover;
         let selector = format!("agent-sidebar-path-{key}");
         let target = heading.clone();
         let generation = sessions.context().generation();
@@ -226,16 +261,39 @@ impl AgentSidebar {
             .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
-            .mt(px(8.))
+            .when(flat, |d| d.mt(px(8.)))
             .h(px(SUBHEADING_HEIGHT))
-            .px(px(8.))
+            .px(px(if flat {
+                8.
+            } else {
+                metric::SIDEBAR_ROW_CONTENT_LEFT
+            }))
             .gap(px(6.))
             .items_center()
             .rounded(px(6.))
-            .text_size(px((theme::ty().left.content - 1.).max(11.)))
-            .text_color(theme::location_ink(t))
+            .when(flat, |d| {
+                d.text_size(px((theme::ty().left.content - 1.).max(11.)))
+                    .text_color(theme::location_ink(t))
+            })
+            .when(!flat, |d| {
+                let (active, tip) = match heading {
+                    PathHeading::Remote { device, folder, .. } => (
+                        sessions.context().matches_remote(device, folder),
+                        crate::features::hosts::current(cx)
+                            .and_then(|c| c.path_hint(device, folder))
+                            .unwrap_or_else(|| name.clone()),
+                    ),
+                    PathHeading::Folder { path, .. } => (
+                        sessions.context().matches_local(path),
+                        path.display().to_string(),
+                    ),
+                };
+                d.text_size(px(theme::ty().left.meta))
+                    .text_color(if active { t.ink_secondary() } else { t.muted })
+                    .tooltip(tooltip(tip))
+            })
             .child(div().min_w_0().truncate().child(name.clone()))
-            .when_some(parent, |d, label| {
+            .when_some(parent.filter(|_| flat), |d, label| {
                 d.child(
                     div()
                         .min_w_0()
@@ -249,13 +307,18 @@ impl AgentSidebar {
                 v.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(theme::location_ink(t))
+                        .text_color(if flat {
+                            theme::location_ink(t)
+                        } else {
+                            t.muted
+                        })
                         .child(tr("hosts.paths.filesOnly")),
                 )
             })
             .when(online, |v| {
-                v.cursor(theme::clickable_cursor()).on_click(cx.listener(
-                    move |sidebar, _, window, cx| {
+                v.cursor(theme::clickable_cursor())
+                    .when(!flat, |d| d.hover(move |v| v.bg(hover)))
+                    .on_click(cx.listener(move |sidebar, _, window, cx| {
                         if !sidebar.sessions.read(cx).context().is_current(generation) {
                             return;
                         }

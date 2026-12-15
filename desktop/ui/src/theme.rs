@@ -24,15 +24,15 @@ pub fn set_scale(scale: Scale) {
 pub fn scale() -> Scale {
     SCALE.with(|s| s.get())
 }
-thread_local! {static AGENT_STAGE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
-/// The ADE View's shell is showing: its own type table applies.
-pub fn set_agent_stage(enabled: bool) {
-    AGENT_STAGE.with(|s| s.set(enabled));
+thread_local! {static COMPACT_AGENT_TYPE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+/// Traditional Agent layouts use their own compact type table.
+pub fn set_compact_agent_type(enabled: bool) {
+    COMPACT_AGENT_TYPE.with(|s| s.set(enabled));
 }
 /// Active type/geometry table for the user's text-size preset (and the ADE
 /// View's, while it shows).
 pub fn ty() -> &'static Metrics {
-    if AGENT_STAGE.with(|s| s.get()) {
+    if COMPACT_AGENT_TYPE.with(|s| s.get()) {
         scale().agent_metrics()
     } else {
         scale().metrics()
@@ -917,6 +917,8 @@ pub struct Theme {
     /// Active outer shell places the Agent stage on the primary main canvas
     /// (`WorkspaceView::Agent`) rather than inside the right auxiliary rail.
     pub agent_stage: bool,
+    /// The resolved machine header requests home conversations and flat folders.
+    pub group_by_path: bool,
     // Surfaces.
     pub header: Rgba,
     pub sidebar: Rgba,
@@ -1511,6 +1513,7 @@ impl Theme {
         Self {
             dark,
             agent_stage: false,
+            group_by_path: false,
             header,
             sidebar,
             agent_sidebar: c(s.agent_sidebar),
@@ -1706,8 +1709,8 @@ pub mod document_page {
 }
 pub mod pane {
     pub use po_contracts::ui_preferences::pane::{
-        DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH,
-        MIN_RIGHT_SIDEBAR_WIDTH,
+        DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH,
+        MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;

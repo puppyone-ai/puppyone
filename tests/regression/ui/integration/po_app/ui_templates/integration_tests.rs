@@ -27,6 +27,7 @@ fn sparse_override_is_scoped_to_its_official_view_and_round_trips_preferences() 
     let mut state: Preferences = serde_json::from_slice(&saved).unwrap();
     let snapshot = store.resolve(&state);
     assert_eq!(snapshot.machine_header.as_ref().unwrap().height_px, 40);
+    assert!(!snapshot.groups_by_path());
     assert_eq!(snapshot.layout, builtin("computer_grid").unwrap().layout);
     state.experimental.left_sidebar_template = Some(("roomy".into(), "tree".into()));
     assert_eq!(store.resolve(&state), *builtin("tree").unwrap());
@@ -37,10 +38,7 @@ fn sparse_override_is_scoped_to_its_official_view_and_round_trips_preferences() 
     assert_eq!(retained.packages["roomy"]["computer_grid"], snapshot);
     fs::write(&file, "{}").unwrap();
     let reset = scan(root.path(), &retained).unwrap();
-    assert_eq!(
-        reset.packages["roomy"]["computer_grid"],
-        *builtin("computer_grid").unwrap()
-    );
+    assert_eq!(reset.packages["roomy"]["computer_grid"], classic_grid());
 }
 
 #[test]
@@ -107,10 +105,7 @@ fn a_broken_second_view_cannot_publish_a_partial_package() {
     let repaired = revision.refresh(root.path(), &failed).unwrap().unwrap();
     assert!(repaired.errors.is_empty());
     assert_eq!(repaired.packages["roomy"].len(), 2);
-    assert_eq!(
-        repaired.packages["roomy"]["computer_grid"],
-        *builtin("computer_grid").unwrap()
-    );
+    assert_eq!(repaired.packages["roomy"]["computer_grid"], classic_grid());
 }
 
 #[cfg(unix)]
@@ -379,7 +374,7 @@ fn nested_drawer_art_reloads_atomically_without_replacing_other_regions() {
         |rev: &mut watch::Revision, c: &Catalog| rev.refresh(root.path(), c).unwrap().unwrap();
     let good = reload(&mut rev, &Catalog::default());
     let skin = good.bundles["part"].skin.clone();
-    for (&r, l) in &official().layouts {
+    for (&r, l) in &skin::classic().layouts {
         if r != Region::Screen {
             assert_eq!(skin.layout(r), l);
         }
@@ -428,7 +423,7 @@ fn nested_drawer_document_only_pack_leaves_chat_and_preview_controls_alone() {
     assert!(skin.reading_style().table_text.is_some());
     assert_eq!(skin.reading_style().size, Some(17));
     assert_eq!(skin.reading_style().line_height, Some(29));
-    for (&region, layout) in &official().layouts {
+    for (&region, layout) in &skin::classic().layouts {
         if region != key {
             assert_eq!(skin.layout(region), layout);
         }

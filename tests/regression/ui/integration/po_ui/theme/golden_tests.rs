@@ -34,6 +34,7 @@ fn fields(t: &Theme) -> Map<String, Value> {
     let Theme {
         dark: _,
         agent_stage: _,
+        group_by_path: _,
         header,
         sidebar,
         agent_sidebar,

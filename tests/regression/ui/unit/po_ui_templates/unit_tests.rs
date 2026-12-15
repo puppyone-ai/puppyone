@@ -16,6 +16,25 @@ fn grid() -> View {
 }
 
 #[test]
+fn machine_path_groups_are_opt_in_for_existing_sidebar_packages() {
+    let classic = serde_json::to_value(grid()).unwrap();
+    assert!(classic["machine_header"].get("group_by_path").is_none());
+    let view: View = serde_json::from_value(classic).unwrap();
+    assert!(!view.machine_header.unwrap().group_by_path);
+
+    let grouped = sidebar()
+        .child(computer_grid())
+        .child(machine_header().group_by_path())
+        .child(search_box())
+        .child(chat_list(SelectedMachine, SingleLine).flex_1())
+        .child(account_footer())
+        .export()
+        .unwrap();
+    let view: View = serde_json::from_value(serde_json::to_value(grouped).unwrap()).unwrap();
+    assert!(view.machine_header.unwrap().group_by_path);
+}
+
+#[test]
 fn public_sdk_round_trips_and_merges_only_requested_fields() {
     let official = grid();
     let bytes = serde_json::to_vec(&official).unwrap();

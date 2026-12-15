@@ -65,7 +65,7 @@ impl AgentBench {
             if panes {
                 let content_size = (
                     width,
-                    (height - super::pane::CONVERSATION_BAR_HEIGHT).max(0.),
+                    (height - super::pane::conversation_bar_height(&t)).max(0.),
                 );
                 self.render_pane_bar(
                     id,
