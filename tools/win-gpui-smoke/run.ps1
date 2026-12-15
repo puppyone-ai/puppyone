@@ -147,6 +147,8 @@ $prefs = @"
 
 $errLog = Join-Path $tmpRoot 'stderr.log'
 $outLog = Join-Path $tmpRoot 'stdout.log'
+$prevIsolated = $env:PUPPYONE_ISOLATED_HOST
+$env:PUPPYONE_ISOLATED_HOST = "1"
 $prevDataDir = $env:PUPPYONE_RUST_DATA_DIR
 $env:PUPPYONE_RUST_DATA_DIR = $dataDir
 
@@ -194,5 +196,6 @@ try {
   throw
 } finally {
   $env:PUPPYONE_RUST_DATA_DIR = $prevDataDir
+    $env:PUPPYONE_ISOLATED_HOST = $prevIsolated
   Remove-Item -Recurse -Force $tmpRoot -ErrorAction SilentlyContinue
 }

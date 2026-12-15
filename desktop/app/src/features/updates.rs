@@ -455,7 +455,7 @@ impl Updates {
         if matches!(self.state.status, Status::Downloaded | Status::Installing)
             && let Some(installer) = &mut self.installer
         {
-            crate::features::hosts::stop_host_for_update(&self.data_dir);
+            crate::features::hosts::stop_host_for_update(&crate::platform::paths::host_data_dir());
             installer.install_on_exit(self.restart_requested);
         }
     }

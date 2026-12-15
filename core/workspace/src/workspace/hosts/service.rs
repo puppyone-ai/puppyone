@@ -172,6 +172,7 @@ pub struct HostService {
     authority: super::access::AgentAuthority,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
+    instance_id: uuid::Uuid,
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
     serial: Mutex<()>,
@@ -238,6 +239,7 @@ impl HostService {
                 })
             }),
             person: Mutex::new(None),
+            instance_id: uuid::Uuid::new_v4(),
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
@@ -383,7 +385,8 @@ impl HostService {
                     host.forget_revoked(owner);
                 }
             },
-        );
+        )
+        .with_instance(self.instance_id);
         Arc::new(Services {
             deployment: deployment.to_owned(),
             identity,
@@ -528,6 +531,8 @@ impl HostService {
             last_access,
         } = connection;
         let mut status = json!({
+            "hostProtocol": super::control::HOST_PROTOCOL,
+            "instanceId": self.instance_id,
             "state": state.as_str(), "deviceId": device, "activeRequests": 0, "watching": 0,
             "tunnels": tunnels, "lastAccessAt": last_access,
             "running": services
@@ -571,18 +576,66 @@ impl HostService {
         let services = self.services()?;
         let (person, session) = self.session(&services)?;
         let name: String = name.chars().take(120).collect();
-        services
+        let request = |body| {
+            let reply = person.register_device(&session, body)?;
+            reply["device_id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "Device registration returned an invalid ID.".to_owned())
+        };
+        let label = Some((name.clone(), platform.to_owned()));
+        let owner = services
             .identity
-            .register_for(&session.user_id, explicit, |public_key| {
-                let reply = person.register_device(
-                    &session,
-                    json!({"public_key": public_key, "name": name, "platform": platform}),
-                )?;
+            .register_named(&session.user_id, explicit, label, |key| {
+                request(json!({"public_key":key, "name":name, "platform":platform}))
+            })?;
+        // A failed metadata refresh must not break existing machines on an
+        // older Cloud. A pending key change, however, must finish first.
+        if services
+            .identity
+            .refresh(&owner, &name, platform, false, request)?
+        {
+            self.disconnect(&services);
+        }
+        Ok(owner)
+    }
+
+    /// Explicit local action. Never rotate on a timeout, login, or profile change.
+    fn rotate_device_key(&self, device: &str) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let (person, session) = self.session(&services)?;
+        let owner = services
+            .presence
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|o| o.account_id == session.user_id && o.device_id == device)
+            .ok_or("Sign in on this computer before changing its key.")?;
+        let name = crate::platform::environment::hostname();
+        let name: String = if name.trim().is_empty() {
+            "PuppyOne".into()
+        } else {
+            name.chars().take(120).collect()
+        };
+        let result = services
+            .identity
+            .refresh(&owner, &name, platform(), true, |body| {
+                let reply = person.register_device(&session, body)?;
                 reply["device_id"]
                     .as_str()
                     .map(str::to_owned)
-                    .ok_or_else(|| "Device registration returned an invalid ID.".into())
-            })
+                    .ok_or("Missing device ID.".into())
+            });
+        // Even an ambiguous reply may have fenced the old SSH key. Drop the
+        // old tunnels and force presence to recover the staged transition.
+        self.disconnect(&services);
+        if result.is_ok() && person.session().as_ref() == Some(&session) {
+            *services.presence.lock().unwrap() = Some(owner);
+            self.connect_active(&services);
+        }
+        self.emit("status", self.status_value(false));
+        result.map(|_| json!({"deviceId":device}))
     }
     /// Authenticate the personal desktop independently of its shared paths.
     /// The App's API broker and the lease each prove their own identity.
@@ -911,7 +964,10 @@ impl HostService {
         match method {
             "configure" => self.configure(&text("apiBase")),
             "status" => Ok(self.status()),
-            "ensurePresence" => self.ensure_presence(&text("accountId"), &text("generation"), &text("name")),
+            "ensurePresence" => {
+                self.ensure_presence(&text("accountId"), &text("generation"), &text("name"))
+            }
+            "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
             "registryList" => {

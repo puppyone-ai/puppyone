@@ -31,6 +31,7 @@ def isolated_test_environment(overrides=None):
     """
     env = dict(os.environ)
     env.update(overrides or {})
+    env['PUPPYONE_ISOLATED_HOST'] = '1'
     if overrides is not None and 'PUPPYONE_RUST_DATA_DIR' in overrides:
         yield env
     else:

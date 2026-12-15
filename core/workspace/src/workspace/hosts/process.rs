@@ -23,6 +23,33 @@ pub fn state_dir(app_data: &Path) -> PathBuf {
     app_data.join("host-service")
 }
 
+/// The OS releases this lock on exit, including after a crash. Keep the
+/// handle alive through socket cleanup. A concurrent launcher simply attaches.
+pub fn claim_host(root: &Path) -> std::io::Result<Option<std::fs::File>> {
+    claim(&state_dir(root), "host-process.lock")
+}
+
+/// Only the elected signed-in desktop publishes engine observations.
+/// Standby clients can take over when it quits or signs out.
+pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+    claim(dir, "status-reporter.lock")
+}
+
+fn claim(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
+    crate::platform::fs::create_private_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 /// Where device keys live on this computer.
 pub fn keys() -> Keys {
     Arc::new(|| Box::new(super::identity::Keychain) as Box<dyn KeyStore>)

@@ -77,7 +77,7 @@ impl Channel1Connector for LocalSocketTransport {
         Box::pin(async move {
             let (client, welcome) = connect_local_socket_with_welcome(&dir, &folder_id).await?;
             if let Some(expected_version) = expected.as_deref()
-                && welcome.host_version.trim() != expected_version.trim()
+                && !welcome.compatible(expected_version)
             {
                 return Err(SessionPortError::unavailable(
                     "PuppyOne Host is updating to match this App build. Try again in a moment.",

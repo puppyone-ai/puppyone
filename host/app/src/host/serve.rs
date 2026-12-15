@@ -75,6 +75,16 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
 }
 
 fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
+    // Elect the sole process before opening records, the Agent engine, IPC
+    // or the relay. A failed socket probe alone cannot arbitrate two starts.
+    let _owner = match crate::workspace::hosts::process::claim_host(&config.data_dir) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return 0,
+        Err(error) => {
+            po_platform::diagnosticln!("Cannot lock the Host state: {error}");
+            return 1;
+        }
+    };
     let keys = match config.keys {
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),

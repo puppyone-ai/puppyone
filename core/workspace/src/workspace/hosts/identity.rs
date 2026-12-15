@@ -78,6 +78,18 @@ struct Record {
     /// and the Host must wait for an explicit share before replacing it.
     #[serde(default)]
     removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<(String, String)>,
+    // Only public metadata. A retry after a crash must use the very same
+    // successor, even if the Cloud committed before we received a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<Successor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Successor {
+    public_key: String,
+    key_item: String,
 }
 /// A registered identity: whose, and which device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +115,7 @@ impl DeviceIdentity {
         Self {
             file,
             keys,
-            deployment: deployment.to_owned(),
+            deployment: deployment.trim_end_matches('/').to_owned(),
             serial: Mutex::new(()),
         }
     }
@@ -111,7 +123,7 @@ impl DeviceIdentity {
     /// the identity file itself is atomically replaced on each update.
     fn writer(&self) -> Result<std::fs::File, String> {
         if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            crate::platform::fs::create_private_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -176,6 +188,16 @@ impl DeviceIdentity {
         explicit: bool,
         register: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Owner, String> {
+        self.register_named(account, explicit, None, register)
+    }
+
+    pub(super) fn register_named(
+        &self,
+        account: &str,
+        explicit: bool,
+        label: Option<(String, String)>,
+        register: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<Owner, String> {
         let _serial = self.serial.lock().unwrap();
         if !uuid(account) {
             return Err("Sign in before registering a device.".into());
@@ -210,6 +232,8 @@ impl DeviceIdentity {
                     key_item: item,
                     device_id: None,
                     removed: false,
+                    label: None,
+                    pending: None,
                 });
                 self.save(&records)?;
                 records.len() - 1
@@ -226,6 +250,7 @@ impl DeviceIdentity {
             return Err("Device registration returned an invalid ID.".into());
         }
         records[index].device_id = Some(device.to_lowercase());
+        records[index].label = label;
         self.save(&records)?;
         Ok(Owner {
             account_id: account.to_owned(),
@@ -284,6 +309,8 @@ impl DeviceIdentity {
                     key_item: item,
                     device_id: None,
                     removed: false,
+                    label: None,
+                    pending: None,
                 });
                 self.save(&records)?;
                 records.len() - 1
@@ -313,10 +340,14 @@ impl DeviceIdentity {
                 && r.device_id.as_deref() == Some(owner.device_id.as_str())
         }) else { return false };
         let item = std::mem::take(&mut record.key_item);
+        let pending = record.pending.take();
         record.public_key.clear();
         record.device_id = None;
         record.removed = true;
         let saved = self.save(&records).is_ok();
+        if let Some(next) = pending {
+            let _ = self.keys.delete(&next.key_item);
+        }
         let _ = self.keys.delete(&item);
         saved
     }
@@ -331,9 +362,13 @@ impl DeviceIdentity {
                     && r.device_id.as_deref() == Some(owner.device_id.as_str())
             })
             .ok_or("This device is not registered.")?;
+        self.read_key(&record.key_item, &record.public_key)
+    }
+
+    fn read_key(&self, item: &str, public: &str) -> Result<PrivateKey, String> {
         let mut stored = self
             .keys
-            .get(&record.key_item)?
+            .get(item)?
             .ok_or("This device's key is missing.")?;
         let seed = STANDARD.decode(&stored).map_err(|_| "Invalid device key.");
         stored.zeroize();
@@ -344,14 +379,17 @@ impl DeviceIdentity {
             .map_err(|_| "Invalid device key.")?;
         seed.zeroize();
         let pair = Ed25519Keypair::from_seed(&bytes);
-        if STANDARD.encode(pair.public.0) != record.public_key {
+        if STANDARD.encode(pair.public.0) != public {
             return Err("This device's key does not match its registration.".into());
         }
         Ok(PrivateKey::from(pair))
     }
     /// `signForDevice`: the device key's raw Ed25519 signature, base64.
     pub fn sign(&self, owner: &Owner, payload: &str) -> Result<String, String> {
-        let key = self.key(owner)?;
+        Self::signature(&self.key(owner)?, payload)
+    }
+
+    fn signature(key: &PrivateKey, payload: &str) -> Result<String, String> {
         let KeypairData::Ed25519(pair) = key.key_data() else {
             return Err("Unsupported device key.".into());
         };
@@ -360,6 +398,98 @@ impl DeviceIdentity {
             .map_err(|e| e.to_string())?;
         Ok(STANDARD.encode(signature.as_bytes()))
     }
+    /// Re-pair without replacing the Machine. Never issue a new registration
+    /// on a missing signing key or an unverified acknowledgement.
+    pub(super) fn refresh(
+        &self,
+        owner: &Owner,
+        name: &str,
+        platform: &str,
+        rotate: bool,
+        request: impl FnOnce(serde_json::Value) -> Result<String, String>,
+    ) -> Result<bool, String> {
+        let _serial = self.serial.lock().unwrap();
+        let _writer = self.writer()?;
+        let mut records = self.load()?;
+        let i = records
+            .iter()
+            .position(|r| {
+                !r.removed
+                    && r.deployment == self.deployment
+                    && r.account_id == owner.account_id
+                    && r.device_id.as_ref() == Some(&owner.device_id)
+            })
+            .ok_or("This computer is no longer registered.")?;
+        let label = Some((name.to_owned(), platform.to_owned()));
+        if !rotate && records[i].pending.is_none() && records[i].label == label {
+            return Ok(false);
+        }
+        let current = self.key(owner)?;
+        if rotate && records[i].pending.is_none() {
+            let next = new_key();
+            let KeypairData::Ed25519(pair) = next.key_data() else {
+                return Err("Unsupported device key.".into());
+            };
+            let item = format!(
+                "{}|{}|{}",
+                self.deployment,
+                owner.account_id,
+                uuid::Uuid::new_v4()
+            );
+            let mut seed = STANDARD.encode(pair.private.to_bytes());
+            let stored = self.keys.put(&item, seed.as_bytes());
+            seed.zeroize();
+            stored?;
+            records[i].pending = Some(Successor {
+                public_key: STANDARD.encode(pair.public.0),
+                key_item: item.clone(),
+            });
+            if let Err(error) = self.save(&records) {
+                let _ = self.keys.delete(&item);
+                return Err(error);
+            }
+        }
+        let record = &records[i];
+        let (public, next) = match &record.pending {
+            Some(next) => (
+                &next.public_key,
+                self.read_key(&next.key_item, &next.public_key)?,
+            ),
+            None => (&record.public_key, current.clone()),
+        };
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Check this computer's clock.")?
+            .as_secs();
+        let payload = format!(
+            "puppyone-machine-v1\n{}\n{}\n{}\n{public}\n{platform}\n{timestamp}\n{name}",
+            owner.account_id, owner.device_id, record.public_key
+        );
+        let response = request(serde_json::json!({
+            "public_key": public, "name": name, "platform": platform,
+            "refresh": {"device_id": owner.device_id, "previous_key":record.public_key,
+                "timestamp":timestamp, "signature":Self::signature(&current, &payload)?,
+                "successor_signature":Self::signature(&next, &payload)?}
+        }));
+        if response.is_err() && record.pending.is_none() {
+            return Ok(false);
+        }
+        let id = response?;
+        if !owner.device_id.eq_ignore_ascii_case(&id) {
+            return Err("Machine identity changed during registration.".into());
+        }
+        let old = records[i].pending.take().map(|next| {
+            records[i].public_key = next.public_key;
+            std::mem::replace(&mut records[i].key_item, next.key_item)
+        });
+        records[i].label = label;
+        self.save(&records)?;
+        if let Some(item) = &old {
+            let _ = self.keys.delete(item);
+        }
+        Ok(old.is_some())
+    }
+
     /// Signs HTTP/WebSocket caller-identity headers proving this computer is an
     /// active, non-revoked device of `owner.account_id`. Matches the backend
     /// `connection_auth.caller_request_message` format verbatim.

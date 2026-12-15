@@ -221,6 +221,12 @@ impl Connector {
             power: tokio::sync::watch::channel(Power::default()).0,
         }))
     }
+    pub(super) fn with_instance(mut self, boot_id: uuid::Uuid) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("unpublished connector")
+            .hello["boot_id"] = json!(boot_id);
+        self
+    }
     /// Tests: a faster beat, silence and first retry.
     #[cfg(test)]
     fn timed(mut self, timing: Timing) -> Self {

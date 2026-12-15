@@ -49,6 +49,21 @@ const PROBE_HELLO_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct LocalWelcome {
     pub protocol_version: u32,
     pub host_version: String,
+    pub host_protocol: Option<u64>,
+}
+
+impl LocalWelcome {
+    /// The shared service contract is independent of the UI release number.
+    /// Pre-contract releases remain usable only by their exact build.
+    pub fn compatible(&self, expected: &str) -> bool {
+        match self.host_protocol {
+            Some(version) => {
+                version == super::super::control::HOST_PROTOCOL
+                    && self.protocol_version == AGENT_SESSION_PROTOCOL_VERSION
+            }
+            None => !expected.trim().is_empty() && self.host_version.trim() == expected.trim(),
+        }
+    }
 }
 
 /// Local Channel 1 socket and token paths inside `dir`.
@@ -254,6 +269,7 @@ impl LocalChannel1Server {
                         "type": "welcome",
                         "protocolVersion": AGENT_SESSION_PROTOCOL_VERSION,
                         "hostVersion": host_version.as_str(),
+                        "hostProtocol": super::super::control::HOST_PROTOCOL,
                     }))
                     .unwrap_or_else(|_| {
                         format!(
@@ -414,6 +430,7 @@ async fn connect_local_socket_with_timeouts(
     match reply["type"].as_str() {
         Some("welcome") => {
             let welcome = LocalWelcome {
+                host_protocol: reply.get("hostProtocol").map(|v| v.as_u64().unwrap_or(0)),
                 protocol_version: reply["protocolVersion"]
                     .as_u64()
                     .and_then(|v| u32::try_from(v).ok())

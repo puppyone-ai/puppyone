@@ -1,14 +1,25 @@
 //! The engine lives in the Host: a window never runs one outside tests and
-//! captures, and a Host of another build is replaced.
+//! captures. Compatible builds share the Host.
 use super::*;
 use core::prelude::v1::test;
 
 #[test]
-fn only_a_host_of_this_build_serves_the_apps_windows() {
-    assert!(same_build("0.6.0", "0.6.0"));
-    assert!(same_build("0.6.0\n", "0.6.0"));
-    assert!(!same_build("0.5.9", "0.6.0"));
-    assert!(!same_build("", "0.6.0"));
+fn shared_protocol_and_legacy_versions_are_checked_separately() {
+    use crate::workspace::hosts::{
+        agent_session::{local_socket::LocalWelcome, protocol::AGENT_SESSION_PROTOCOL_VERSION},
+        control::HOST_PROTOCOL,
+    };
+    let mut hello = LocalWelcome {
+        protocol_version: AGENT_SESSION_PROTOCOL_VERSION,
+        host_version: "0.6.0".to_owned(),
+        host_protocol: None,
+    };
+    assert!(hello.compatible("0.6.0"));
+    assert!(!hello.compatible("0.7.0"));
+    hello.host_protocol = Some(HOST_PROTOCOL);
+    assert!(hello.compatible("0.7.0"));
+    hello.host_protocol = Some(HOST_PROTOCOL + 1);
+    assert!(!hello.compatible("0.6.0"));
 }
 
 #[test]
@@ -26,11 +37,9 @@ fn there_is_no_switch_back_to_a_windows_own_engine() {
     assert!(chats.contains("connect_host_window"));
 }
 
-/// A window reaches only a Host of the App's own build. With none, or
-/// another build's, it is told to try again and the App starts (or
-/// replaces) the Host.
+/// Two UI releases attach to the same live engine.
 #[test]
-fn a_window_reaches_only_a_host_of_this_build() {
+fn different_builds_share_a_compatible_host() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let mut started = 0;
@@ -58,8 +67,8 @@ fn a_window_reaches_only_a_host_of_this_build() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert_eq!(endpoint.host_version, "0.6.0");
-    assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_err());
-    assert_eq!(started, 2);
+    assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_ok());
+    assert_eq!(started, 1);
 
     let dir = crate::workspace::hosts::process::state_dir(&data_dir);
     let app = loop {

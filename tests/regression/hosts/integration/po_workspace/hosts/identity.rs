@@ -135,3 +135,64 @@ fn simultaneous_desktop_and_host_registration_share_one_identity_and_revocation(
         OTHER
     );
 }
+
+#[test]
+fn lost_rotation_reply_reuses_the_verified_successor_and_keeps_the_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = DeviceIdentity::new(
+        dir.path().join("device.json"),
+        Box::new(MemoryKeys::default()),
+        "api",
+    );
+    let owner = id.register(ACCOUNT, |_| Ok(DEVICE.into())).unwrap();
+    let first = id.sign(&owner, "test").unwrap();
+    let mut requested = None;
+    assert!(
+        id.refresh(&owner, "CNM", "win32", true, |body| {
+            let p = &body["refresh"];
+            let previous = p["previous_key"].as_str().unwrap();
+            let next = body["public_key"].as_str().unwrap();
+            assert_ne!(previous, next);
+            let data = format!(
+                "puppyone-machine-v1\n{ACCOUNT}\n{DEVICE}\n{previous}\n{next}\nwin32\n{}\nCNM",
+                p["timestamp"]
+            );
+            for (public, signature) in [(previous, "signature"), (next, "successor_signature")] {
+                let bytes = STANDARD.decode(public).unwrap().try_into().unwrap();
+                let key = russh::keys::ssh_key::public::Ed25519PublicKey(bytes);
+                let sig = russh::keys::ssh_key::Signature::new(
+                    russh::keys::ssh_key::Algorithm::Ed25519,
+                    STANDARD.decode(p[signature].as_str().unwrap()).unwrap(),
+                )
+                .unwrap();
+                assert!(key.verify(data.as_bytes(), &sig).is_ok());
+            }
+            requested = Some(next.to_owned());
+            Err("reply lost".into())
+        })
+        .is_err()
+    );
+    assert_eq!(id.sign(&owner, "test").unwrap(), first);
+    assert!(
+        id.refresh(&owner, "CNM", "win32", false, |_| Ok(ACCOUNT.into()))
+            .is_err()
+    );
+    assert!(
+        id.refresh(&owner, "CNM", "win32", false, |body| {
+            assert_eq!(body["public_key"].as_str(), requested.as_deref());
+            Ok(DEVICE.into())
+        })
+        .unwrap()
+    );
+    assert_ne!(id.sign(&owner, "test").unwrap(), first);
+    assert_eq!(id.existing_for(ACCOUNT), Some(owner.clone()));
+    assert!(
+        !id.refresh(&owner, "CNM", "win32", false, |_| panic!("already current"))
+            .unwrap()
+    );
+    assert!(id.forget(&owner));
+    assert!(
+        id.refresh(&owner, "CNM", "win32", true, |_| panic!("removed"))
+            .is_err()
+    );
+}

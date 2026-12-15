@@ -284,3 +284,25 @@ fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
         assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
     });
 }
+
+#[test]
+fn relay_epochs_belong_to_one_machine_and_unknown_transports_fail_closed() {
+    let machine = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    let boot = uuid::Uuid::new_v4();
+    let snapshot = |kind: &str| {
+        serde_json::json!({"devices":[
+            {"id":machine,"name":"CNM","online":true,"state":"active",
+             "routes":[{"kind":kind,"instance_id":boot,"epoch":uuid::Uuid::new_v4()}]},
+            {"id":other,"name":"CNM","online":false,"state":"active","routes":[]}
+        ]})
+    };
+    let a = parse_catalog(&snapshot("relay")).unwrap();
+    let b = parse_catalog(&snapshot("relay")).unwrap();
+    assert_eq!(a.len(), 2);
+    assert_eq!(a[0].id, b[0].id);
+    assert!(a[0].online);
+    assert!(!a[1].online);
+    assert_ne!(a[0].routes, b[0].routes);
+    assert!(!parse_catalog(&snapshot("unknown")).unwrap()[0].online);
+}

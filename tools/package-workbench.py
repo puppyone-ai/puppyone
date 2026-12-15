@@ -76,7 +76,7 @@ def package(path, name, identifier, environment=None):
 if kit_root:
     package(app, args.kit_preview_name, f'local.puppyone.{kit_slug}', {
         'PUPPYONE_WORKSPACE': str(kit_root), 'PUPPYONE_FILE': 'note.md',
-        'PUPPYONE_RUST_DATA_DIR': str(kit_root / '.puppyone-data'),
+        'PUPPYONE_ISOLATED_HOST': '1', 'PUPPYONE_RUST_DATA_DIR': str(kit_root / '.puppyone-data'),
     })
 else:
     package(app, 'PuppyOne GPUI Workbench', 'local.puppyone.gpui-workbench')
@@ -84,13 +84,13 @@ if qa_root:
     package(Path('/private/tmp/PuppyOneWorkbenchQA.app'), 'PuppyOne Workbench QA',
             'local.puppyone.workbench-qa', {
                 'PUPPYONE_WORKSPACE': str(qa_root), 'PUPPYONE_RIGHT': '1',
-                'PUPPYONE_RUST_DATA_DIR': str(qa_root / '.puppyone-data'),
+                'PUPPYONE_ISOLATED_HOST': '1', 'PUPPYONE_RUST_DATA_DIR': str(qa_root / '.puppyone-data'),
             })
 preview = root / 'artifacts/PuppyOne Continuous Editor Preview.app'
 if preview_root:
     package(preview, 'PuppyOne Continuous Editor Preview', 'local.puppyone.continuous-editor-preview', {
         'PUPPYONE_WORKSPACE': str(preview_root),
-        'PUPPYONE_RUST_DATA_DIR': str(preview_root / '.puppyone-data'),
+        'PUPPYONE_ISOLATED_HOST': '1', 'PUPPYONE_RUST_DATA_DIR': str(preview_root / '.puppyone-data'),
     })
 expected = {'puppyone-native', 'pty', 'codex', 'claude', 'cursor', 'pi',
             'handshake-codex', 'handshake-claude', 'handshake-cursor', 'handshake-pi'}
