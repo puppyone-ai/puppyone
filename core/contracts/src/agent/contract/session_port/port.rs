@@ -474,6 +474,9 @@ pub fn project_durable_runs(
             "turnId": run.id,
             "itemId": null,
             "role": "user",
+            // Host history projects the original command as request_id, not
+            // turnId. Keep both identities through the display projection.
+            "submissionId": run.request_id.starts_with("host-run-").then_some(&run.request_id),
             "text": run.prompt,
             "streaming": false,
             "deliveryStatus": "accepted",
