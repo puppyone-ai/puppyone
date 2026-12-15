@@ -12,7 +12,8 @@ impl AgentSidebar {
     ) {
         self.customizing = None;
         self.menu = None;
-        let Some(host) = crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+        let Some(host) = crate::features::hosts::current(cx)
+            .and_then(|c| c.other_device(device).filter(|d| c.reachable(d, cx)))
         else {
             return;
         };
@@ -35,21 +36,6 @@ impl AgentSidebar {
         }
     }
 
-    pub(super) fn remote_project_title(
-        &self,
-        machine: &model::MachineDescriptor,
-        cx: &App,
-    ) -> SharedString {
-        if let Machine::Remote(device) = &machine.machine
-            && let Some(folder) = self.sessions.read(cx).selected_remote_folder(device)
-            && let Some((_, name)) = crate::features::hosts::current(cx)
-                .and_then(|catalog| catalog.remote_folder_for(device, Some(&folder)))
-        {
-            return format!("{} · {name}", machine.display_name).into();
-        }
-        machine.display_name.clone()
-    }
-
     pub(super) fn project_menu(
         &self,
         mut menu: Menu,
@@ -59,7 +45,7 @@ impl AgentSidebar {
     ) -> Option<Menu> {
         let authority = crate::app::cloud_authority::account_key(cx)?;
         let catalog = crate::features::hosts::current(cx)?;
-        let host = catalog.other_device(device)?;
+        let host = catalog.other_device(device).filter(|d| catalog.reachable(d, cx))?;
         let generation = sessions.context().generation();
         let selected = sessions.selected_remote_folder(device);
         let mut projects: Vec<_> = host.readable_projects().collect();
@@ -83,7 +69,7 @@ impl AgentSidebar {
                 tr("hosts.catalog.readOnly")
             };
             menu = menu.item(
-                MenuItem::new(project.name.clone())
+                MenuItem::new(host.path_label(project))
                     .selector(format!("agent-sidebar-project-{device}-{folder}"))
                     .product_icon(ProductIcon::Folder)
                     .detail(access)

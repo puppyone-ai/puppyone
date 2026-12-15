@@ -254,6 +254,29 @@ fn check(here: usize, cx: &mut TestAppContext) {
             );
         });
     };
+    const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
+    const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if here == 0 {
+        click(cx, "launcher-folder");
+        assert!(cx.debug_bounds("place-path-aaaa0000-0000-4111-8111-000000000001-bbbb0000-0000-4111-8111-000000000001").is_none());
+        assert!(cx.debug_bounds("place-path-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003").is_none());
+        click(
+            cx,
+            "place-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+        );
+        view.read_with(cx, |s, cx| {
+            assert!(s.active_context(cx).machine().is_local())
+        });
+        click(
+            cx,
+            "place-path-aaaa0000-0000-4111-8111-000000000002-bbbb0000-0000-4111-8111-000000000002",
+        );
+        verify(1, PROJECTS[1], cx);
+        view.read_with(cx, |s, cx| {
+            assert!(s.agent.sessions.read(cx).chat_visible(cx))
+        });
+        click(cx, "agent-sidebar-grid-machine-local");
+    }
     for i in (0..3).filter(|i| *i != here) {
         let device = DEVICES[i];
         let folder = PROJECTS[i];
@@ -274,11 +297,10 @@ fn check(here: usize, cx: &mut TestAppContext) {
             view.read_with(cx, |s, cx| {
                 assert!(!s.agent.sessions.read(cx).chat_visible(cx))
             });
-            click(cx, TILE[i]);
-            click(
-                cx,
-                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003",
-            );
+            assert!(cx.debug_bounds(NOTES_ROW).is_some());
+            assert!(cx.debug_bounds(PRODUCT_ROW).is_some());
+            assert!(cx.debug_bounds("agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003").is_none());
+            click(cx, PRODUCT_ROW);
         }
         verify(i, folder, cx);
         let chosen = view.read_with(cx, |s, cx| {
@@ -290,6 +312,28 @@ fn check(here: usize, cx: &mut TestAppContext) {
             session.remote_folder.clone().unwrap()
         });
         assert_eq!(chosen, folder);
+        view.read_with(cx, |s, cx| {
+            let badge = s.sidebar.read(cx).active_computer_badge(None, false, cx);
+            assert!(
+                badge.location.0.ends_with(" / product"),
+                "{:?}",
+                badge.location
+            );
+        });
+        assert!(hosts.display_path(DEVICES[here], folder).is_none());
+        let shared = hosts
+            .display_path(device, folder)
+            .expect("authorized root hint");
+        assert!(shared.ends_with(folder), "{shared}");
+        if i == 2 {
+            click(cx, NOTES_ROW);
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+            click(cx, PRODUCT_ROW);
+            verify(i, folder, cx);
+        }
         let run = runtime().block_on(async {
             hosts
                 .agent_session(&chosen)

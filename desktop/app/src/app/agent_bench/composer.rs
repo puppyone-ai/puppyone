@@ -28,6 +28,7 @@ impl AgentBenchLauncher {
         chats: bool,
         terminals: bool,
         cloud_project: Option<&str>,
+        root: Option<&std::path::Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -37,14 +38,15 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
 
         let input = self.ensure_page_input(slot, group, tab, window, cx);
-        // A cloud CLI that is still getting ready never locks the composer: a
-        // sent message waits and goes out once it is signed in. The prompt
-        // names whichever Agent is chosen on this computer.
-        if cloud {
-            let placeholder = launcher_placeholder(active);
-            if input.read(cx).placeholder() != placeholder {
-                input.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
-            }
+        let placeholder = if cloud {
+            launcher_placeholder(active)
+        } else {
+            root.filter(|p| MachineId::from_tab_root(p).is_local())
+                .and_then(crate::features::chat_session::local_prompt)
+                .unwrap_or_else(|| launcher_placeholder(active))
+        };
+        if input.read(cx).placeholder() != placeholder {
+            input.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
         }
         let focused = input.focus_handle(cx).contains_focused(window, cx);
         let has_text = !input.read(cx).current_text(cx).trim().is_empty();

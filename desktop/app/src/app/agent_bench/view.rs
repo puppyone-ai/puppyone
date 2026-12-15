@@ -620,6 +620,7 @@ impl AgentBenchLauncher {
             chats,
             terminals,
             cloud_project.as_deref(),
+            context.root.as_deref().filter(|_| context.ade_view),
             window,
             cx,
         );

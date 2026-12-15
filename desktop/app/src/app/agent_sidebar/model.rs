@@ -221,22 +221,22 @@ impl AgentSidebar {
         if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
             let feed = crate::features::hosts::read_status_feed(cx);
             if let Some(catalog) = crate::features::hosts::current(cx) {
-                // A device registration or a status event alone grants no
-                // access. Keep unavailable computers in Settings, not the picker.
+                // An offline machine can keep its history but cannot open new
+                // channels. Ignore stale registrations without any shared path.
                 for dev in catalog.others() {
-                    if dev.readable_projects().next().is_none() {
+                    if dev.shared_paths().next().is_none() {
                         continue;
                     }
                     let dev_id = dev.id.to_lowercase();
-                    if feed
-                        .and_then(|f| f.device(&dev_id))
-                        .is_some_and(|d| !d.online)
+                    let online = catalog.reachable(dev, cx);
+                    let machine = Machine::Remote(dev_id.clone());
+                    if !online && s.selected_remote_folder(&dev_id).is_none()
+                        && !s.library().cards.iter().any(|c| c.machine == machine && s.listed(c))
                     {
                         continue;
                     }
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
-                    let can_chat = s.remote_chat_folder(&dev_id, cx).is_some();
-                    let machine = Machine::Remote(dev_id.clone());
+                    let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
                     let name = catalog.device_label(dev);
                     let mut identity = ComputerIdentity::local_default();
                     identity.name = Some(name.clone());
@@ -249,7 +249,7 @@ impl AgentSidebar {
                         connecting: false,
                         creating: false,
                         entry: None,
-                        remote_online: Some(true),
+                        remote_online: Some(online),
                         remote_muted: muted,
                         remote_can_chat: can_chat,
                     });

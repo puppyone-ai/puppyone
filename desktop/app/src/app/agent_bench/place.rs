@@ -1360,6 +1360,7 @@ impl AgentBenchLauncher {
             colors,
             cx,
         );
+        let peers = self.remote_place_groups(slot, colors, cx);
         let cloud_group = self.render_cloud_place_group(
             slot,
             group,
@@ -1415,6 +1416,7 @@ impl AgentBenchLauncher {
                             .overflow_y_scroll()
                             .track_scroll(&menu_scroll)
                             .child(local_group)
+                            .children(peers)
                             .child(cloud_group),
                     )
                     .child(crate::ui::scrollbar::vertical(
@@ -1431,6 +1433,124 @@ impl AgentBenchLauncher {
         )
         .with_priority(POPUP_PRIORITY)
         .into_any_element()
+    }
+
+    // A peer grants individual paths. Neither its machine row nor a
+    // file-only folder can be used as an Agent working directory.
+    fn remote_place_groups(
+        &self,
+        slot: LauncherSlot,
+        (ink, muted, subtle, line, hover, _, _): (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
+        use crate::ui::components::tooltip;
+        let mut groups = Vec::new();
+        if !self
+            .preferences
+            .as_ref()
+            .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+        {
+            return groups;
+        }
+        let (Some(catalog), Some(sessions), Some(account)) = (
+            crate::features::hosts::current(cx),
+            self.sessions.as_ref().and_then(WeakEntity::upgrade),
+            crate::app::cloud_authority::account_key(cx),
+        ) else {
+            return groups;
+        };
+        let generation = sessions.read(cx).context().generation();
+        let m = theme::ty();
+        for host in catalog.others().filter(|host| catalog.reachable(host, cx)) {
+            let mut paths: Vec<_> = host.shared_paths().collect();
+            if paths.is_empty() {
+                continue;
+            }
+            paths.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
+            let mut section = v_flex().w_full().child(
+                h_flex()
+                    .relative()
+                    .items_center()
+                    .w_full()
+                    .h(px(MACHINE_ROW_HEIGHT))
+                    .px(px(8.))
+                    .text_size(px(m.left.content))
+                    .text_color(ink)
+                    .child(down_stub(0, MACHINE_ROW_HEIGHT, line))
+                    .child(icon_slot(
+                        ComputerMark::from_identity(&ComputerIdentity::local_default()).size(16.),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(catalog.device_label(host)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .text_color(muted)
+                            .child(catalog.machine_detail(host, true)),
+                    ),
+            );
+            let count = paths.len();
+            for (i, path) in paths.into_iter().enumerate() {
+                let device = host.id.clone();
+                let folder = path.id.clone();
+                let authority = account.clone();
+                let selector = format!("place-path-{device}-{folder}");
+                let name = host.path_label(path);
+                let hint = catalog
+                    .path_hint(&device, &folder)
+                    .unwrap_or_else(|| name.clone());
+                let guide = if i + 1 == count {
+                    Guide::Elbow
+                } else {
+                    Guide::Tee
+                };
+                let row = h_flex()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .relative()
+                    .items_center()
+                    .w_full()
+                    .h(px(ROW_HEIGHT))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .text_size(px(m.left.content))
+                    .text_color(if path.agent() { ink } else { muted })
+                    .tooltip(tooltip(hint))
+                    .child(render_guides(&[guide], line))
+                    .child(icon_slot(
+                        Icon::product(ProductIcon::Folder)
+                            .with_size(px(14.))
+                            .color(subtle),
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(name));
+                section = section.child(if path.agent() {
+                    row.cursor(theme::clickable_cursor())
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.close_place_menu(slot, cx);
+                            cx.emit(LauncherEvent::SelectRemotePath {
+                                device: device.clone(),
+                                folder: folder.clone(),
+                                authority: authority.clone(),
+                                generation,
+                            });
+                        }))
+                } else {
+                    row.child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .child(tr("hosts.paths.filesOnly")),
+                    )
+                });
+            }
+            groups.push(section);
+        }
+        groups
     }
 
     #[inline(never)]

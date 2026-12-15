@@ -221,6 +221,9 @@ fn a_root_is_read_without_git_or_links_and_names_behind_a_link_say_nothing() {
         .map(|e| e["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["sub", "note.md"]);
+    assert!(listed["display_path"].as_str().unwrap().ends_with("/shared"));
+    assert!(files.list("f", "sub").unwrap().get("display_path").is_none());
+    assert!(service(&root, vec![]).list("f", "").is_err());
     let note = &listed["entries"][1];
     assert_eq!(note["size"], 7);
     assert!(

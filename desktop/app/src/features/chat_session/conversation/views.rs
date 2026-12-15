@@ -115,6 +115,19 @@ impl UnifiedChatConversation {
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
         let teammate = snapshot.is_teammate_readonly();
+        if !view.running && !view.read_only && !teammate {
+            use crate::agent::contract::session_port::MachineKind;
+            if let Some(name) = &self.folder_label {
+                composer.placeholder = crate::localization::tf(
+                    "hosts.paths.askIn", &[("folder", name.clone().into())],
+                );
+            } else if caps.machine_kind == MachineKind::Local
+                && let Some(root) = self.session.workspace_root()
+                && let Some(text) = super::super::local_prompt(std::path::Path::new(&root))
+            {
+                composer.placeholder = text;
+            }
+        }
         let can_choose_visibility = snapshot.session_id.is_none()
             && snapshot.is_empty_conversation()
             && !snapshot.submitting;

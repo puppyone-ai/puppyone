@@ -77,6 +77,13 @@ use std::{
 pub(crate) enum LauncherEvent {
     /// A hosted Agent run's changes were accepted (`onPublication`).
     CloudPublished,
+    /// Create a fresh draft at an explicit, currently authorized peer path.
+    SelectRemotePath {
+        device: String,
+        folder: String,
+        authority: String,
+        generation: u64,
+    },
     /// Open a hosted Cloud Project from the ADE place picker.
     OpenCloudProject { project_id: String },
     /// Explicitly wake a Cloud Machine's Compute / Sandbox Plane in the
@@ -2963,17 +2970,17 @@ impl AgentBenchLauncher {
         device_id: &str,
         folder_id: &str,
         cx: &App,
-    ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String), String> {
+    ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String, String), String> {
         let denied = || crate::localization::t("hosts.folder.denied").to_string();
         let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
-        let (device, _) = catalog
+        let (device, folder) = catalog
             .remote_agent_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
         let hosts = catalog.hosts().ok_or_else(denied)?;
         hosts
             .bind_folder(device_id, folder_id)
             .map_err(|_| denied())?;
-        Ok((hosts, catalog.device_label(device)))
+        Ok((hosts, catalog.device_label(device), device.path_label(folder)))
     }
 
     /// The History of the other computer's folder `folder_id`.
@@ -2984,7 +2991,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Entity<HistoryBrowser>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, folder_id, cx)?;
+        let (hosts, device_name, _) = Self::remote_host(device_id, folder_id, cx)?;
         Ok(self
             .pool
             .remote_host_history(hosts, folder_id, &device_name, window, cx))
@@ -2999,13 +3006,14 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, folder_id, cx)?;
+        let (hosts, device_name, folder_name) = Self::remote_host(device_id, folder_id, cx)?;
         let current_user =
             crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let item = self.pool.remote_host_chat(
             hosts,
             folder_id,
             &device_name,
+            folder_name,
             tab_root,
             session_id,
             current_user,

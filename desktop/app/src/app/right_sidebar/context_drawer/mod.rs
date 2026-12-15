@@ -67,6 +67,7 @@ struct ResolvedComputer {
 pub(in crate::app) struct ActiveComputerBadge {
     pub key: String,
     pub identity: ComputerIdentity,
+    pub location: (String, String),
     pub busy: bool,
     pub hosted: bool,
 }
@@ -342,11 +343,57 @@ impl ContextDrawer {
             cx,
         );
         ActiveComputerBadge {
+            location: self.computer_location(&resolved, cx),
             key: resolved.key,
             identity: resolved.identity,
             busy: resolved.busy,
             hosted: resolved.hosted,
         }
+    }
+
+    /// Both drawer states follow the selected workspace, even while the
+    /// explorer is loading or still holding a preview of the previous target.
+    fn computer_location(&self, computer: &ResolvedComputer, cx: &App) -> (String, String) {
+        use crate::app::active_context::WorkspaceTarget;
+        let sessions = self.sessions.as_ref().and_then(WeakEntity::upgrade);
+        let workspace = sessions
+            .as_ref()
+            .and_then(|s| s.read(cx).context().workspace());
+        let machine = &computer.label;
+        match workspace {
+            Some(WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            }) if computer.key == format!("remote:{device_id}") => {
+                if let Some(catalog) = crate::features::hosts::current(cx)
+                    && let Some(device) = catalog.other_device(device_id)
+                    && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
+                {
+                    let label = format!("{machine} / {}", device.path_label(folder));
+                    let hint = catalog
+                        .path_hint(device_id, folder_id)
+                        .unwrap_or_else(|| label.clone());
+                    return (label, hint);
+                }
+            }
+            Some(WorkspaceTarget::Local(path)) if computer.key == "local" && path.is_absolute() => {
+                let home = crate::platform::paths::home_dir();
+                if path != &home
+                    && let Some(name) = path.file_name()
+                {
+                    let hint = path
+                        .strip_prefix(&home)
+                        .map(|p| std::path::Path::new("~").join(p))
+                        .unwrap_or_else(|_| path.clone());
+                    return (
+                        format!("{machine} / {}", name.to_string_lossy()),
+                        hint.display().to_string(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        (machine.clone(), machine.clone())
     }
 
     fn resolve_computer(&self, cx: &App) -> ResolvedComputer {
@@ -432,10 +479,13 @@ impl ContextDrawer {
                 label,
                 identity,
                 busy: false,
-                running: remote.is_some_and(|(_, d)| d.online),
+                running: remote.is_some_and(|(catalog, d)| catalog.reachable(d, cx)),
                 hosted: false,
                 can_delete: false,
-                workspace_label,
+                workspace_label: remote.and_then(|(_, host)| {
+                    let folder = sessions.read(cx).selected_remote_folder(&device)?;
+                    host.shared_paths().find(|p| p.id == folder).map(|p| host.path_label(p))
+                }).unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned()),
             };
         }
         if let Some(project_id) = hosted_project {

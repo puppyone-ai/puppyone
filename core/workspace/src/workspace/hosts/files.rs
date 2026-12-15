@@ -149,6 +149,14 @@ fn decode(content: &str) -> Result<Vec<u8>, &'static str> {
 /// The folder, admitted for `capability` and still at its registered
 /// place.
 fn admit(folders: &dyn Folders, folder: &str, capability: Capability) -> Result<Dir, &'static str> {
+    admit_root(folders, folder, capability).map(|(dir, _)| dir)
+}
+
+fn admit_root(
+    folders: &dyn Folders,
+    folder: &str,
+    capability: Capability,
+) -> Result<(Dir, PathBuf), &'static str> {
     let grant = folders.resolve(folder).ok_or("folder_unavailable")?;
     if !grant.active || !grant.capabilities.contains(&capability) {
         return Err("folder_unavailable");
@@ -162,7 +170,8 @@ fn admit(folders: &dyn Folders, folder: &str, capability: Capability) -> Result<
     if canonical != grant.root {
         return Err("root_changed");
     }
-    Dir::open_ambient_dir(&canonical, ambient_authority()).map_err(|_| "root_changed")
+    let dir = Dir::open_ambient_dir(&canonical, ambient_authority()).map_err(|_| "root_changed")?;
+    Ok((dir, canonical))
 }
 
 /// `snapshot`: each file and directory's metadata, `.git`, write
@@ -348,12 +357,10 @@ impl FileService {
     }
     /// The folder's root, while it is shared with `capability`.
     pub fn root(&self, folder: &str, capability: Capability) -> Result<PathBuf, &'static str> {
-        self.admit(folder, capability)?;
-        let grant = self.folders.resolve(folder).ok_or("folder_unavailable")?;
-        crate::platform::paths::canonical_user_path(&grant.root).map_err(|_| "root_changed")
+        admit_root(self.folders.as_ref(), folder, capability).map(|(_, root)| root)
     }
     pub fn list(&self, folder: &str, requested: &str) -> Outcome {
-        let dir = self.admit(folder, Capability::Read)?;
+        let (dir, root) = admit_root(self.folders.as_ref(), folder, Capability::Read)?;
         let name = relative_path(requested, true)?;
         if !Self::entry(&dir, &name)?.is_dir() {
             return Err("not_found");
@@ -390,7 +397,17 @@ impl FileService {
                 .cmp(&(b.kind == Kind::File, b.name.as_bytes()))
         });
         self.recheck(folder, &dir, Capability::Read)?;
-        Ok(json!({ "entries": entries }))
+        let mut result = json!({ "entries": entries });
+        // Only an admitted root listing, inside the encrypted files channel,
+        // carries this optional presentation hint. It never enters GET /hosts.
+        if name.is_empty() {
+            let home = crate::platform::paths::home_dir();
+            let shown = root.strip_prefix(&home)
+                .map(|suffix| Path::new("~").join(suffix))
+                .unwrap_or(root);
+            result["display_path"] = json!(shown.to_string_lossy());
+        }
+        Ok(result)
     }
     pub fn read(&self, folder: &str, requested: &str) -> Outcome {
         let dir = self.admit(folder, Capability::Read)?;

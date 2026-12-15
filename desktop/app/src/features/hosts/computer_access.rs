@@ -11,6 +11,8 @@ pub struct SharedRow {
     pub id: String,
     pub name: String,
     pub writable: bool,
+    pub agent: bool,
+    pub path: Option<std::path::PathBuf>,
     pub manageable: bool,
 }
 
@@ -20,30 +22,37 @@ pub fn shared_rows(sharing: Option<&HostStatus>, mine: Option<&Device>) -> Optio
     let manageable = |id: &str| {
         mine.is_some_and(|d| d.folders.iter().any(|f| f.id == id && f.state == "active"))
     };
-    let rows: Vec<(String, String, bool)> = match (sharing, mine) {
-        (Some(sharing), _) => sharing
-            .folders
-            .iter()
-            .map(|f| (f.folder_id.clone(), f.name.clone(), f.writable))
-            .collect(),
-        (None, Some(mine)) => mine
-            .folders
-            .iter()
-            .filter(|f| f.state == "active")
-            .map(|f| (f.id.clone(), f.name.clone(), f.writable()))
-            .collect(),
-        (None, None) => return None,
-    };
-    Some(
-        rows.into_iter()
-            .map(|(id, name, writable)| SharedRow {
-                manageable: manageable(&id),
-                id,
-                name,
-                writable,
-            })
-            .collect(),
-    )
+    match (sharing, mine) {
+        (Some(sharing), _) => Some(
+            sharing
+                .folders
+                .iter()
+                .map(|f| SharedRow {
+                    id: f.folder_id.clone(),
+                    name: f.name.clone(),
+                    writable: f.writable,
+                    agent: f.writable && f.execution.agent,
+                    path: Some(f.root_path.clone()),
+                    manageable: manageable(&f.folder_id),
+                })
+                .collect(),
+        ),
+        (None, Some(mine)) => Some(
+            mine.folders
+                .iter()
+                .filter(|f| f.state == "active")
+                .map(|f| SharedRow {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    writable: f.writable(),
+                    agent: f.agent(),
+                    path: None,
+                    manageable: manageable(&f.id),
+                })
+                .collect(),
+        ),
+        (None, None) => None,
+    }
 }
 
 /// `noFolders`: nothing shared, or sharing off on a computer not yet known.

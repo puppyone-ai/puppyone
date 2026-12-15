@@ -112,3 +112,17 @@ pub use ui::provider_notices::ProviderNoticesView;
 pub use ui::theme::AgentTheme;
 #[allow(unused_imports)]
 pub use ui::transcript::{ChatMessageOrigin, TranscriptEvent, TranscriptInput, TranscriptView};
+
+/// Only local paths may be interpreted with this computer's path conventions.
+pub(crate) fn local_prompt(root: &std::path::Path) -> Option<String> {
+    use crate::localization::{t, tf};
+    if !root.is_absolute() {
+        return None;
+    }
+    if root == crate::platform::paths::home_dir() {
+        let name = t(crate::platform::conventions::Conventions::current().this_computer_label_key);
+        return Some(tf("hosts.paths.askMachine", &[("machine", name.to_string().into())]));
+    }
+    let name = root.file_name()?.to_string_lossy().into_owned();
+    Some(tf("hosts.paths.askIn", &[("folder", name.into())]))
+}

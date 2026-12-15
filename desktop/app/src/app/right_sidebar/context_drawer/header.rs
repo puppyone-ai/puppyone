@@ -27,6 +27,7 @@ impl ContextDrawer {
         let t = cx.palette();
         let ty = theme::ty().left;
         let computer = self.resolve_computer(cx);
+        let (location, hint) = self.computer_location(&computer, cx);
         let hosted = computer.hosted;
         let git_status = if hosted {
             GitTitlebarStatus::default()
@@ -184,6 +185,7 @@ impl ContextDrawer {
             .debug_selector(|| "inspector-computer-identity".into())
             .group(CHIP_GROUP)
             .accessibility_label(collapse_label)
+            .tooltip(crate::ui::components::tooltip(hint))
             .min_w(px(18.))
             .flex_shrink(1.)
             .overflow_hidden()
@@ -213,7 +215,7 @@ impl ContextDrawer {
                     .line_height(px(ty.line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
-                    .child(computer.label.clone()),
+                    .child(location.clone()),
             )
             .when(computer.running, |d| {
                 d.child(
@@ -429,7 +431,7 @@ impl ContextDrawer {
             return parts::children(root, |n| {
                 let control = match n.slot {
                     Slot::ActiveSurface => return Some(parts::viewport(n, body.take()?)),
-                    Slot::ComputerName => return Some(parts::label(n, computer.label.clone())),
+                    Slot::ComputerName => return Some(parts::label(n, location.clone())),
                     Slot::ComputerIcon => ComputerMark::from_identity(&computer.identity)
                         .size(n.paint.width_px().map(f32::from).unwrap_or(18.))
                         .busy(computer.busy, format!("drawer-computer-{}", computer.key))

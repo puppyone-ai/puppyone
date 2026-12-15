@@ -337,7 +337,7 @@ impl HostCatalog {
             folders.sort_by_key(|f| f.name.to_lowercase());
             items.extend(folders.into_iter().map(|folder| Item {
                 id: format!("device-folder:{}", folder.id),
-                label: folder.name.clone(),
+                label: device.path_label(folder),
                 local_path: None,
                 cloud_project: None,
                 linked: None,
@@ -363,6 +363,43 @@ impl HostCatalog {
         })
     }
 
+    /// Remote paths belong to the peer, never to the local filesystem.
+    pub fn path_hint(&self, device: &str, folder: &str) -> Option<String> {
+        let (_, grant) = self.resolve(device, Some(folder), Capability::Read)?;
+        self.hosts.as_ref()?.display_path(device, &grant.id)
+    }
+
+    /// A more recent disconnect from the status feed vetoes a stale catalog.
+    pub fn reachable(&self, device: &Device, cx: &App) -> bool {
+        device.online
+            && !read_status_feed(cx)
+                .and_then(|feed| feed.device(&device.id))
+                .is_some_and(|state| !state.online)
+    }
+
+    pub fn machine_detail(&self, device: &Device, online: bool) -> String {
+        use crate::localization::{t, tf};
+        let os = match device.platform.as_str() {
+            "win32" | "windows" => "Windows",
+            "darwin" | "macos" => "macOS",
+            "linux" => "Linux",
+            _ => "",
+        };
+        let count = device.shared_paths().count();
+        let scope = if !online {
+            t("hosts.paths.offline").to_string()
+        } else if count == 1 {
+            t("hosts.paths.one").to_string()
+        } else {
+            tf("hosts.paths.many", &[("count", count.to_string().into())])
+        };
+        if os.is_empty() {
+            scope
+        } else {
+            format!("{os} · {scope}")
+        }
+    }
+
     /// Two PCs can have the same OS hostname. Keep the name untouched on
     /// the wire and distinguish collisions consistently on all surfaces.
     pub fn device_label(&self, device: &Device) -> String {
@@ -374,6 +411,7 @@ impl HostCatalog {
         let mut width = 0;
         for other in self.others().filter(|d| {
             d.id != device.id && d.name.eq_ignore_ascii_case(&device.name)
+                && d.shared_paths().next().is_some() && d.online == device.online
         }) {
             let shared = device.id.bytes().rev().zip(other.id.bytes().rev())
                 .take_while(|(a,b)| a == b).count();
@@ -414,7 +452,7 @@ impl HostCatalog {
         folder_id: Option<&str>,
     ) -> Option<(RemoteFolder, String)> {
         let (device, folder) = self.resolve(device_id, folder_id, Capability::Read)?;
-        Some((project_folder(device, folder, self.device_label(device)), folder.name.clone()))
+        Some((project_folder(device, folder, self.device_label(device)), device.path_label(folder)))
     }
 
     /// Tests: stand in an answer for the signed-in account.

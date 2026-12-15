@@ -2,6 +2,49 @@ use super::super::testing::{FOLDER, fake};
 use super::*;
 
 #[test]
+fn old_and_new_catalogs_keep_same_name_paths_separate_without_implicit_home_access() {
+    use super::super::testing::DEVICE;
+    let second = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let mut catalog = serde_json::json!({"devices": [{
+        "id": DEVICE, "name": "CNM", "platform": "windows", "state": "active", "online": true,
+        "folders": [
+            {"id": FOLDER, "name": "site", "state": "active", "capabilities": ["folder.read"]},
+            {"id": second, "name": "site", "state": "active",
+                "capabilities": ["folder.read", "folder.write", "folder.agent"]}
+        ]
+    }]});
+    let legacy = parse_catalog(&catalog).unwrap();
+    catalog["devices"][0]["sharing_scope"] = serde_json::json!("folders");
+    assert_eq!(legacy, parse_catalog(&catalog).unwrap());
+    catalog["devices"][0]["sharing_scope"] = serde_json::json!("unknown");
+    let device = parse_catalog(&catalog).unwrap().pop().unwrap();
+    assert!(device.entry_project(None).is_none());
+    let first = device.entry_project(Some(FOLDER)).unwrap();
+    let other = device.entry_project(Some(second)).unwrap();
+    assert_ne!(device.path_label(first), device.path_label(other));
+    assert!(!first.agent() && other.agent());
+    assert!(
+        device
+            .resolve_folder(Some("site"), Capability::Read)
+            .is_none()
+    );
+    assert!(
+        device
+            .resolve_folder(Some("~"), Capability::Agent)
+            .is_none()
+    );
+    let mut offline = device.clone();
+    offline.online = false;
+    assert_eq!(offline.shared_paths().count(), 2);
+    assert!(offline.entry_project(Some(second)).is_none());
+    assert!(
+        offline
+            .resolve_folder(Some(second), Capability::Agent)
+            .is_none()
+    );
+}
+
+#[test]
 fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
     use super::super::testing::DEVICE;
     let other = "81470e89-f28e-46de-a978-60e7b9938c64";

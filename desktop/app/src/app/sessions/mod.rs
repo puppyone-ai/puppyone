@@ -1506,7 +1506,11 @@ impl Sessions {
     pub fn remote_chat_folder(&self, device_id: &str, cx: &App) -> Option<String> {
         let selected = self.selected_remote_folder(device_id);
         let catalog = crate::features::hosts::current(cx)?;
-        let folder = catalog.other_device(device_id)?.entry_project(selected.as_deref())?;
+        let host = catalog.other_device(device_id)?;
+        if !catalog.reachable(host, cx) {
+            return None;
+        }
+        let folder = host.entry_project(selected.as_deref())?;
         folder.agent().then(|| folder.id.clone())
     }
 

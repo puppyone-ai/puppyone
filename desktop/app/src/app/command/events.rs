@@ -673,6 +673,11 @@ impl Shell {
             DialogEvent::CreateSpace => self
                 .cloud
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
+            DialogEvent::AddSharedFolder => {
+                if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+                    self.cloud.update(cx, |c, cx| c.choose_shared_folder(window, cx));
+                }
+            }
             DialogEvent::FolderSharing { folder, name } => {
                 let target = super::super::host_sharing::Target::Settings {
                     folder: folder.clone(),
@@ -1446,40 +1451,66 @@ impl Shell {
         cx.notify();
     }
 
-    /// Revalidate the precise project before changing any panes. A file-only
-    /// project keeps its own selection even when a sibling allows execution.
-    fn enter_remote_project(
+    /// Sidebar, launcher and template actions share one transition. Validate
+    /// the exact grant before switching panes or creating a fresh draft.
+    fn enter_remote_path(
         &mut self,
         device: &str,
         folder: &str,
         surface: agent_sidebar::InspectComputerSurface,
+        new_chat: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::workspace::hosts::protocol::Capability;
+        let need = if new_chat {
+            Capability::Agent
+        } else {
+            Capability::Read
+        };
         if !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
             || crate::features::hosts::current(cx)
-                .and_then(|c| c.remote_folder_for(device, Some(folder)))
+                .and_then(|c| {
+                    let host = c.other_device(device)?;
+                    c.reachable(host, cx).then_some(())?;
+                    host.resolve_folder(Some(folder), need)
+                })
                 .is_none()
         {
-            self.show_error(crate::localization::t("hosts.folder.denied").to_string(), cx);
+            self.show_error(
+                crate::localization::t("hosts.folder.denied").to_string(),
+                cx,
+            );
             return;
         }
         self.set_popover(None, cx);
         self.cloud.update(cx, |c, cx| c.close_screen(cx));
-        self.browse_workspace(super::super::active_context::WorkspaceTarget::Remote {
-            device_id: device.to_owned(),
-            folder_id: folder.to_owned(),
-        }, cx);
+        self.browse_workspace(
+            super::super::active_context::WorkspaceTarget::Remote {
+                device_id: device.to_owned(),
+                folder_id: folder.to_owned(),
+            },
+            cx,
+        );
         let generation = self.active_context(cx).generation();
         let sessions = self.agent.sessions.clone();
-        if sessions.read(cx).shown().is_none() {
+        if new_chat {
+            sessions.update(cx, |s, cx| {
+                s.new_session_on(sessions::Machine::remote(device), None, window, cx);
+            });
+        } else if sessions.read(cx).shown().is_none() {
             sessions.update(cx, |s, cx| {
                 s.open_machine(sessions::Machine::remote(device), window, cx);
             });
         }
         // A newly activated card already owns file preparation via Activated.
         if self.active_context(cx).is_current(generation) {
-            self.sync_remote_workspace_silently(device.to_owned(), Some(folder.to_owned()), window, cx);
+            self.sync_remote_workspace_silently(
+                device.to_owned(),
+                Some(folder.to_owned()),
+                window,
+                cx,
+            );
         }
         if !sessions.read(cx).chat_visible(cx) {
             self.frame.focus.focus(window, cx);
@@ -1550,7 +1581,7 @@ impl Shell {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
                 {
-                    self.enter_remote_project(device, folder, InspectComputerSurface::Files, window, cx);
+                    self.enter_remote_path(device, folder, InspectComputerSurface::Files, false, window, cx);
                 }
             }
             AgentSidebarEvent::InspectComputer { machine, surface } => {
@@ -1595,7 +1626,7 @@ impl Shell {
                             .and_then(|host| host.entry_project(selected.as_deref()))
                             .map(|project| project.id.clone())
                         {
-                            self.enter_remote_project(device_id, &folder, *surface, window, cx);
+                            self.enter_remote_path(device_id, &folder, *surface, false, window, cx);
                         }
                     }
                     sessions::Machine::Local => {
@@ -1944,6 +1975,16 @@ impl Shell {
                     .update(cx, |h, cx| h.refresh_published(cx));
                 self.receive(window, cx);
                 cx.notify();
+            }
+            LauncherEvent::SelectRemotePath { device, folder, authority, generation } => {
+                if !self.active_context(cx).is_current(*generation)
+                    || super::super::cloud_authority::account_key(cx).as_ref() != Some(authority)
+                {
+                    return;
+                }
+                self.enter_remote_path(
+                    device, folder, agent_sidebar::InspectComputerSurface::Files, true, window, cx,
+                );
             }
             LauncherEvent::OpenCloudProject { project_id } => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {

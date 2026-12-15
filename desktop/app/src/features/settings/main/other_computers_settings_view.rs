@@ -129,6 +129,17 @@ impl SettingsWorkspaceSurface {
         for row in rows.into_iter().flatten() {
             list = list.child(self.folder_row(t, row, pending, cx));
         }
+        if !outdated {
+            list = list.child(
+                Button::new("sharing-add-folder")
+                    .debug_selector(|| "sharing-add-folder".into())
+                    .variant(ButtonVariant::Ghost)
+                    .icon(Icon::new("plus").with_size(px(14.)))
+                    .label(tr("puppytwo.place.addFolder"))
+                    .disabled(pending)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddSharedFolder))),
+            );
+        }
         if let Some(autostart) =
             HostLink::autostart().filter(|_| this_device.is_some() && !no_folders)
         {
@@ -164,6 +175,9 @@ impl SettingsWorkspaceSurface {
         let (folder, name) = (row.id.clone(), row.name.clone());
         h_flex()
             .id(SharedString::from(format!("shared-folder-{}", row.id)))
+            .when_some(row.path, |d, root| {
+                d.tooltip(crate::ui::components::tooltip(root.display().to_string()))
+            })
             .w_full()
             .min_h(px(32.))
             .gap(px(8.))
@@ -182,7 +196,9 @@ impl SettingsWorkspaceSurface {
                 div()
                     .text_size(px(ty.ui.meta))
                     .text_color(t.subtle)
-                    .child(tr(if row.writable {
+                    .child(tr(if row.agent {
+                        "hosts.agent.filesAndAgent"
+                    } else if row.writable {
                         "hosts.catalog.editable"
                     } else {
                         "hosts.catalog.readOnly"
@@ -243,8 +259,12 @@ impl SettingsWorkspaceSurface {
         let others: Vec<_> = catalog
             .others()
             .map(|d| {
-                let presence = hosts::presence(d.online, d.last_seen_at.as_deref(), now);
-                (d.id.clone(), d.name.clone(), presence)
+                let presence = if d.online && d.shared_paths().next().is_some() {
+                    catalog.machine_detail(d, true)
+                } else {
+                    hosts::presence(d.online, d.last_seen_at.as_deref(), now)
+                };
+                (d.id.clone(), catalog.device_label(d), presence)
             })
             .collect();
         if others.is_empty() && !failed {

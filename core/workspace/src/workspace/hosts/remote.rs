@@ -88,11 +88,45 @@ impl Device {
         self.state == "paused"
     }
 
+    /// Offline path groups can still show known chats. This metadata must not
+    /// be used to open a channel. resolve_folder rechecks liveness and consent.
+    pub fn shared_paths(&self) -> impl Iterator<Item = &Folder> {
+        self.folders.iter().filter(|f| {
+            self.state == "active" && f.state == "active" && f.access().read
+        })
+    }
+
+    /// Native paths are optional and may be unavailable until the first
+    /// authorized listing. Keep even same-name siblings distinguishable.
+    pub fn path_label(&self, folder: &Folder) -> String {
+        let width = self
+            .shared_paths()
+            .filter(|p| p.id != folder.id && p.name.eq_ignore_ascii_case(&folder.name))
+            .map(|p| {
+                let common =
+                    p.id.bytes()
+                        .rev()
+                        .zip(folder.id.bytes().rev())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                (common + 1).max(4)
+            })
+            .max();
+        match width {
+            Some(n) => {
+                let id = folder
+                    .id
+                    .get(folder.id.len().saturating_sub(n)..)
+                    .unwrap_or(&folder.id);
+                format!("{} · {id}", folder.name)
+            }
+            None => folder.name.clone(),
+        }
+    }
+
     /// Only active, readable projects belong in the computer picker.
     pub fn readable_projects(&self) -> impl Iterator<Item = &Folder> {
-        self.folders.iter().filter(|f| {
-            self.online && self.state == "active" && f.state == "active" && f.access().read
-        })
+        self.shared_paths().filter(|_| self.online)
     }
 
     /// Navigation has no implicit preference for a more powerful grant. Once
@@ -410,6 +444,8 @@ pub struct Hosts {
     // Folder UUIDs are immutable within a deployment and account. Keep the
     // binding across tunnel eviction, for both the file and Agent channels.
     devices_by_folder: Mutex<HashMap<String, String>>,
+    // In-memory hints belong to this login's connection pool only.
+    display_paths: Mutex<HashMap<String, String>>,
     retry_delays: Vec<Duration>,
 }
 impl Hosts {
@@ -418,6 +454,7 @@ impl Hosts {
             cloud,
             slots: Mutex::default(),
             devices_by_folder: Mutex::default(),
+            display_paths: Mutex::default(),
             retry_delays: vec![Duration::from_millis(250), Duration::from_secs(1)],
         });
         Self::spawn_idle_reaper(Arc::downgrade(&hosts));
@@ -582,8 +619,24 @@ impl Hosts {
     ) -> Result<super::agent_session::RemoteAgentSessionClient, HostError> {
         self.access(folder).await?.agent_session().await
     }
+    /// Display only. Never interpret a peer's native path on this computer.
+    pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
+        let id = folder.to_ascii_lowercase();
+        if !self
+            .devices_by_folder
+            .lock()
+            .unwrap()
+            .get(&id)?
+            .eq_ignore_ascii_case(device)
+        {
+            return None;
+        }
+        self.display_paths.lock().unwrap().get(&id).cloned()
+    }
+
     /// Ends the folder's connection; the next use makes a new one.
     pub fn close(&self, folder: &str) {
+        self.display_paths.lock().unwrap().remove(&folder.to_ascii_lowercase());
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());
         if let Some(slot) = slot {
             runtime().spawn(async move {
@@ -594,6 +647,7 @@ impl Hosts {
         }
     }
     pub fn close_all(&self) {
+        self.display_paths.lock().unwrap().clear();
         let folders: Vec<String> = self.slots.lock().unwrap().keys().cloned().collect();
         for folder in folders {
             self.close(&folder);
@@ -614,7 +668,21 @@ impl Hosts {
                 Err(error) => Err(error),
             };
             match outcome {
-                Ok(value) => return Ok(value),
+                Ok(value) => {
+                    if matches!(request, Request::List { path } if path.is_empty()) {
+                        let mut paths = self.display_paths.lock().unwrap();
+                        let id = folder.to_ascii_lowercase();
+                        if let Some(label) = value["display_path"].as_str().filter(|label| {
+                            !label.trim().is_empty() && label.len() <= 4096
+                                && !label.chars().any(char::is_control)
+                        }) {
+                            paths.insert(id, label.to_owned());
+                        } else {
+                            paths.remove(&id);
+                        }
+                    }
+                    return Ok(value);
+                }
                 Err(error) => {
                     let retry = matches!(error.status, 0 | 502 | 504) && attempt + 1 < attempts;
                     last = error;

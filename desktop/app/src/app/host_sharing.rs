@@ -44,6 +44,41 @@ fn signed_in(cx: &App) -> Option<(String, u64)> {
 }
 
 impl WindowCloud {
+    /// Choosing a directory does not grant access. Existing grants go
+    /// straight to their settings, including a separate Agent opt-in.
+    pub(super) fn choose_shared_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(account) = signed_in(cx) else { return };
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr("puppytwo.place.chooseFolder").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let root = crate::platform::paths::canonical_user_path_or_self(&path);
+            let _ = this.update_in(cx, |s, window, cx| {
+                if signed_in(cx).as_ref() != Some(&account) {
+                    return;
+                }
+                let existing = crate::features::hosts::read_link(cx)
+                    .and_then(|link| link.sharing())
+                    .and_then(|status| status.folders.into_iter().find(|f| f.root_path == root));
+                if let Some(folder) = existing {
+                    s.device_settings(folder.folder_id, &root, false, window, cx);
+                } else {
+                    s.request_device_sharing(root, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Opens the dialog; `stop` goes straight to "Stop access to this folder?".
     pub(super) fn open_host_sharing(
         &mut self,

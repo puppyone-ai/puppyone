@@ -627,7 +627,7 @@ impl AgentSidebar {
                 )
         };
 
-        let title = self.remote_project_title(m, cx);
+        let title = m.display_name.clone();
         let inspect_machine = m.machine.clone();
         let new_machine = m.machine.clone();
         let menu_target = match &m.machine {
@@ -642,7 +642,10 @@ impl AgentSidebar {
         let new_hover_bg = t.hover;
         let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
         let new_btn = div()
-            .id(SharedString::from(format!("agent-sidebar-rail-new-{}", m.key)))
+            .id(SharedString::from(format!(
+                "agent-sidebar-rail-new-{}",
+                m.key
+            )))
             .debug_selector(move || new_sel.clone())
             .group(new_btn_group.clone())
             .flex_shrink_0()
@@ -717,7 +720,7 @@ impl AgentSidebar {
                 + SECTION_ICON_ALIGN_INSET
         };
         let selector = format!("agent-sidebar-rail-header-{}", m.key);
-        h_flex()
+        let heading = h_flex()
             .id("agent-sidebar-rail-header")
             .group(header_group)
             .debug_selector(move || selector.clone())
@@ -728,7 +731,9 @@ impl AgentSidebar {
             .mt(px(4.))
             .mb(px(2.))
             .pl(px(header_pl))
-            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET))
+            .pr(px(
+                metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET
+            ))
             .gap(px(6.))
             .items_center()
             .justify_between()
@@ -772,6 +777,30 @@ impl AgentSidebar {
                     .gap(px(header.trailing_gap_px as f32))
                     .children(trailing),
             )
+            .into_any_element();
+        let Some(detail) = m.remote_online.and_then(|online| {
+            let catalog = crate::features::hosts::current(cx)?;
+            Some(catalog.machine_detail(catalog.other_device(&m.key)?, online))
+        }) else {
+            return heading;
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .child(heading)
+            .child(
+                div()
+                    .debug_selector(|| "agent-sidebar-machine-scope".into())
+                    .pl(px(header_pl))
+                    .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(t.muted)
+                    .truncate()
+                    .child(detail),
+            )
             .into_any_element()
     }
+
+
 }

@@ -192,6 +192,7 @@ pub(super) enum SidebarRowKind {
         frame: motion::DisclosureFrame,
         indent: f32,
     },
+    PathHeading(super::path_groups::PathHeading),
     ChatsHeading {
         machine: Machine,
         key: String,

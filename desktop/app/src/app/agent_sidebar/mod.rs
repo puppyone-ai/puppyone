@@ -9,8 +9,8 @@
 //! on the panes to bring their sessions in, or deleted directly from the list;
 //! a pane's name bar is dragged to rearrange the card's sessions, onto
 //! another card to move it there, or onto the sidebar to give it a card of
-//! its own. The folder a session works in is the session's own fact, never what
-//! groups it.
+//! its own. A path group projects the session's actual working directory.
+//! Moving a card into a Space never grants access to a different folder.
 //!
 //! The sidebar only draws: what it lists and how each session stands come
 //! from the [`Sessions`] store, and what the user does here goes to the
@@ -57,6 +57,7 @@ mod layout;
 mod list;
 mod model;
 mod motion;
+mod path_groups;
 mod rail;
 mod remote_projects;
 mod renderer;
