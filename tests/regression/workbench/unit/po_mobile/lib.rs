@@ -463,7 +463,9 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
 
     let (broker, browser) =
         responding_account_fixture(Arc::new(|request| match request.path.as_str() {
-            "/organizations/" => Ok(json!({"data":[{"id":"org","name":"Home","is_default":true}]})),
+            "/organizations/" => Ok(json!({"data":[{
+                "id":"org", "name":"Home", "is_default":true, "can_create_projects":false
+            }]})),
             "/projects/" => Ok(json!({"data":[{"id":"proj-1","name":"Box","org_id":"org"}]})),
             _ => Err(auth::Error::Http(404)),
         }));
