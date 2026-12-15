@@ -67,7 +67,7 @@ impl AgentSidebar {
             Kind::NewChatRow => Some(self.render_new_chat_row(t, cx)),
             Kind::SearchBox => self.search_open.then(|| self.render_search(t, cx)),
             Kind::ChatList => list.take(),
-            Kind::AccountFooter => self.render_account_footer(t, cx),
+            Kind::AccountFooter => Some(self.render_account_footer(t, cx)),
         }?;
         // A wallpaper is always behind the native controls. The host owns
         // their contrast and geometry, including in light mode.
