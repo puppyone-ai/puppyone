@@ -1,0 +1,6 @@
+# Cargo source runs use the Qubits test environment, including Other computers.
+# Published builds set their own rollout gate and bundle their cloud endpoints.
+[env]
+PUPPYONE_HOST_DEVICES_ENABLED = "1"
+VITE_DESKTOP_CLOUD_API_URL = "https://qubits-api.puppyone.ai/api/v1"
+VITE_DESKTOP_CLOUD_WEB_URL = "https://qubits-try.puppyone.ai"

@@ -9,6 +9,7 @@ Electron app so installed users receive in-place OTA upgrades; `dev` stays
 visually distinct (`PuppyOne Rust Dev`, Blue-`D` icon).
 """
 import json
+import os
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -139,6 +140,11 @@ def build_environment(release, feed=None, target_os='mac', arch='x64'):
         'PUPPYONE_BUILD_TIME': release['builtAt'],
         'PUPPYONE_BUILD_DIRTY': 'true' if release['sourceDirty'] else 'false',
     }
+    # Cargo source runs default to the Qubits rollout. Published packages
+    # must still opt in explicitly, independent of .cargo/config.toml.
+    if release['channel'] in PUBLISHED_CHANNELS:
+        flag = 'PUPPYONE_HOST_DEVICES_ENABLED'
+        stamps[flag] = '1' if os.environ.get(flag) == '1' else '0'
     if os_key == 'mac':
         stamps['MACOSX_DEPLOYMENT_TARGET'] = MINIMUM_SYSTEM_VERSION
     if os_key == 'linux' and release['channel'] != 'dev':

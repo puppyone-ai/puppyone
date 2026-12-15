@@ -1,11 +1,13 @@
 """Unit tests for the release tooling: `python3 tools/run_python_tests.py release`."""
 import hashlib
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import bundle
 import feed
@@ -57,6 +59,19 @@ class ReleaseIdentityTest(unittest.TestCase):
         for channel in ('beta', 'preview', 'rc', 'archive', 'production'):
             with self.assertRaisesRegex(ValueError, 'Unsupported PuppyOne Desktop build channel', msg=channel):
                 identity.release_identity('0.4.4', channel, COMMIT, '1')
+
+    def test_published_packages_do_not_inherit_the_cargo_device_default(self):
+        flag = 'PUPPYONE_HOST_DEVICES_ENABLED'
+        with patch.dict(os.environ):
+            for channel in ('internal', 'stable'):
+                release = identity.release_identity('0.4.4', channel, COMMIT, '3')
+                for target in ('mac', 'win', 'linux'):
+                    os.environ.pop(flag, None)
+                    self.assertEqual(identity.build_environment(release, target_os=target)[flag], '0')
+                    os.environ[flag] = '1'
+                    self.assertEqual(identity.build_environment(release, target_os=target)[flag], '1')
+            dev = identity.release_identity('0.4.4', 'dev', COMMIT)
+            self.assertNotIn(flag, identity.build_environment(dev))
 
     def test_stamps_name_every_coordinate_and_default_production_feeds(self):
         release = identity.release_identity('0.4.4', 'internal', COMMIT, '3', built_at='2026-11-14T00:00:00.000Z')
