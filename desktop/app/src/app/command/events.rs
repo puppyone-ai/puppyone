@@ -682,6 +682,19 @@ impl Shell {
                     );
                 }
             }
+            DialogEvent::OpenSlack(id) => {
+                let Some(name) = self.cloud.read(cx).catalog.read(cx).projects().iter()
+                    .find(|p| p.id == *id).map(|p| p.name.clone())
+                else {
+                    return;
+                };
+                let target = crate::app::cloud_agents_ui::AddTarget::Chat(
+                    crate::workspace::cloud::chat_apps::Platform::Slack,
+                );
+                self.cloud.update(cx, |c, cx| {
+                    c.open_agents_add_for_project(id.clone(), name, Some(target), window, cx)
+                });
+            }
             DialogEvent::OpenImport => {
                 self.home.update(cx, |h, cx| h.begin_import(window, cx));
             }
@@ -1917,6 +1930,8 @@ impl Shell {
                 }
                 cx.notify();
             }
+            // Sessions routes private follow-ups using the source's own computer.
+            AgentBenchEvent::PrivateCloudChat { .. } => {}
             AgentBenchEvent::ForkCloudTask {
                 title, owner_name, ..
             } => {

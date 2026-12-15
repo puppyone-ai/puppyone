@@ -22,6 +22,18 @@ impl services::Transport for ScriptedChatServer {
             }));
         }
         if request.path.ends_with("/chat-apps/sessions") {
+            if request
+                .query
+                .iter()
+                .any(|(k, v)| k == "session_id" && v == "old")
+            {
+                return Ok(json!({
+                    "sessions": [{"thread_id":"t","conversation_id":"c","session_id":"old",
+                        "platform":"slack","chat_name":"#design","chat_kind":"group","synced":false}],
+                    "runs": [{"run_id":"host-run-42","session_id":"old","platform":"slack",
+                        "chat_name":"#design","asker_label":"Mia"}]
+                }));
+            }
             return Ok(json!({
                 "can_manage": true,
                 "sessions": [{
@@ -115,6 +127,24 @@ fn drive(core: &mut CloudChatsCore, mut fx: ChatsEffects, now_ms: i64) -> ChatsE
 }
 
 #[test]
+fn a_legacy_slack_link_never_produces_a_sync_job() {
+    let mut index = ChatSessionIndexCore::new();
+    index.store_project(
+        "p1",
+        serde_json::from_value(json!({
+            "can_manage": true, "sessions": [{
+                "thread_id": "t", "conversation_id": "c", "session_id": "s",
+                "platform": "slack", "chat_name": "#launch", "chat_kind": "group", "synced": false
+            }]
+        }))
+        .unwrap(),
+    );
+    let (changed, job) = index.set_sync("p1", "s", true, None);
+    assert!(!changed && job.is_none());
+    assert!(!index.session_link("p1", "s").unwrap().synced);
+}
+
+#[test]
 fn slack_install_failure_and_session_index_sync_rollback_work_without_gpui() {
     let server = Arc::new(ScriptedChatServer {
         link_state: Mutex::new("pending".into()),
@@ -160,12 +190,26 @@ fn slack_install_failure_and_session_index_sync_rollback_work_without_gpui() {
 
     // ChatSessionIndexCore loads project sessions and rolls back optimistic sync on error.
     let mut index = ChatSessionIndexCore::new();
+    let opened = index
+        .refresh_session("p1", "old", "acct-1", client.clone())
+        .unwrap();
+    assert!(index.finish(opened.run()));
     let job = index
         .refresh_project("p1", "acct-1", client.clone())
         .unwrap();
     assert!(index.finish(job.run()));
     assert!(index.session_link("p1", "s-1").unwrap().synced);
 
+    assert_eq!(
+        index.session_link("p1", "old").unwrap().platform,
+        Platform::Slack
+    );
+    assert_eq!(
+        index.run_origins_for_project("p1")["host-run-42"]
+            .asker_label
+            .as_deref(),
+        Some("Mia")
+    );
     let (notify, job) = index.set_sync("p1", "s-1", false, Some(client));
     assert!(notify);
     assert!(!index.session_link("p1", "s-1").unwrap().synced);

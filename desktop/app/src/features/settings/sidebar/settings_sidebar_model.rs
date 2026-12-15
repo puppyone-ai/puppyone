@@ -20,6 +20,7 @@ pub enum Page {
     Typography,
     CreateNew,
     OtherAppImports,
+    Integrations,
     Privacy,
     /// Computer access (`other-computers`), behind `HOST_DEVICES_AVAILABLE`.
     OtherComputers,
@@ -89,6 +90,7 @@ impl Page {
             Self::Typography => "settings.typography.title",
             Self::CreateNew => "settings.createNew.title",
             Self::OtherAppImports => "settings.experimental.otherAppImports.title",
+            Self::Integrations => "native.chatApps.integrations",
             Self::Privacy => "settings.privacy.title",
             Self::OtherComputers => "hosts.settings.title",
             Self::Experimental => "settings.experimental.title",
@@ -124,7 +126,7 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
             "monitor",
         ));
     }
-    let app = vec![
+    let mut app = vec![
         item(General, "settings.sidebar.general", "settings"),
         item(Appearance, "settings.sidebar.appearance", "monitor"),
         item(Typography, "settings.sidebar.typography", "type"),
@@ -135,6 +137,9 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
             "flask-conical",
         ),
     ];
+    if visibility.cloud_enabled {
+        app.push(item(Integrations, "native.chatApps.integrations", "plug"));
+    }
     let mut files = vec![
         item(CreateNew, "settings.sidebar.createNew", "list-plus"),
         item(Files, "settings.nav.files", "file-text"),

@@ -161,7 +161,8 @@ fn the_directory_puts_agents_first_and_files_and_git_last() {
             Page::Appearance,
             Page::Typography,
             Page::Privacy,
-            Page::Experimental
+            Page::Experimental,
+            Page::Integrations,
         ]
     );
     assert_eq!(

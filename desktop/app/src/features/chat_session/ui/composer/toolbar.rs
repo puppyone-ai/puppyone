@@ -67,7 +67,11 @@ impl ComposerView {
                 .into_any_element(),
             );
         }
-        if let Some(chat_sync) = view.chat_sync.clone() {
+        if let Some(chat_sync) = view
+            .chat_sync
+            .clone()
+            .filter(|s| s.platform_wire != "slack")
+        {
             let weak = cx.weak_entity();
             items[2] = Some(
                 ChatSyncToggle::new(chat_sync, move |synced, _, cx| {

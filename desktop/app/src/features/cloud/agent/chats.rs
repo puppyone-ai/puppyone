@@ -291,7 +291,7 @@ impl CloudComputerChats {
         }
         let has_initial_submit = !parts.is_empty();
         if has_initial_submit {
-            let _ = controller.submit(parts);
+            controller.submit(parts).map_err(|err| err.message)?;
         }
         let built_in = is_built_in_agent(agent);
         let pinned = restore_session_id.is_some() || has_initial_submit || !built_in;
@@ -302,7 +302,7 @@ impl CloudComputerChats {
                 UnifiedChatConversation::new(controller, changes, media_source, window, cx);
             attach_cloud_picker(&mut conv, project, port, pinned, window, cx);
             if built_in {
-                attach_chat_app_sync(&mut conv, project_for_sync, window, cx);
+                attach_chat_app_sync(&mut conv, project_for_sync, restore_session_id, window, cx);
             }
             conv
         });
@@ -378,11 +378,12 @@ impl CloudComputerChats {
     }
 }
 
-/// Wires bidirectional chat-thread sync state and IM speaker attribution ONLY
-/// onto built-in PuppyOne Agent conversations on a Cloud Computer.
+/// Enrich built-in cloud conversations with their chat source and speaker.
+/// Only non-Slack sources may offer an outbound sync control.
 fn attach_chat_app_sync(
     conv: &mut UnifiedChatConversation,
     project_id: String,
+    session_id: Option<&str>,
     window: &mut Window,
     cx: &mut gpui::Context<UnifiedChatConversation>,
 ) {
@@ -392,8 +393,7 @@ fn attach_chat_app_sync(
     };
 
     let index = global_chat_sessions(cx);
-    let pid_refresh = project_id.clone();
-    index.update(cx, |idx, cx| idx.refresh_project(&pid_refresh, cx));
+    index.update(cx, |idx, cx| idx.refresh_origin(&project_id, session_id, cx));
     cx.observe_in(&index, window, |s, _, window, cx| {
         s.refresh_chat_sync(window, cx);
     })
@@ -408,14 +408,15 @@ fn attach_chat_app_sync(
         let sync = idx.session_link(&pid_read, session_id).map(|link| {
             let (logo_asset, logo_fills) = chat_platform_logo(link.platform);
             ChatSyncState {
+                project_id: pid_read.clone(),
                 platform_wire: link.platform.wire().to_owned(),
                 app_name: chat_platform_name(link.platform),
                 logo_asset,
                 logo_fills,
                 chat_name: link.chat_name.clone(),
-                synced: link.synced,
+                synced: link.platform.wire() != "slack" && link.synced,
                 active: link.active,
-                can_toggle: can_manage,
+                can_toggle: link.platform.wire() != "slack" && can_manage,
                 can_approve_in_chat: link.can_approve_in_chat,
             }
         });

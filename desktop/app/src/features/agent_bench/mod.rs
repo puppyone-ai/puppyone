@@ -220,6 +220,10 @@ pub enum AgentBenchEvent {
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).
     GlobalPanesResized,
+    /// Send a linked conversation's draft as a new personal conversation.
+    PrivateCloudChat {
+        source: WeakEntity<crate::features::chat_session::UnifiedChatConversation>,
+    },
     /// Start a fresh task on the Cloud Computer at `root`, seeded from an
     /// existing teammate task.
     ForkCloudTask {

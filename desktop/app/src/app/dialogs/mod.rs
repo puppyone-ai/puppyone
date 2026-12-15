@@ -129,6 +129,7 @@ pub(super) enum DialogEvent {
     Command(Command),
     /// Settings › Other app imports: the import dialog.
     OpenImport,
+    OpenSlack(String),
     /// Settings › Computer access: a shared folder's settings, over it.
     AddSharedFolder,
     FolderSharing { folder: String, name: String },
@@ -214,6 +215,10 @@ impl DialogLayer {
                 SettingsEvent::ForgetProject(path) => {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::ForgetProject(path.clone()));
+                }
+                SettingsEvent::OpenSlack(id) => {
+                    s.close_tasks(cx);
+                    cx.emit(DialogEvent::OpenSlack(id.clone()));
                 }
                 SettingsEvent::OpenImport => {
                     s.close_tasks(cx);

@@ -1,13 +1,13 @@
 //! Slack's channel picker in "Add to chat": the workspace, its channels to
-//! search and pick from, who may ask there, and one press that puts the
+//! search and pick from, and one press that puts the
 //! Agent in, with no line to copy and no knock to answer
 //! (artifact `ade-slack-connect/v1.html`, "best": pick a channel here).
-use super::chat_apps::{marked, platform_mark, who_label};
+use super::chat_apps::{marked, platform_mark};
 use super::invite::action;
 use super::*;
 use crate::features::cloud::{AddFlow, FlowError};
 use crate::ui::components::{Select, SelectOption};
-use crate::workspace::cloud::chat_apps::{Platform, SlackChannel, WhoCanAsk};
+use crate::workspace::cloud::chat_apps::{Platform, SlackChannel};
 
 /// Copy as owned text; the glob import's `tr` lends it.
 fn tr(key: &str) -> String {
@@ -63,6 +63,11 @@ impl WindowCloud {
             .or_else(|| flow.connection.as_ref().map(|c| c.display_name.clone()))
             .unwrap_or_default();
         let current = flow.connection.as_ref().map(|c| c.id.clone());
+        let bindings = chats
+            .active()
+            .filter(|c| c.platform == Platform::Slack && c.connection_id == current)
+            .map(|c| (c.id.clone(), c.display_name.clone()))
+            .collect::<Vec<_>>();
         let hint = |text: String| {
             div()
                 .text_size(px(ty.caption))
@@ -223,6 +228,30 @@ impl WindowCloud {
             }
         };
 
+        let connected = bindings
+            .into_iter()
+            .map(|(id, name)| {
+                let entity = entity.clone();
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(
+                        action(
+                            &format!("slack-manage-{id}"),
+                            tr("native.chatApps.remove"),
+                            ButtonVariant::Ghost,
+                        )
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |c, cx| {
+                                c.manage(Some(id.clone()), cx);
+                                c.confirm_remove(true, cx);
+                            })
+                        }),
+                    )
+            })
+            .collect::<Vec<_>>();
+
         // Private channels show once it is in them.
         let notes = {
             let entity = entity.clone();
@@ -257,54 +286,12 @@ impl WindowCloud {
                 })
         };
 
-        // Who may ask in the channel picked.
+        // The selected channel is bound for project members only.
         let picked = flow
             .channel
             .as_ref()
             .and_then(|id| listed.and_then(|l| l.channels.iter().find(|c| &c.id == id).cloned()));
         let picked_name = picked.as_ref().map(|c| format!("#{}", c.name));
-        let who_hint = picked_name.as_ref().map(|name| match flow.who {
-            WhoCanAsk::Members => tf(
-                "native.chatApps.membersHint",
-                &[("chat", name.clone().into())],
-            ),
-            WhoCanAsk::Owner => tr("native.chatApps.ownerHint"),
-            WhoCanAsk::Anyone => tf(
-                "native.chatApps.anyoneHint",
-                &[("chat", name.clone().into())],
-            ),
-        });
-        let who = {
-            let entity = entity.clone();
-            let current = flow.who;
-            Select::new("cloud-chat-slack-who", who_label(current), move |_| {
-                WhoCanAsk::choices(Platform::Slack)
-                    .iter()
-                    .copied()
-                    .map(|w| {
-                        let entity = entity.clone();
-                        SelectOption::new(who_label(w))
-                            .selected(w == current)
-                            .on_select(move |_, cx| entity.update(cx, |c, cx| c.pick_who(w, cx)))
-                    })
-                    .collect()
-            })
-            .disabled(flow.busy)
-        };
-        let who_row = h_flex()
-            .id("cloud-chat-slack-who-row")
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(div().text_color(t.text).child(tr("native.chatApps.who")))
-                    .children(who_hint.map(hint)),
-            )
-            .child(div().flex_none().child(who));
 
         let can_put = picked
             .as_ref()
@@ -349,6 +336,7 @@ impl WindowCloud {
             .gap(px(10.))
             .min_w_0()
             .child(head)
+            .children(connected)
             .children(reconnect)
             .child(
                 div()
@@ -358,7 +346,6 @@ impl WindowCloud {
             )
             .child(list)
             .child(notes)
-            .child(who_row)
             .children(error)
             .child(footer)
             .into_any_element()

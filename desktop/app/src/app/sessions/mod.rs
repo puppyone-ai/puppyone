@@ -1116,6 +1116,90 @@ impl Sessions {
             AgentBenchEvent::NewTerminalBeside(tab) => self.terminal_beside(*tab, window, cx),
             AgentBenchEvent::Split { tab, edge } => self.new_beside(*tab, *edge, window, cx),
             AgentBenchEvent::Close(tab) => self.close_pane(*tab, window, cx),
+            AgentBenchEvent::PrivateCloudChat { source } => {
+                let Some(source) = source.upgrade() else {
+                    return;
+                };
+                let Some(link) = source.read(cx).slack_link(cx) else {
+                    return;
+                };
+                let project = &link.project_id;
+                let controller = source.read(cx).controller();
+                let draft = controller.snapshot();
+                let Some(images) = controller.private_chat_images() else {
+                    return;
+                };
+                if draft.references.len() != images.len()
+                    || (draft.draft.trim().is_empty() && images.is_empty())
+                {
+                    return;
+                }
+                let attachments = images
+                    .into_iter()
+                    .map(|image| crate::workspace::cloud::agent::CloudAttachment {
+                        kind: "image".into(),
+                        name: image.name,
+                        mime_type: image.mime_type,
+                        data_base64: image.data_base64,
+                    })
+                    .collect();
+                // No restore ID, no sharing and no reuse of another launcher's draft.
+                let (group, tab) = if self.workbench.read(cx).is_global_tabs() {
+                    let machine = Machine::cloud(project.to_owned());
+                    let previous = self.mounted_card.clone();
+                    self.open_session_on(machine.clone(), None, false, window, cx);
+                    let Some(card_id) = self
+                        .mounted_card
+                        .as_ref()
+                        .filter(|c| Some(*c) != previous.as_ref())
+                    else {
+                        return;
+                    };
+                    let Some(card) = self
+                        .library
+                        .card(card_id)
+                        .filter(|c| c.machine == machine && c.is_draft())
+                    else {
+                        return;
+                    };
+                    let Some(tab) = card
+                        .sessions
+                        .first()
+                        .and_then(|s| self.live.get(&s.id))
+                        .map(|l| l.tab)
+                    else {
+                        return;
+                    };
+                    let Some(group) = self.workbench.read(cx).group_of(tab) else {
+                        return;
+                    };
+                    (group, Some(tab))
+                } else {
+                    let Some(group) = self.workbench.read(cx).active_group_id() else {
+                        return;
+                    };
+                    (group, None)
+                };
+                let launched = self.launcher.update(cx, |l, cx| {
+                    l.launch_hosted_with_prompt(
+                        project,
+                        group,
+                        tab,
+                        draft.draft.clone(),
+                        attachments,
+                        false,
+                        window,
+                        cx,
+                    )
+                });
+                if launched {
+                    let controller = source.read(cx).controller();
+                    controller.set_draft(String::new());
+                    for reference in &draft.references {
+                        controller.remove_reference(&reference.id);
+                    }
+                }
+            }
             AgentBenchEvent::ForkCloudTask {
                 root,
                 title,
@@ -1170,7 +1254,9 @@ impl Sessions {
     pub(in crate::app) fn visible_session_for_tab(&self, tab: Id) -> Option<&Session> {
         let card = self.library.card(self.shown()?)?;
         card.sessions.iter().find(|session| {
-            self.live.get(&session.id).is_some_and(|live| live.tab == tab)
+            self.live
+                .get(&session.id)
+                .is_some_and(|live| live.tab == tab)
         })
     }
 
@@ -1560,6 +1646,17 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_session_on(machine, space, true, window, cx);
+    }
+
+    fn open_session_on(
+        &mut self,
+        machine: Machine,
+        space: Option<String>,
+        reuse_blank: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pending_cloud_card = None;
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
@@ -1593,7 +1690,7 @@ impl Sessions {
             return;
         }
         let home = crate::platform::paths::home_dir();
-        if let Some(card_id) = self.unsent(&machine, &space) {
+        if reuse_blank && let Some(card_id) = self.unsent(&machine, &space) {
             return self.show_card(&card_id, None, window, cx);
         }
         let room_root = match &machine {

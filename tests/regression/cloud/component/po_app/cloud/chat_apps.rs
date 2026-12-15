@@ -197,13 +197,11 @@ fn slack_installs_once_then_a_channel_is_picked(cx: &mut TestAppContext) {
         let listed = flow.channels.as_ref().unwrap();
         assert_eq!(listed.workspace_name, "Acme");
         assert_eq!(listed.channels.len(), 2);
-        assert_eq!(flow.who, WhoCanAsk::Members);
         // Only the install link: no invite wait in the workspace.
         assert_eq!(server.started.lock().unwrap().len(), 1);
     });
     chats.update(cx, |c, cx| {
         c.select_channel("C1", cx);
-        c.pick_who(WhoCanAsk::Anyone, cx);
         c.bind(cx)
     });
     cx.run_until_parked();
@@ -215,7 +213,7 @@ fn slack_installs_once_then_a_channel_is_picked(cx: &mut TestAppContext) {
         bound,
         [
             json!({"platform": "slack", "connection_id": "T1c", "channel_id": "C1",
-                    "who_can_ask": "anyone", "locale": locale})
+                    "who_can_ask": "members", "locale": locale})
         ]
     );
 }

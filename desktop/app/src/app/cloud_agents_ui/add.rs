@@ -397,7 +397,10 @@ impl WindowCloud {
         let t = cx.palette();
         let (agents, yours) = your_agents(cx);
         let invites = self.agents.read(cx).manageable;
-        let platforms = self.chats.read(cx).platforms.clone();
+        let mut platforms = self.chats.read(cx).platforms.clone();
+        if self.agents_project_override.is_some() {
+            platforms.retain(|p| *p != Platform::Slack);
+        }
         let weak = self.weak.clone();
         v_flex()
             .id("cloud-agents-choose")

@@ -99,6 +99,9 @@ impl services::Transport for Cloud {
             self.reads.fetch_add(1, Ordering::SeqCst);
             return Ok(self.computer());
         }
+        if request.path.ends_with("/chat-apps/sessions") {
+            return Ok(json!({"sessions": [], "runs": []}));
+        }
         let sessions = format!("/hosts/devices/{DEVICE}/chat-history/sessions");
         if request.path == sessions {
             let history = self.history.lock().unwrap();
@@ -129,6 +132,8 @@ pub(crate) struct CloudHost {
     pub turns: Mutex<Vec<(String, String)>>,
     /// Number of inline image attachments received on each turn.
     pub turn_images: Mutex<Vec<usize>>,
+    /// Actual session selected by Channel 1, not the ID shown by the window.
+    pub turn_sessions: Mutex<Vec<String>>,
     /// Pre-seeded sessions listed over Channel 1 (`list_sessions`).
     sessions: Mutex<Vec<SessionSummary>>,
     /// Pre-seeded runs served over Channel 1 (`get_runs` / `open_session`).
@@ -201,6 +206,7 @@ impl HostAgentExecutor for CloudHost {
             cli
         };
         let prompt = ctx.turn.prompt_text();
+        self.turn_sessions.lock().unwrap().push(ctx.session_id.clone());
         self.turns
             .lock()
             .unwrap()
@@ -277,6 +283,7 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
         signed_in: Mutex::new(Vec::new()),
         turns: Mutex::default(),
         turn_images: Mutex::default(),
+        turn_sessions: Mutex::default(),
         sessions: Mutex::default(),
         runs: Mutex::default(),
         opened_sessions: Mutex::default(),

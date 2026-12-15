@@ -625,6 +625,21 @@ impl ComposerView {
                                     s.border_color(drop_border).bg(drop_surface)
                                 })
                             }),
+                    )
+                    .when(
+                        view.chat_sync
+                            .as_ref()
+                            .is_some_and(|s| s.platform_wire == "slack"),
+                        |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(|| "slack-private-hint".into())
+                                    .mt(px(5.))
+                                    .text_xs()
+                                    .text_color(a.text_muted)
+                                    .child(crate::localization::t("native.chatApps.privateSlack")),
+                            )
+                        },
                     ),
             )
             .into_any_element()

@@ -2261,7 +2261,7 @@ impl AgentBenchLauncher {
     /// Creates a hosted Cloud Agent chat tab on `project_id` with an initial
     /// prompt and/or multimodal image attachments already submitted.
     #[allow(clippy::too_many_arguments)]
-    fn launch_hosted_with_prompt(
+    pub(in crate::app) fn launch_hosted_with_prompt(
         &mut self,
         project_id: &str,
         group: Id,
@@ -2271,41 +2271,34 @@ impl AgentBenchLauncher {
         shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(workbench) = self.workbench.upgrade() else {
-            return;
+            return false;
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
             MachineId::cloud_tab_root(project_id)
         } else {
-            let Some(root) = self
-                .pool
-                .isolated_root_for(project_id)
+            let Some(root) = self.pool.isolated_root_for(project_id)
                 .or_else(|| workbench.read(cx).root().cloned())
             else {
-                return;
+                return false;
             };
             root
         };
-        let can_chat = {
+        {
             let w = workbench.read(cx);
-            if let Some(tab) = tab
-                && !is_global
-                && !w.launcher_available(&tab_root, tab)
+            if !w.can_create_for(&tab_root, ItemKind::Chat)
+                || (!is_global && tab.is_some_and(|id| !w.launcher_available(&tab_root, id)))
             {
-                return;
+                return false;
             }
-            w.can_create_for(&tab_root, ItemKind::Chat)
-        };
-        if !can_chat {
-            return;
         }
         let slot = LauncherSlot::of(group, tab);
         self.clear_launch_error(slot);
         let Some(id) = tab.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
         else {
-            return;
+            return false;
         };
         if is_global {
             workbench.update(cx, |w, cx| {
@@ -2331,9 +2324,12 @@ impl AgentBenchLauncher {
             }
             Err(error) => {
                 self.set_launch_error(LauncherSlot::Tab(id), error, cx);
+                cx.notify();
+                return false;
             }
         }
         cx.notify();
+        true
     }
 
     /// Opens a new chat of `choice` (one of the cloud computer's CLIs) on
