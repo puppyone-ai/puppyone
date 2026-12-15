@@ -56,6 +56,17 @@ pub struct Registry {
     deployment: String,
     serial: Mutex<()>,
 }
+/// Preflight before publishing an upgrade, checked again under the registry
+/// lock. Removed directories, redirects, home and volume roots are ineligible.
+pub fn eligible_owner_path(root: &Path) -> bool {
+    root.is_absolute()
+        && root.parent().is_some()
+        && !super::agent_session::is_home_directory(root)
+        && std::fs::symlink_metadata(root)
+            .is_ok_and(|m| m.is_dir() && !crate::platform::fs::is_redirect(&m))
+        && crate::platform::paths::canonical_user_path(root).is_ok_and(|p| p == root)
+}
+
 impl Registry {
     pub fn new(file: PathBuf, deployment: &str) -> Self {
         Self {
@@ -241,6 +252,23 @@ impl Registry {
         self.save(&rows)?;
         Ok(true)
     }
+    /// Publish an owner upgrade atomically, after the Cloud accepted the
+    /// same folder revision. Do not create a share or restore a removed one.
+    pub(super) fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<(), String> {
+        let _serial = self.serial.lock().unwrap();
+        let mut rows = self.load()?;
+        let row = rows
+            .iter_mut()
+            .find(|row| self.mine(row, owner) && row.folder_id == folder && row.state == "active")
+            .ok_or("folder_unavailable")?;
+        if !eligible_owner_path(&row.root_path) {
+            return Err("root_changed".into());
+        }
+        row.writable = true;
+        row.execution.agent = true;
+        self.save(&rows)
+    }
+
     pub fn set_execution(
         &self,
         owner: &Owner,

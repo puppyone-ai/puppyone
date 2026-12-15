@@ -309,7 +309,21 @@ fn a_cloud_computers_host_installs_the_pinned_clis_when_it_starts() {
 }
 
 #[test]
-fn only_a_cloud_computer_runs_channel1_turns_as_its_owner() {
-    assert_eq!(remote_turns(&Records::Cloud), RemoteTurns::Owner);
-    assert_eq!(remote_turns(&Records::Local), RemoteTurns::Guest);
+fn personal_desktop_and_cloud_owner_use_native_turns_but_headless_guests_do_not() {
+    assert_eq!(
+        authority(&Records::Local, true),
+        AgentAuthority::PersonalOwner
+    );
+    assert_eq!(
+        remote_turns(authority(&Records::Local, true)),
+        RemoteTurns::Owner
+    );
+    assert_eq!(
+        remote_turns(authority(&Records::Cloud, false)),
+        RemoteTurns::Owner
+    );
+    assert_eq!(
+        remote_turns(authority(&Records::Local, false)),
+        RemoteTurns::Guest
+    );
 }

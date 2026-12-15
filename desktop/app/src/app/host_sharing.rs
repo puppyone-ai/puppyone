@@ -168,14 +168,19 @@ impl WindowCloud {
         };
         match (ask, sharing.target) {
             (Ask::Share, Target::Share { root, name }) => {
-                let writable = sharing.writable;
+                let personal = link
+                    .read(cx)
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.owner_paths());
+                let writable = personal || sharing.writable;
                 let account = sharing.account;
                 let next = cx.weak_entity();
                 link.update(cx, |l, cx| {
                     let done = finish(true);
                     l.share(root.clone(), writable, cx, move |l, result, cx| {
                         let folder = match result {
-                            Ok(folder) if writable => folder,
+                            Ok(folder) if writable && !personal => folder,
                             other => return done(l, other.map(|_| ()), cx),
                         };
                         // A writable grant still carries no execution rights.
@@ -301,7 +306,11 @@ impl WindowCloud {
             .and_then(|l| l.status.as_ref())
             .map(|s| s.access())
             .unwrap_or_default();
-        let sandboxed = supported.execution != Execution::default();
+        let personal = link
+            .and_then(|l| l.status.as_ref())
+            .is_some_and(|s| s.owner_paths());
+        let loaded = link.is_some_and(|l| l.status.is_some());
+        let sandboxed = supported.execution.terminal || supported.execution.git;
         let pending = sharing.pending;
         let close = {
             let host = host.clone();
@@ -312,6 +321,12 @@ impl WindowCloud {
         // The person's own answer, in the system's words.
         if let Some(ask) = &sharing.ask {
             let (title, message, detail, allow) = match ask {
+                Ask::Share if personal => (
+                    tr("native.host.share.title").to_owned(),
+                    tf("hosts.paths.ownerTitle", &[("name", shown.as_str().into())]),
+                    Some(tr("hosts.paths.ownerDetail").to_owned()),
+                    tr("native.host.allow"),
+                ),
                 Ask::Share => (
                     tr("native.host.share.title").to_owned(),
                     tf(
@@ -528,12 +543,17 @@ impl WindowCloud {
                     .child(tf("hosts.dialog.intro", &[("name", shown.as_str().into())])),
             );
         if unavailable {
-            let loaded = link.is_some_and(|l| l.status.is_some());
             body = body.child(div().text_color(t.muted).child(tr(if loaded {
                 "hosts.folder.revoked"
             } else {
                 "hosts.sharing.connecting"
             })));
+        } else if personal {
+            body = body.child(
+                div()
+                    .text_color(t.muted)
+                    .child(tr("hosts.paths.ownerDetail")),
+            );
         } else {
             body = body.child(
                 v_flex()
@@ -561,48 +581,50 @@ impl WindowCloud {
                         cx,
                     )),
             );
-            if folder.is_some() && writable {
-                body = body.child(
-                    v_flex()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(ty.meta))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.subtle)
-                                .child(tr("hosts.dialog.run")),
-                        )
-                        .child(run_row(
-                            "hosts.execution.terminal",
-                            supported.execution.terminal,
-                            execution.terminal,
-                            |e, on| Execution { terminal: on, ..e },
-                        ))
-                        .child(run_row(
-                            "hosts.execution.git",
-                            supported.execution.git,
-                            execution.git,
-                            |e, on| Execution { git: on, ..e },
-                        ))
-                        .child(run_row(
+        }
+        if !unavailable && folder.is_some() && writable && (!personal || sandboxed) {
+            body = body.child(
+                v_flex()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(ty.meta))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.subtle)
+                            .child(tr("hosts.dialog.run")),
+                    )
+                    .child(run_row(
+                        "hosts.execution.terminal",
+                        supported.execution.terminal,
+                        execution.terminal,
+                        |e, on| Execution { terminal: on, ..e },
+                    ))
+                    .child(run_row(
+                        "hosts.execution.git",
+                        supported.execution.git,
+                        execution.git,
+                        |e, on| Execution { git: on, ..e },
+                    ))
+                    .when(!personal, |d| {
+                        d.child(run_row(
                             "hosts.execution.agent",
                             supported.execution.agent,
                             execution.agent,
                             |e, on| Execution { agent: on, ..e },
                         ))
-                        .child(
-                            div()
-                                .pt(px(4.))
-                                .text_size(px(ty.meta))
-                                .text_color(t.muted)
-                                .child(tr(if sandboxed {
-                                    "hosts.execution.sandboxed"
-                                } else {
-                                    "hosts.execution.noSandbox"
-                                })),
-                        ),
-                );
-            }
+                    })
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .text_size(px(ty.meta))
+                            .text_color(t.muted)
+                            .child(tr(if sandboxed {
+                                "hosts.execution.sandboxed"
+                            } else {
+                                "hosts.execution.noSandbox"
+                            })),
+                    ),
+            );
         }
         if let Some(error) = sharing.error.clone() {
             body = body.child(
@@ -627,7 +649,7 @@ impl WindowCloud {
                     Button::new("host-sharing-share")
                         .variant(ButtonVariant::Solid)
                         .label(tr("hosts.dialog.share"))
-                        .disabled(pending)
+                        .disabled(pending || !loaded)
                         .track_focus(&self.dialog_focus.clone())
                         .on_click(cx.listener(|s, _, _, cx| {
                             if let Some(sharing) = s.host_sharing.as_mut() {

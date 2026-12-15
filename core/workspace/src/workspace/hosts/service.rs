@@ -159,6 +159,7 @@ pub struct HostService {
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
     supported: FolderAccess,
+    authority: super::access::AgentAuthority,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
     /// `status` and `revoked`, for whoever watches the host.
@@ -197,9 +198,11 @@ impl HostService {
             keys,
             sandbox,
             supported,
+            super::access::AgentAuthority::Guest,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn with_access(
         dir: PathBuf,
         app_data: Vec<PathBuf>,
@@ -208,6 +211,7 @@ impl HostService {
         keys: Keys,
         sandbox: Option<Mechanism>,
         supported: FolderAccess,
+        authority: super::access::AgentAuthority,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox =
@@ -228,6 +232,7 @@ impl HostService {
             services: Mutex::new(None),
             sandbox,
             supported,
+            authority,
             channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
@@ -516,6 +521,8 @@ impl HostService {
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
             "supported": self.supported,
+            "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
+                && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
             "sandbox": self.sandbox.as_ref().and_then(|s| s.mechanism.as_ref()).map(|m| m.name()),
         });
         if folders {
@@ -610,6 +617,11 @@ impl HostService {
             account_id: session.user_id,
             device_id: device.to_owned(),
         };
+        if self.authority == super::access::AgentAuthority::PersonalOwner
+            && (root.parent().is_none() || super::agent_session::is_home_directory(root))
+        {
+            return Err("folder_unavailable".into());
+        }
         if !self.supported.read || (writable && !self.supported.write) {
             return Err(SHARING_UNAVAILABLE.into());
         }
@@ -630,6 +642,28 @@ impl HostService {
         self.emit("status", self.status_value(false));
         Ok(json!({"folderId": folder, "rootPath": root}))
     }
+    /// Only the signed-in desktop on the sharing computer can finish an
+    /// owner grant. Never accept an account, path or role from the remote UI.
+    fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<bool, String> {
+        let services = self.services()?;
+        let (_, session) = self.session(&services)?;
+        let _serial = self.serial.lock().unwrap();
+        let sharing = self.sharing();
+        if self.authority != super::access::AgentAuthority::PersonalOwner
+            || !self.supported.allows(super::protocol::Capability::Agent)
+            || session.user_id != owner.account_id
+            || sharing.active.as_ref() != Some(owner)
+            || sharing.paused
+            || sharing.deployment.as_ref() != Some(&services.deployment)
+            || services.identity.key(owner).is_err()
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        services.registry.enable_owner_path(owner, folder)?;
+        self.enforce(&services, folder);
+        Ok(true)
+    }
+
     /// The folder's name and editing here; view-only ends what runs there.
     pub fn registry_set_access(
         &self,
@@ -813,6 +847,9 @@ impl HostService {
                 &text("name"),
                 params["writable"] == true,
             ),
+            "registryEnableOwnerPath" => {
+                value(self.enable_owner_path(&owner()?, &text("folderId")))
+            }
             "registrySetAccess" => value(self.registry_set_access(
                 &owner()?,
                 &text("folderId"),

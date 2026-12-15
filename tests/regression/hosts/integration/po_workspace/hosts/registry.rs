@@ -244,3 +244,37 @@ fn a_folder_is_this_owners_and_a_revoked_device_loses_it_here() {
     assert!(registry.resolve(&owner, &kept).is_none());
     assert!(!registry.has_active(&owner));
 }
+
+#[test]
+fn personal_access_keeps_identity_and_cannot_grant_a_sibling_or_revoked_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let reg = Registry::new(dir.path().join("folders.json"), "desktop");
+    let user = owner();
+    let create = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        reg.register(&user, &path, name, false, |id, _, _| Ok(id.to_owned()))
+            .unwrap()
+            .0
+    };
+    let project = create("project");
+    let notes = create("notes");
+    let mut wrong = user.clone();
+    wrong.account_id = "another".into();
+    assert!(reg.enable_owner_path(&wrong, &project).is_err());
+    assert!(reg.enable_owner_path(&user, "project").is_err());
+    reg.enable_owner_path(&user, &project).unwrap();
+    reg.enable_owner_path(&user, &project).unwrap();
+    assert_eq!(
+        reg.resolve(&user, &project).unwrap().capabilities(),
+        [Capability::Read, Capability::Write, Capability::Agent]
+    );
+    assert_eq!(
+        reg.resolve(&user, &notes).unwrap().capabilities(),
+        [Capability::Read]
+    );
+    reg.remove(&user, &project, || Ok(())).unwrap();
+    assert!(reg.enable_owner_path(&user, &project).is_err());
+    std::fs::remove_dir(dir.path().join("notes")).unwrap();
+    assert!(reg.enable_owner_path(&user, &notes).is_err());
+}

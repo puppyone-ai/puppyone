@@ -35,19 +35,33 @@ fn explicit_folder_selection_is_strict_while_new_machine_selection_prefers_agent
 }
 
 #[test]
-fn only_the_cloud_owner_can_run_an_agent_without_guest_isolation() {
-    let managed = FolderAccess::for_host(false, false, true, true);
+fn verified_owners_use_native_agents_even_without_a_guest_sandbox() {
+    use super::AgentAuthority::{CloudOwner, Guest, PersonalOwner};
+    assert_eq!(
+        FolderAccess::for_host(true, false, PersonalOwner, true).capabilities(),
+        [Read, Write, Agent]
+    );
+    assert_eq!(
+        FolderAccess::for_host(true, false, PersonalOwner, false).capabilities(),
+        [Read, Write]
+    );
+    assert!(
+        FolderAccess::for_host(false, true, PersonalOwner, true)
+            .capabilities()
+            .is_empty()
+    );
+    let managed = FolderAccess::for_host(false, false, CloudOwner, true);
     assert_eq!(managed.capabilities(), [Read, Write, Agent]);
     assert_eq!(
-        FolderAccess::for_host(false, false, true, false).capabilities(),
+        FolderAccess::for_host(false, false, CloudOwner, false).capabilities(),
         [Read, Write]
     );
     assert_eq!(
-        FolderAccess::for_host(true, false, false, true).capabilities(),
+        FolderAccess::for_host(true, false, Guest, true).capabilities(),
         [Read, Write]
     );
     assert_eq!(
-        FolderAccess::for_host(true, true, false, false).capabilities(),
+        FolderAccess::for_host(true, true, Guest, false).capabilities(),
         [Read, Write, Shell, Git]
     );
     let grants = FolderAccess::personal(true, true).execution;

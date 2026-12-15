@@ -47,9 +47,8 @@ pub struct HostProcessOptions {
     /// Whether the release gate ([`super::AVAILABLE`]) decides: the desktop's
     /// Host obeys it; a headless Host is started on purpose.
     pub gated: bool,
-    /// Only the cloud owner's execution mode can serve Agent requests without
-    /// a guest sandbox. Independent of feature rollout and headless startup.
-    pub cloud_owner: bool,
+    /// Chosen together with the Channel 1 driver by the Host executable.
+    pub agent_authority: super::access::AgentAuthority,
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
     pub started: Option<HostStartedCallback>,
@@ -68,7 +67,7 @@ impl Default for HostProcessOptions {
             deployment: None,
             gateways: None,
             gated: true,
-            cloud_owner: false,
+            agent_authority: Default::default(),
             started: None,
             stop_on_signals: false,
         }
@@ -103,7 +102,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
                 .host_sharing
                 .is_available(),
             sandbox.is_some(),
-            options.cloud_owner,
+            options.agent_authority,
             options.channel1.is_some(),
         );
         let host = HostService::with_access(
@@ -114,6 +113,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             options.keys,
             sandbox,
             supported,
+            options.agent_authority,
         );
         host.set_sharing_available(sharing);
         if let Some(executor) = options.channel1 {

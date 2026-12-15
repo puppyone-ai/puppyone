@@ -4,6 +4,17 @@
 use super::{protocol::Capability, registry::Execution};
 use serde::{Deserialize, Serialize};
 
+/// The executable chooses its trust boundary. A remote client cannot select it.
+/// For either owner mode HostSsh still verifies the session certificate against
+/// this exact device and account and admits only registered folder IDs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentAuthority {
+    #[default]
+    Guest,
+    PersonalOwner,
+    CloudOwner,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FolderAccess {
@@ -27,11 +38,17 @@ impl FolderAccess {
         }
     }
 
-    /// Managed owners may use their own Agent. This exemption doesn't grant
-    /// terminal or Git access, and a missing Agent endpoint always wins.
-    pub(super) fn for_host(files: bool, sandbox: bool, cloud_owner: bool, channel1: bool) -> Self {
-        let mut access = Self::personal(files || cloud_owner, sandbox);
-        access.execution.agent = channel1 && (cloud_owner || access.execution.agent);
+    /// An authenticated owner uses the native Agent runtime. A separate
+    /// terminal or Git subprocess continues to need its own execution adapter.
+    pub(super) fn for_host(
+        files: bool,
+        sandbox: bool,
+        authority: AgentAuthority,
+        channel1: bool,
+    ) -> Self {
+        let mut access = Self::personal(files || authority == AgentAuthority::CloudOwner, sandbox);
+        access.execution.agent =
+            access.write && channel1 && (authority != AgentAuthority::Guest || sandbox);
         access
     }
 

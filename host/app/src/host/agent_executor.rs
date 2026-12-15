@@ -795,7 +795,7 @@ impl AgentHostRuntimeDriver {
         Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, true)
     }
 
-    /// A cloud computer's Channel 1 driver. The computer is its owner's
+    /// An owner-only Channel 1 driver. The computer is its owner's
     /// alone and only the owner reaches it (through the Cloud), so the
     /// folder the Channel 1 server resolved opens as the owner's: no guest
     /// sandbox, the computer itself is the boundary.
@@ -2134,10 +2134,10 @@ pub fn build_window_host_agent_executor_with_models(
 /// run as on this Host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteTurns {
-    /// A person's computer: another computer is a guest, sandboxed to the
+    /// A guest deployment runs another computer's turns sandboxed to the
     /// shared folder (the in-process Built-in Agent refuses it).
     Guest,
-    /// A cloud computer: only its owner reaches it, so turns run as the
+    /// A verified personal or cloud owner runs turns as the
     /// owner's, Built-in Agent included.
     Owner,
 }

@@ -560,6 +560,15 @@ fn host_here<'a>(
     remember: &[&str],
     sandbox: Option<crate::workspace::hosts::exec::Mechanism>,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
+    host_with_authority(cx, remember, sandbox, false)
+}
+
+fn host_with_authority<'a>(
+    cx: &'a mut TestAppContext,
+    remember: &[&str],
+    sandbox: Option<crate::workspace::hosts::exec::Mechanism>,
+    personal: bool,
+) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
     use crate::workspace::hosts::{
         control,
         identity::{KeyStore, MemoryKeys},
@@ -641,7 +650,12 @@ fn host_here<'a>(
             self.0.delete(i)
         }
     }
-    let host = HostService::new(
+    let service = if personal {
+        crate::workspace::hosts::testing::personal_host
+    } else {
+        HostService::new
+    };
+    let host = service(
         dir.clone(),
         vec![],
         "0.4.0",
@@ -671,6 +685,61 @@ fn host_here<'a>(
             _shutdown: shutdown,
         },
     )
+}
+
+#[gpui::test]
+fn personal_path_upgrades_a_read_only_registration_without_a_sandbox(cx: &mut TestAppContext) {
+    check_owner_path(cx, true);
+}
+
+#[gpui::test]
+fn sharing_a_personal_path_once_enables_editing_and_agent(cx: &mut TestAppContext) {
+    check_owner_path(cx, false);
+}
+
+fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
+    let (view, cx, here) = host_with_authority(cx, &["notes"], None, true);
+    let root = crate::platform::paths::canonical_user_path(here.temp.path())
+        .unwrap()
+        .join("notes");
+    view.update_in(cx, |s, w, cx| {
+        s.cloud
+            .update(cx, |c, cx| c.request_device_sharing(root.clone(), w, cx))
+    });
+    settle_cloud(&view, cx, "personal desktop", &|_, cx| {
+        crate::features::hosts::read_link(cx)
+            .and_then(|l| l.status.as_ref())
+            .is_some_and(|s| s.owner_paths())
+    });
+    if legacy {
+        cx.update(|_, cx| {
+            crate::features::hosts::host_link(cx).update(cx, |l, cx| {
+                l.share(root.clone(), false, cx, |_, result, _| {
+                    result.unwrap();
+                });
+            });
+        });
+    } else {
+        view.update(cx, |s, cx| {
+            s.cloud.update(cx, |c, cx| {
+                c.sharing_press("share", cx);
+                c.sharing_press("allow", cx);
+            });
+        });
+    }
+    settle_cloud(&view, cx, "owner access on this path", &|_, cx| {
+        crate::features::hosts::read_link(cx)
+            .and_then(|l| l.status.as_ref()?.folders.first())
+            .is_some_and(|f| {
+                f.root_path == root
+                    && f.writable
+                    && f.execution.agent
+                    && !f.execution.terminal
+                    && !f.execution.git
+            })
+    });
+    let asked = here.asked.lock().unwrap();
+    assert_eq!(asked.iter().filter(|r| r.starts_with("PATCH ")).count(), 1);
 }
 
 /// Opening a folder here to my other computers: asked first, registered

@@ -119,3 +119,26 @@ fn a_status_event_newer_than_an_outstanding_read_stands(cx: &mut gpui::TestAppCo
         assert_eq!(l.status.as_ref().unwrap().state, "offline");
     });
 }
+
+#[test]
+fn only_a_signed_in_personal_desktop_can_upgrade_its_registration() {
+    let mut status: HostStatus = serde_json::from_value(serde_json::json!({
+        "personalOwner": true, "deployment":"https://example.test/api/v1",
+        "active":{"accountId":"me", "deviceId":"desktop"},
+        "supported":{"read":true,"write":true,"execution":{"agent":true}}
+    }))
+    .unwrap();
+    let api = "https://example.test/api/v1";
+    assert!(status.owner_matches(api, "me"));
+    assert!(!status.owner_matches(api, "other"));
+    assert!(!status.owner_matches("https://different.test", "me"));
+    status.paused = true;
+    assert!(!status.owner_matches(api, "me"));
+    status.paused = false;
+    status.personal_owner = false;
+    assert!(!status.owner_matches(api, "me"));
+    status.personal_owner = true;
+    status.supported = None;
+    status.sandbox = Some("seatbelt".into());
+    assert!(!status.owner_matches(api, "me"));
+}

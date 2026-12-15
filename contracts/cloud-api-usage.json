@@ -66,7 +66,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:214"
+        "desktop/app/src/features/hosts/link.rs:241"
       ]
     },
     {
@@ -232,14 +232,14 @@
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:803",
         "core/workspace/src/workspace/hosts/remote.rs:267",
-        "desktop/app/src/features/hosts/link.rs:735"
+        "desktop/app/src/features/hosts/link.rs:846"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:548",
+        "core/workspace/src/workspace/hosts/service.rs:555",
         "core/workspace/src/workspace/hosts/status_client.rs:158"
       ]
     },
@@ -345,21 +345,21 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:620"
+        "core/workspace/src/workspace/hosts/service.rs:632"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:680"
+        "core/workspace/src/workspace/hosts/service.rs:714"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:751"
+        "desktop/app/src/features/hosts/link.rs:866"
       ]
     },
     {
