@@ -231,8 +231,8 @@
       "path": "/api/v1/hosts",
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:803",
-        "core/workspace/src/workspace/hosts/remote.rs:215",
-        "desktop/app/src/features/hosts/link.rs:724"
+        "core/workspace/src/workspace/hosts/remote.rs:233",
+        "desktop/app/src/features/hosts/link.rs:735"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:260"
+        "core/workspace/src/workspace/hosts/remote.rs:278"
       ]
     },
     {
@@ -359,7 +359,7 @@
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:740"
+        "desktop/app/src/features/hosts/link.rs:751"
       ]
     },
     {
@@ -380,7 +380,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:238"
+        "core/workspace/src/workspace/hosts/remote.rs:256"
       ]
     },
     {
@@ -788,7 +788,7 @@
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:523"
+        "core/workspace/src/workspace/hosts/remote.rs:541"
       ]
     },
     {
