@@ -472,7 +472,10 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
     let not_off = |key: &str| v.get(key) != Some(&Value::Bool(false));
     let experimental = Experimental {
         always_show_onboarding_coachmarks: on("enableAlwaysShowOnboardingCoachmarks"),
-        cloud_workspace: on("enableCloudWorkspace"),
+        cloud_workspace: match v.get("enableCloudWorkspace") {
+            None => Experimental::default().cloud_workspace,
+            Some(value) => value.as_bool().unwrap_or(false),
+        },
         cloud_computer_screen: on("enableCloudComputerScreen"),
         isolated_agent_sandboxes: on("enableIsolatedAgentSandboxes"),
         computer_mode: on("enableComputerMode"),

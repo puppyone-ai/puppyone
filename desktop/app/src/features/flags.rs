@@ -3,8 +3,8 @@
 //!
 //! - `account_available`: this build offers a PuppyOne account (Settings >
 //!   Account, session restore, PuppyOne compute). An account is not Cloud.
-//! - `cloud_enabled`: the account is available *and* the user turned on the
-//!   Cloud experiment (or Computer Mode, whose Cloud Computers need it).
+//! - `cloud_enabled`: the account is available and Cloud is enabled by
+//!   default unless switched off (Computer Mode also requires Cloud).
 //!   Cloud projects, the Cloud Computer and its Plan, sharing, first-run
 //!   sign-in, the Homepage account status and marketplace template links
 //!   follow this; while it is off nothing contacts Cloud except the account

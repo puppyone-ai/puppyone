@@ -736,6 +736,50 @@ fn wait_for_plan(
     });
 }
 
+#[gpui::test]
+fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppContext) {
+    use crate::features::settings::Page;
+    use gpui_kit::test::TestWindowExt;
+    let (view, cx) = setup(cx);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    cx.simulate_resize(size(px(1280.), px(960.)));
+    let fallback = plan_responder("org-1", Default::default(), Default::default());
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(std::sync::Arc::new(move |request| {
+            match request.path.as_str() {
+                "/organizations/" => Ok(serde_json::json!([{
+                    "id":"org-1", "name":"Personal", "is_default":true, "role":"owner",
+                    "can_manage_space":true, "can_create_projects":true, "billing_plan_id":"free"
+                }])),
+                "/billing/organizations/org-1/summary" => Ok(serde_json::json!({
+                    "org_id":"org-1", "plan_id":"free", "status":"free", "seat_quantity":1
+                })),
+                _ => fallback(request),
+            }
+        }));
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed in", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+    let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
+    assert!(settings.read_with(cx, |s, cx| s.page_available(Page::Plan, cx)));
+    settle_cloud(&view, cx, "personal space", &|_, cx| {
+        crate::features::cloud::global_machines_read(cx).is_some_and(|s| s.machines().len() == 1)
+    });
+    // With a space selected, Plan is in its menu, not the main directory.
+    cx.simulate_keystrokes("secondary-,");
+    cx.run_until_parked();
+    draw(cx);
+    click(cx, "settings-scope");
+    click(cx, "settings-scope-page-Plan");
+    wait_for_plan(&settings, cx, |p| !p.loading && p.summary.is_some());
+    settings.read_with(cx, |s, _| {
+        assert!(s.page_shown(Page::Plan));
+        assert_eq!(s.plan_snapshot().summary.as_ref().unwrap().plan_id, "free");
+    });
+    cx.update(|w, _| assert_eq!(w.find("plan-row-team").label(), Some("Team")));
+}
+
 /// `useAccountPlan` (PL-5): the space's usage is shown under it.
 #[gpui::test]
 fn the_plan_page_shows_the_spaces_own_usage(cx: &mut TestAppContext) {

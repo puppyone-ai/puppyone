@@ -1,3 +1,26 @@
+#[test]
+fn cloud_machines_default_on_without_overriding_a_saved_opt_out() {
+    use super::Preferences;
+    use serde_json::json;
+    for p in [
+        Preferences::default(),
+        Preferences::from_stored(json!({})).unwrap(),
+        Preferences::from_stored(json!({"experimental": {"payments": false}})).unwrap(),
+    ] {
+        assert!(p.experimental.cloud_workspace);
+        assert!(!p.experimental.computer_mode);
+        assert!(!p.experimental.cloud_computer_screen);
+        assert!(!p.experimental.isolated_agent_sandboxes);
+    }
+    for enabled in [false, true] {
+        let saved = json!({"experimental": {"cloud_workspace": enabled, "payments": false}});
+        let p = Preferences::from_stored(saved).unwrap();
+        let reloaded = Preferences::from_stored(serde_json::to_value(p).unwrap()).unwrap();
+        assert_eq!(reloaded.experimental.cloud_workspace, enabled);
+        assert!(!reloaded.experimental.payments);
+    }
+}
+
 /// `shows detected Agents in Terminal by default and persists only
 /// hidden launchers`; `keeps hidden launcher ids stable and sorted`.
 #[test]
