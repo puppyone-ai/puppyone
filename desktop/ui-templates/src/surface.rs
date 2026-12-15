@@ -121,6 +121,7 @@ pub enum Slot {
     Portrait,
     Greeting,
     Wallpaper,
+    WebView,
     Clock,
     RunningCount,
     WaitingCount,
@@ -488,6 +489,7 @@ impl Layout {
                         matches!(
                             s,
                             Text | Wallpaper
+                                | WebView
                                 | Clock
                                 | RunningCount
                                 | WaitingCount
@@ -495,6 +497,7 @@ impl Layout {
                                 | ToggleDetails
                         )
                     })
+                    && (!has(WebView) || once(WebView))
                     && (!has(ToggleDetails) || once(ToggleDetails))
                     && (self.root.find(Details).is_some() == has(ToggleDetails))
                     && (!has(NewChat) || once(NewChat))
@@ -572,6 +575,9 @@ impl Node {
         *count += 1;
         let panel = r == Region::Panel;
         let group = matches!(self.slot, Column | Row | Details);
+        if self.slot == WebView && (!panel || self.webview_url().is_none()) {
+            return Err("webview requires an HTTPS website in a community panel".into());
+        }
         let states = self.states;
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
@@ -679,7 +685,8 @@ impl Node {
                         | Region::Launcher
                 ) || self.value.chars().count() > 96
                     || self.value.chars().any(char::is_control)))
-            || (!matches!(self.slot, Text | Portrait | Greeting) && !self.value.is_empty())
+            || (!matches!(self.slot, Text | Portrait | Greeting | WebView)
+                && !self.value.is_empty())
             || (d > 0 && group && !panel)
             || (!group && (!self.children.is_empty() || self.gap_px() != 0))
             || (self.slot == Details
@@ -738,8 +745,13 @@ impl Node {
             for child in &self.children {
                 child.validate(r, d + 1, count, out)?;
             }
-            if self.slot == Details && self.children.iter().any(|n| n.find(NewChat).is_some()) {
-                return Err("actions must stay visible".into());
+            if self.slot == Details
+                && self
+                    .children
+                    .iter()
+                    .any(|n| n.find(NewChat).is_some() || n.find(WebView).is_some())
+            {
+                return Err("actions and webviews must stay visible".into());
             }
         } else {
             out.push(self.slot)
@@ -784,6 +796,63 @@ pub fn text(value: impl Into<String>) -> Widget {
     Widget {
         value: value.into(),
         ..widget(Slot::Text)
+    }
+}
+/// A single host-owned HTTPS viewport in a community panel. Opening it
+/// requires a local user gesture. The URL grants no access to the host.
+pub fn webview(url: impl Into<String>) -> Widget {
+    Widget {
+        value: url.into(),
+        ..widget(Slot::WebView)
+    }
+}
+
+impl Node {
+    /// Used both when decoding a package and when binding a native viewport.
+    #[doc(hidden)]
+    pub fn webview_url(&self) -> Option<url::Url> {
+        let raw = &self.value;
+        if self.slot != Slot::WebView
+            || raw.len() > 2048
+            || raw
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        {
+            return None;
+        }
+        let authority = raw
+            .strip_prefix("https://")?
+            .split(['/', '?', '#'])
+            .next()?;
+        if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+        let url = url::Url::parse(raw).ok()?;
+        // Use the URL parser's ASCII domain. IP literals (including abbreviated
+        // IPv4) and common local names are not community website destinations.
+        let host = url.domain()?;
+        let host = host.strip_suffix('.').unwrap_or(host);
+        if !host.contains('.')
+            || host.len() > 253
+            || url.as_str().len() > 2048
+            || host.ends_with(".localhost")
+            || host.ends_with(".local")
+            || host.ends_with(".internal")
+            || host == "home.arpa"
+            || host.ends_with(".home.arpa")
+            || host.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return None;
+        }
+        Some(url)
     }
 }
 /// A transparent, opt-in launcher image. The host owns the native input.
@@ -990,6 +1059,12 @@ impl Widget {
                 _ => return Err("use flex_row or flex_col on each stack".into()),
             }
         }
+        if region == Region::Panel
+            && matches!(self.slot, Column | WebView)
+            && self.style.size == StyleRefinement::default().size_full().size
+        {
+            self.style.size = Default::default();
+        }
         if self.slot == Wallpaper {
             if self.value != WALLPAPER {
                 return Err("expected wallpaper.jpg".into());
@@ -1003,7 +1078,7 @@ impl Widget {
             && (self.slot.fills_page()
                 || matches!(
                     self.slot,
-                    PaneTree | PaneContent | Transcript | Editor | Spacer
+                    PaneTree | PaneContent | Transcript | Editor | Spacer | WebView
                 ))
         {
             allowed = allowed.flex_1();

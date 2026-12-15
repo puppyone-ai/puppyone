@@ -10,6 +10,7 @@ use crate::localization::t;
 use gpui::{prelude::*, *};
 use std::rc::Rc;
 mod view;
+mod web;
 
 pub(crate) struct TemplatePanelItem {
     view: Entity<PanelView>,
@@ -26,6 +27,8 @@ struct PanelView {
     details: bool,
     counts: CardActivity,
     new_chat: Option<OpenChat>,
+    presented: bool,
+    page: Option<web::Page>,
 }
 impl TemplatePanelItem {
     pub(crate) fn create(
@@ -37,7 +40,11 @@ impl TemplatePanelItem {
     ) -> Self {
         let catalog = ui_templates::global(cx);
         let view = cx.new(|cx| {
-            cx.observe(&catalog, |_, _, cx| cx.notify()).detach();
+            cx.observe(&catalog, |view: &mut PanelView, _, cx| {
+                view.reconcile_page(cx);
+                cx.notify();
+            })
+            .detach();
             PanelView {
                 catalog,
                 package: package.clone(),
@@ -46,6 +53,8 @@ impl TemplatePanelItem {
                 details: false,
                 counts: CardActivity::default(),
                 new_chat,
+                presented: false,
+                page: None,
             }
         });
         Self {
@@ -97,6 +106,18 @@ impl AgentBenchItem for TemplatePanelItem {
     }
     fn focus(&self, window: &mut Window, cx: &mut App) {
         self.view.read(cx).focus.clone().focus(window, cx);
+    }
+    fn set_presentation(&self, presented: bool, _: bool, _: &mut Window, cx: &mut App) {
+        // A sibling Chat taking keyboard focus does not hide this split.
+        if self.view.read(cx).presented != presented {
+            self.view.update(cx, |view, cx| {
+                view.presented = presented;
+                if !presented {
+                    view.page = None;
+                }
+                cx.notify();
+            });
+        }
     }
     fn set_card_activity(&self, counts: CardActivity, cx: &mut App) {
         if self.view.read(cx).counts != counts {

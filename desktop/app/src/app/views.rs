@@ -537,7 +537,7 @@ fn render_agent_body(
     let bench_has_header = notice.is_none() && agent_bench.read(cx).has_top_header();
     let main = if let Some(notice) = notice {
         notice
-    } else if top_changed && bench_has_header {
+    } else if (top_changed && bench_has_header) || crate::web_host::has_live_page(window) {
         div().size_full().child(agent_bench).into_any_element()
     } else {
         agent_bench.cached(fill()).into_any_element()

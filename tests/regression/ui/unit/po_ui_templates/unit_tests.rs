@@ -1593,3 +1593,91 @@ fn a_dock_can_override_default_spacing_but_cannot_constrain_the_editor() {
         8
     );
 }
+
+#[test]
+fn panel_webview_exports_one_https_view_and_revalidates_untrusted_bundles() {
+    use crate::{bundle::Bundle, surface::*};
+    let page = "https://example.com/watch?id=2#player";
+    let layout = panel()
+        .size_full()
+        .child(text("Now playing"))
+        .child(stack().flex_row().child(webview(page).flex_1()))
+        .export(Region::Panel)
+        .unwrap();
+    let bundle = Bundle {
+        schema_version: 2,
+        id: "media".into(),
+        panels: [("viewer".into(), layout)].into(),
+        ..Default::default()
+    };
+    let mut wire = serde_json::to_value(&bundle).unwrap();
+    let parse = |v: &serde_json::Value| Bundle::parse(&serde_json::to_vec(v).unwrap(), "media");
+    assert_eq!(parse(&wire).unwrap(), bundle);
+    let path = "/panels/viewer/root/children/1/children/0";
+    assert_eq!(wire.pointer(path).unwrap()["value"], page);
+    for invalid in [
+        "",
+        "http://example.com",
+        "https://localhost",
+        "https://host.local",
+        "https://lan.localhost.",
+        "https://127.1/",
+        "https://[::1]/",
+        "https://2130706433",
+        "https://private/",
+        "file:///tmp/a",
+        "data:text/html,hi",
+        "javascript:void(0)",
+        "puppyone://open",
+        "https://good.org@other.com/",
+        "https://u:p@example.com",
+        "https://example.com/\n",
+        "https://example.com\\@other.org",
+        &format!("https://example.com/{}", "a".repeat(2048)),
+    ] {
+        assert!(
+            panel()
+                .child(webview(invalid))
+                .export(Region::Panel)
+                .is_err(),
+            "{invalid}"
+        );
+        wire.pointer_mut(path).unwrap()["value"] = invalid.into();
+        assert!(parse(&wire).is_err(), "{invalid}");
+    }
+    assert!(
+        panel()
+            .child(webview(page))
+            .child(webview(page))
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(toggle_details())
+            .child(details().child(webview(page)))
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(webview(page).child(text("x")))
+            .export(Region::Panel)
+            .is_err()
+    );
+    assert!(
+        panel()
+            .child(browser_viewport())
+            .export(Region::Panel)
+            .is_err()
+    );
+    for region in [
+        Region::Launcher,
+        Region::Layout,
+        Region::Browser,
+        Region::Terminal,
+        Region::UserMessage,
+    ] {
+        assert!(panel().child(webview(page)).export(region).is_err());
+    }
+}

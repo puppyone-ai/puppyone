@@ -35,6 +35,7 @@ impl Render for PanelView {
                 cx,
             );
         }
+        let web = root.find(Slot::WebView).is_some();
         let content = self.draw_node(root, true, cx);
         base.children(ui_templates::background(root, skin.art.get("panels")))
             .child(
@@ -42,7 +43,8 @@ impl Render for PanelView {
                     .size_full()
                     .relative()
                     .id("template-panel-body")
-                    .overflow_y_scroll()
+                    .when(!web, |d| d.overflow_y_scroll())
+                    .when(web, |d| d.overflow_hidden())
                     .child(content),
             )
     }
@@ -50,13 +52,20 @@ impl Render for PanelView {
 impl PanelView {
     fn draw_node(&self, n: &Node, root: bool, cx: &mut Context<Self>) -> AnyElement {
         match n.slot {
+            Slot::WebView => self.web_view(n, cx),
             Slot::Column | Slot::Row | Slot::Details => {
                 let mut group = if n.slot == Slot::Row {
                     h_flex()
                 } else {
                     v_flex()
                 };
-                if root {
+                if n.find(Slot::WebView).is_some() {
+                    group = if root {
+                        group.size_full()
+                    } else {
+                        group.flex_1().min_h_0()
+                    };
+                } else if root {
                     group = group.min_h_full().w_full();
                 }
                 group = group.min_w_0().gap(px(n.gap_px() as f32));

@@ -7025,3 +7025,131 @@ fn template_scrolling_rows_and_workbench_keep_their_bounds_when_files_opens(
     );
     assert!(work.size.width > gpui::px(200.));
 }
+
+#[gpui::test]
+fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mut TestAppContext) {
+    use crate::features::{
+        agent_bench::{AgentBenchEvent, Edge},
+        ui_templates::install_for_test,
+    };
+    use gpui_kit::Styled;
+    use po_ui_templates::{bundle::Bundle, surface::*};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desk");
+    std::fs::create_dir_all(&path).unwrap();
+    let publish = |address: &str| {
+        let mut bundle = Bundle {
+            id: "desk".into(),
+            schema_version: 2,
+            ..Default::default()
+        };
+        bundle.panels.insert(
+            "reader".into(),
+            panel()
+                .size_full()
+                .child(text("Reader"))
+                .child(webview(address).flex_1())
+                .export(Region::Panel)
+                .unwrap(),
+        );
+        std::fs::write(
+            path.join("manifest.json"),
+            serde_json::to_vec(&bundle).unwrap(),
+        )
+        .unwrap();
+    };
+    publish("https://example.com/");
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        install_for_test(cx, dir.path());
+    });
+    let (bench, launcher, sessions) = view.read_with(cx, |s, _| {
+        (
+            s.agent.bench.clone(),
+            s.agent.launcher.clone(),
+            s.agent.sessions.clone(),
+        )
+    });
+    let card = sessions.update_in(cx, |s, window, cx| {
+        let card = s.add_saved_session_for_test("Left chat", None);
+        s.show_for_test(&card, window, cx);
+        card
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let chat = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    bench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::Split {
+            tab: chat,
+            edge: Edge::Right,
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let (group, tab) = bench.read_with(cx, |b, _| b.active_blank_launcher().unwrap());
+    let hosts = |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
+    let before = hosts(cx);
+    launcher.update_in(cx, |s, w, cx| {
+        s.open_panel(group, tab, "desk", "reader", w, cx)
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        draw(cx);
+        cx.run_until_parked();
+    };
+    let click = |cx: &mut VisualTestContext, key: &'static str| {
+        let point = cx.debug_bounds(key).expect(key).center();
+        cx.simulate_click(point, Modifiers::none());
+        settle(cx);
+    };
+    settle(cx);
+    assert_eq!(hosts(cx), before);
+    assert!(cx.debug_bounds("panel-web-frame").is_none());
+    click(cx, "panel-web-load");
+    let rect = cx
+        .debug_bounds("panel-web-frame")
+        .expect("webview after a click");
+    assert!(rect.size.height > px(200.) && rect.size.width > px(120.));
+    assert_eq!(hosts(cx), before + 1);
+    // A closed Files preview used to mask every native web view in Agent.
+    settle(cx);
+    assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
+
+    // Focus and a refresh of the same package must preserve the visible sibling.
+    let left = bench.read_with(cx, |b, _| b.group_of(chat).unwrap());
+    click(
+        cx,
+        Box::leak(format!("workbench-pane-name-{left}").into_boxed_str()),
+    );
+    assert_eq!(bench.read_with(cx, |b, _| b.active_tab()), Some(chat));
+    cx.update(|_, cx| install_for_test(cx, dir.path()));
+    settle(cx);
+    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
+    click(cx, "panel-web-reload");
+    assert_eq!(hosts(cx), before + 1);
+    click(cx, "panel-web-stop");
+    assert_eq!(hosts(cx), before);
+
+    // Even a same-origin address change is a new request from the package.
+    click(cx, "panel-web-load");
+    publish("https://example.com/changed");
+    cx.update(|_, cx| install_for_test(cx, dir.path()));
+    settle(cx);
+    assert_eq!(hosts(cx), before);
+    click(cx, "panel-web-load");
+    assert_eq!(hosts(cx), before + 1);
+    bench.update(cx, |b, cx| b.set_content_visible(false, cx));
+    settle(cx);
+    assert_eq!(hosts(cx), before);
+    bench.update(cx, |b, cx| b.set_content_visible(true, cx));
+    settle(cx);
+    assert_eq!(hosts(cx), before);
+    click(cx, "panel-web-load");
+    assert_eq!(hosts(cx), before + 1);
+    bench.update(cx, |b, cx| b.close_tab(tab, cx));
+    settle(cx);
+    assert_eq!(hosts(cx), before);
+}

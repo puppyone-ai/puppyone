@@ -6,7 +6,7 @@
 use crate::{
     file_bench::viewers::web::{WebFallbackAction, WebFrame},
     localization::t as tr,
-    platform::webview::{Content, Entry},
+    platform::webview::Content,
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
@@ -47,18 +47,7 @@ impl BrowserPane {
     /// Loads `url` (`http://` or `https://`) in the embedded WebView.
     pub fn open(&mut self, url: String, cx: &mut Context<Self>) {
         let open_external_url = url.clone();
-        let content = Content {
-            root: None,
-            source: None,
-            entry: Entry::LiveUrl(url.clone()),
-            max_bytes: 0,
-            assets: Vec::new(),
-            ipc: None,
-            policy: None,
-            frames: None,
-            disk_assets: None,
-            locked: false,
-        };
+        let content = Content::live_url(url.clone());
         self.frame.update(cx, |frame, cx| {
             frame.set_fallback_actions(vec![WebFallbackAction::custom(
                 "browser-pane-open-external",

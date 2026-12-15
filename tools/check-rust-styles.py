@@ -78,7 +78,7 @@ def main():
         stale = [str(p) for p in expected.keys() | actual.keys() if expected.get(p) != actual.get(p)]
         if stale:
             raise SystemExit(f"Run tools/check-rust-styles.py --write. Stale files {sorted(stale)}")
-        for name in ["afterglow", "ink", "midnight", "roomy", "studio"]:
+        for name in ["afterglow", "ink", "midnight", "roomy", "studio", "website"]:
             export(EXAMPLES / name, out / name)
     print("Checked Official, preset packages and previous author examples.")
 

@@ -257,6 +257,11 @@ pub(super) fn allow_navigation(
 ) -> bool {
     use crate::platform::webview::{is_entry_navigation_url, is_protocol_url};
     if live_browser {
+        if locked {
+            return url == "about:blank"
+                || url == "about:srcdoc"
+                || (url.starts_with("https://") && frames.as_ref().is_some_and(|f| f.allows(url)));
+        }
         return url.starts_with("https://")
             || url.starts_with("http://")
             || url == "about:blank"

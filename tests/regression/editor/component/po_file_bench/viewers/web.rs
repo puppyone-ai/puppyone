@@ -56,6 +56,63 @@ fn wb20_webframe_find_evaluates_treewalker_search_and_parses_ipc_results(cx: &mu
     assert_eq!(parse_find_result(r#"{"type":"ready"}"#), None);
 }
 
+#[gpui::test]
+fn document_overlays_leave_the_community_browser_visible_but_modal_overlays_hide_both(
+    cx: &mut TestAppContext,
+) {
+    use crate::web_host::{Overlay, set_overlay, visible_host_count};
+    let (switcher, cx) = cx.add_window_view(|_, cx| {
+        let url = url::Url::parse("https://example.com/").unwrap();
+        let frames = [dummy_content("document"), Content::same_origin_page(&url)]
+            .into_iter()
+            .map(|page| cx.new(|_| WebFrame::new(Some(page), false)))
+            .collect();
+        Switcher { frames, active: 0 }
+    });
+    for (active, overlay, expected) in [
+        (0, Overlay::None, 1),
+        (0, Overlay::Documents, 0),
+        (1, Overlay::Documents, 1),
+        (1, Overlay::All, 0),
+        (0, Overlay::All, 0),
+        (1, Overlay::None, 1),
+    ] {
+        switcher.update(cx, |s, cx| {
+            s.active = active;
+            cx.notify();
+        });
+        cx.update(|w, cx| {
+            set_overlay(w, overlay);
+            w.draw(cx).clear(cx);
+            w.draw(cx).clear(cx);
+            assert_eq!(visible_host_count(w), expected, "active page {active}");
+        });
+    }
+}
+
+#[gpui::test]
+fn community_webviews_cannot_displace_pinned_hosts_or_exceed_the_window_cap(
+    cx: &mut TestAppContext,
+) {
+    let (_, cx) = cx.add_window_view(|_, _| Switcher {
+        frames: vec![],
+        active: 0,
+    });
+    cx.update(|w, _| {
+        let mut pinned: Vec<_> = (0..MAX_LIVE_WEBVIEWS_PER_WINDOW)
+            .map(|_| WebHost::new_managed(w, dummy_content("pinned"), false, true).unwrap())
+            .collect();
+        let url = url::Url::parse("https://example.com/").unwrap();
+        let open = || WebHost::new_managed(w, Content::same_origin_page(&url), false, false);
+        assert!(open().is_err());
+        assert!(pinned.iter().all(WebHost::is_alive));
+        assert_eq!(live_host_count(w), MAX_LIVE_WEBVIEWS_PER_WINDOW);
+        pinned.pop();
+        let _page = open().unwrap();
+        assert_eq!(live_host_count(w), MAX_LIVE_WEBVIEWS_PER_WINDOW);
+    });
+}
+
 /// `VW-20` & `VW-40`: Opening > 6 `WebFrame`s in a window caps resident
 /// `WebHost`s at `MAX_LIVE_WEBVIEWS_PER_WINDOW` (`6`), never evicts pinned
 /// frames, and seamlessly recreates evicted frames with restore state when

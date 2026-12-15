@@ -482,7 +482,11 @@ impl Render for WebFrame {
         crate::web_host::frame_drawn(window);
         if let Some(error) = self.failed.clone() {
             let native_first = !Capabilities::probe().embedded_web.is_available();
-            let headline = t("native.web.embeddedUnavailable").to_owned();
+            let headline = if error == t("native.web.limitReached") {
+                error.clone()
+            } else {
+                t("native.web.embeddedUnavailable").to_owned()
+            };
             let detail = (!error.is_empty() && error != headline).then_some(error);
             let actions = self.fallback_actions.clone();
             return div()

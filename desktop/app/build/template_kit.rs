@@ -63,6 +63,7 @@ pub fn pack() -> io::Result<()> {
         "desktop/ui-templates/cli",
         "desktop/ui-templates/examples/ink",
         "desktop/ui-templates/examples/midnight/agent_sidebar",
+        "desktop/ui-templates/examples/website",
         "vendor/gpui-base",
         "vendor/gpui-pre",
         "vendor/gpui-pre-scheduler",
