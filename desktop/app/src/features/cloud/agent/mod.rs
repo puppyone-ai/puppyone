@@ -8,7 +8,7 @@
 //! `features/chat_session`.
 mod chats;
 #[cfg(test)]
-#[path = "parity_tests.rs"]
+#[path = "../../../../../../tests/regression/cloud/integration/po_app/cloud/agent/parity_tests.rs"]
 mod integration_tests;
 mod picker;
 

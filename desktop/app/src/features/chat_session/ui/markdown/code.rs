@@ -42,16 +42,15 @@ fn diff_body(
     let del_bg = theme::alpha(t.danger, if t.dark { 0.14 } else { 0.09 });
     let base_ink = theme::alpha(a.text, 0.88);
     let diff_fade_segments = match cx.reveal.as_deref_mut() {
-        Some(reveal) => {
-            reveal.sync_block(&format!("{path}:diff"), source, cx.reveal_now_ms, true)
-        }
+        Some(reveal) => reveal.sync_block(&format!("{path}:diff"), source, cx.reveal_now_ms, true),
         None => Vec::new(),
     };
     let mut rows = div().min_w_full().w_full().flex().flex_col();
     let mut line_offset = 0usize;
     for (idx, line) in source.split('\n').enumerate() {
         let line_end = line_offset + line.len();
-        let line_alpha = super::blocks::alpha_for_range(&(line_offset..line_end), &diff_fade_segments);
+        let line_alpha =
+            super::blocks::alpha_for_range(&(line_offset..line_end), &diff_fade_segments);
         line_offset = line_end + 1;
         let (mut bg, mut ink) = if line.starts_with("@@") {
             (None, syntax.meta)
@@ -134,7 +133,13 @@ pub(super) fn code_block(
     };
     let radius = code_template
         .and_then(|n| n.paint.radius_px())
-        .map_or(8., f32::from);
+        .or_else(|| {
+            crate::features::ui_templates::official()
+                .root(po_ui_templates::surface::Region::Markdown)
+                .find(Slot::CodeBlock)
+                .and_then(|n| n.paint.radius_px())
+        })
+        .map_or(0., f32::from);
     let header = code_template.and_then(|n| n.children.first());
     let display_lang = meaningful_language(language);
     let is_diff = display_lang

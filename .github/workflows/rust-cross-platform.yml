@@ -1,86 +1,57 @@
 name: Rust cross-platform CI
 
 on:
-  pull_request:
-    paths:
-      - 'core/**'
-      - 'desktop/**'
-      - 'host/**'
-      - 'tools/**'
-      - 'assets/**'
-      - 'fixtures/**'
-      - 'contracts/**'
-      - 'vendor/**'
-      - 'tests/**'
-      - '.config/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/rust-cross-platform.yml'
-  push:
-    branches: [puppyone-rust, qubits, main]
-    paths:
-      - 'core/**'
-      - 'desktop/**'
-      - 'host/**'
-      - 'tools/**'
-      - 'assets/**'
-      - 'fixtures/**'
-      - 'contracts/**'
-      - 'vendor/**'
-      - 'tests/**'
-      - '.config/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/rust-cross-platform.yml'
+  workflow_call:
+    inputs:
+      pr_packages:
+        type: string
+        default: '[]'
+      quick:
+        type: boolean
+        default: false
+      windows:
+        type: boolean
+        default: true
+      linux:
+        type: boolean
+        default: true
+      linux_packages:
+        type: boolean
+        default: false
+      packages:
+        type: boolean
+        required: true
+  # Standalone diagnostic runs are still available. Release branches and PRs
+  # enter through rust-tests.yml so a commit has a single Windows test owner.
   workflow_dispatch:
+  push:
+    branches: [puppyone-rust]
 
 permissions:
   contents: read
-
-concurrency:
-  group: rust-cross-platform-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   check:
     name: Rust (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PYTHONUTF8: "1"
+      CARGO_INCREMENTAL: "0"
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: linux
-            os: ubuntu-24.04
-            run_tests: true
-            run_clippy: true
-          - label: windows
-            os: windows-2025
-            run_tests: true
-            run_clippy: true
-          # Rust desktop acceptance (rust-tests.yml) already runs strict clippy and
-          # the full workspace tests under llvm-cov on macos-15; here macOS only
-          # checks the build without dev-capture.
-          - label: macos
-            os: macos-15
-            run_tests: false
-            run_clippy: false
+        include: ${{ fromJSON((github.workflow == 'Rust cross-platform CI' || (inputs.linux && inputs.windows)) && '[{"label":"linux","os":"ubuntu-24.04"},{"label":"windows","os":"windows-2025"}]' || inputs.linux && '[{"label":"linux","os":"ubuntu-24.04"}]' || '[{"label":"windows","os":"windows-2025"}]') }}
     defaults:
       run:
-        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          path: rust
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: matrix.run_tests
         with:
           node-version: 22.22.3
           cache: npm
-          cache-dependency-path: rust/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install Linux system libraries for GPUI
         if: matrix.label == 'linux'
         run: |
@@ -98,51 +69,56 @@ jobs:
             libfontconfig1-dev \
             libasound2-dev \
             libssl-dev
-      - name: Cache Cargo registry and target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: ./.github/actions/rust-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            rust/target
-            rust/tools/source-index/target
-          key: xplat-${{ matrix.label }}-v1-${{ hashFiles('rust/Cargo.lock', 'rust/tools/source-index/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            xplat-${{ matrix.label }}-v1-${{ hashFiles('rust/Cargo.lock', 'rust/tools/source-index/Cargo.lock') }}-
-            xplat-${{ matrix.label }}-v1-
+          profile: workspace
+          directory: target/debug
       - name: Install reviewed Rust toolchain and dependencies
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
-      - name: Check test layout and architecture boundaries
+      - name: Check test layout and architecture boundaries on standalone runs
+        if: github.workflow == 'Rust cross-platform CI'
         run: |
           python3 -B tools/check-test-layout.py --stats
           python3 -B tools/check-platform-boundaries.py
           python3 -B tools/check-core-dependencies.py
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
-          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+      - name: Verify platform-specific installer contracts
+        run: python3 -B tools/run_python_tests.py release
       - name: Check workspace compilation (all targets & test features)
+        if: "!inputs.quick"
         run: |
           cargo check --locked --workspace --all-targets
           cargo check --locked --workspace --all-targets --features native-probes,live-tests
       - name: Run strict clippy (all targets)
-        if: matrix.run_clippy
+        if: "!inputs.quick"
         run: |
-          cargo clippy --locked --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
+          cargo clippy --locked --offline --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
       - name: Install WebView tooling dependencies (whiteboard bridge and SDK tests run node)
-        if: matrix.run_tests
-        working-directory: rust
         run: npm ci
+      - name: Run impacted PR tests
+        if: inputs.quick
+        env:
+          PR_PACKAGES: ${{ inputs.pr_packages }}
+        run: python3 -B tools/ci_quick.py
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
-        if: matrix.run_tests
+        if: "!inputs.quick"
         run: |
-          cargo test --locked --workspace --no-fail-fast
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/desktop-app-tests.py"
+          fi
+          cargo test --locked --offline --workspace --no-fail-fast
+          # Keep the dedicated, non-unified Host configuration from the Windows gate.
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cargo test --locked --offline -p puppyone-host
+          fi
 
   windows-webview-probes:
+    if: github.workflow == 'Rust cross-platform CI' || (inputs.windows && (!inputs.quick || inputs.packages))
     name: Windows WebView2 & PDFium probes
     runs-on: windows-2025
     timeout-minutes: 45
@@ -150,24 +126,13 @@ jobs:
       PYTHONUTF8: "1"
     defaults:
       run:
-        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/rust-cache
         with:
-          path: rust
-      - name: Cache Cargo registry and target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            rust/target
-          key: win-probes-v1-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            win-probes-v1-${{ hashFiles('rust/Cargo.lock') }}-
-            win-probes-v1-
+          profile: probes
+          directory: target/debug
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -184,36 +149,36 @@ jobs:
         run: |
           cargo test --locked -p po-file-bench --features native-probes --test e2e_native_webview_document_pages -- --nocapture
 
+      - name: Export the already compiled PDFium and installer probe binary
+        if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+        run: python3 -B tools/ci_test_binary.py build windows-update
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+        with:
+          name: windows-update-probe
+          path: target/ci-binaries/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke
-    # Installer and package smokes take 15-30 minutes: they run on every push
-    # to qubits/main, on a manual dispatch, and on pull requests labelled
-    # `ci:packages` (add the label, then push).
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:packages')
+    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    needs: windows-webview-probes
     runs-on: windows-2025
-    timeout-minutes: 60
+    # Cold dual-version builds can exceed an hour even before installation.
+    timeout-minutes: 100
     env:
       PYTHONUTF8: "1"
     defaults:
       run:
-        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/rust-cache
         with:
-          path: rust
-      - name: Cache Cargo registry and target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            rust/target
-          key: win-nsis-smoke-v1-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            win-nsis-smoke-v1-${{ hashFiles('rust/Cargo.lock') }}-
-            win-nsis-smoke-v1-
+          profile: nsis
+          directory: target/package-win/release
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -247,16 +212,19 @@ jobs:
       - name: Fetch pinned Windows PDFium
         run: |
           python3 -B tools/fetch-pdfium.py --target win-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-update-probe
+          path: target/ci-binaries
       - name: Run Windows NSIS full lifecycle smoke test
+        env:
+          PUPPYONE_CI_UPDATE_PROBE: '1'
         run: |
-          python3 -B tools/release/smoke_windows_nsis.py
+          python3 -B tests/smoke/installation/windows/smoke_windows_nsis.py
 
   linux-package-smoke:
     name: Linux packages smoke (${{ matrix.os }})
-    # Installer and package smokes take 15-30 minutes: they run on every push
-    # to qubits/main, on a manual dispatch, and on pull requests labelled
-    # `ci:packages` (add the label, then push).
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:packages')
+    if: inputs.linux_packages || github.workflow == 'Rust cross-platform CI'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -267,12 +235,12 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
     defaults:
       run:
-        working-directory: rust
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/rust-cache
         with:
-          path: rust
+          profile: package-${{ matrix.os }}
       - name: Install Linux build, Xvfb, and Vulkan software runtime libraries
         run: |
           sudo apt-get update
@@ -315,4 +283,4 @@ jobs:
           cargo test --locked -p po-platform --features native-probes --lib platform::pdf::e2e_native_tests::a_document_opens_and_renders_pages_when_the_engine_is_installed -- --exact --nocapture
       - name: Run Linux .deb and .AppImage build, install, and CLI handshake smoke test
         run: |
-          python3 -B tools/release/smoke_linux_packages.py
+          python3 -B tests/smoke/installation/linux/smoke_linux_packages.py

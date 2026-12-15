@@ -231,5 +231,5 @@ fn access(operation: Operation, key: &str) -> Access {
 }
 
 #[cfg(test)]
-#[path = "adapters_tests.rs"]
+#[path = "../../../../../tests/regression/platform/unit/po_platform/agent_activity/adapters_tests.rs"]
 pub(super) mod unit_tests;

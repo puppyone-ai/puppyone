@@ -2,30 +2,13 @@
 """Collect production line/branch coverage from a stable, source-bound workspace."""
 import argparse
 from datetime import datetime, timezone
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 from coverage_report import measure, failures
-from flaky_tests import load_entries as load_flaky_entries, skip_args as flaky_skip_args
-from test_runner import CARGO, ROOT, execute, isolated_test_environment, outcomes, source_hashes, validate_result
-
-
-# Each test runs in exactly one shard: libtest filters and `--skip`s match
-# substrings of the test path.
-APP_TESTS = 'app::integration_tests::'
-OWN_SHARDS = ('a', 'c', 'h', 'p')
-# agent_view alone is two thirds of the `a` tests; together they ran out of
-# threads on CI's macOS runner, so it gets its own shard.
-AGENT_VIEW = APP_TESTS + 'agent_view'
-WORKSPACE_SHARDS = [
-    ('rest', ['--skip', 'app::']),
-    ('app', ['app::', '--skip', APP_TESTS]),
-    ('app-agent-view', [AGENT_VIEW]),
-    ('app-a', [APP_TESTS + 'a', '--skip', AGENT_VIEW]),
-    *((f'app-{letter}', [APP_TESTS + letter]) for letter in OWN_SHARDS if letter != 'a'),
-    ('app-other', [APP_TESTS, *(arg for letter in OWN_SHARDS for arg in ('--skip', APP_TESTS + letter))]),
-]
+from flaky_tests import load_entries as load_flaky_entries
+from test_runner import CARGO, ROOT, execute, isolated_test_environment, source_hashes
+from workspace_tests import prepare_native_fixtures, run_checks
 
 
 def main():
@@ -39,71 +22,16 @@ def main():
         return verify(args, env)
 
 
-def failed_test_names(output):
-    """Return deduplicated libtest names that reported FAILED, in observed order."""
-    seen = set()
-    failed = []
-    for name, status in outcomes(output):
-        if status == 'FAILED' and name not in seen:
-            seen.add(name)
-            failed.append(name)
-    return failed
-
-
 def verify(args, env):
     out = ROOT / 'artifacts/coverage'
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / 'result.json'
     receipt.unlink(missing_ok=True)
     before = source_hashes()
+    prepare_native_fixtures(env, ROOT)
     compiler = subprocess.check_output([CARGO, '--version'], text=True).strip()
     quarantined = [entry['name'] for entry in load_flaky_entries()]
-    quarantine_skips = flaky_skip_args()
-    commands = [
-        # LLVM scans matching binaries in the target directory, including old
-        # feature/source variants. Remove workspace artifacts as well as profiles
-        # before compiling one measured snapshot; keep dependency caches.
-        ('clean-workspace', [CARGO, 'llvm-cov', 'clean', '--workspace']),
-        ('source-index-tests', [CARGO, 'test', '--locked', '--offline', '--manifest-path', 'tools/source-index/Cargo.toml']),
-        # The app's shell tests leave threads behind (GPUI test apps never run
-        # their quit handlers), and macOS stops one process at 4096 threads.
-        # Run them in shards; profiles accumulate across runs (`--no-report`).
-        *(
-            (f'workspace-{name}', [CARGO, 'llvm-cov', '--branch', '--locked', '--offline', '--workspace', '--features', 'native-probes', '--no-fail-fast', '--no-report', '--', *filters, '--skip', 'e2e_native_tests', *quarantine_skips, '--test-threads=4'])
-            for name, filters in WORKSPACE_SHARDS
-        ),
-    ]
-    native = importlib.util.spec_from_file_location('native', ROOT / 'tools/verify-native-dependencies.py')
-    module = importlib.util.module_from_spec(native)
-    native.loader.exec_module(module)
-    required = [*module.CHECKS, ('po-providers', 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::native_puppyone_http_approval_resume_stop_and_binding')]
-    checks = []
-    for name, command in commands:
-        print(f'Coverage: {name}', flush=True)
-        # The first shard also builds the full instrumented workspace.
-        # On a cold macOS runner compilation alone can take over 20 minutes.
-        timeout = 3600 if name == 'workspace-rest' else 1800
-        code, output = execute(command, env=env, timeout=timeout)
-        (out / f'{name}.log').write_text(output, encoding='utf-8')
-        failed_tests = failed_test_names(output)
-        entry = {'name': name, 'exit': code, 'passed': code == 0}
-        if failed_tests:
-            entry['failedTests'] = failed_tests
-        checks.append(entry)
-        if code != 0:
-            print(f'Coverage: {name}: FAILED (exit {code})', flush=True)
-            for test_name in failed_tests:
-                print(f'  FAILED test: {test_name}', flush=True)
-    for index, (package, test) in enumerate(required):
-        # Preserve workspace feature unification from the measured build.
-        # Selecting one package recompiles different dependency variants and can
-        # exhaust disk while linking a second instrumented editor. The exact
-        # libtest validator still requires only the requested test to execute.
-        code, output = execute([CARGO, 'llvm-cov', 'test', '--branch', '--no-report', '--locked', '--offline', '--workspace', '--features', 'native-probes', test, '--', '--exact', '--test-threads=1'], env=env, timeout=300)
-        (out / f'native-{index}.log').write_text(output, encoding='utf-8')
-        error = validate_result(test, code, output)
-        checks.append({'package': package, 'name': test, 'exit': code, 'passed': error is None, 'error': error})
-        print(f'Coverage: {test}: {error or "passed"}', flush=True)
+    checks = run_checks(out, env, instrumented=True)
     code, output = execute([CARGO, 'run', '--locked', '--offline', '--manifest-path', 'tools/source-index/Cargo.toml', '--', str(ROOT)], timeout=120)
     (out / 'source-index.log').write_text(output, encoding='utf-8')
     if code:

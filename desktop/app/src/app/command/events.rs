@@ -282,7 +282,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = if crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
+        let device = matches!(
+            self.active_context(cx).machine(),
+            sessions::Machine::Remote(_)
+        );
+        let enabled = if device {
+            crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+        } else {
+            crate::features::flags::cloud_enabled(&self.prefs.store, cx)
+        };
+        let current = if enabled {
             cloud_authority::account_key(cx)
         } else {
             None
@@ -348,9 +357,9 @@ impl Shell {
             home::HomeEvent::ShowCreatingMachineStatus => {
                 self.show_creating_cloud_machine_status(window, cx);
             }
-            home::HomeEvent::OpenDevice(remote, name) => {
+            home::HomeEvent::OpenDevice(device_id, folder_id) => {
                 self.set_popover(None, cx);
-                self.open_device(remote.clone(), name.clone(), cx);
+                self.open_device(device_id, folder_id, cx);
             }
             home::HomeEvent::OpenCreated {
                 path,
@@ -664,6 +673,11 @@ impl Shell {
             DialogEvent::CreateSpace => self
                 .cloud
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
+            DialogEvent::AddSharedFolder => {
+                if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+                    self.cloud.update(cx, |c, cx| c.choose_shared_folder(window, cx));
+                }
+            }
             DialogEvent::FolderSharing { folder, name } => {
                 let target = super::super::host_sharing::Target::Settings {
                     folder: folder.clone(),
@@ -809,15 +823,11 @@ impl Shell {
                     device_id,
                     folder_id,
                     ..
-                } => self.files(cx).workspace.as_ref().is_some_and(|ws| {
-                    ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
-                        id.storage.as_str().ends_with(&format!(
-                            "/{}/{}/",
-                            device_id.to_lowercase(),
-                            folder_id.to_lowercase()
-                        ))
-                    })
-                }),
+                } => self
+                    .files(cx)
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.matches_remote(device_id, folder_id)),
             };
             if !already_active {
                 self.session.project.update(cx, |p, _| {
@@ -876,6 +886,10 @@ impl Shell {
                 p.record.pending_create = None;
             });
         }
+        if !ws.capabilities().create || self.explorer.session.read(cx).switching_target().is_some()
+        {
+            return;
+        }
         let known_children = self.explorer.session.read(cx).known_children(&parent);
         // A file is made at once as `Untitled` and opened, to be renamed
         // whenever; a folder still asks for its name.
@@ -888,9 +902,80 @@ impl Shell {
         });
         self.sync_dialog_status(cx);
     }
-    /// Quietly syncs the window's file workspace (Explorer / Git / right drawer)
-    /// to local `root` in the background without blocking the live Agent canvas
-    /// or replacing global Agent sessions.
+    pub(in crate::app) fn active_context<'a>(
+        &self,
+        cx: &'a App,
+    ) -> &'a super::super::active_context::ActiveContext {
+        self.agent.sessions.read(cx).context()
+    }
+
+    fn browse_workspace(
+        &mut self,
+        target: super::super::active_context::WorkspaceTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.agent
+            .sessions
+            .update(cx, |s, cx| s.browse_workspace(target, cx));
+    }
+
+    /// The three providers share one handoff. Cancel the previous preparation
+    /// even if the new computer can show its chat without opening any files.
+    fn begin_workspace_switch(
+        &mut self,
+        target: super::super::active_context::WorkspaceTarget,
+        label: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        use super::super::active_context::WorkspaceTarget;
+        let selected = match &target {
+            WorkspaceTarget::Local(root) => self.active_context(cx).matches_local(root),
+            WorkspaceTarget::Cloud(project) => self.active_context(cx).matches_cloud(project),
+            WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            } => self.active_context(cx).matches_remote(device_id, folder_id),
+        };
+        if !selected {
+            self.browse_workspace(target.clone(), cx);
+        }
+        self.session
+            .project
+            .update(cx, |p, cx| p.cancel_superseded(&target, cx));
+        if !self.is_agent_view(cx) {
+            return;
+        }
+        let changed = self
+            .explorer
+            .session
+            .read(cx)
+            .workspace()
+            .and_then(|w| w.target())
+            .as_ref()
+            != Some(&target);
+        let cloud = target.cloud_project().map(str::to_owned);
+        let pending = match target {
+            WorkspaceTarget::Local(path) => explorer::SwitchingTarget::Local(path),
+            WorkspaceTarget::Cloud(project_id) => {
+                explorer::SwitchingTarget::Cloud { project_id, label }
+            }
+            WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            } => explorer::SwitchingTarget::Remote {
+                device_id,
+                folder_id,
+                label,
+            },
+        };
+        self.explorer
+            .session
+            .update(cx, |e, cx| e.begin_switch(pending, cx));
+        self.sidebar
+            .update(cx, |s, cx| s.begin_context_switch(cloud, changed, cx));
+    }
+
+    /// Quietly syncs the file workspace without blocking the Agent view.
     fn sync_local_workspace_silently(
         &mut self,
         root: PathBuf,
@@ -900,31 +985,24 @@ impl Shell {
         if self.file_mode() {
             return;
         }
-        if !self.session.active_context.matches_local(&root) {
-            self.session.active_context.browse_workspace(
-                super::super::active_context::WorkspaceTarget::Local(root.clone()),
-            );
-        }
-        if self.is_agent_view(cx) {
-            self.explorer.session.update(cx, |e, cx| {
-                e.begin_switch(explorer::SwitchingTarget::Local(root.clone()), cx);
-            });
-            self.sidebar
-                .update(cx, |s, cx| s.begin_context_switch(None, cx));
-        }
+        self.begin_workspace_switch(
+            super::super::active_context::WorkspaceTarget::Local(root.clone()),
+            None,
+            cx,
+        );
         if self.workspace_root(cx).as_deref() == Some(root.as_path()) {
-            let mut cancelled_cloud = false;
+            let mut cancelled = false;
             self.session.project.update(cx, |p, cx| {
-                if p.files(cx).cloud_opening().is_some() || p.awaiting_session.is_some() {
-                    p.cancel_cloud_opening(cx);
-                    cancelled_cloud = true;
+                if p.opening(cx) || p.awaiting_session.is_some() {
+                    p.cancel_workspace_opening(cx);
+                    cancelled = true;
                 }
                 if p.home {
                     p.home = false;
                     cx.notify();
                 }
             });
-            if cancelled_cloud {
+            if cancelled {
                 self.receive(window, cx);
             }
             return;
@@ -950,9 +1028,12 @@ impl Shell {
         if self.file_mode() {
             return;
         }
-        let resolved = crate::features::hosts::read(cx)
+        let resolved = crate::features::hosts::current(cx)
             .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
         let Some((remote, name)) = resolved else {
+            self.session
+                .project
+                .update(cx, |p, _| p.record.pending_create = None);
             // Ensure catalog refreshes in case the remote folder list was not yet loaded.
             let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
             crate::features::hosts::global(cx)
@@ -960,48 +1041,34 @@ impl Shell {
             return;
         };
         let resolved_folder = remote.folder.clone();
-        if !self
-            .session
-            .active_context
-            .matches_remote(&device_id, &resolved_folder)
-        {
-            self.session.active_context.browse_workspace(
-                super::super::active_context::WorkspaceTarget::Remote {
-                    device_id: device_id.clone(),
-                    folder_id: resolved_folder.clone(),
-                },
-            );
-        }
-        if self.is_agent_view(cx) {
-            self.explorer.session.update(cx, |e, cx| {
-                e.begin_switch(
-                    explorer::SwitchingTarget::Remote {
-                        device_id: device_id.clone(),
-                        folder_id: resolved_folder.clone(),
-                        label: Some(name.clone()),
-                    },
-                    cx,
-                );
-            });
-            self.sidebar
-                .update(cx, |s, cx| s.begin_context_switch(None, cx));
-        }
-        let already_bound = self.files(cx).workspace.as_ref().is_some_and(|ws| {
-            ws.resource_id(std::path::Path::new("")).is_ok_and(|id| {
-                id.storage.as_str().ends_with(&format!(
-                    "/{}/{}/",
-                    device_id.to_lowercase(),
-                    resolved_folder.to_lowercase()
-                ))
-            })
-        });
+        self.begin_workspace_switch(
+            super::super::active_context::WorkspaceTarget::Remote {
+                device_id: device_id.clone(),
+                folder_id: resolved_folder.clone(),
+            },
+            Some(name),
+            cx,
+        );
+        let already_bound = self
+            .files(cx)
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.matches_remote(&device_id, &resolved_folder));
         if already_bound {
+            self.session.project.update(cx, |p, cx| {
+                if p.opening(cx) || p.awaiting_session.is_some() {
+                    p.cancel_workspace_opening(cx);
+                }
+            });
             return;
         }
-        let _ = self
-            .session
-            .project
-            .update(cx, |p, cx| p.open_device(remote, name, cx));
+        if let Err(error) = self.session.project.update(cx, |p, cx| {
+            p.open_device_silently(&remote.device, &remote.folder, cx)
+        }) {
+            self.explorer.session.update(cx, |e, cx| {
+                e.fail_device(&device_id, &resolved_folder, error, cx)
+            });
+        }
         self.receive(window, cx);
     }
 
@@ -1148,12 +1215,19 @@ impl Shell {
         self.agent.launcher.update(cx, |l, cx| {
             l.ensure_cloud_chat_plane(&project_id, cx);
         });
-        if !self.session.active_context.matches_cloud(&project_id) {
-            self.session.active_context.browse_workspace(
-                super::super::active_context::WorkspaceTarget::Cloud(project_id.clone()),
-            );
-        }
-        let nav_gen = self.session.active_context.generation();
+        let label = match &self.cloud.read(cx).catalog.read(cx).state {
+            crate::features::cloud::CatalogState::Ready(entries) => entries
+                .iter()
+                .find(|e| e.id == project_id)
+                .map(|e| e.name.clone()),
+            _ => None,
+        };
+        self.begin_workspace_switch(
+            super::super::active_context::WorkspaceTarget::Cloud(project_id.clone()),
+            label,
+            cx,
+        );
+        let nav_gen = self.active_context(cx).generation();
         crate::platform::diagnostics::note(
             "[context-switch] cloud",
             &[
@@ -1161,27 +1235,6 @@ impl Shell {
                 ("generation", &nav_gen.to_string()),
             ],
         );
-        if self.is_agent_view(cx) {
-            let label = match &self.cloud.read(cx).catalog.read(cx).state {
-                crate::features::cloud::CatalogState::Ready(entries) => entries
-                    .iter()
-                    .find(|e| e.id == project_id)
-                    .map(|e| e.name.clone()),
-                _ => None,
-            };
-            self.explorer.session.update(cx, |e, cx| {
-                e.begin_switch(
-                    explorer::SwitchingTarget::Cloud {
-                        project_id: project_id.clone(),
-                        label,
-                    },
-                    cx,
-                );
-            });
-            self.sidebar.update(cx, |s, cx| {
-                s.begin_context_switch(Some(project_id.clone()), cx);
-            });
-        }
         if self.hosted_project(cx).as_deref() == Some(project_id.as_str())
             && self.files(cx).cloud_opening().is_none()
         {
@@ -1226,67 +1279,32 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use super::super::active_context::WorkspaceTarget;
-        use sessions::{ActivationTarget, SessionsEvent};
+        use sessions::SessionsEvent;
         match event {
-            SessionsEvent::Activated {
-                target,
-                card_id,
-                is_draft,
-            } => {
+            SessionsEvent::Activated { generation } => {
+                let active = self.active_context(cx);
+                if !active.is_current(*generation) {
+                    return;
+                }
+                let target = active.workspace().cloned();
+                let is_draft = matches!(
+                    active.intent(),
+                    super::super::active_context::ContextIntent::NewDraft
+                );
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                let ws_target = match target {
-                    ActivationTarget::Local(Some(folder)) => WorkspaceTarget::Local(folder.clone()),
-                    ActivationTarget::Local(None) => WorkspaceTarget::Local(
-                        self.workspace_root(cx)
-                            .unwrap_or_else(crate::platform::paths::home_dir),
-                    ),
-                    ActivationTarget::Cloud(project_id) => {
-                        WorkspaceTarget::Cloud(project_id.clone())
-                    }
-                    ActivationTarget::Remote {
-                        device_id,
-                        folder_id,
-                    } => {
-                        let resolved_folder = folder_id.clone().or_else(|| {
-                            crate::features::hosts::read(cx)
-                                .and_then(|c| c.remote_folder_for(device_id, None))
-                                .map(|(r, _)| r.folder)
-                        });
-                        WorkspaceTarget::Remote {
-                            device_id: device_id.clone(),
-                            folder_id: resolved_folder.unwrap_or_default(),
-                        }
-                    }
-                };
-                if *is_draft {
-                    self.session
-                        .active_context
-                        .activate_new_draft(card_id.clone(), ws_target);
-                } else if let Some(id) = card_id {
-                    self.session
-                        .active_context
-                        .activate_card(id.clone(), ws_target);
-                } else {
-                    self.session.active_context.browse_workspace(ws_target);
-                }
                 match target {
-                    ActivationTarget::Local(Some(folder)) => {
-                        self.sync_local_workspace_silently(folder.clone(), window, cx);
-                    }
-                    ActivationTarget::Local(None) => {
-                        if self.hosted_project(cx).is_some()
-                            || self.sidebar.read(cx).hosted_project(cx).is_some()
-                            || self.files(cx).cloud_opening().is_some()
+                    Some(WorkspaceTarget::Local(folder)) => {
+                        if self.files(cx).workspace.is_some()
+                            || self.session.project.read(cx).opening(cx)
                             || self.session.project.read(cx).awaiting_session.is_some()
+                            || self.sidebar.read(cx).hosted_project(cx).is_some()
                         {
-                            let root = self
-                                .workspace_root(cx)
-                                .unwrap_or_else(crate::platform::paths::home_dir);
-                            self.sync_local_workspace_silently(root, window, cx);
+                            self.sync_local_workspace_silently(folder, window, cx);
                         }
                     }
-                    ActivationTarget::Cloud(project_id) => {
+                    None => return,
+                    Some(WorkspaceTarget::Cloud(project_id)) => {
                         self.sync_cloud_workspace_silently(
                             project_id.clone(),
                             is_draft.then_some(WakeReason::NewChat),
@@ -1294,13 +1312,13 @@ impl Shell {
                             cx,
                         );
                     }
-                    ActivationTarget::Remote {
+                    Some(WorkspaceTarget::Remote {
                         device_id,
                         folder_id,
-                    } => {
+                    }) => {
                         self.sync_remote_workspace_silently(
                             device_id.clone(),
-                            folder_id.clone(),
+                            Some(folder_id.clone()),
                             window,
                             cx,
                         );
@@ -1433,10 +1451,90 @@ impl Shell {
         cx.notify();
     }
 
+    /// Sidebar, launcher and template actions share one transition. Validate
+    /// the exact grant before switching panes or creating a fresh draft.
+    fn enter_remote_path(
+        &mut self,
+        device: &str,
+        folder: &str,
+        surface: agent_sidebar::InspectComputerSurface,
+        new_chat: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::workspace::hosts::protocol::Capability;
+        let need = if new_chat {
+            Capability::Agent
+        } else {
+            Capability::Read
+        };
+        if !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+            || crate::features::hosts::current(cx)
+                .and_then(|c| {
+                    let host = c.other_device(device)?;
+                    c.reachable(host, cx).then_some(())?;
+                    host.resolve_folder(Some(folder), need)
+                })
+                .is_none()
+        {
+            self.show_error(
+                crate::localization::t("hosts.folder.denied").to_string(),
+                cx,
+            );
+            return;
+        }
+        self.set_popover(None, cx);
+        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        self.browse_workspace(
+            super::super::active_context::WorkspaceTarget::Remote {
+                device_id: device.to_owned(),
+                folder_id: folder.to_owned(),
+            },
+            cx,
+        );
+        let generation = self.active_context(cx).generation();
+        let sessions = self.agent.sessions.clone();
+        if new_chat {
+            sessions.update(cx, |s, cx| {
+                s.new_session_on(sessions::Machine::remote(device), None, window, cx);
+            });
+        } else if sessions.read(cx).shown().is_none() {
+            sessions.update(cx, |s, cx| {
+                s.open_machine(sessions::Machine::remote(device), window, cx);
+            });
+        }
+        // A newly activated card already owns file preparation via Activated.
+        if self.active_context(cx).is_current(generation) {
+            self.sync_remote_workspace_silently(
+                device.to_owned(),
+                Some(folder.to_owned()),
+                window,
+                cx,
+            );
+        }
+        if !sessions.read(cx).chat_visible(cx) {
+            self.frame.focus.focus(window, cx);
+        }
+        self.sidebar.update(cx, |s, cx| match surface {
+            agent_sidebar::InspectComputerSurface::Settings => s.open_computer_settings(cx),
+            _ => s.open_files(cx),
+        });
+        self.sync_remote_sessions(device.to_owned(), cx);
+    }
+
     /// Best local folder to inspect when clicking `This Mac` in the left sidebar.
     fn inspect_local_root(&self, cx: &App) -> PathBuf {
         if self.hosted_project(cx).is_none()
             && let Some(root) = self.workspace_root(cx)
+        {
+            return root;
+        }
+        if let Some(root) = self
+            .agent
+            .sessions
+            .read(cx)
+            .last_local_root()
+            .filter(|p| p.is_dir())
         {
             return root;
         }
@@ -1479,11 +1577,14 @@ impl Shell {
                     cx,
                 );
             }
-            AgentSidebarEvent::InspectComputer {
-                machine,
-                surface,
-                new_chat,
-            } => {
+            AgentSidebarEvent::OpenRemoteProject { device, folder, authority, generation } => {
+                if self.active_context(cx).is_current(*generation)
+                    && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
+                {
+                    self.enter_remote_path(device, folder, InspectComputerSurface::Files, false, window, cx);
+                }
+            }
+            AgentSidebarEvent::InspectComputer { machine, surface } => {
                 if let sessions::Machine::Cloud(project_id) = machine
                     && self.cloud.read(cx).catalog.read(cx).is_creating(project_id)
                 {
@@ -1492,23 +1593,15 @@ impl Shell {
                 }
                 self.set_popover(None, cx);
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                let local_root = matches!(machine, sessions::Machine::Local)
-                    .then(|| self.inspect_local_root(cx));
-                if *new_chat {
-                    self.agent.sessions.update(cx, |s, cx| {
-                        s.new_session_on(machine.clone(), None, window, cx);
-                    });
+                let sessions = self.agent.sessions.clone();
+                if !machine.is_remote()
+                    && (sessions.read(cx).active_machine() != *machine
+                        || sessions.read(cx).shown().is_none())
+                {
+                    sessions.update(cx, |s, cx| s.open_machine(machine.clone(), window, cx));
                 }
-                let blank_tab = self.agent.bench.read(cx).active_blank_launcher();
                 match machine {
                     sessions::Machine::Cloud(project_id) => {
-                        if !*new_chat && let Some((group, tab)) = blank_tab {
-                            let slot =
-                                super::super::agent_bench::LauncherSlot::of(group, Some(tab));
-                            self.agent.launcher.update(cx, |l, cx| {
-                                l.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
-                            });
-                        }
                         let surface_kind = match surface {
                             InspectComputerSurface::Files => ComputeSurface::Files,
                             InspectComputerSurface::Screen => ComputeSurface::Screen,
@@ -1527,32 +1620,20 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
-                        self.sync_remote_workspace_silently(device_id.clone(), None, window, cx);
-                        self.sidebar.update(cx, |s, cx| match surface {
-                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
-                                s.open_files(cx)
-                            }
-                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
-                        });
+                        let selected = sessions.read(cx).selected_remote_folder(device_id);
+                        if let Some(folder) = crate::features::hosts::current(cx)
+                            .and_then(|catalog| catalog.other_device(device_id))
+                            .and_then(|host| host.entry_project(selected.as_deref()))
+                            .map(|project| project.id.clone())
+                        {
+                            self.enter_remote_path(device_id, &folder, *surface, false, window, cx);
+                        }
                     }
                     sessions::Machine::Local => {
-                        let local_root = local_root.unwrap_or_else(|| self.inspect_local_root(cx));
-                        if let Some((group, tab)) = blank_tab
-                            && (*new_chat || self.agent.launcher.read(cx).is_cloud_target())
-                        {
-                            let slot =
-                                super::super::agent_bench::LauncherSlot::of(group, Some(tab));
-                            self.agent.launcher.update(cx, |l, cx| {
-                                l.set_draft_folder(
-                                    slot,
-                                    group,
-                                    tab,
-                                    local_root.clone(),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
+                        let local_root = sessions
+                            .read(cx)
+                            .last_local_root()
+                            .unwrap_or_else(|| self.inspect_local_root(cx));
                         self.sync_local_workspace_silently(local_root, window, cx);
                         self.sidebar.update(cx, |s, cx| match surface {
                             InspectComputerSurface::Files | InspectComputerSurface::Screen => {
@@ -1662,6 +1743,43 @@ impl Shell {
             AgentBenchEvent::OpenAccount => self.open_settings(Page::Account, window, cx),
             AgentBenchEvent::OpenAgentFile { root, path } => {
                 let clean = crate::features::chat_session::strip_file_line_anchor(path);
+                if self.is_agent_view(cx) {
+                    let active = self.active_context(cx);
+                    if &sessions::Machine::from_tab_root(root) != active.machine()
+                        || !self.agent.sessions.read(cx).chat_visible(cx)
+                    {
+                        return;
+                    }
+                    // The launcher can still point at home while a local project
+                    // is open. Accept the visible project or the focused tab.
+                    if active.machine().is_local()
+                        && self.agent.bench.read(cx).root() != Some(root)
+                        && !active.matches_local(root)
+                        && !active.matches_local(
+                            &crate::platform::paths::canonical_user_path_or_self(root),
+                        )
+                    {
+                        return;
+                    }
+                }
+                if let Some((device, folder)) = sessions::Machine::remote_target_from_tab_root(root)
+                {
+                    let explorer = self.explorer.session.read(cx);
+                    if self.active_context(cx).matches_remote(device, folder)
+                        && explorer
+                            .workspace()
+                            .is_some_and(|w| w.matches_remote(device, folder))
+                        && let Some(path) =
+                            resolve_cloud_agent_file_relative(&clean, &explorer.tree().rows)
+                    {
+                        self.session
+                            .docs
+                            .update(cx, |d, _| d.begin(Intent::OpenFile(path)));
+                        self.sidebar.update(cx, |s, cx| s.open_preview(cx));
+                        self.receive(window, cx);
+                    }
+                    return;
+                }
                 if let Some(project_id) =
                     crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                 {
@@ -1758,6 +1876,17 @@ impl Shell {
                 cx.notify();
             }
             AgentBenchEvent::ActiveProjectChanged(root) => {
+                // Only the focused tab can retarget a launcher. Remote roots are
+                // opaque tab identities, never paths on the viewing computer.
+                if self.agent.bench.read(cx).root() != Some(root)
+                    || sessions::Machine::remote_target_from_tab_root(root).is_some()
+                    || matches!(
+                        self.active_context(cx).machine(),
+                        sessions::Machine::Remote(_)
+                    )
+                {
+                    return;
+                }
                 if self.is_agent_view(cx) && !self.agent.sessions.read(cx).has_pending_card() {
                     if let Some(project_id) =
                         crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
@@ -1800,6 +1929,9 @@ impl Shell {
                 }
             }
             AgentBenchEvent::CloudComputeIntent { root, submit } => {
+                if self.is_agent_view(cx) && self.agent.bench.read(cx).root() != Some(root) {
+                    return;
+                }
                 if let Some(project_id) =
                     crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
                 {
@@ -1844,6 +1976,16 @@ impl Shell {
                 self.receive(window, cx);
                 cx.notify();
             }
+            LauncherEvent::SelectRemotePath { device, folder, authority, generation } => {
+                if !self.active_context(cx).is_current(*generation)
+                    || super::super::cloud_authority::account_key(cx).as_ref() != Some(authority)
+                {
+                    return;
+                }
+                self.enter_remote_path(
+                    device, folder, agent_sidebar::InspectComputerSurface::Files, true, window, cx,
+                );
+            }
             LauncherEvent::OpenCloudProject { project_id } => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
                     self.show_creating_cloud_machine_status(window, cx);
@@ -1855,6 +1997,9 @@ impl Shell {
                 cx.notify();
             }
             LauncherEvent::WakeCloudCompute { project_id, submit } => {
+                if self.is_agent_view(cx) && !self.active_context(cx).matches_cloud(project_id) {
+                    return;
+                }
                 let reason = if *submit {
                     WakeReason::Submit
                 } else {
@@ -1916,11 +2061,8 @@ impl Shell {
             }
             SidebarEvent::ComputeSurfaceOpened => {
                 if self.is_agent_view(cx)
-                    && let Some(project_id) = self
-                        .session
-                        .active_context
-                        .hosted_project()
-                        .map(str::to_owned)
+                    && let Some(project_id) =
+                        self.active_context(cx).hosted_project().map(str::to_owned)
                 {
                     self.wake_cloud_compute(
                         project_id,
@@ -2143,11 +2285,72 @@ impl Shell {
         }
         cx.notify();
     }
+    /// Recheck the exact share on catalog changes. A sibling on the same
+    /// computer is never an implicit replacement for a revoked folder.
+    pub(in crate::app) fn guard_device_binding(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(super::super::active_context::WorkspaceTarget::Remote {
+            device_id,
+            folder_id,
+        }) = self.active_context(cx).workspace().cloned()
+        else {
+            return;
+        };
+        let catalog = crate::features::hosts::current(cx);
+        let readable = catalog
+            .and_then(|c| c.remote_folder_for(&device_id, Some(&folder_id)))
+            .is_some();
+        let chat = catalog
+            .and_then(|c| c.remote_agent_for(&device_id, Some(&folder_id)))
+            .is_some();
+        if (!chat || !readable) && self.active_context(cx).card().is_some() {
+            self.agent
+                .sessions
+                .update(cx, |s, cx| s.detach_remote_chat(cx));
+            if self.is_agent_view(cx) {
+                self.frame.focus.focus(window, cx);
+            }
+        }
+        if !readable {
+            self.session.project.update(cx, |p, cx| {
+                p.revoke_authority(None, cx);
+            });
+            self.explorer.session.update(cx, |e, cx| {
+                e.clear_workspace(cx);
+                e.begin_switch(
+                    explorer::SwitchingTarget::Remote {
+                        device_id: device_id.clone(),
+                        folder_id: folder_id.clone(),
+                        label: None,
+                    },
+                    cx,
+                );
+                e.fail_device(
+                    &device_id,
+                    &folder_id,
+                    crate::localization::t("hosts.folder.denied").into(),
+                    cx,
+                );
+            });
+            self.sidebar
+                .update(cx, |s, cx| s.begin_context_switch(None, true, cx));
+        }
+        cx.notify();
+    }
     /// The Cloud account changed: its catalog, authority, other computers'
     /// folders and a Cloud project waiting for the session follow it.
     pub(in crate::app) fn account_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_cloud_catalog(false, cx);
         self.guard_cloud_authority(window, cx);
+        if self.agent.sessions.update(cx, |s, cx| s.sync_authority(cx)) {
+            self.agent.live.clear_toggles();
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.clear_external(cx));
+        }
         self.restore_device(window, cx);
         self.settle_cloud_open(cx);
         self.session.docs.read(cx).wake().notify();
@@ -2185,16 +2388,23 @@ impl Shell {
     /// Another of my computers' folder, in this window.
     pub(in crate::app) fn open_device(
         &mut self,
-        remote: crate::workspace::cloud::catalog::RemoteFolder,
-        name: String,
+        device_id: &str,
+        folder_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self
+        let target = super::super::active_context::WorkspaceTarget::Remote {
+            device_id: device_id.to_owned(),
+            folder_id: folder_id.to_owned(),
+        };
+        match self
             .session
             .project
-            .update(cx, |p, cx| p.open_device(remote, name, cx))
+            .update(cx, |p, cx| p.open_device(device_id, folder_id, cx))
         {
-            self.show_error(error, cx);
+            Ok(()) => {
+                self.browse_workspace(target, cx);
+            }
+            Err(error) => self.show_error(error, cx),
         }
         // What the folder allows can change on its computer at any time.
         crate::features::hosts::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));
@@ -2828,74 +3038,5 @@ fn resolve_local_agent_file_relative(root: &std::path::Path, candidate: &str) ->
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    fn file_row(path: &str) -> crate::model::Row {
-        crate::model::Row {
-            path: PathBuf::from(path),
-            name: path.rsplit('/').next().unwrap_or(path).into(),
-            folder: false,
-            expanded: false,
-            depth: path.matches('/').count(),
-            display: path.into(),
-            extension: path.rsplit('.').next().map(str::to_owned),
-            error: None,
-            status: false,
-        }
-    }
-
-    #[test]
-    fn cloud_resolver_returns_clean_workspace_relative_paths() {
-        let rows = vec![file_row("Archived/H.md"), file_row("notes.md")];
-        // Direct workspace-relative path (matches tooltip in Cloud Chat screenshot).
-        assert_eq!(
-            resolve_cloud_agent_file_relative("Archived/H.md", &rows),
-            Some(PathBuf::from("Archived/H.md"))
-        );
-        // Bare basename resolves via loaded Cloud Explorer tree.
-        assert_eq!(
-            resolve_cloud_agent_file_relative("H.md", &rows),
-            Some(PathBuf::from("Archived/H.md"))
-        );
-        // Remote Linux container absolute path strips mount prefix cleanly.
-        assert_eq!(
-            resolve_cloud_agent_file_relative("/workspace/Archived/H.md", &rows),
-            Some(PathBuf::from("Archived/H.md"))
-        );
-        assert_eq!(
-            resolve_cloud_agent_file_relative("/home/dev/myrepo/Archived/H.md", &rows),
-            Some(PathBuf::from("Archived/H.md"))
-        );
-        // Path traversal is rejected.
-        assert_eq!(
-            resolve_cloud_agent_file_relative("../secret.txt", &rows),
-            None
-        );
-    }
-
-    #[test]
-    fn local_resolver_returns_workspace_relative_paths_including_nested_subdirs() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("puppy-one-rust/src/ui");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(nested.join("motion.rs"), "// hi").unwrap();
-
-        // Nested monorepo path resolves to workspace-relative path (not absolute!).
-        let rel = resolve_local_agent_file_relative(dir.path(), "src/ui/motion.rs").unwrap();
-        assert!(!rel.is_absolute());
-        assert_eq!(rel, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
-
-        // Basename BFS also returns workspace-relative path.
-        let by_name = resolve_local_agent_file_relative(dir.path(), "motion.rs").unwrap();
-        assert!(!by_name.is_absolute());
-        assert_eq!(by_name, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
-
-        // Absolute path inside workspace strips workspace root cleanly.
-        let abs_inside = nested.join("motion.rs").to_string_lossy().into_owned();
-        let stripped = resolve_local_agent_file_relative(dir.path(), &abs_inside).unwrap();
-        assert!(!stripped.is_absolute());
-        assert_eq!(stripped, PathBuf::from("puppy-one-rust/src/ui/motion.rs"));
-    }
-}
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/command/events.rs"]
+mod integration_tests;

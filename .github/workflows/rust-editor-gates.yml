@@ -1,27 +1,8 @@
 name: Rust editor gates
 
 on:
-  pull_request:
-    paths:
-      - 'desktop/file-bench/src/file_bench/**'
-      - 'desktop/file-bench/src/bench.rs'
-      - 'desktop/file-bench/**'
-      - 'tools/bench-editor.py'
-      - 'tools/editor-frame-budgets.json'
-      - 'tools/check-editor-architecture.py'
-      - 'tools/editor-architecture-baseline.json'
-      - '.github/workflows/rust-editor-gates.yml'
-  push:
-    branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
-    paths:
-      - 'desktop/file-bench/src/file_bench/**'
-      - 'desktop/file-bench/src/bench.rs'
-      - 'desktop/file-bench/**'
-      - 'tools/bench-editor.py'
-      - 'tools/editor-frame-budgets.json'
-      - 'tools/check-editor-architecture.py'
-      - 'tools/editor-architecture-baseline.json'
-      - '.github/workflows/rust-editor-gates.yml'
+  schedule:
+    - cron: '0 17 * * *'
   workflow_dispatch:
     inputs:
       fuzz_iterations:
@@ -42,7 +23,6 @@ concurrency:
 
 jobs:
   frame-budgets:
-    name: Editor frame and scaling budgets
     runs-on: macos-15
     # Building the release test binaries alone takes about half an hour on
     # the three-core runner; passing runs took 43-47 minutes in November.
@@ -54,6 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -77,12 +58,8 @@ jobs:
 
   pipeline-fuzz:
     name: Markdown pipeline random-input fuzz
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-       (github.ref_name == 'puppyone-rust' || startsWith(github.ref_name, 'codex/rust-md-')))
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: rust
@@ -90,6 +67,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -126,6 +104,7 @@ jobs:
             cargo test --release --locked --offline -p po-file-bench --lib \
               file_bench::viewers::markdown::tests::pipeline_acceptance::perf_fuzz_tests::random_markdown_and_edits_never_panic_the_pipeline \
               -- --exact --nocapture 2>&1 | tee -a artifacts/editor-fuzz/fuzz.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/editor-fuzz/fuzz.log
       - name: Upload pipeline fuzz seed and log on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

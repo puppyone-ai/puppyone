@@ -28,17 +28,7 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
-/// Right column width: model list + reasoning slider (`356px` total with the
-/// `48px` agent rail, `308px` standalone in an open conversation).
-const MODELS_WIDTH: f32 = 308.;
-/// Left agent rail width (`8px` padding + `32px` icon button + `8px` padding).
-const RAIL_WIDTH: f32 = 48.;
-/// The card's one height: the rail of seven Agents, or about eight models
-/// above the reasoning bar.
-const MENU_HEIGHT: f32 = 340.;
-/// A rail button and the gap under it.
-const RAIL_BUTTON: f32 = 32.;
-const RAIL_GAP: f32 = 4.;
+use po_ui_templates::surface::{Layout, Slot};
 /// Every control in a composer's bottom row is this tall.
 pub const COMPOSER_ACTION: f32 = 28.;
 
@@ -316,27 +306,24 @@ pub fn configure_prompt(input: &mut TextInput, cx: &mut App) {
 
 /// The prompt's block inside the card, with the same insets in every
 /// composer (tighter on top when attachments sit above it).
-pub fn composer_prompt(below_media: bool) -> Div {
+pub fn composer_prompt(below_media: bool, skin: &crate::features::ui_templates::Skin) -> Div {
+    use po_ui_templates::surface::{Region, Slot};
+    let editor = skin.root(Region::Composer).find(Slot::Editor);
+    let mut prompt = div().w_full().min_w_0();
+    if let Some(node) = editor {
+        prompt = node.paint.apply(prompt, false);
+        // With attachments, keep the compact gap between fields.
+        if below_media && let Some(bottom) = prompt.style().padding.bottom {
+            prompt = prompt.pt(bottom);
+        }
+    }
     let size = theme::ty().left.content;
-    div()
-        .w_full()
-        .min_w_0()
-        .pt(px(if below_media { 6. } else { 12. }))
-        .pb(px(6.))
-        .px(px(10.))
-        .text_size(px(size))
-        .line_height(px(size * 1.5))
+    prompt.text_size(px(size)).line_height(px(size * 1.5))
 }
 
 /// The card's bottom row: `[+] … [session trigger][send]`.
 pub fn composer_toolbar() -> Div {
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(2.))
-        .pt(px(2.))
-        .pb(px(6.))
-        .px(px(6.))
+    h_flex().w_full().items_center()
 }
 
 /// The composer card around the prompt: the product's card radius, the chat
@@ -346,8 +333,6 @@ pub fn composer_frame(a: &AgentTheme, focused: bool) -> Div {
     v_flex()
         .w_full()
         .min_w_0()
-        .rounded(px(metric::CARD_RADIUS))
-        .border_1()
         .border_color(if focused {
             a.composer_border_focus
         } else {
@@ -376,15 +361,41 @@ impl SessionMenu {
 
     /// Fills `menu` (already wired to its popover's dismissal): the Agent rail
     /// as its leading column, the flat model list as its rows, and the reasoning
-    /// bar of the chosen model as its footer, in a card of [`menu_height`].
-    pub fn build(self, menu: Menu, cx: &mut App) -> Menu {
+    /// bar of the chosen model as its footer.
+    pub fn build(self, menu: Menu, layout: &Layout, cx: &mut App) -> Menu {
         let pal = cx.palette();
         let prefix = self.prefix;
-        let rail = (!self.agents.is_empty()).then(|| self.provider_rail(cx));
-        let width = MODELS_WIDTH + if rail.is_some() { RAIL_WIDTH } else { 0. };
-        let mut menu = menu
+        let root = &layout.root;
+        let rail_style = &root
+            .find(Slot::ProviderRail)
+            .expect("validated provider rail")
+            .paint;
+        let button = &root
+            .find(Slot::ProviderButton)
+            .expect("validated provider button")
+            .paint;
+        let rail = (!self.agents.is_empty()).then(|| self.provider_rail(layout, cx));
+        let width = f32::from(layout.metrics.width.expect("resolved models width"))
+            + if rail.is_some() {
+                f32::from(rail_style.width_px().expect("resolved rail width"))
+            } else {
+                0.
+            };
+        let n = self.agents.len();
+        let rail_height = f32::from(rail_style.vertical_inset())
+            + n as f32 * f32::from(button.height_px().expect("resolved button height"))
+            + n.saturating_sub(1) as f32 * f32::from(root.gap_px());
+        let height =
+            f32::from(layout.metrics.menu_height.expect("resolved menu height")).max(rail_height);
+        let mut menu = root
+            .paint
+            .apply(menu, false)
+            .when_some(root.paint.background, |m, bg| {
+                m.fill(theme::template_color(bg))
+            })
+            .when_some(root.paint.radius_px(), |m, r| m.radius(f32::from(r)))
             .w(px(width))
-            .h(px(menu_height(self.agents.len())))
+            .h(px(height))
             .keyboard_navigation()
             .absorb_mouse_down();
         if let Some(rail) = rail {
@@ -543,19 +554,27 @@ impl SessionMenu {
 
     /// The Agents as a 48px column of their 18px coloured brand marks, the
     /// chosen one tinted at full opacity, set off from the models by a hairline.
-    fn provider_rail(&self, cx: &mut App) -> AnyElement {
+    fn provider_rail(&self, layout: &Layout, cx: &mut App) -> AnyElement {
+        let root = &layout.root;
+        let rail_style = &root
+            .find(Slot::ProviderRail)
+            .expect("validated provider rail")
+            .paint;
+        let button = &root
+            .find(Slot::ProviderButton)
+            .expect("validated provider button")
+            .paint;
         let pal = cx.palette();
         let prefix = self.prefix;
         let rail_selector = format!("{prefix}-agents");
         let mut rail = v_flex()
             .id(SharedString::from(rail_selector.clone()))
             .debug_selector(move || rail_selector.clone())
-            .w(px(RAIL_WIDTH))
             .flex_shrink_0()
-            .p(px(8.))
-            .gap(px(RAIL_GAP))
+            .gap(px(root.gap_px().into()))
             .border_r_1()
-            .border_color(pal.divider);
+            .border_color(pal.divider)
+            .map(|el| rail_style.apply(el, false));
         for agent in &self.agents {
             let chosen = self.current_agent.as_deref() == Some(agent.id.as_str());
             let id = agent.id.clone();
@@ -576,9 +595,8 @@ impl SessionMenu {
                     .relative()
                     .when_some(agent.focus.clone(), |b, focus| b.track_focus(&focus))
                     .selected(chosen)
-                    .size(px(RAIL_BUTTON))
+                    .map(|el| button.apply(el, false))
                     .flex_shrink_0()
-                    .rounded(px(8.))
                     .when(chosen, |b| b.bg(pal.hover))
                     .disabled(!agent.available || self.on_agent.is_none())
                     .when(!agent.available, |b| b.opacity(0.4))
@@ -845,13 +863,6 @@ fn render_account_footer(
         .into_any_element()
 }
 
-/// The card's height for a rail of `agents`: [`MENU_HEIGHT`], or taller when
-/// the rail needs it. It depends on nothing the person picks inside the card.
-fn menu_height(agents: usize) -> f32 {
-    let rail = 2. * 8. + agents as f32 * (RAIL_BUTTON + RAIL_GAP) - RAIL_GAP;
-    MENU_HEIGHT.max(rail)
-}
-
 fn check(cx: &App) -> AnyElement {
     Icon::new("check")
         .with_size(px(14.))
@@ -861,60 +872,5 @@ fn check(cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use crate::features::chat_session::domain::session_controls::AgentSessionControlOption;
-    use core::prelude::v1::test;
-
-    fn control(
-        id: AgentSessionControlId,
-        value: &str,
-        options: &[(&str, &str)],
-    ) -> AgentSessionControl {
-        AgentSessionControl {
-            id,
-            value: Some(value.to_owned()),
-            options: options
-                .iter()
-                .map(|(value, label)| AgentSessionControlOption {
-                    value: (*value).to_owned(),
-                    label: (*label).to_owned(),
-                    ..Default::default()
-                })
-                .collect(),
-        }
-    }
-
-    /// The trigger names the chosen model without the catalog's suffix and
-    /// the effort beside it; an Agent without a chosen model shows its name.
-    #[test]
-    fn the_trigger_names_the_model_then_the_effort() {
-        crate::localization::set_current("en");
-        let controls = vec![
-            control(
-                AgentSessionControlId::Model,
-                "gpt-5.4",
-                &[("gpt-5.4", "GPT-5.4 (recommended)"), ("o3", "o3")],
-            ),
-            control(
-                AgentSessionControlId::Effort,
-                "high",
-                &[("low", "low"), ("high", "high")],
-            ),
-        ];
-        let (label, effort) = trigger_summary(&controls, "Codex");
-        assert_eq!(label, "GPT-5.4");
-        assert_eq!(effort.as_deref(), Some(effort_label("high").as_str()));
-
-        let default = vec![control(
-            AgentSessionControlId::Model,
-            "default",
-            &[("default", "Default")],
-        )];
-        assert_eq!(
-            trigger_summary(&default, "Claude Code"),
-            ("Claude Code".to_owned(), None)
-        );
-        assert_eq!(trigger_summary(&[], "Pi"), ("Pi".to_owned(), None));
-    }
-}
+#[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/pickers/session_menu.rs"]
+mod unit_tests;

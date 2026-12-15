@@ -15,7 +15,7 @@ pub(crate) struct ComposerSlots {
 impl ComposerSlots {
     pub(crate) fn mount(self, frame: Div, skin: &Skin) -> Div {
         let root = skin.root(Region::Composer);
-        let mut frame = root.paint.apply(frame, false).gap(px(root.gap as f32));
+        let mut frame = root.paint.apply(frame, false).gap(px(root.gap_px() as f32));
         let mut editor = Some(self.editor);
         let [mut attach, mut visibility, mut sync] = self.leading;
         let mut picker = self.picker;
@@ -36,8 +36,8 @@ impl ComposerSlots {
                     if node.paint != Default::default() {
                         row = node.paint.apply(row, false);
                     }
-                    if node.gap > 0 {
-                        row = row.gap(px(node.gap as f32));
+                    if node.gap_px() > 0 {
+                        row = row.gap(px(node.gap_px() as f32));
                     }
                     if inline {
                         row = row

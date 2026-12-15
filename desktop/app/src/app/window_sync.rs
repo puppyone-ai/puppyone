@@ -1,5 +1,4 @@
-//! Stateless window synchronization helpers extracted from `Shell` to keep
-//! `src/app/mod.rs` within the 800-line composition root budget.
+//! Window geometry, editor synchronization and native frame capture.
 use super::{editor_area, panes::Layout, panes::PaneLayout};
 use crate::{geometry::Rect, theme};
 use gpui::*;
@@ -42,8 +41,34 @@ pub(super) fn sync_editor_area(
     });
 }
 
-pub(super) fn schedule_screenshot_capture(
+impl super::Shell {
+    pub(super) fn capture_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.frame.captured {
+            return;
+        }
+        #[cfg(feature = "dev-capture")]
+        if !self.advance_capture_scenario(window, cx) {
+            return cx.notify();
+        }
+        let Some(path) = std::env::var_os("PUPPYONE_SCREENSHOT") else {
+            return;
+        };
+        self.frame.captured = true;
+        if let Err(err) = schedule_screenshot_capture(
+            self.frame.layout,
+            self.agent.live.displayed_module(),
+            PathBuf::from(path),
+            window,
+            cx,
+        ) {
+            self.show_error(err, cx);
+        }
+    }
+}
+
+fn schedule_screenshot_capture(
     layout: Layout,
+    displayed_module: Option<&str>,
     path: PathBuf,
     window: &mut Window,
     cx: &mut App,
@@ -52,6 +77,9 @@ pub(super) fn schedule_screenshot_capture(
     #[serde(rename_all = "camelCase")]
     struct Geometry {
         framework: &'static str,
+        palette: String,
+        displayed_module: Option<String>,
+        dark: bool,
         header: [f32; 4],
         explorer: [f32; 4],
         footer: [f32; 4],
@@ -62,6 +90,9 @@ pub(super) fn schedule_screenshot_capture(
     let rect = |r: Rect| [r.x, r.y, r.w, r.h];
     let geometry = Geometry {
         framework: "GPUI",
+        palette: theme::pack_id(),
+        displayed_module: displayed_module.map(str::to_owned),
+        dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
         header: rect(layout.header),
         explorer: rect(layout.explorer),
         footer: rect(layout.footer),

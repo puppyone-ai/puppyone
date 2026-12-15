@@ -22,5 +22,6 @@ mod unit_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../tests/regression/agent/unit/po_agent/runtime/tests.rs"]
     mod tests;
 }

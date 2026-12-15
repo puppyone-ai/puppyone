@@ -142,7 +142,9 @@ impl Shell {
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
         let hosts = crate::features::hosts::global(cx);
         cx.observe_in(&hosts, window, |s, _, window, cx| {
-            s.restore_device(window, cx)
+            s.guard_device_binding(window, cx);
+            s.restore_device(window, cx);
+            s.sync_host_tools(cx);
         })
         .detach();
         let explorer_session = cx.new(|cx| ExplorerSession::new(fixture, preferences.clone(), cx));
@@ -591,27 +593,6 @@ impl Shell {
             window_sync::constrain_window_to_panes(&self.panes, rail, window, cx);
         }
     }
-    fn capture_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.frame.captured {
-            return;
-        }
-        #[cfg(feature = "dev-capture")]
-        if !self.advance_capture_scenario(window, cx) {
-            return cx.notify();
-        }
-        let Some(path) = std::env::var_os("PUPPYONE_SCREENSHOT") else {
-            return;
-        };
-        self.frame.captured = true;
-        if let Err(err) = window_sync::schedule_screenshot_capture(
-            self.frame.layout,
-            PathBuf::from(path),
-            window,
-            cx,
-        ) {
-            self.show_error(err, cx);
-        }
-    }
 }
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -750,6 +731,7 @@ impl Render for Shell {
                     home: &self.home,
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
+                    chat_notice: self.agent.sessions.read(cx).chat_notice(cx),
                     agent_bench: &self.agent.bench,
                     explorer_session: &self.explorer.session,
                     editor: &self.editor,

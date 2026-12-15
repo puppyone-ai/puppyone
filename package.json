@@ -18,8 +18,8 @@
   },
   "scripts": {
     "postinstall": "node scripts/patch-excalidraw-host-integration.mjs",
-    "test": "node --test scripts/release-support/tests/*.test.mjs",
-    "test:release-infra": "node --test scripts/release-support/tests/*.test.mjs",
+    "test": "node --test tests/regression/release/node/*.test.mjs",
+    "test:release-infra": "node --test tests/regression/release/node/*.test.mjs",
     "check:macos-release": "node scripts/check-macos-release-config.mjs",
     "check:vocabulary": "node tools/check-native-vocabulary.mjs",
     "generate:dmg-background": "node scripts/render-dmg-background.mjs",

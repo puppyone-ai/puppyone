@@ -1,6 +1,6 @@
 //! Text surfaces on the editor view: Markdown live preview (`markdown`).
 #[cfg(test)]
-#[path = "viewer_tests.rs"]
+#[path = "../../../../../../tests/regression/editor/integration/po_file_bench/viewers/markdown/viewer_tests.rs"]
 mod integration_tests;
 use super::super::source_split::SourceSplit;
 pub use super::super::source_split::{DOCUMENT_EDITING_TOGGLE_ID, DOCUMENT_SOURCE_PANEL_TOGGLE_ID};

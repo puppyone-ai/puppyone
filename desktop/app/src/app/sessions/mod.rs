@@ -14,6 +14,7 @@
 //! its card is the composer on the main canvas, and there is at most one.
 mod appearance_sync;
 mod arrangement;
+mod context;
 mod library;
 mod persistence;
 mod state;
@@ -64,28 +65,16 @@ use std::{
     sync::mpsc,
 };
 
-/// The Machine (and optional local folder / remote shared folder) of the
-/// session that just came to the front in ADE View, so the right ContextDrawer
-/// follows passively.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app) enum ActivationTarget {
-    Local(Option<PathBuf>),
-    Cloud(String),
-    Remote {
-        device_id: String,
-        folder_id: Option<String>,
-    },
-}
+use crate::workspace::machine::WorkspaceTarget;
+
+/// The same thread ID on a different machine or in another folder is unrelated.
+type RemoteSessionKey = (String, String, String);
 
 /// What the store tells the window.
 pub(in crate::app) enum SessionsEvent {
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
-    Activated {
-        target: ActivationTarget,
-        card_id: Option<String>,
-        is_draft: bool,
-    },
+    Activated { generation: u64 },
 }
 
 /// A sleeping Cloud Card clicked while its Cloud Machine was still `Cold` or
@@ -133,21 +122,20 @@ pub(in crate::app) struct Sessions {
     unread: HashSet<String>,
     /// Sessions by when their card was last shown, the latest last.
     recent: Vec<String>,
-    /// The card shown on the right.
-    shown: Option<String>,
+    /// Card mounted in the persistent workbench, including when its native
+    /// slot is detached. UI and actions always use shown() instead.
+    mounted_card: Option<String>,
     /// Each card's focused session, to focus it again.
     focus: HashMap<String, String>,
     /// A sleeping Cloud Card clicked while its Cloud Machine was still Cold or
     /// Connecting in `MachinePool`; automatically wakes once `Live`.
     pending_cloud_card: Option<PendingCloudCard>,
-    /// Monotonic navigation epoch incremented on every user card activation so
-    /// late completions never steal `shown` or wake an abandoned Cloud Card.
-    nav_generation: u64,
-    /// Latest coarse P3 status per remote `(device_id_lower, remote_session_id)`.
+    navigation: context::WorkspaceStore,
+    /// Latest status for the original device, folder and thread.
     remote_states:
-        HashMap<(String, String), crate::workspace::hosts::status_client::RemoteSessionState>,
+        HashMap<RemoteSessionKey, crate::workspace::hosts::status_client::RemoteSessionState>,
     /// Unread markers for remote sessions (`Finished` while not shown).
-    remote_unread: HashSet<(String, String)>,
+    remote_unread: HashSet<RemoteSessionKey>,
     /// Cloud Machine looks being saved in the cloud, and their retry clock.
     appearance_outbox: appearance_sync::AppearanceOutbox,
     /// Dev captures: sessions shown as running, waiting or unread.
@@ -232,10 +220,10 @@ impl Sessions {
             live: HashMap::new(),
             unread: HashSet::new(),
             recent: Vec::new(),
-            shown: None,
+            mounted_card: None,
             focus: HashMap::new(),
             pending_cloud_card: None,
-            nav_generation: 0,
+            navigation: Default::default(),
             remote_states: HashMap::new(),
             remote_unread: HashSet::new(),
             appearance_outbox: Default::default(),
@@ -259,7 +247,11 @@ impl Sessions {
             active_devices.insert(dev_id.to_lowercase());
             let entries: Vec<_> = dev.sessions.values().cloned().collect();
             for entry in &entries {
-                let key = (dev_id.to_lowercase(), entry.session_id.clone());
+                let key = (
+                    dev_id.to_lowercase(),
+                    entry.folder_id.to_lowercase(),
+                    entry.session_id.clone(),
+                );
                 next_states.insert(key.clone(), entry.state);
                 if store.is_unread(dev_id, &entry.session_id) {
                     next_unread.insert(key);
@@ -461,7 +453,10 @@ impl Sessions {
     /// An empty Agent-view window starts on a new conversation (unless showing a hosted Cloud Project
     /// or waiting on a clicked historical Cloud Card to finish connecting).
     pub(in crate::app) fn ensure_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_pending_card() || self.launcher.read(cx).is_cloud_target() {
+        if matches!(self.context().machine(), Machine::Remote(_))
+            || self.has_pending_card()
+            || self.launcher.read(cx).is_cloud_target()
+        {
             return;
         }
         let workbench = self.workbench.read(cx);
@@ -532,7 +527,7 @@ impl Sessions {
             self.persist();
         }
         if let Some(pending) = self.pending_cloud_card.clone() {
-            if pending.generation != self.nav_generation {
+            if !self.context().is_current(pending.generation) {
                 self.pending_cloud_card = None;
             } else if self
                 .launcher
@@ -587,11 +582,12 @@ impl Sessions {
             self.workbench
                 .update(cx, |w, cx| w.set_pending_card(None, cx));
             self.new_hosted_team_chat(Some(&project_id), window, cx);
-            cx.emit(SessionsEvent::Activated {
-                target: ActivationTarget::Cloud(project_id),
-                card_id: self.shown.clone(),
-                is_draft: true,
-            });
+            self.activate(
+                Some(WorkspaceTarget::Cloud(project_id)),
+                self.mounted_card.clone(),
+                true,
+                cx,
+            );
             return;
         }
         self.new_session_on(Machine::cloud(project_id), None, window, cx);
@@ -653,19 +649,37 @@ impl Sessions {
     /// saved cards yet. Emits [`SessionsEvent::Activated`] so `ActiveContext`,
     /// `RightSidebar`, and the top-right computer badge switch atomically.
     pub fn open_machine(&mut self, machine: Machine, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = match &machine {
+            Machine::Remote(id) => {
+                let Some(folder) = self.remote_chat_folder(id, cx) else {
+                    return;
+                };
+                Some(folder)
+            }
+            _ => None,
+        };
+        let eligible = |card: &Card| {
+            card.machine == machine
+                && selected.as_ref().is_none_or(|folder| {
+                    card.sessions
+                        .iter()
+                        .all(|s| s.remote_folder.as_deref() == Some(folder.as_str()))
+                })
+        };
         let latest_card = self
             .recent
             .iter()
             .rev()
             .find_map(|session_id| {
                 let card = self.library.card_of(session_id)?;
-                (card.machine == machine && self.listed(card)).then(|| card.id.clone())
+                (eligible(card) && (self.listed(card) || self.live.contains_key(session_id)))
+                    .then(|| card.id.clone())
             })
             .or_else(|| {
                 self.library
                     .cards
                     .iter()
-                    .find(|card| card.machine == machine && self.listed(card))
+                    .find(|card| eligible(card) && self.listed(card))
                     .map(|card| card.id.clone())
             });
         if let Some(card_id) = latest_card {
@@ -673,21 +687,6 @@ impl Sessions {
         } else {
             self.new_session_on(machine, None, window, cx);
         }
-    }
-
-    /// The card shown on the right.
-    pub fn shown(&self) -> Option<&str> {
-        self.shown.as_deref()
-    }
-
-    /// The computer holding the currently shown card, defaulting to `This Mac`
-    /// when nothing is selected.
-    pub fn active_machine(&self) -> Machine {
-        self.shown
-            .as_deref()
-            .and_then(|id| self.library.card(id))
-            .map(|c| c.machine.clone())
-            .unwrap_or(Machine::Local)
     }
 
     /// Card `card`'s session focused there last, if it is still the card's.
@@ -732,12 +731,17 @@ impl Sessions {
             .collect()
     }
 
-    /// The card of the new conversation not sent yet, wherever it was started.
-    fn unsent(&self) -> Option<String> {
+    /// A live draft belongs to its computer and Space.
+    fn unsent(&self, machine: &Machine, space: &Option<String>) -> Option<String> {
         self.library
             .cards
             .iter()
-            .find(|c| !self.listed(c) && c.sessions.iter().any(|x| self.live.contains_key(&x.id)))
+            .find(|c| {
+                &c.machine == machine
+                    && &c.space == space
+                    && !self.listed(c)
+                    && c.sessions.iter().any(|x| self.live.contains_key(&x.id))
+            })
             .map(|c| c.id.clone())
     }
 
@@ -771,7 +775,11 @@ impl Sessions {
         let device = front.remote_device.as_deref()?;
         let thread = front.thread_id()?;
         self.remote_states
-            .get(&(device.to_lowercase(), thread.to_owned()))
+            .get(&(
+                device.to_lowercase(),
+                front.remote_folder.as_ref()?.to_lowercase(),
+                thread.to_owned(),
+            ))
             .copied()
     }
 
@@ -794,7 +802,11 @@ impl Sessions {
         let s = self.library.session(session)?;
         let device = s.remote_device.as_deref()?;
         let thread = s.thread_id()?;
-        let key = (device.to_lowercase(), thread.to_owned());
+        let key = (
+            device.to_lowercase(),
+            s.remote_folder.as_ref()?.to_lowercase(),
+            thread.to_owned(),
+        );
         use crate::workspace::hosts::status_client::RemoteSessionState;
         match self.remote_states.get(&key).copied() {
             Some(RemoteSessionState::NeedsApproval | RemoteSessionState::NeedsAnswer) => {
@@ -867,7 +879,7 @@ impl Sessions {
             };
             follow_tab(&mut session, tab, &home, !duplicate_thread);
             let id = session.id.clone();
-            let beside = self.shown.clone().filter(|card| {
+            let beside = self.mounted_card.clone().filter(|card| {
                 self.library.card(card).is_some_and(|c| {
                     c.machine == machine && c.sessions.iter().any(|x| self.live.contains_key(&x.id))
                 })
@@ -878,7 +890,7 @@ impl Sessions {
             if !joined {
                 let card = Card::of(machine, None, session);
                 if tab.group.is_some() {
-                    self.shown = Some(card.id.clone());
+                    self.mounted_card = Some(card.id.clone());
                 }
                 self.library.insert_first(card);
             }
@@ -919,9 +931,8 @@ impl Sessions {
             }
             let state = State::of(tab);
             let seen = self
-                .shown
-                .as_ref()
-                .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == *c));
+                .shown()
+                .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == c));
             let live = self.live.get_mut(&id).expect("listed above");
             let activity_changed = live.state.busy() != state.busy();
             if live.state.busy() && !state.busy() && !seen {
@@ -990,7 +1001,7 @@ impl Sessions {
             && let Some(card) = self.library.card_of(&session).map(|c| c.id.clone())
         {
             self.focus.insert(card.clone(), session);
-            self.shown = Some(card);
+            self.mounted_card = Some(card);
         }
         if adopted {
             self.arrange(cx);
@@ -1026,11 +1037,11 @@ impl Sessions {
             }
             self.persist();
         }
-        if self.shown.as_deref() == Some(card.as_str()) {
+        if self.mounted_card.as_deref() == Some(card.as_str()) {
             if self.library.card(&card).is_some() {
                 self.arrange(cx);
             } else {
-                self.shown = None;
+                self.mounted_card = None;
             }
         }
         cx.notify();
@@ -1118,7 +1129,7 @@ impl Sessions {
                     ),
                 };
                 self.new_session_on(Machine::cloud(project_id), None, window, cx);
-                if let Some(card_id) = self.shown.clone()
+                if let Some(card_id) = self.mounted_card.clone()
                     && let Some(session_id) = self
                         .library
                         .card(&card_id)
@@ -1147,7 +1158,11 @@ impl Sessions {
     /// The card shown sits on the right as its layout splits it, the
     /// focused session active.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let Some(card) = self.shown.as_ref().and_then(|c| self.library.card(c)) else {
+        let Some(card) = self
+            .mounted_card
+            .as_ref()
+            .and_then(|c| self.library.card(c))
+        else {
             return;
         };
         let tree = card
@@ -1167,7 +1182,7 @@ impl Sessions {
         let Some(tree) = self.workbench.read(cx).shown_panes() else {
             return;
         };
-        let Some(card) = self.shown.clone() else {
+        let Some(card) = self.mounted_card.clone() else {
             return;
         };
         let live = &self.live;
@@ -1250,9 +1265,47 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.nav_generation = self.nav_generation.wrapping_add(1).max(1);
-        let nav_gen = self.nav_generation;
-        if let Some(left) = self.shown.clone().filter(|c| c != id) {
+        if let Some(card) = self.library.card(id)
+            && let Machine::Remote(device) = &card.machine
+            && card.sessions.iter().any(|s| {
+                s.remote_folder.as_deref().is_none_or(|folder| {
+                    crate::features::hosts::current(cx)
+                        .and_then(|h| h.remote_agent_for(device, Some(folder)))
+                        .is_none()
+                })
+            })
+        {
+            return;
+        }
+        // Never reopen an incomplete remote record as a local conversation.
+        if let Some(card) = self.library.card(id)
+            && card.sessions.iter().any(|session| {
+                match (
+                    &card.machine,
+                    &session.remote_device,
+                    &session.remote_folder,
+                ) {
+                    (Machine::Remote(device), Some(id), Some(folder)) => {
+                        id.is_empty()
+                            || folder.is_empty()
+                            || !device.eq_ignore_ascii_case(id)
+                            || session.cloud_project.is_some()
+                    }
+                    (Machine::Remote(_), _, _) => true,
+                    (_, None, None) => false,
+                    _ => true,
+                }
+            })
+        {
+            return;
+        }
+        if let Some(left) = self.mounted_card.clone().filter(|c| c != id)
+            && self
+                .library
+                .card(&left)
+                .zip(self.library.card(id))
+                .is_some_and(|(a, b)| a.machine == b.machine)
+        {
             self.close_untouched(&left, cx);
         }
         let Some(card) = self.library.card(id).cloned() else {
@@ -1301,7 +1354,7 @@ impl Sessions {
                         project_id: project_id.clone(),
                         card_id: card.id.clone(),
                         focus: focus.clone(),
-                        generation: nav_gen,
+                        generation: self.context().generation(),
                     });
                     continue;
                 }
@@ -1349,7 +1402,7 @@ impl Sessions {
         if let Some(session) = focus {
             self.focus.insert(card.id.clone(), session);
         }
-        self.shown = Some(card.id.clone());
+        self.mounted_card = Some(card.id.clone());
         for session in &card.sessions {
             self.unread.remove(&session.id);
             self.recent.retain(|r| *r != session.id);
@@ -1369,11 +1422,7 @@ impl Sessions {
             self.workbench
                 .update(cx, |w, cx| w.focus_active(window, cx));
         }
-        let focused_session = self
-            .focus
-            .get(&card.id)
-            .and_then(|c| self.library.session(c))
-            .or(card.sessions.first());
+        let focused_session = self.focused(&card).or(card.sessions.first());
         let active_remote = focused_session.and_then(|s| {
             let dev = s.remote_device.clone()?;
             let tid = s.thread_id()?.to_owned();
@@ -1386,31 +1435,22 @@ impl Sessions {
             }
             f.set_active_session(active_remote, cx);
         });
-        let target = if let Some(project_id) = focused_session.and_then(|s| s.cloud_project.clone())
-        {
-            ActivationTarget::Cloud(project_id)
-        } else if let Some(device_id) = focused_session.and_then(|s| s.remote_device.clone()) {
-            ActivationTarget::Remote {
-                device_id,
-                folder_id: focused_session.and_then(|s| s.remote_folder.clone()),
-            }
-        } else {
-            match &card.machine {
-                Machine::Cloud(project_id) => ActivationTarget::Cloud(project_id.clone()),
-                Machine::Remote(device_id) => ActivationTarget::Remote {
+        let target = match &card.machine {
+            Machine::Remote(device_id) => {
+                let Some(folder_id) = focused_session.and_then(|s| s.remote_folder.clone()) else {
+                    return;
+                };
+                Some(WorkspaceTarget::Remote {
                     device_id: device_id.clone(),
-                    folder_id: focused_session.and_then(|s| s.remote_folder.clone()),
-                },
-                Machine::Local => {
-                    ActivationTarget::Local(focused_session.and_then(|s| s.folder.clone()))
-                }
+                    folder_id,
+                })
             }
+            Machine::Cloud(project_id) => Some(WorkspaceTarget::Cloud(project_id.clone())),
+            Machine::Local => focused_session
+                .and_then(|s| s.folder.clone())
+                .map(WorkspaceTarget::Local),
         };
-        cx.emit(SessionsEvent::Activated {
-            target,
-            card_id: Some(card.id.clone()),
-            is_draft: card.is_draft(),
-        });
+        self.activate(target, Some(card.id.clone()), card.is_draft(), cx);
         self.persist();
         cx.notify();
     }
@@ -1432,7 +1472,7 @@ impl Sessions {
             return false;
         }
         let blank = |this: &Self, cx: &App| {
-            let card = this.unsent()?;
+            let card = this.unsent(&Machine::Local, &None)?;
             let session = this.library.card(&card)?.sessions.first()?;
             let tab = this.live.get(&session.id)?.tab;
             let group = this.workbench.read(cx).group_of(tab)?;
@@ -1441,7 +1481,7 @@ impl Sessions {
                 .can_seed_prompt(group, tab, cx)
                 .then_some((group, tab))
         };
-        if self.unsent().is_some() && blank(self, cx).is_none() {
+        if self.unsent(&Machine::Local, &None).is_some() && blank(self, cx).is_none() {
             return false;
         }
         self.new_session(None, window, cx);
@@ -1459,6 +1499,19 @@ impl Sessions {
             l.seed_draft_prompt(slot, group, Some(tab), prompt, window, cx);
         });
         true
+    }
+
+    /// Once a folder has been selected, a missing Agent grant must disable
+    /// the action rather than starting a chat in a different folder.
+    pub fn remote_chat_folder(&self, device_id: &str, cx: &App) -> Option<String> {
+        let selected = self.selected_remote_folder(device_id);
+        let catalog = crate::features::hosts::current(cx)?;
+        let host = catalog.other_device(device_id)?;
+        if !catalog.reachable(host, cx) {
+            return None;
+        }
+        let folder = host.entry_project(selected.as_deref())?;
+        folder.agent().then(|| folder.id.clone())
     }
 
     /// A new conversation on `This Mac`, as a card of its own in `space`.
@@ -1485,16 +1538,7 @@ impl Sessions {
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
         if let Machine::Remote(ref device_id) = machine {
-            let folder_id = crate::features::hosts::read(cx).and_then(|c| {
-                let dev = c
-                    .devices()
-                    .iter()
-                    .find(|d| d.id.eq_ignore_ascii_case(device_id))?;
-                dev.folders
-                    .iter()
-                    .find(|f| f.state == "active" && f.agent())
-                    .map(|f| f.id.clone())
-            });
+            let folder_id = self.remote_chat_folder(device_id, cx);
             let Some(folder_id) = folder_id else {
                 return;
             };
@@ -1523,44 +1567,7 @@ impl Sessions {
             return;
         }
         let home = crate::platform::paths::home_dir();
-        if let Some(card_id) = self.unsent() {
-            let needs_rehome = self
-                .library
-                .card(&card_id)
-                .is_some_and(|c| c.machine != machine || c.space != space);
-            if needs_rehome {
-                self.library
-                    .rehome_card(&card_id, machine.clone(), space.clone());
-            }
-            if let Some(session_id) = self
-                .library
-                .card(&card_id)
-                .and_then(|c| c.sessions.first())
-                .map(|s| s.id.clone())
-                && let Some(tab) = self.live.get(&session_id).map(|l| l.tab)
-            {
-                let group = self.workbench.read(cx).group_of(tab).unwrap_or(0);
-                let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
-                match &machine {
-                    Machine::Cloud(project_id) => {
-                        if let Some(s) = self.library.session_mut(&session_id) {
-                            s.cloud_project = Some(project_id.clone());
-                            s.folder = None;
-                        }
-                        self.launcher.update(cx, |l, cx| {
-                            l.set_draft_cloud(slot, group, tab, project_id.clone(), window, cx);
-                        });
-                    }
-                    _ => {
-                        if let Some(s) = self.library.session_mut(&session_id) {
-                            s.cloud_project = None;
-                        }
-                        self.launcher.update(cx, |l, cx| {
-                            l.set_draft_folder(slot, group, tab, home.clone(), window, cx);
-                        });
-                    }
-                }
-            }
+        if let Some(card_id) = self.unsent(&machine, &space) {
             return self.show_card(&card_id, None, window, cx);
         }
         let room_root = match &machine {
@@ -1807,7 +1814,7 @@ impl Sessions {
         }
         // The card it left stays shown without it, unless it went.
         if let Some(card_id) = combined_into {
-            if self.shown.as_deref() == Some(source.card_id.as_str())
+            if self.mounted_card.as_deref() == Some(source.card_id.as_str())
                 && self.library.card(&source.card_id).is_some()
             {
                 self.show_card(&source.card_id, None, window, cx);
@@ -1815,7 +1822,7 @@ impl Sessions {
                 self.show_card(&card_id, Some(source.session_id), window, cx);
             }
         } else if source.shared
-            && self.shown.as_deref() == Some(source.card_id.as_str())
+            && self.mounted_card.as_deref() == Some(source.card_id.as_str())
             && self.library.card(&source.card_id).is_some()
         {
             self.show_card(&source.card_id, None, window, cx);
@@ -2373,7 +2380,7 @@ impl Sessions {
             .map(|c| c.id.clone())
     }
     pub(in crate::app) fn shown_for_test(&self) -> Option<String> {
-        self.shown.clone()
+        self.shown().map(str::to_owned)
     }
     pub(in crate::app) fn show_for_test(
         &mut self,

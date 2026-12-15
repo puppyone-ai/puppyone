@@ -19,6 +19,7 @@ impl SessionPickers {
         runtime_label: &str,
         icon_key: Option<&str>,
         disabled: bool,
+        layout: po_ui_templates::surface::Layout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let fallback = if runtime_label.is_empty() {
@@ -76,7 +77,7 @@ impl SessionPickers {
                     disabled,
                     notice: None,
                 }
-                .build(menu, cx)
+                .build(menu, &layout, cx)
             })
             .into_any_element()
     }

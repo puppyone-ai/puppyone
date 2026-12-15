@@ -42,20 +42,12 @@ pub struct Row {
 impl Row {
     /// `capabilitiesOf`: what this computer itself grants for the folder.
     pub fn capabilities(&self) -> Vec<Capability> {
-        let mut capabilities = vec![Capability::Read];
-        if self.writable {
-            capabilities.push(Capability::Write);
-            for (on, capability) in [
-                (self.execution.terminal, Capability::Shell),
-                (self.execution.git, Capability::Git),
-                (self.execution.agent, Capability::Agent),
-            ] {
-                if on {
-                    capabilities.push(capability);
-                }
-            }
+        super::access::FolderAccess {
+            read: true,
+            write: self.writable,
+            execution: self.execution,
         }
-        capabilities
+        .capabilities()
     }
 }
 
@@ -64,6 +56,17 @@ pub struct Registry {
     deployment: String,
     serial: Mutex<()>,
 }
+/// Preflight before publishing an upgrade, checked again under the registry
+/// lock. Removed directories, redirects, home and volume roots are ineligible.
+pub fn eligible_owner_path(root: &Path) -> bool {
+    root.is_absolute()
+        && root.parent().is_some()
+        && !super::agent_session::is_home_directory(root)
+        && std::fs::symlink_metadata(root)
+            .is_ok_and(|m| m.is_dir() && !crate::platform::fs::is_redirect(&m))
+        && crate::platform::paths::canonical_user_path(root).is_ok_and(|p| p == root)
+}
+
 impl Registry {
     pub fn new(file: PathBuf, deployment: &str) -> Self {
         Self {
@@ -134,7 +137,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -199,7 +202,7 @@ impl Registry {
             return Err("Invalid host folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
             return Err("Select a real directory.".into());
         }
         let root = crate::platform::paths::canonical_user_path(root).map_err(|e| e.to_string())?;
@@ -249,6 +252,23 @@ impl Registry {
         self.save(&rows)?;
         Ok(true)
     }
+    /// Publish an owner upgrade atomically, after the Cloud accepted the
+    /// same folder revision. Do not create a share or restore a removed one.
+    pub(super) fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<(), String> {
+        let _serial = self.serial.lock().unwrap();
+        let mut rows = self.load()?;
+        let row = rows
+            .iter_mut()
+            .find(|row| self.mine(row, owner) && row.folder_id == folder && row.state == "active")
+            .ok_or("folder_unavailable")?;
+        if !eligible_owner_path(&row.root_path) {
+            return Err("root_changed".into());
+        }
+        row.writable = true;
+        row.execution.agent = true;
+        self.save(&rows)
+    }
+
     pub fn set_execution(
         &self,
         owner: &Owner,
@@ -320,6 +340,7 @@ impl Registry {
 /// The folders an active owner shares, as the file service and SSH server
 /// admit them.
 pub struct Shared {
+    pub supported: super::access::FolderAccess,
     pub registry: std::sync::Arc<Registry>,
     pub owner: std::sync::Arc<Mutex<Option<Owner>>>,
 }
@@ -327,8 +348,13 @@ impl Folders for Shared {
     fn resolve(&self, folder: &str) -> Option<Grant> {
         let owner = self.owner.lock().unwrap().clone()?;
         let row = self.registry.resolve(&owner, folder)?;
+        let mut capabilities = row.capabilities();
+        capabilities.retain(|cap| self.supported.allows(*cap));
+        if !capabilities.contains(&Capability::Read) {
+            return None;
+        }
         Some(Grant {
-            capabilities: row.capabilities(),
+            capabilities,
             root: row.root_path,
             active: true,
         })
@@ -336,201 +362,5 @@ impl Folders for Shared {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-
-    fn owner() -> Owner {
-        Owner {
-            account_id: "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f".into(),
-            device_id: "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f".into(),
-        }
-    }
-
-    /// A folder is shared once under one ID, runs nothing until allowed,
-    /// loses everything with editing, and is denied before the Cloud hears.
-    #[test]
-    fn a_shared_folder_keeps_its_id_and_its_consent_here() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let registry = Registry::new(
-            temp.path().join("reg.json"),
-            "https://api.puppyone.ai/api/v1",
-        );
-        let owner = owner();
-        let mut asked = Vec::new();
-        assert!(
-            registry
-                .register(&owner, &root, "notes", true, |id, _, _| {
-                    asked.push(id.to_owned());
-                    Err("lost".into())
-                })
-                .is_err()
-        );
-        let (folder, _) = registry
-            .register(&owner, &root, "notes", true, |id, _, _| {
-                asked.push(id.to_owned());
-                Ok(id.to_owned())
-            })
-            .unwrap();
-        assert_eq!(asked, [folder.clone(), folder.clone()]);
-        assert!(registry.has_active(&owner));
-        assert_eq!(
-            registry.resolve(&owner, &folder).unwrap().capabilities(),
-            [Capability::Read, Capability::Write]
-        );
-        let all = Execution {
-            terminal: true,
-            git: true,
-            agent: true,
-        };
-        registry.set_execution(&owner, &folder, all).unwrap();
-        assert_eq!(
-            registry
-                .resolve(&owner, &folder)
-                .unwrap()
-                .capabilities()
-                .len(),
-            5
-        );
-        registry
-            .set_access(&owner, &folder, "notes", false)
-            .unwrap();
-        assert_eq!(
-            registry.resolve(&owner, &folder).unwrap().capabilities(),
-            [Capability::Read]
-        );
-        assert!(registry.set_execution(&owner, &folder, all).is_err());
-        // Denied here even when the Cloud cannot be told.
-        assert!(
-            registry
-                .remove(&owner, &folder, || Err("offline".into()))
-                .is_err()
-        );
-        assert!(registry.resolve(&owner, &folder).is_none());
-        assert!(
-            !std::fs::read_to_string(temp.path().join("reg.json"))
-                .unwrap()
-                .is_empty()
-        );
-        let git = root.join(".git");
-        std::fs::create_dir(&git).unwrap();
-        assert!(
-            registry
-                .register(&owner, &git, "x", false, |id, _, _| Ok(id.into()))
-                .is_err()
-        );
-    }
-
-    /// The mapping is this owner's alone and names no local path to the
-    /// Cloud. Widening a view-only folder back to editing gives editing
-    /// only, its running permissions asked for again; a link is never a
-    /// root, and a retry with other settings is refused. A lost removal
-    /// reply is asked again, and a revoked device loses every folder here
-    /// without a word to the Cloud.
-    #[test]
-    fn a_folder_is_this_owners_and_a_revoked_device_loses_it_here() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        let root = base.join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let registry = Registry::new(base.join("reg.json"), "https://api.puppyone.ai/api/v1");
-        let owner = owner();
-        let other = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-        // A link is not a folder to share.
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&root, base.join("link")).unwrap();
-            assert!(
-                registry
-                    .register(&owner, &base.join("link"), "notes", false, |id, _, _| Ok(
-                        id.into()
-                    ))
-                    .is_err()
-            );
-        }
-        let mut told = Vec::new();
-        assert!(
-            registry
-                .register(&owner, &root, "notes", false, |id, name, writable| {
-                    told.push(format!("{id} {name} {writable}"));
-                    Err("lost".into())
-                })
-                .is_err()
-        );
-        // Retried with other settings: refused.
-        assert!(
-            registry
-                .register(&owner, &root, "notes", true, |id, _, _| Ok(id.into()))
-                .is_err()
-        );
-        let (folder, _) = registry
-            .register(&owner, &root, "notes", false, |id, _, _| Ok(id.into()))
-            .unwrap();
-        assert!(told.iter().all(|t| !t.contains(&*root.to_string_lossy())));
-        for stranger in [
-            Owner {
-                account_id: other.into(),
-                ..owner.clone()
-            },
-            Owner {
-                device_id: other.into(),
-                ..owner.clone()
-            },
-        ] {
-            assert!(registry.resolve(&stranger, &folder).is_none());
-        }
-        let all = Execution {
-            terminal: true,
-            git: true,
-            agent: false,
-        };
-        assert!(registry.set_execution(&owner, &folder, all).is_err());
-        registry.set_access(&owner, &folder, "notes", true).unwrap();
-        registry.set_execution(&owner, &folder, all).unwrap();
-        assert_eq!(registry.list(&owner)[0].execution, all);
-        registry
-            .set_access(&owner, &folder, "notes", false)
-            .unwrap();
-        registry.set_access(&owner, &folder, "notes", true).unwrap();
-        assert_eq!(
-            registry.resolve(&owner, &folder).unwrap().capabilities(),
-            [Capability::Read, Capability::Write]
-        );
-        // A lost removal reply: denied already, and asked again.
-        let mut deletes = 0;
-        assert!(
-            registry
-                .remove(&owner, &folder, || {
-                    deletes += 1;
-                    Err("lost".into())
-                })
-                .is_err()
-        );
-        assert!(registry.resolve(&owner, &folder).is_none());
-        assert!(
-            registry
-                .remove(&owner, &folder, || {
-                    deletes += 1;
-                    Ok(())
-                })
-                .unwrap()
-                .is_some()
-        );
-        assert_eq!(deletes, 2);
-        // A revoked device loses every folder here, no request made.
-        let again = base.join("again");
-        std::fs::create_dir(&again).unwrap();
-        let (kept, _) = registry
-            .register(&owner, &again, "again", false, |id, _, _| Ok(id.into()))
-            .unwrap();
-        let elsewhere = Owner {
-            device_id: other.into(),
-            ..owner.clone()
-        };
-        assert!(registry.forget_device(&elsewhere).is_empty());
-        assert_eq!(registry.forget_device(&owner), std::slice::from_ref(&again));
-        assert!(registry.resolve(&owner, &kept).is_none());
-        assert!(!registry.has_active(&owner));
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/registry.rs"]
+mod integration_tests;

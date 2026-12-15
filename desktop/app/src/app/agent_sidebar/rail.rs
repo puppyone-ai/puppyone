@@ -71,6 +71,7 @@ impl AgentSidebar {
     pub(super) fn select_rail_machine(
         &mut self,
         machine: Machine,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -82,40 +83,15 @@ impl AgentSidebar {
             }
             self.sync_cloud_sessions_if_needed(project_id, cx);
         } else if let Machine::Remote(ref device_id) = machine {
-            self.sync_remote_sessions(device_id, cx);
+            self.choose_remote_project(device_id, at, cx);
+            return;
         }
-        let next = Some(machine.clone());
-        if self.rail_filter != next {
-            self.rail_filter = next;
-            self.mark_dirty(cx);
-        }
-        if self.sessions.read(cx).active_machine() != machine {
+        if self.sessions.read(cx).active_machine() != machine
+            || self.sessions.read(cx).shown().is_none()
+        {
             self.sessions
                 .update(cx, |s, cx| s.open_machine(machine, window, cx));
         }
-    }
-
-    /// Resolves the selected computer in `ComputerRail` / `ComputerGrid` mode,
-    /// preferring `rail_filter`, then the active session's machine, then the
-    /// first visible computer (`This Mac`).
-    pub(super) fn effective_rail_machine(&self, machines: &[MachineDescriptor]) -> Machine {
-        self.rail_filter
-            .as_ref()
-            .filter(|m| machines.iter().any(|d| !d.creating && &d.machine == *m))
-            .cloned()
-            .or_else(|| {
-                machines
-                    .iter()
-                    .find(|d| !d.creating && d.machine == self.last_active_machine)
-                    .map(|d| d.machine.clone())
-            })
-            .or_else(|| {
-                machines
-                    .iter()
-                    .find(|d| !d.creating)
-                    .map(|m| m.machine.clone())
-            })
-            .unwrap_or(Machine::Local)
     }
 
     /// Renders the minimal 48px vertical computer logo rail on the left side of
@@ -124,7 +100,7 @@ impl AgentSidebar {
     /// subtle horizontal divider separating `This Mac` from Cloud Computers.
     pub(super) fn render_computer_rail(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
 
         let (_, mark_size) = self.tile_metrics(RAIL_TILE_SIZE, RAIL_MARK_SIZE);
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
@@ -197,8 +173,8 @@ impl AgentSidebar {
                 }),
                 t,
             )
-            .on_click(cx.listener(move |s, _, window, cx| {
-                s.select_rail_machine(click_machine.clone(), window, cx);
+            .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
+                s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -221,30 +197,8 @@ impl AgentSidebar {
             .map(build_tile)
             .collect();
 
-        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
-            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let add_tile = cloud_ready.then(|| {
-            self.tile_frame(
-                "agent-sidebar-rail-add".into(),
-                "agent-sidebar-rail-add".into(),
-                RAIL_TILE_SIZE,
-                false,
-                t,
-            )
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                }))
-                .child(
-                    Icon::new("plus")
-                        .with_size(px(15.))
-                        .stroke(1.8)
-                        .color(t.ink_tertiary()),
-                )
-        });
-
-        let show_divider = !local_tiles.is_empty() && (!cloud_tiles.is_empty() || add_tile.is_some());
+        let add_tile = self.add_computer_tile("agent-sidebar-rail-add", RAIL_TILE_SIZE, t, cx);
+        let show_divider = !local_tiles.is_empty();
         let divider = show_divider.then(|| {
             div()
                 .debug_selector(|| "agent-sidebar-rail-divider".into())
@@ -278,9 +232,35 @@ impl AgentSidebar {
                     .gap(px(4.))
                     .items_center()
                     .children(cloud_tiles)
-                    .children(add_tile),
+                    .child(add_tile),
             )
             .into_any_element()
+    }
+
+    /// Keep the entry point visible even before setup. The shell routes the
+    /// click to sign-in, preferences or the creation dialog using live state.
+    fn add_computer_tile(
+        &self,
+        id: &'static str,
+        size: f32,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let group = SharedString::from(id);
+        self.tile_frame(group.clone(), id.into(), size, false, t)
+            .group(group.clone())
+            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.emit(AgentSidebarEvent::NewCloudMachine);
+            }))
+            .child(
+                Icon::new("plus")
+                    .with_size(px(15.))
+                    .stroke(1.8)
+                    .color(t.ink_tertiary())
+                    .group_hover_color(group, t.text),
+            )
     }
 
     /// A computer tile's side and its mark's: the skin's `computer_tile`
@@ -451,34 +431,10 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
 
-        let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
-            && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
         let (tile_size, mark_size) = self.tile_metrics(GRID_TILE_SIZE, GRID_MARK_SIZE);
-        let add_tile = cloud_ready.then(|| {
-            let group: SharedString = "agent-sidebar-grid-add".into();
-            self.tile_frame(
-                "agent-sidebar-grid-add".into(),
-                "agent-sidebar-grid-add".into(),
-                GRID_TILE_SIZE,
-                false,
-                t,
-            )
-            .group(group.clone())
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                }))
-                .child(
-                    Icon::new("plus")
-                        .with_size(px(15.))
-                        .stroke(1.8)
-                        .color(t.ink_tertiary())
-                        .group_hover_color(group, t.text),
-                )
-        });
+        let add_tile = self.add_computer_tile("agent-sidebar-grid-add", GRID_TILE_SIZE, t, cx);
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
@@ -557,8 +513,8 @@ impl AgentSidebar {
             )
             .group(tile_group.clone())
             .tooltip(tooltip(tip))
-                .on_click(cx.listener(move |s, _, window, cx| {
-                    s.select_rail_machine(click_machine.clone(), window, cx);
+                .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
+                    s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -615,7 +571,7 @@ impl AgentSidebar {
                             .flex_wrap()
                             .gap(gap)
                             .children(tiles)
-                            .children(add_tile),
+                            .child(add_tile),
                     ),
             )
             .child(
@@ -643,7 +599,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
-        let active_machine = self.effective_rail_machine(machines);
+        let active_machine = self.sessions.read(cx).active_machine();
         let selected_machine = machines.iter().find(|d| d.machine == active_machine);
 
         let Some(m) = selected_machine else {
@@ -671,11 +627,13 @@ impl AgentSidebar {
                 )
         };
 
+        let title = m.display_name.clone();
         let inspect_machine = m.machine.clone();
         let new_machine = m.machine.clone();
         let menu_target = match &m.machine {
             Machine::Cloud(pid) => MenuTarget::CloudMachine(pid.clone()),
-            _ => MenuTarget::LocalMachine,
+            Machine::Remote(id) => MenuTarget::RemoteMachine(id.clone()),
+            Machine::Local => MenuTarget::LocalMachine,
         };
         let name_color = t.ink_secondary();
         let new_shortcut =
@@ -684,7 +642,10 @@ impl AgentSidebar {
         let new_hover_bg = t.hover;
         let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
         let new_btn = div()
-            .id(SharedString::from(format!("agent-sidebar-rail-new-{}", m.key)))
+            .id(SharedString::from(format!(
+                "agent-sidebar-rail-new-{}",
+                m.key
+            )))
             .debug_selector(move || new_sel.clone())
             .group(new_btn_group.clone())
             .flex_shrink_0()
@@ -742,7 +703,8 @@ impl AgentSidebar {
         // Each slot takes its existing bound element at most once. No event
         // handler or machine id ever comes from the template.
         let mut more = Some(more_btn.into_any_element());
-        let mut new_chat = Some(new_btn.into_any_element());
+        let mut new_chat =
+            (!m.is_remote() || m.remote_can_chat).then(|| new_btn.into_any_element());
         let mut button = |id: &HeaderButton| match id {
             HeaderButton::More => more.take(),
             HeaderButton::NewChat => new_chat.take(),
@@ -758,7 +720,7 @@ impl AgentSidebar {
                 + SECTION_ICON_ALIGN_INSET
         };
         let selector = format!("agent-sidebar-rail-header-{}", m.key);
-        h_flex()
+        let heading = h_flex()
             .id("agent-sidebar-rail-header")
             .group(header_group)
             .debug_selector(move || selector.clone())
@@ -769,7 +731,9 @@ impl AgentSidebar {
             .mt(px(4.))
             .mb(px(2.))
             .pl(px(header_pl))
-            .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET))
+            .pr(px(
+                metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET
+            ))
             .gap(px(6.))
             .items_center()
             .justify_between()
@@ -789,16 +753,19 @@ impl AgentSidebar {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(name_color)
                             .cursor(theme::clickable_cursor())
-                            .on_click(cx.listener(move |s, _, _, cx| {
+                            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                                 s.menu = None;
                                 s.customizing = None;
+                                if let Machine::Remote(device) = &inspect_machine {
+                                    s.choose_remote_project(device, e.position(), cx);
+                                    return;
+                                }
                                 cx.emit(AgentSidebarEvent::InspectComputer {
                                     machine: inspect_machine.clone(),
                                     surface: InspectComputerSurface::Files,
-                                    new_chat: false,
                                 });
                             }))
-                            .child(m.display_name.clone()),
+                            .child(title),
                     )
                     .children(count_el)
                     .children(after_title),
@@ -810,6 +777,30 @@ impl AgentSidebar {
                     .gap(px(header.trailing_gap_px as f32))
                     .children(trailing),
             )
+            .into_any_element();
+        let Some(detail) = m.remote_online.and_then(|online| {
+            let catalog = crate::features::hosts::current(cx)?;
+            Some(catalog.machine_detail(catalog.other_device(&m.key)?, online))
+        }) else {
+            return heading;
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .child(heading)
+            .child(
+                div()
+                    .debug_selector(|| "agent-sidebar-machine-scope".into())
+                    .pl(px(header_pl))
+                    .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(t.muted)
+                    .truncate()
+                    .child(detail),
+            )
             .into_any_element()
     }
+
+
 }

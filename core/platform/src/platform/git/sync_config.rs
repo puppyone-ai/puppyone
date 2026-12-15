@@ -127,5 +127,5 @@ pub(super) fn pull_args(root: &Path, cancel: &AtomicBool) -> Result<Vec<String>,
 }
 
 #[cfg(test)]
-#[path = "sync_config_tests.rs"]
+#[path = "../../../../../tests/regression/source-control/integration/po_platform/git/sync_config_tests.rs"]
 mod integration_tests;

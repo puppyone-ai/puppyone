@@ -1,0 +1,162 @@
+"""Table tests for the GitHub planner and required status."""
+import unittest
+from unittest.mock import patch
+
+import ci_plan
+import ci_quick
+
+
+def select(*paths, event='pull_request', branch='qubits', **kwargs):
+    return ci_plan.plan(event, branch, paths, **kwargs)
+
+
+class RoutingTests(unittest.TestCase):
+    def test_mobile_native_changes_do_not_compile_desktop(self):
+        for platform, source in [('ios', 'mobile/ios/PuppyOne/Chat.swift'),
+                                 ('ios', 'tests/smoke/chat/ios/SmokeTests.swift'),
+                                 ('android', 'mobile/android/ui/Chat.kt'),
+                                 ('android', 'tests/regression/workbench/unit/android/StoreTest.kt')]:
+            result = select(source)
+            self.assertEqual([p for p in ('ios', 'android') if result[p]], [platform])
+            self.assertTrue(result['mobile'])
+            for key in ('mac', 'windows', 'linux', 'bridge', 'receipt', 'desktop'):
+                self.assertFalse(result[key], (key, source))
+
+    def test_bridge_and_mobile_fixtures_reach_both_apps(self):
+        for path in ('mobile/bridge/src/chat.rs', 'mobile/bindgen/Cargo.toml',
+                     'mobile/shared/sample-data.json', 'mobile/tools/gen_assets.py',
+                     'tests/regression/chat/unit/po_mobile/chat.rs'):
+            result = select(path)
+            self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge')))
+            self.assertFalse(result['desktop'])
+
+    def test_crate_selection_and_rename_union(self):
+        result = select('desktop/ui/src/chat.rs', 'tests/regression/chat/component/po_app/ui/chat.rs')
+        self.assertEqual(result['pr_packages'], ['po-app', 'po-ui'])
+        self.assertTrue(result['quick'])
+        self.assertFalse(result['mobile'])
+        self.assertTrue(result['mac'] and result['windows'])
+        self.assertFalse(result['receipt'])
+        self.assertEqual(select('desktop/app/src/main.rs', 'Cargo.lock')['pr_packages'], [])
+        self.assertTrue(select('mobile/ios/old.swift', 'desktop/app/new.rs')['mobile'])
+        with patch('ci_plan.subprocess.check_output', return_value=b'a\x00b\x00') as run:
+            self.assertEqual(ci_plan.changed_files('a'*40, 'b'*40, True), ['a', 'b'])
+            self.assertIn('--no-renames', run.call_args.args[0])
+            self.assertIn('a'*40 + '...' + 'b'*40, run.call_args.args[0])
+
+    def test_new_unknown_and_shared_changes_expand(self):
+        for paths in [[], ['core/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
+                      ['future-platform/ui'], ['tools/ci_plan.py']]:
+            result = select(*paths)
+            self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge', 'mac', 'windows', 'linux')))
+        self.assertIsNone(ci_plan.changed_files('0'*40, 'a'*40, False))
+        self.assertIsNone(ci_plan.changed_files('--bad-ref', 'b'*40, True))
+
+    def test_native_package_checks_stay_on_their_os(self):
+        win = select('tools/release/windows_signing_policy.py')
+        self.assertTrue(win['windows'] and win['packages'])
+        self.assertFalse(win['linux'] or win['mac'] or win['mobile'])
+        mac = select('tools/release/package-macos.py')
+        self.assertFalse(mac['cross'] or mac['mobile'])
+        self.assertTrue(mac['mac'])
+        linux = select('tests/smoke/installation/linux/smoke_linux_packages.py')
+        self.assertTrue(linux['linux_packages'])
+        self.assertFalse(linux['mac'] or linux['windows'])
+
+    def test_installer_regressions_exercise_the_matching_package(self):
+        for path in ('core/platform/src/platform/updates/installer/windows.rs',
+                     'tests/regression/release/native/po_platform/updates/installer/windows.rs',
+                     'tests/regression/release/integration/po_platform/updates/installer/windows.rs'):
+            self.assertEqual(ci_plan.classify(path), {'windows', 'windows-package'})
+        self.assertEqual(ci_plan.classify('core/platform/src/platform/updates/installer/linux.rs'),
+                         {'linux', 'linux-package'})
+        shared = select('core/platform/src/platform/updates/installer/mod.rs')
+        self.assertTrue(shared['linux_packages'] and shared['packages'] and shared['mac'])
+
+    def test_targeted_push_and_full_candidate_have_different_receipts(self):
+        push = select('desktop/app/src/main.rs', event='push')
+        self.assertTrue(push['receipt'])
+        self.assertEqual(push['sections'], ['native', 'workspace'])
+        for kwargs in [dict(full=True), dict(branch='main'), dict(branch='release/v1')]:
+            full = select('mobile/ios/Page.swift', event='push', **kwargs)
+            self.assertTrue(full['full'] and full['receipt'] and full['windows'] and full['packages'])
+            self.assertFalse(full['linux_packages'] or full['linux'] or full['mobile'])
+            self.assertEqual(full['sections'], ['native', 'workspace', 'release'])
+        pr = select('README.md', branch='main', full=True)
+        self.assertFalse(pr['full'] or pr['receipt'])
+
+    def test_prior_evidence_only_applies_to_the_same_main_promotion(self):
+        candidate = dict(branch='main', event='push')
+        prior = select('core/x', reuse='regression', **candidate)
+        self.assertEqual(prior['sections'], ['release'])
+        self.assertTrue(prior['windows'] and prior['packages'] and prior['receipt'])
+        full = select('core/x', reuse='full', **candidate)
+        self.assertFalse(full['mac'] or full['cross'])
+        self.assertTrue(full['receipt'])
+        for event, branch in [('push', 'qubits'), ('pull_request', 'main'), ('workflow_dispatch', 'main')]:
+            with self.assertRaises(ValueError):
+                select('core/x', reuse='full', branch=branch, event=event)
+
+    def test_specialist_work_is_independent(self):
+        self.assertFalse(select('tests/performance/editor/bench/po_file_bench/test.rs')['desktop'])
+        nightly = select('README.md', event='schedule', branch='main')
+        self.assertTrue(nightly['linux_packages'] and nightly['packages'] and nightly['ios'])
+        self.assertFalse(nightly['full'])
+        self.assertNotIn('release', nightly['sections'])
+
+    def test_build_accepts_only_the_planned_skips(self):
+        result = select('mobile/ios/Chat.swift')
+        jobs = {name: {'result': outcome} for name, outcome in
+                [('fast-gate', 'success'), ('macos', 'skipped'), ('cross-platform', 'skipped'),
+                 ('receipt', 'skipped'), ('mobile', 'success')]}
+        ci_plan.validate_jobs(result, jobs)
+        for name in jobs:
+            for state in ('failure', 'cancelled', 'skipped' if jobs[name]['result'] == 'success' else 'success'):
+                with self.assertRaises(ValueError):
+                    ci_plan.validate_jobs(result, {**jobs, name: {'result': state}})
+        with self.assertRaises(ValueError):
+            ci_plan.validate_jobs(select('Cargo.lock', event='push', full=True), jobs)
+        release = select('Cargo.lock', event='push', full=True)
+        selected = {k: {'result': 'skipped' if k == 'mobile' else 'success'} for k in jobs}
+        ci_plan.validate_jobs(release, selected)
+        for name in ('receipt', 'macos', 'cross-platform'):
+            with self.assertRaises(ValueError):
+                ci_plan.validate_jobs(release, {**selected, name: {'result': 'skipped'}})
+
+    def test_quick_selection_cannot_add_arguments(self):
+        self.assertIn('--workspace', ci_quick.command([]))
+        self.assertIn('po-ui', ci_quick.command(['po-ui']))
+        for invalid in (['--help'], ['po-app; ls'], 'po-ui'):
+            with self.assertRaises(ValueError):
+                ci_quick.command(invalid)
+
+    def test_every_central_mobile_folder_reaches_the_right_runner(self):
+        for suffix, os_name in [('swift', 'ios'), ('kt', 'android')]:
+            paths = list((ci_plan.ROOT / 'tests').rglob(f'*.{suffix}'))
+            self.assertTrue(paths)
+            for path in paths:
+                relative = path.relative_to(ci_plan.ROOT).as_posix()
+                self.assertEqual(ci_plan.classify(relative), {os_name}, relative)
+
+    def test_android_shares_one_bridge_build_with_the_emulator(self):
+        workflow = (ci_plan.ROOT / '.github/workflows/mobile-android.yml').read_text()
+        self.assertEqual(workflow.count('          mobile/tools/build_bridge_android.sh'), 1)
+        for step in ('x86_64-linux-android', 'assembleDebugAndroidTest', 'testDebugUnitTest',
+                     'connectedDebugAndroidTest', 'check_mobile_results.py android-ui'):
+            self.assertIn(step, workflow)
+
+    def test_diagnostics_are_scheduled_separately(self):
+        workflows = ci_plan.ROOT / '.github/workflows'
+        desktop = (workflows / 'rust-tests.yml').read_text()
+        diagnostics = (workflows / 'rust-editor-gates.yml').read_text()
+        self.assertNotIn('rust-editor-gates.yml', desktop)
+        self.assertIn('schedule:', diagnostics)
+        self.assertIn('workflow_dispatch:', diagnostics)
+        self.assertIn('tools/bench-editor.py --check', diagnostics)
+        self.assertIn('PUPPYONE_PIPELINE_FUZZ_ITERATIONS', diagnostics)
+        self.assertNotIn('pull_request:', diagnostics)
+        for name in ('desktop-stable-release.yml', 'desktop-internal-build.yml'):
+            workflow = (workflows / name).read_text()
+            for entry in ('validate_candidate(receipt,', 'tests/smoke/installation/windows/check_install.py',
+                          'tests/smoke/installation/macos/check_archives.py'):
+                self.assertIn(entry, workflow)

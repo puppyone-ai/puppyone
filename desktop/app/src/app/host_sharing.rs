@@ -44,6 +44,41 @@ fn signed_in(cx: &App) -> Option<(String, u64)> {
 }
 
 impl WindowCloud {
+    /// Choosing a directory does not grant access. Existing grants go
+    /// straight to their settings, including a separate Agent opt-in.
+    pub(super) fn choose_shared_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(account) = signed_in(cx) else { return };
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr("puppytwo.place.chooseFolder").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let root = crate::platform::paths::canonical_user_path_or_self(&path);
+            let _ = this.update_in(cx, |s, window, cx| {
+                if signed_in(cx).as_ref() != Some(&account) {
+                    return;
+                }
+                let existing = crate::features::hosts::read_link(cx)
+                    .and_then(|link| link.sharing())
+                    .and_then(|status| status.folders.into_iter().find(|f| f.root_path == root));
+                if let Some(folder) = existing {
+                    s.device_settings(folder.folder_id, &root, false, window, cx);
+                } else {
+                    s.request_device_sharing(root, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Opens the dialog; `stop` goes straight to "Stop access to this folder?".
     pub(super) fn open_host_sharing(
         &mut self,
@@ -124,16 +159,49 @@ impl WindowCloud {
         let finish = move |close: bool| {
             let this = this.clone();
             move |_: &mut HostLink, result: Result<(), String>, cx: &mut Context<HostLink>| {
-                let _ = this.update(cx, |s, cx| s.sharing_done(result, close, cx));
+                // A local capability check can fail synchronously, while the
+                // dialog is still being updated by sharing_allow.
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |s, cx| s.sharing_done(result, close, cx));
+                });
             }
         };
         match (ask, sharing.target) {
-            (Ask::Share, Target::Share { root, .. }) => {
-                let writable = sharing.writable;
+            (Ask::Share, Target::Share { root, name }) => {
+                let personal = link
+                    .read(cx)
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.owner_paths());
+                let writable = personal || sharing.writable;
+                let account = sharing.account;
+                let next = cx.weak_entity();
                 link.update(cx, |l, cx| {
                     let done = finish(true);
-                    l.share(root, writable, cx, move |l, result, cx| {
-                        done(l, result.map(|_| ()), cx)
+                    l.share(root.clone(), writable, cx, move |l, result, cx| {
+                        let folder = match result {
+                            Ok(folder) if writable && !personal => folder,
+                            other => return done(l, other.map(|_| ()), cx),
+                        };
+                        // A writable grant still carries no execution rights.
+                        // Keep the same dialog open for a separate opt-in.
+                        l.refresh_then(cx, move |cx| {
+                            cx.defer(move |cx| {
+                                let _ = next.update(cx, |s, cx| {
+                                    let Some(state) = s.host_sharing.as_mut() else { return };
+                                    if !state.pending || state.account != account
+                                        || !matches!(&state.target, Target::Share { root: current, .. } if *current == root)
+                                    {
+                                        return;
+                                    }
+                                    if signed_in(cx) != account {
+                                        return s.sharing_done(Ok(()), true, cx);
+                                    }
+                                    state.target = Target::Settings { folder, name };
+                                    s.sharing_done(Ok(()), false, cx);
+                                });
+                            });
+                        });
                     })
                 });
             }
@@ -234,9 +302,15 @@ impl WindowCloud {
         let shown = bidi_isolate(&name);
         let folder = self.shared_folder(cx);
         let link = crate::features::hosts::read_link(cx);
-        let sandboxed = link
+        let supported = link
             .and_then(|l| l.status.as_ref())
-            .is_some_and(|s| s.sandbox.is_some());
+            .map(|s| s.access())
+            .unwrap_or_default();
+        let personal = link
+            .and_then(|l| l.status.as_ref())
+            .is_some_and(|s| s.owner_paths());
+        let loaded = link.is_some_and(|l| l.status.is_some());
+        let sandboxed = supported.execution.terminal || supported.execution.git;
         let pending = sharing.pending;
         let close = {
             let host = host.clone();
@@ -247,6 +321,12 @@ impl WindowCloud {
         // The person's own answer, in the system's words.
         if let Some(ask) = &sharing.ask {
             let (title, message, detail, allow) = match ask {
+                Ask::Share if personal => (
+                    tr("native.host.share.title").to_owned(),
+                    tf("hosts.paths.ownerTitle", &[("name", shown.as_str().into())]),
+                    Some(tr("hosts.paths.ownerDetail").to_owned()),
+                    tr("native.host.allow"),
+                ),
                 Ask::Share => (
                     tr("native.host.share.title").to_owned(),
                     tf(
@@ -416,7 +496,10 @@ impl WindowCloud {
                         ),
                 )
         };
-        let run_row = |kind: &'static str, on: bool, change: fn(Execution, bool) -> Execution| {
+        let run_row = |kind: &'static str,
+                       available: bool,
+                       on: bool,
+                       change: fn(Execution, bool) -> Execution| {
             let host = host.clone();
             h_flex()
                 .justify_between()
@@ -426,10 +509,14 @@ impl WindowCloud {
                 .child(
                     Switch::new(SharedString::from(format!("host-run-{kind}")), tr(kind))
                         .checked(on)
-                        .disabled(pending || !sandboxed)
+                        .disabled(pending || (!available && !on))
                         .on_change(move |next, _, cx| {
                             let _ = host.update(cx, |s, cx| {
-                                s.sharing_choose(true, change(execution, next), cx)
+                                s.sharing_choose(
+                                    true,
+                                    supported.restrict_execution(change(execution, next)),
+                                    cx,
+                                )
                             });
                         }),
                 )
@@ -456,12 +543,17 @@ impl WindowCloud {
                     .child(tf("hosts.dialog.intro", &[("name", shown.as_str().into())])),
             );
         if unavailable {
-            let loaded = link.is_some_and(|l| l.status.is_some());
             body = body.child(div().text_color(t.muted).child(tr(if loaded {
                 "hosts.folder.revoked"
             } else {
                 "hosts.sharing.connecting"
             })));
+        } else if personal {
+            body = body.child(
+                div()
+                    .text_color(t.muted)
+                    .child(tr("hosts.paths.ownerDetail")),
+            );
         } else {
             body = body.child(
                 v_flex()
@@ -489,43 +581,50 @@ impl WindowCloud {
                         cx,
                     )),
             );
-            if folder.is_some() && writable {
-                body = body.child(
-                    v_flex()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(ty.meta))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.subtle)
-                                .child(tr("hosts.dialog.run")),
-                        )
-                        .child(run_row(
-                            "hosts.execution.terminal",
-                            execution.terminal,
-                            |e, on| Execution { terminal: on, ..e },
-                        ))
-                        .child(run_row("hosts.execution.git", execution.git, |e, on| {
-                            Execution { git: on, ..e }
-                        }))
-                        .child(run_row(
+        }
+        if !unavailable && folder.is_some() && writable && (!personal || sandboxed) {
+            body = body.child(
+                v_flex()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(ty.meta))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.subtle)
+                            .child(tr("hosts.dialog.run")),
+                    )
+                    .child(run_row(
+                        "hosts.execution.terminal",
+                        supported.execution.terminal,
+                        execution.terminal,
+                        |e, on| Execution { terminal: on, ..e },
+                    ))
+                    .child(run_row(
+                        "hosts.execution.git",
+                        supported.execution.git,
+                        execution.git,
+                        |e, on| Execution { git: on, ..e },
+                    ))
+                    .when(!personal, |d| {
+                        d.child(run_row(
                             "hosts.execution.agent",
+                            supported.execution.agent,
                             execution.agent,
                             |e, on| Execution { agent: on, ..e },
                         ))
-                        .child(
-                            div()
-                                .pt(px(4.))
-                                .text_size(px(ty.meta))
-                                .text_color(t.muted)
-                                .child(tr(if sandboxed {
-                                    "hosts.execution.sandboxed"
-                                } else {
-                                    "hosts.execution.noSandbox"
-                                })),
-                        ),
-                );
-            }
+                    })
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .text_size(px(ty.meta))
+                            .text_color(t.muted)
+                            .child(tr(if sandboxed {
+                                "hosts.execution.sandboxed"
+                            } else {
+                                "hosts.execution.noSandbox"
+                            })),
+                    ),
+            );
         }
         if let Some(error) = sharing.error.clone() {
             body = body.child(
@@ -550,7 +649,7 @@ impl WindowCloud {
                     Button::new("host-sharing-share")
                         .variant(ButtonVariant::Solid)
                         .label(tr("hosts.dialog.share"))
-                        .disabled(pending)
+                        .disabled(pending || !loaded)
                         .track_focus(&self.dialog_focus.clone())
                         .on_click(cx.listener(|s, _, _, cx| {
                             if let Some(sharing) = s.host_sharing.as_mut() {

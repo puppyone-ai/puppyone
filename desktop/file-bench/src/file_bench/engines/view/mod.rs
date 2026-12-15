@@ -9,7 +9,7 @@ pub mod extension;
 pub mod interaction;
 pub mod layout;
 #[cfg(all(test, target_os = "macos", feature = "perf-bench"))]
-#[path = "bench.rs"]
+#[path = "../../../../../../tests/performance/editor/bench/po_file_bench/engines/view/bench.rs"]
 mod perf_bench_tests;
 pub mod style;
 pub mod widget;
@@ -20,7 +20,9 @@ mod component_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../tests/regression/editor/component/po_file_bench/engines/view/ime_tests.rs"]
     mod ime_tests;
+    #[path = "../../../../../../tests/regression/editor/component/po_file_bench/engines/view/tests.rs"]
     mod tests;
 }
 

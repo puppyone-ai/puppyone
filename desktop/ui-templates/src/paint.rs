@@ -24,16 +24,17 @@ pub struct Paint {
     width: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     height: Option<u8>,
+    // None inherits one edge. Some(0) clears it. Legacy numeric arrays remain valid.
     #[serde(skip_serializing_if = "is_default")]
-    padding: [u8; 4],
+    padding: [Option<u8>; 4],
     /// `None` keeps the control's native corners; `Some(0)` is square.
     #[serde(skip_serializing_if = "Option::is_none")]
     radius: Option<u8>,
     #[serde(skip_serializing_if = "is_default")]
-    border: u8,
+    border: Option<u8>,
     /// Border widths per side (top, right, bottom, left) when they differ.
     #[serde(skip_serializing_if = "is_default")]
-    edges: [u8; 4],
+    edges: [Option<u8>; 4],
     #[serde(skip_serializing_if = "Option::is_none")]
     stroke: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -119,25 +120,47 @@ impl Paint {
     pub fn height_px(&self) -> Option<u8> {
         self.height
     }
+    fn inset(&self, i: usize) -> u16 {
+        u16::from(self.padding[i].unwrap_or_default())
+            + u16::from(self.edges[i].or(self.border).unwrap_or_default())
+    }
     pub fn vertical_inset(&self) -> u16 {
-        u16::from(self.padding[0])
-            + u16::from(self.padding[2])
-            + 2 * u16::from(self.border)
-            + u16::from(self.edges[0])
-            + u16::from(self.edges[2])
+        self.inset(0) + self.inset(2)
     }
     pub fn horizontal_inset(&self) -> u16 {
-        u16::from(self.padding[1])
-            + u16::from(self.padding[3])
-            + 2 * u16::from(self.border)
-            + u16::from(self.edges[1])
-            + u16::from(self.edges[3])
+        self.inset(1) + self.inset(3)
+    }
+
+    /// Complete a sparse slot before measurement and painting. No state or
+    /// children are inherited. Uniform borders and individual edges compose.
+    pub fn inherit_frame(&mut self, base: &Self) {
+        for i in 0..4 {
+            self.padding[i] = self.padding[i].or(base.padding[i]);
+        }
+        if self.border.is_none() {
+            if self.edges == [None; 4] {
+                self.border = base.border;
+                self.edges = base.edges;
+            } else {
+                for i in 0..4 {
+                    self.edges[i] = self.edges[i].or(base.edges[i]).or(base.border);
+                }
+            }
+        }
+        self.radius = self.radius.or(base.radius);
+        self.stroke = self.stroke.or(base.stroke);
+        self.shadow = self.shadow.or(base.shadow);
+        self.background = self.background.or(base.background);
+    }
+    pub(crate) fn inherit_size(&mut self, base: &Self) {
+        self.width = self.width.or(base.width);
+        self.height = self.height.or(base.height);
     }
     pub fn radius_px(&self) -> Option<u8> {
         self.radius
     }
     pub fn has_padding(&self) -> bool {
-        self.padding != [0; 4]
+        self.padding != [None; 4]
     }
     pub fn family(&self) -> Option<&str> {
         self.family.as_deref()
@@ -164,16 +187,22 @@ impl Paint {
     pub fn has_alignment(&self) -> bool {
         self.center || self.justify_center || self.between
     }
+    pub(crate) fn padding_only(&self) -> bool {
+        self == &Self {
+            padding: self.padding,
+            ..Self::default()
+        }
+    }
     pub fn frame_only(&self) -> bool {
-        self.padding == [0; 4] && !self.has_size() && !self.has_alignment()
+        !self.has_padding() && !self.has_size() && !self.has_alignment()
     }
     pub(crate) fn text_only(&self) -> bool {
         self.frame_only()
             && self.radius.is_none()
             && self.background.is_none()
             && self.stroke.is_none()
-            && self.border == 0
-            && self.edges == [0; 4]
+            && self.border.is_none()
+            && self.edges == [None; 4]
             && self.shadow.is_none()
     }
 
@@ -232,7 +261,7 @@ impl Paint {
             .iter_mut()
             .zip([pad.top, pad.right, pad.bottom, pad.left])
         {
-            *edge = value.map(definite).transpose()?.unwrap_or_default();
+            *edge = value.map(definite).transpose()?;
         }
         if s.corner_radii == StyleRefinement::default().rounded_full().corner_radii {
             paint.radius = Some(u8::MAX);
@@ -247,7 +276,7 @@ impl Paint {
         if let Some(width) = widths.top
             && *widths == StyleRefinement::default().border(width).border_widths
         {
-            paint.border = absolute(width)?;
+            paint.border = Some(absolute(width)?);
             s.border_widths = Default::default();
         } else if [widths.top, widths.right, widths.bottom, widths.left]
             .iter()
@@ -255,7 +284,7 @@ impl Paint {
         {
             let sides = [widths.top, widths.right, widths.bottom, widths.left];
             for (edge, side) in paint.edges.iter_mut().zip(sides) {
-                *edge = side.map(absolute).transpose()?.unwrap_or_default();
+                *edge = side.map(absolute).transpose()?;
             }
             s.border_widths = Default::default();
         }
@@ -338,10 +367,10 @@ impl Paint {
             f.trim().is_empty() || f.chars().count() > 64 || f.chars().any(char::is_control)
         }) || self.shadow.is_some_and(|s| {
             s.blur > 48 || [s.x, s.y, s.spread].iter().any(|v| v.unsigned_abs() > 24)
-        }) || self.padding.iter().any(|v| *v > 24)
-            || self.border > 4
-            || self.edges.iter().any(|v| *v > 4)
-            || self.border > 0 && self.edges != [0; 4]
+        }) || self.padding.iter().flatten().any(|v| *v > 24)
+            || self.border.is_some_and(|v| v > 4)
+            || self.edges.iter().flatten().any(|v| *v > 4)
+            || self.border.is_some() && self.edges != [None; 4]
             || self.width.is_some_and(|w| w == 0)
             || self.height.is_some_and(|h| h == 0 || h > 144)
             || self.font.is_some_and(|f| !(9..=48).contains(&f))
@@ -365,23 +394,26 @@ impl Paint {
         } else {
             children
         };
-        Ok(self.height.map(usize::from).unwrap_or(
-            content
-                + usize::from(self.padding[0])
-                + usize::from(self.padding[2])
-                + 2 * usize::from(self.border)
-                + usize::from(self.edges[0])
-                + usize::from(self.edges[2]),
-        ))
+        Ok(self
+            .height
+            .map(usize::from)
+            .unwrap_or(content + usize::from(self.vertical_inset())))
     }
 
     /// Replay validated, concrete values with the same GPUI Styled trait.
     pub fn apply<T: Styled>(&self, mut e: T, text: bool) -> T {
-        let [top, right, bottom, left] = self.padding.map(|v| px(v as f32));
-        // Preserve the native padding of an existing control when the author
-        // supplied only ink, background or alignment.
-        if self.padding != [0; 4] {
-            e = e.pt(top).pr(right).pb(bottom).pl(left);
+        let [top, right, bottom, left] = self.padding;
+        if let Some(v) = top {
+            e = e.pt(px(v.into()));
+        }
+        if let Some(v) = right {
+            e = e.pr(px(v.into()));
+        }
+        if let Some(v) = bottom {
+            e = e.pb(px(v.into()));
+        }
+        if let Some(v) = left {
+            e = e.pl(px(v.into()));
         }
         if let Some(bg) = self.background.map(rgba) {
             e = e.bg(bg);
@@ -397,16 +429,21 @@ impl Paint {
             Some(r) => e = e.rounded(px(r as f32)),
             None => {}
         }
-        if self.border > 0 {
-            e = e.border(px(self.border as f32));
+        if let Some(width) = self.border {
+            e = e.border(px(width.into()));
         }
-        let [top, right, bottom, left] = self.edges.map(|v| px(v as f32));
-        if self.edges != [0; 4] {
-            e = e
-                .border_t(top)
-                .border_r(right)
-                .border_b(bottom)
-                .border_l(left);
+        let [top, right, bottom, left] = self.edges;
+        if let Some(v) = top {
+            e = e.border_t(px(v.into()));
+        }
+        if let Some(v) = right {
+            e = e.border_r(px(v.into()));
+        }
+        if let Some(v) = bottom {
+            e = e.border_b(px(v.into()));
+        }
+        if let Some(v) = left {
+            e = e.border_l(px(v.into()));
         }
         if let Some(stroke) = self.stroke.map(rgba) {
             e = e.border_color(stroke);

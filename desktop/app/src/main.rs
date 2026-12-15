@@ -74,6 +74,15 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
 }
 
 fn main() {
+    // Stamp the executable only. Repackaging a second version should not
+    // invalidate po-platform and every crate that depends on it.
+    platform::build_identity::install_coordinates(platform::build_identity::BuildCoordinates {
+        version: option_env!("PUPPYONE_BUILD_VERSION"),
+        build_id: option_env!("PUPPYONE_BUILD_ID"),
+        commit: option_env!("PUPPYONE_BUILD_COMMIT"),
+        built_at: option_env!("PUPPYONE_BUILD_TIME"),
+        source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
+    });
     if po_ui_templates::live::worker_requested() {
         po_ui_templates::live::worker_main()
     }
@@ -420,22 +429,5 @@ fn open_shell_window<V: Render>(
 /// provider named outside its runtime fails `cargo test`
 /// (`tools/check-ui-boundaries.py`).
 #[cfg(test)]
-mod integration_tests {
-    use core::prelude::v1::test;
-
-    #[test]
-    fn the_architecture_boundaries_hold() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-        let output = crate::platform::process::python_command_for_test()
-            .arg(root.join("tools/check-ui-boundaries.py"))
-            .current_dir(root)
-            .output()
-            .expect("python3 runs the boundary check");
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
+#[path = "../../../tests/regression/workbench/integration/po_app/main.rs"]
+mod integration_tests;

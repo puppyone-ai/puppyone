@@ -523,44 +523,38 @@ in-panel `'Start with an Agent'` chooser"*) are **strictly prohibited**.
 
 ## 2. Atomic Context Switching (`ActiveContext` — Single Source of Truth)
 
-Left sidebar (`AgentSidebar`), Main canvas (`AgentBench`), and Right drawer
-(`ContextDrawer` / `FilesBrowser` / `EditorArea`) are **three simultaneous views
-of one atomic user intent**. Split-brain frames — where the left sidebar snaps
-back to an older thread, the main canvas spawns a ghost blank conversation, or
-the right sidebar remains frozen on the previous machine's folder — are
-structural bugs prohibited by the invariants below.
+The window owns one `Sessions` entity. Its `WorkspaceStore` holds the active
+selection and the last workspace of each computer. The desktop architecture
+guide in `puppyone/architecture-new/desktop/views.md` §6 contains the full
+diagram and switching contract.
 
-### Data Model (`src/app/active_context.rs`)
-
-```rust
-pub struct ActiveContext {
-    pub generation: u64,               // Monotonic navigation epoch; rejects late completions
-    pub machine: MachineId,            // Local | Cloud(project_id)
-    pub workspace: WorkspaceTarget,    // Local(PathBuf) | Cloud(project_id)
-    pub card: Option<String>,          // Active ADE sidebar card (if any)
-    pub intent: ContextIntent,         // ShowCard | NewDraft | BrowseFiles
-}
+```text
+Style / layout → native slots (sidebar, workbench, drawer)
+                            ↓
+           Sessions → WorkspaceStore → ActiveContext
+                            ↓
+  AgentBench / MachinePool      ExplorerSession / FilesBrowser
+                            ↓
+      Local(path) | Cloud(project) | Remote(device, folder)
 ```
 
-### Unidirectional Invariants
-
-1. **Frame-0 Authority**: Clicking a card or machine synchronously increments
-   `ActiveContext.generation` and updates `machine`, `workspace`, `card`, and
-   `intent` on the exact same tick before any async I/O starts.
-2. **Stale-Completion Fencing**: Every async open, reconnect, or history load
-   carries or validates against the active target/generation. If the user clicks
-   `Machine A → Machine B → Machine C`, late responses from `B` populate
-   background warm pools/caches only and **never** overwrite `Sessions.shown`,
-   steal focus, or swap the visible right sidebar.
-3. **Strict Separation of `NewDraft` vs `ShowCard`**:
-   - A blank composer (`Content::Launcher`) is shown **only** when the user
-     explicitly triggers `+` New Chat (`ContextIntent::NewDraft`).
-   - Switching cards suppresses `ClosedLastTab → ensure_open_tab` while closing
-     an abandoned untouched draft on the previous card so no ghost empty tab is
-     ever created mid-transition.
-   - Selecting a saved card on a signed-in Cloud Machine immediately mounts its
-     real `UnifiedChatConversation` over the Control Plane without waiting for
-     Compute; `Sessions.shown` stays locked on that card across every refresh.
+- A card activation publishes the target and generation before notifying the
+  shell. Both native and custom layouts use the same workbench slot. A file-only
+  share detaches chat and input while their original native entities stay alive.
+- `Sessions::shown()` projects the visible card. `mounted_card` is private to
+  the retained workbench. An explicit launcher place change edits that draft.
+  Navigation between computers restores each computer's own card or draft.
+- The file runtime cancels superseded preparations. The explorer detaches the
+  old watcher and clears pending reads before swapping trees. Cached local and
+  cloud trees can render a preview while the new provider connects. A remote
+  tree is restored only after validating the exact shared folder.
+- Template scenes and queued card activations check the navigation generation.
+  The session library and machine pool keep background work alive.
+- A peer is addressed by account, device ID and shared folder ID. Choose a
+  readable project before switching any pane. Restore only an exact valid
+  selection. A revoked selection requires a fresh choice. The host checks the
+  project grant separately for files and Agent execution on every connection.
+  See [the peer interaction diagram](../../../../../puppy-docs/puppyone/architecture-new/desktop/other-computers.md#peer-projects).
 
 ---
 

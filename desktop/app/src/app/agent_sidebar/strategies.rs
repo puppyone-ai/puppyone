@@ -45,6 +45,7 @@ impl AgentSidebar {
                 query,
                 row_stride,
                 heading_height,
+                cx,
             ),
             Source::MachineSections => self.build_machine_sections_layout(
                 mode,
@@ -196,6 +197,10 @@ impl AgentSidebar {
             );
             let open = if desc.creating {
                 false
+            } else if desc.is_remote() {
+                expanded && self.append_path_groups(
+                    &mut builder, s, desc, CardRowStyle::Standard, row_stride, query, &mut display_index, cx,
+                )
             } else {
                 let chats_key = if desc.is_local() {
                     "chats".to_owned()
@@ -260,8 +265,9 @@ impl AgentSidebar {
         query: Option<&str>,
         stride: f32,
         heading_height: f32,
+        cx: &Context<Self>,
     ) -> SidebarLayout {
-        let target_machine = self.effective_rail_machine(machines);
+        let target_machine = s.active_machine();
         let mut builder = LayoutBuilder::new(mode, stride, heading_height)
             .with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
@@ -274,20 +280,24 @@ impl AgentSidebar {
             } else {
                 0.
             };
-            self.append_section_machine_body(
-                &mut builder,
-                s,
-                &desc.machine,
-                &desc.key,
-                &chats_key,
-                style,
-                stride,
-                align_to_machine,
-                empty_indent,
-                false,
-                query,
-                &mut display_index,
-            );
+            if !self.append_path_groups(
+                &mut builder, s, desc, style, stride, query, &mut display_index, cx,
+            ) {
+                self.append_section_machine_body(
+                    &mut builder,
+                    s,
+                    &desc.machine,
+                    &desc.key,
+                    &chats_key,
+                    style,
+                    stride,
+                    align_to_machine,
+                    empty_indent,
+                    false,
+                    query,
+                    &mut display_index,
+                );
+            }
         }
 
         if query.is_some() && display_index == 0 {
@@ -375,7 +385,11 @@ impl AgentSidebar {
                     connecting: desc.connecting,
                 },
             );
-            let open = if expanded {
+            let open = if desc.is_remote() {
+                expanded && self.append_path_groups(
+                    &mut builder, s, desc, row_style, card_stride, query, &mut display_index, cx,
+                )
+            } else if expanded {
                 let chats_key = format!("section-chats-{}", desc.key);
                 let empty_indent =
                     if row_style == CardRowStyle::TwoLine && self.hide_computer_logo(cx) {

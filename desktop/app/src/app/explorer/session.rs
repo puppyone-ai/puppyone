@@ -138,6 +138,8 @@ pub(in crate::app) struct ExplorerSession {
     /// Secondary indexes into `retained` so switching machines restores cached
     /// trees synchronously on frame 0 before `load_workspace` arrives.
     retained_cloud: std::collections::HashMap<String, String>,
+    /// Hint for offering a queued create on a cached preview. Never authorizes I/O.
+    creatable: std::collections::HashSet<String>,
     retained_local: std::collections::HashMap<PathBuf, String>,
     /// Set during a cold machine/folder switch when no cached tree exists yet.
     switching_target: Option<SwitchingTarget>,
@@ -201,6 +203,7 @@ impl ExplorerSession {
             tree_owner: None,
             retained: Default::default(),
             retained_cloud: Default::default(),
+            creatable: Default::default(),
             retained_local: Default::default(),
             switching_target: None,
             switching_error: None,
@@ -232,7 +235,14 @@ impl ExplorerSession {
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
+    pub fn retains_tree(&self, id: u64) -> bool {
+        self.retained.values().any(|saved| saved.tree.id == id)
+    }
+    /// A cached preview has no provider until the matching lease arrives.
     pub fn workspace(&self) -> Option<&Arc<Workspace>> {
+        if self.switching_target.is_some() || self.preview_target.is_some() {
+            return None;
+        }
         self.workspace.as_ref()
     }
     pub fn switching_target(&self) -> Option<&SwitchingTarget> {
@@ -266,16 +276,43 @@ impl ExplorerSession {
     /// Already-loaded children of `parent` (`""` for workspace root) so instant
     /// file creation can avoid a redundant remote `list` round-trip.
     pub fn known_children(&self, parent: &Path) -> Option<Vec<Node>> {
-        self.workspace.as_ref()?;
+        self.workspace()?;
         if parent.as_os_str().is_empty() {
             Some(self.tree.roots.clone())
         } else {
             self.tree.loaded_children(parent).map(|nodes| nodes.to_vec())
         }
     }
-    #[cfg(test)]
+    /// Clear cached trees for the previous sign-in. Retain local file state.
+    pub fn clear_external(&mut self, cx: &mut Context<Self>) {
+        self.retained_cloud.clear();
+        self.creatable
+            .retain(|key| self.retained_local.values().any(|v| v == key));
+        self.retained
+            .retain(|key, _| self.retained_local.values().any(|v| v == key));
+        if self
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.local_root().is_none())
+            || matches!(
+                self.switching_target
+                    .as_ref()
+                    .or(self.preview_target.as_ref()),
+                Some(SwitchingTarget::Remote { .. } | SwitchingTarget::Cloud { .. })
+            )
+        {
+            self.clear_workspace(cx);
+        }
+    }
     pub fn clear_workspace(&mut self, cx: &mut Context<Self>) {
         self.workspace = None;
+        self.watch = None;
+        self.refresh.clear();
+        self.clipboard = None;
+        self.op = false;
+        self.creating = None;
+        self.notice = None;
+        self.operation_error = None;
         self.tree_owner = None;
         self.switching_target = None;
         self.switching_error = None;
@@ -285,10 +322,16 @@ impl ExplorerSession {
     }
     /// What the shown workspace allows (nothing before one opens).
     pub fn capabilities(&self) -> crate::workspace::contracts::Capabilities {
-        self.workspace
-            .as_ref()
+        self.workspace()
             .map(|ws| ws.capabilities())
             .unwrap_or_default()
+    }
+    pub fn can_queue_create(&self) -> bool {
+        self.preview_target.is_some()
+            && self
+                .tree_owner
+                .as_ref()
+                .is_some_and(|key| self.creatable.contains(key))
     }
     pub fn fixture(&self) -> bool {
         self.fixture
@@ -314,6 +357,9 @@ impl ExplorerSession {
     /// children loaded in the tree, emitting [`SessionEvent::LoadChildren`] if
     /// not yet read. Returns `true` when already loaded.
     pub fn ensure_loaded(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        if self.workspace().is_none() {
+            return false;
+        }
         if path.as_os_str().is_empty() || self.tree.loaded_children(path).is_some() {
             return true;
         }
@@ -324,7 +370,7 @@ impl ExplorerSession {
     }
     /// Retries a failed folder listing for `path`.
     pub fn retry_folder_load(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.tree.retry_folder(path) {
+        if self.workspace().is_some() && self.tree.retry_folder(path) {
             cx.emit(SessionEvent::LoadChildren(path.to_path_buf()));
             cx.notify();
         }
@@ -386,6 +432,11 @@ impl ExplorerSession {
     }
 
     fn index_workspace_key(&mut self, ws: &Workspace, key: &str) {
+        if ws.capabilities().create {
+            self.creatable.insert(key.to_owned());
+        } else {
+            self.creatable.remove(key);
+        }
         if let Some(target) = ws.agent_target() {
             self.retained_cloud.insert(target.project, key.to_owned());
         }
@@ -414,13 +465,7 @@ impl ExplorerSession {
                 device_id,
                 folder_id,
                 ..
-            } => ws.resource_id(Path::new("")).is_ok_and(|id| {
-                id.storage.as_str().ends_with(&format!(
-                    "/{}/{}/",
-                    device_id.to_lowercase(),
-                    folder_id.to_lowercase()
-                ))
-            }),
+            } => ws.matches_remote(device_id, folder_id),
         }
     }
 
@@ -440,6 +485,24 @@ impl ExplorerSession {
             self.switching_target = None;
             self.preview_target = None;
             cx.notify();
+            return true;
+        }
+        // Cancel reads before swapping the tree. Otherwise the old watcher
+        // can issue a fresh read tagged with the *new* tree's id.
+        self.refresh.clear();
+        self.watch = None;
+        self.creating = None;
+        self.operation_error = None;
+        self.op_inline = false;
+        self.notice = None;
+        self.clipboard_op = None;
+        if let Some(ws) = self
+            .workspace
+            .clone()
+            .filter(|ws| Self::workspace_matches_target(ws, &target))
+        {
+            // A → B → A before B connected. Reattach the still-authorized A.
+            self.load_workspace(ws, Vec::new(), cx);
             return true;
         }
         if let Some(cached_key) = self.lookup_cached_key(&target) {
@@ -488,6 +551,28 @@ impl ExplorerSession {
         self.switching_target = Some(target);
         cx.notify();
         false
+    }
+
+    pub fn fail_device(
+        &mut self,
+        device: &str,
+        folder: &str,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(
+            target @ SwitchingTarget::Remote {
+                device_id,
+                folder_id,
+                ..
+            },
+        ) = self.switching_target.as_ref()
+            && device_id.eq_ignore_ascii_case(device)
+            && folder_id.eq_ignore_ascii_case(folder)
+        {
+            self.switching_error = Some((target.clone(), message));
+            cx.notify();
+        }
     }
 
     /// Records an inline error if a cold switch for `project_id` failed.
@@ -660,7 +745,7 @@ impl ExplorerSession {
     /// Retry after a failed subscription: subscribe again and reread what is
     /// loaded.
     pub fn resubscribe(&mut self, cx: &mut Context<Self>) {
-        let Some(workspace) = self.workspace.clone() else {
+        let Some(workspace) = self.workspace().cloned() else {
             return;
         };
         self.watch = None;
@@ -679,7 +764,7 @@ impl ExplorerSession {
         changed: Option<&[crate::workspace::contracts::RelativePath]>,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.workspace.clone() else {
+        let Some(workspace) = self.workspace().cloned() else {
             return;
         };
         let tree_id = self.tree.id;
@@ -732,6 +817,9 @@ impl ExplorerSession {
         children: crate::workspace::Result<Vec<Node>>,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace().is_none() {
+            return;
+        }
         match children {
             // The root reread of `retry_root`.
             Ok(nodes) if path.as_os_str().is_empty() => self.tree.refresh_children(path, nodes),
@@ -831,7 +919,7 @@ impl ExplorerSession {
     }
     /// `onRetryFolder`: read a failed folder again.
     pub fn retry_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.tree.retry_folder(path) {
+        if self.workspace().is_some() && self.tree.retry_folder(path) {
             cx.emit(SessionEvent::LoadChildren(path.to_owned()));
         }
         cx.notify();
@@ -899,7 +987,7 @@ impl ExplorerSession {
         self.show_notice(Notice::Working { mode, count }, cx);
     }
     pub fn run_op(&mut self, op: FileOp, cx: &mut Context<Self>) {
-        if self.op || self.workspace.is_none() {
+        if self.op || self.workspace().is_none() {
             return;
         }
         self.refresh.clear();
@@ -923,12 +1011,7 @@ impl ExplorerSession {
         cx.notify();
     }
     pub fn finish_op(&mut self, owner: &str, outcome: Outcome, cx: &mut Context<Self>) {
-        let active = self
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.resource_id(Path::new("")).ok())
-            .map(|id| crate::file_bench::workbench::catalog::resource_key(&id));
-        let is_active = active.as_deref() == Some(owner);
+        let is_active = self.tree_owner.as_deref() == Some(owner);
         if is_active {
             self.carry_pins(&outcome.moved, &outcome.removed, cx);
         }
@@ -1060,7 +1143,7 @@ impl ExplorerSession {
     /// `getExplorerPinsProjectKey`: the project's folder, or its Cloud
     /// storage.
     fn pins_key(&self) -> Option<String> {
-        let workspace = self.workspace.as_ref()?;
+        let workspace = self.workspace()?;
         Some(match workspace.local_root() {
             Some(root) => root.to_string_lossy().into_owned(),
             None => workspace
@@ -1155,5 +1238,5 @@ impl ExplorerSession {
 }
 
 #[cfg(test)]
-#[path = "session/tests.rs"]
+#[path = "../../../../../tests/regression/workspace/integration/po_app/app/explorer/session/tests.rs"]
 mod integration_tests;

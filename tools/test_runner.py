@@ -188,7 +188,7 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
         test, path = item['test'], ROOT / item['python']
         with isolated_test_environment(env) as test_env:
             result_code, content = execute([sys.executable, '-B', '-m', 'unittest', '-v',
-                                            f'{path.stem}.{test}'], env=dict(test_env, PYTHONPATH=str(path.parent)),
+                                            f'{path.stem}.{test}'], env=dict(test_env, PYTHONPATH=os.pathsep.join(map(str, (path.parent, ROOT / 'tools/release', ROOT / 'tools')))),
                                            cwd=path.parent, timeout=item.get('timeout', 240))
         error = validate_python_result(test, result_code, content)
         log = f'{index:02d}-{test.split(".")[-1]}.log'

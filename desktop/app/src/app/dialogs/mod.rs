@@ -20,7 +20,7 @@ mod create_entry;
 pub(super) mod question;
 mod rename;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/component/po_app/app/dialogs/tests.rs"]
 mod component_tests;
 
 use super::Command;
@@ -130,6 +130,7 @@ pub(super) enum DialogEvent {
     /// Settings › Other app imports: the import dialog.
     OpenImport,
     /// Settings › Computer access: a shared folder's settings, over it.
+    AddSharedFolder,
     FolderSharing { folder: String, name: String },
     /// A dialog closed itself: the window takes the focus back.
     Closed,
@@ -218,6 +219,7 @@ impl DialogLayer {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::OpenImport);
                 }
+                SettingsEvent::AddSharedFolder => cx.emit(DialogEvent::AddSharedFolder),
                 SettingsEvent::FolderSharing { folder, name } => {
                     cx.emit(DialogEvent::FolderSharing {
                         folder: folder.clone(),

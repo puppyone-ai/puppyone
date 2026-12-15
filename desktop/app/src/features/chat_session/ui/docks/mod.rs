@@ -70,10 +70,10 @@ pub struct DocksView {
     question_inputs: HashMap<String, Entity<TextInput>>,
 }
 
-impl Default for DocksView {
-    fn default() -> Self {
+impl DocksView {
+    pub(crate) fn new(column: f32) -> Self {
         Self {
-            column: super::CHAT_COLUMN_MAX,
+            column,
             data: DocksInput::default(),
             approval_scroll: ScrollHandle::new(),
             question_scroll: ScrollHandle::new(),
@@ -81,9 +81,7 @@ impl Default for DocksView {
             question_inputs: HashMap::new(),
         }
     }
-}
 
-impl DocksView {
     pub(crate) fn set_column(&mut self, width: f32, cx: &mut Context<Self>) {
         self.column = width;
         cx.notify();
@@ -163,5 +161,5 @@ impl Render for DocksView {
     }
 }
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/docks/tests.rs"]
 mod component_tests;

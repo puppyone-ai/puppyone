@@ -66,6 +66,16 @@ pub fn official() -> Arc<Skin> {
     DEFAULT.clone()
 }
 impl Skin {
+    /// Install one replacement against the reference, never against the last
+    /// theme worn in this window. Validate the final insets before publishing.
+    pub(crate) fn set_layout(&mut self, region: Region, mut layout: Layout) -> Result<(), String> {
+        if let Some(base) = official().layouts.get(&region) {
+            layout.inherit(base, region)?;
+        }
+        self.layouts.insert(region, layout);
+        Ok(())
+    }
+
     pub fn layout(&self, r: Region) -> &Layout {
         &self.layouts[&r]
     }
@@ -92,7 +102,7 @@ impl Skin {
             .min_h_0()
             .overflow_hidden()
             .when(root.slot == Slot::Column, |d| d.flex_col())
-            .gap(px(root.gap as f32));
+            .gap(px(root.gap_px() as f32));
         root.paint
             .without_background()
             .apply(frame, false)
@@ -213,19 +223,14 @@ impl Skin {
         self.turn_layout()?.find(&slot).map(|n| &n.style)
     }
     pub(crate) fn composer_width(&self) -> f32 {
-        self.chat_layout().map_or_else(
-            || match self.layout(Region::Layout).metrics.composer_width {
-                Some(0) => 8192.,
-                Some(w) => w as f32,
-                None => self.width(),
-            },
-            |scene| {
-                scene
-                    .find(&po_ui_templates::ui::Kind::Composer)
-                    .and_then(|c| c.style.max_w.or(c.style.w))
-                    .unwrap_or(8192.)
-            },
-        )
+        if let Some(width) = self.composer_style().and_then(|s| s.max_w.or(s.w)) {
+            return width;
+        }
+        match self.layout(Region::Layout).metrics.composer_width {
+            Some(0) => 8192.,
+            Some(w) => w as f32,
+            None => self.width(),
+        }
     }
     pub(crate) fn turn_layout(&self) -> Option<&po_ui_templates::ui::View> {
         let turn = &self.scene.as_ref()?.turn;
@@ -238,13 +243,21 @@ impl Skin {
         if let Some(w) = self.stream_style().and_then(|s| s.max_w) {
             return w.clamp(160., 8192.);
         }
-        self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
+        self.layout(Region::Layout)
+            .metrics
+            .width
+            .or_else(|| official().layout(Region::Layout).metrics.width)
+            .unwrap_or(160) as f32
     }
     pub fn gutter(&self) -> f32 {
         if let Some(px) = self.stream_style().and_then(|s| s.gutter) {
             return px;
         }
-        self.layout(Region::Layout).metrics.gutter.unwrap_or(24) as f32
+        self.layout(Region::Layout)
+            .metrics
+            .gutter
+            .or_else(|| official().layout(Region::Layout).metrics.gutter)
+            .unwrap_or_default() as f32
     }
     pub fn has_background(&self, r: Region) -> bool {
         let n = self.root(r);

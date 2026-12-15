@@ -253,7 +253,7 @@ impl Explorer {
                     .items_center()
                     .overflow_hidden()
                     .when(root.slot == Slot::Column, |d| d.flex_col())
-                    .gap(px(root.gap as f32))
+                    .gap(px(root.gap_px() as f32))
                     .when(cut, |d| d.opacity(0.48))
                     .children(elements),
             );

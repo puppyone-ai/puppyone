@@ -70,28 +70,17 @@ impl AgentSidebar {
                 .is_some_and(|space| hit(&space.name))
     }
 
-    /// Enter in the search shows the first card found: This Mac's before
-    /// the Cloud Machines', a Space's before the loose ones.
+    /// Keyboard selection uses the same ordered rows as pointer selection.
+    /// A matching title on another machine must never win a scoped search.
     fn open_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(query) = self.query(cx) else {
+        if self.query(cx).is_none() {
             return;
-        };
-        let s = self.sessions.read(cx);
-        let library = s.library();
-        let rank = |card: &Card| {
-            let space = card
-                .space
-                .as_deref()
-                .and_then(|id| library.spaces.iter().position(|sp| sp.id == id))
-                .unwrap_or(usize::MAX);
-            (card.machine != Machine::Local, space)
-        };
-        let first = library
-            .cards
-            .iter()
-            .filter(|c| s.listed(c) && Self::card_matches(s, c, &query))
-            .min_by_key(|c| rank(c))
-            .map(|c| c.id.clone());
+        }
+        self.ensure_layout(window, cx);
+        let first = self.layout.rows.iter().find_map(|row| match &row.kind {
+            SidebarRowKind::Card { card_id, .. } => Some(card_id.clone()),
+            _ => None,
+        });
         if let Some(id) = first {
             self.show_card(&id, None, window, cx);
         }
@@ -1095,7 +1084,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Local,
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1233,7 +1221,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Cloud(inspect_id.clone()),
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1459,15 +1446,8 @@ impl AgentSidebar {
                 s.open_menu(MenuTarget::RemoteMachine(right_id.clone()), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
-            s.menu = None;
-            s.customizing = None;
-            s.sync_remote_sessions(&inspect_id, cx);
-            cx.emit(AgentSidebarEvent::InspectComputer {
-                machine: Machine::Remote(inspect_id.clone()),
-                surface: InspectComputerSurface::Files,
-                new_chat: false,
-            });
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+            s.choose_remote_project(&inspect_id, e.position(), cx);
         }))
     }
 
@@ -1726,17 +1706,16 @@ impl AgentSidebar {
                 s.open_menu(menu_target.clone(), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
             s.menu = None;
             s.customizing = None;
-            let new_chat = !inspect_machine.is_remote();
             if let Machine::Remote(ref dev_id) = inspect_machine {
-                s.sync_remote_sessions(dev_id, cx);
+                s.choose_remote_project(dev_id, e.position(), cx);
+                return;
             }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
                 surface: InspectComputerSurface::Files,
-                new_chat,
             });
         }))
     }
@@ -1988,6 +1967,11 @@ impl AgentSidebar {
         let Some(q) = query else {
             return true;
         };
+        if machine.is_remote() {
+            return s.library().cards.iter().any(|card| {
+                card.machine == *machine && s.listed(card) && Self::card_matches(s, card, q)
+            });
+        }
         for space in s.library().spaces_of(machine) {
             let place = Place {
                 machine: space.machine.clone(),
@@ -2469,6 +2453,9 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::PathHeading(path) => h_pad(div())
+                .child(self.path_heading(path, s, t, cx))
+                .into_any_element(),
             SidebarRowKind::ChatsHeading {
                 machine,
                 key,

@@ -97,7 +97,7 @@ pub(in crate::app) enum HomeEvent {
     },
     OpenCloud(String),
     ShowCreatingMachineStatus,
-    OpenDevice(crate::workspace::cloud::catalog::RemoteFolder, String),
+    OpenDevice(String, String),
     OpenCreated {
         path: PathBuf,
         open: Option<PathBuf>,
@@ -873,8 +873,8 @@ impl Homepage {
         if let Some(remote) = &item.remote {
             if remote.available() {
                 cx.emit(HomeEvent::OpenDevice(
-                    remote.clone(),
-                    display::item_name(item),
+                    remote.device.clone(),
+                    remote.folder.clone(),
                 ));
             }
             return cx.notify();

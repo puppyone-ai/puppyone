@@ -20,7 +20,7 @@ use crate::features::chat_session::{
 };
 use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
-use crate::features::session_ports::LazyRemoteAgentSessionPort;
+use crate::features::session_ports::{HostClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
 use crate::workspace::hosts::remote::Hosts;
@@ -338,6 +338,7 @@ impl MachinePool {
         hosts: Arc<Hosts>,
         folder_id: &str,
         device_name: &str,
+        folder_name: String,
         tab_root: &Path,
         session_id: Option<&str>,
         current_user: Option<String>,
@@ -356,8 +357,11 @@ impl MachinePool {
             current_user,
             wake,
         );
-        let conversation =
-            cx.new(|cx| UnifiedChatConversation::new(controller, changes, None, window, cx));
+        let conversation = cx.new(|cx| {
+            UnifiedChatConversation::new_in_folder(
+                controller, changes, None, Some(folder_name), window, cx,
+            )
+        });
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
@@ -371,7 +375,8 @@ impl MachinePool {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<HistoryBrowser> {
-        let port: Arc<dyn AgentSessionPort> = Arc::new(LazyRemoteAgentSessionPort::new(
+        // PortHistory reads the catalog and sessions together on its worker.
+        let port: Arc<dyn AgentSessionPort> = Arc::new(HostClient::remote_ssh(
             hosts,
             folder_id.to_owned(),
             device_name.to_owned(),
@@ -409,110 +414,5 @@ impl MachinePool {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn connection_fsm_tracks_multiple_cloud_machines_independently() {
-        let mut pool = MachinePool::default();
-        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert_eq!(pool.state("proj-b"), ConnectionState::Cold);
-
-        let gen_a = pool.begin_connect("proj-a");
-        assert!(pool.is_connecting("proj-a"));
-        assert_eq!(
-            pool.state("proj-a"),
-            ConnectionState::Connecting { generation: gen_a }
-        );
-        assert_eq!(pool.state("proj-b"), ConnectionState::Cold);
-
-        let gen_b = pool.begin_connect("proj-b");
-        assert!(gen_b > gen_a);
-        assert!(pool.is_connecting("proj-a"));
-        assert!(pool.is_connecting("proj-b"));
-
-        // Failing proj-b leaves proj-a completely untouched.
-        pool.mark_failed("proj-b", "network timeout");
-        assert_eq!(
-            pool.state("proj-b"),
-            ConnectionState::Failed("network timeout".into())
-        );
-        assert!(pool.is_connecting("proj-a"));
-
-        // Cancelling proj-a returns only proj-a to Cold.
-        pool.cancel_connect("proj-a");
-        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert_eq!(
-            pool.state("proj-b"),
-            ConnectionState::Failed("network timeout".into())
-        );
-    }
-
-    #[test]
-    fn clear_all_drops_every_machine_state_on_sign_out() {
-        let mut pool = MachinePool::default();
-        pool.begin_connect("proj-a");
-        pool.mark_failed("proj-b", "denied");
-        pool.clear_all();
-        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert_eq!(pool.state("proj-b"), ConnectionState::Cold);
-        assert!(pool.warm_projects().is_empty());
-    }
-
-    #[test]
-    fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_in_place() {
-        let responder: crate::cloud::auth::Responder =
-            Arc::new(|_| Ok(serde_json::json!({"data": []})));
-        let (broker, _browser, _live) =
-            crate::cloud::auth::responding_live_account_fixture(responder);
-        let binding = broker.signed_in_binding().expect("fixture binding");
-        let mut pool = MachinePool::default();
-
-        // 1. Chat Plane mounts synchronously at 0ms while Compute stays Cold (Sleeping).
-        let cp_target =
-            AgentTarget::control_plane(broker.clone(), binding.clone(), "proj-a".into())
-                .expect("control plane target");
-        let storage = cp_target.storage.clone();
-        let (root_a, created) = pool.register_control_plane(&cp_target);
-        assert!(created);
-        assert!(pool.has_chat_plane("proj-a"));
-        assert!(!pool.is_live("proj-a"));
-        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert!(!pool.has_workbench("proj-a"));
-
-        // 2. Starting compute wake transitions Compute Plane to Connecting without touching Chat Plane.
-        let generation = pool.begin_connect("proj-a");
-        assert_eq!(
-            pool.state("proj-a"),
-            ConnectionState::Connecting { generation }
-        );
-        assert!(pool.has_chat_plane("proj-a"));
-
-        // 3. When Compute Plane wakes, mark_live upgrades the slot in place!
-        let live_target = AgentTarget {
-            broker,
-            binding,
-            project: "proj-a".into(),
-            workbench: Some("wb-live-99".into()),
-            storage,
-        };
-        let root_b = pool.mark_live(&live_target);
-        assert_eq!(root_a, root_b);
-        assert!(pool.has_workbench("proj-a"));
-        assert!(pool.is_live("proj-a"));
-        assert_eq!(pool.state("proj-a"), ConnectionState::Live);
-
-        // 4. Lease loss / idle sleep drops Compute Plane back to Cold & detaches stale
-        //    workbench_id while keeping the Chat Plane registered!
-        assert!(pool.mark_compute_sleeping("proj-a"));
-        assert!(!pool.is_live("proj-a"));
-        assert_eq!(pool.state("proj-a"), ConnectionState::Cold);
-        assert!(pool.has_chat_plane("proj-a"));
-        assert!(!pool.has_workbench("proj-a"));
-
-        // Active Connecting attempt is never clobbered by stale lease eviction.
-        pool.begin_connect("proj-a");
-        assert!(!pool.mark_compute_sleeping("proj-a"));
-        assert!(pool.is_connecting("proj-a"));
-    }
-}
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/machine_pool.rs"]
+mod unit_tests;

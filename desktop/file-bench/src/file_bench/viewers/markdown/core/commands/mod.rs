@@ -6,7 +6,7 @@ pub mod block_move;
 mod inline;
 mod keymap;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/core/commands/tests.rs"]
 mod unit_tests;
 
 pub use keymap::{Cx, FormatCommand, intercept, run_format};

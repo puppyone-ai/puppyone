@@ -913,6 +913,20 @@ pub struct Theme {
     pub sidebar: Rgba,
     pub agent_sidebar: Rgba,
     pub user_bubble: Rgba,
+    pub ink_tertiary: Rgba,
+    pub ink_faint: Rgba,
+    pub agent_sidebar_utility: Rgba,
+    pub composer_edge: Rgba,
+    pub composer_focus: Rgba,
+    pub chat_control: Rgba,
+    pub chat_placeholder: Rgba,
+    pub chat_row_hover: Rgba,
+    pub chat_tool_active: Rgba,
+    pub chat_tool_action: Rgba,
+    pub chat_tool_subject: Rgba,
+    pub chat_tool_ok: Rgba,
+    pub chat_tool_bad: Rgba,
+
     /// Editor/content material (`--po-canvas`).
     pub canvas: Rgba,
     pub panel: Rgba,
@@ -983,6 +997,7 @@ pub struct Theme {
     pub file_icon_body: Rgba,
     /// `--po-terminal-bg` (= `--po-surface-terminal` = `--po-surface-editor`).
     pub terminal_bg: Rgba,
+    pub agent_terminal_bg: Rgba,
     pub terminal_fg: Rgba,
     pub terminal_cursor: Rgba,
     /// `--po-terminal-selection`, else the text selection: a selection in
@@ -1019,7 +1034,12 @@ impl Pack {
                 .resolve(&family.id, po_theme::Appearance::from_dark(dark))
                 .0
         };
-        Self::new(family.id.clone(), family.name.clone(), resolve(false), resolve(true))
+        Self::new(
+            family.id.clone(),
+            family.name.clone(),
+            resolve(false),
+            resolve(true),
+        )
     }
 }
 /// The built-in themes (`core/theme/src/themes/builtin/*.rs`, resolved by
@@ -1459,8 +1479,7 @@ impl Theme {
         let scrollbar = c(s.scrollbar_thumb);
         let scrollbar_hover = c(s.scrollbar_thumb_hover);
         let divider = c(s.divider);
-        // --po-pane-resizer-blue: light-dark(#3b82f6, #60a5fa)
-        let resizer = if dark { rgb(0x60a5fa) } else { rgb(0x3b82f6) };
+        let resizer = c(s.pane_resizer);
         let ansi = [
             s.terminal_black,
             s.terminal_red,
@@ -1487,33 +1506,47 @@ impl Theme {
             sidebar,
             agent_sidebar: c(s.agent_sidebar),
             user_bubble: c(s.user_bubble),
+            ink_tertiary: c(s.ink_tertiary),
+            ink_faint: c(s.ink_faint),
+            agent_sidebar_utility: c(s.agent_sidebar_utility),
+            composer_edge: c(s.composer_edge),
+            composer_focus: c(s.composer_focus),
+            chat_control: c(s.chat_control),
+            chat_placeholder: c(s.chat_placeholder),
+            chat_row_hover: c(s.chat_row_hover),
+            chat_tool_active: c(s.chat_tool_active),
+            chat_tool_action: c(s.chat_tool_action),
+            chat_tool_subject: c(s.chat_tool_subject),
+            chat_tool_ok: c(s.chat_tool_ok),
+            chat_tool_bad: c(s.chat_tool_bad),
+
             canvas: c(s.canvas),
-            panel: c(s.surface_panel),
-            panel_raised: c(s.surface_panel_raised),
-            overlay: c(s.surface_overlay),
-            inset: c(s.surface_inset),
+            panel: c(s.panel),
+            panel_raised: c(s.panel_raised),
+            overlay: c(s.overlay),
+            inset: c(s.inset),
             // --po-surface-menu: var(--po-header)
             menu_bg: header,
             // --po-input falls back to the raised panel.
-            input: c(s.surface_panel_raised),
+            input: c(s.panel_raised),
             text,
             muted,
             subtle,
             text_disabled: c(s.text_disabled),
             text_inverse: c(s.text_inverse),
             // --desktop-sidebar-text-color
-            sidebar_text: mix(muted, text, 0.84),
+            sidebar_text: c(s.sidebar_text),
             // --desktop-titlebar-text-muted
             utility: muted,
             // color-mix(in srgb, var(--po-text-muted) 80%, var(--po-sidebar))
-            sidebar_utility: mix(muted, sidebar, 0.8),
+            sidebar_utility: c(s.sidebar_utility),
             border: c(s.border),
             border_subtle: c(s.border_subtle),
             border_strong: c(s.border_strong),
             divider,
-            shell_divider: alpha(text, 0.10),
+            shell_divider: c(s.shell_divider),
             skeleton: c(s.skeleton_base),
-            sidebar_divider: alpha(text, 0.075),
+            sidebar_divider: c(s.sidebar_divider),
             guide: c(s.tree_guide),
             hover: c(s.hover),
             active: c(s.active),
@@ -1525,8 +1558,8 @@ impl Theme {
             focus_ring: c(s.focus_ring),
             selection,
             // color-mix(in srgb, var(--po-pane-resizer-blue) 55%, var(--po-divider))
-            pane_resizer_hover: mix(resizer, divider, 0.55),
-            pane_resizer_active: resizer,
+            pane_resizer_hover: c(s.pane_resizer_hover),
+            pane_resizer_active: c(s.pane_resizer_active),
             // color-mix(in srgb, var(--po-pane-resizer-blue) 24%, transparent)
             pane_resizer_ring: alpha(resizer, 0.24),
             accent: c(s.accent),
@@ -1541,8 +1574,8 @@ impl Theme {
             brand_blue: rgb(0x4599df),
             shadow: c(s.shadow),
             backdrop: c(s.backdrop),
-            scrollbar_thumb: alpha(scrollbar, 0.76),
-            scrollbar_thumb_hover: alpha(scrollbar_hover, 0.88),
+            scrollbar_thumb: scrollbar,
+            scrollbar_thumb_hover: scrollbar_hover,
             file: FileAccents {
                 default: c(s.file_accent_default),
                 markdown: c(s.file_accent_markdown),
@@ -1558,11 +1591,9 @@ impl Theme {
                 presentation: c(s.file_accent_presentation),
             },
             file_icon_body: c(s.file_icon_body),
-            // Terminals live only in the right sidebar, where layout.css sets
-            // --po-surface-terminal (and so --po-terminal-bg) to the auxiliary surface.
-            terminal_bg: c(s.sidebar),
-            // --po-terminal-fg
-            terminal_fg: mix(text, muted, 0.70),
+            terminal_bg: sidebar,
+            agent_terminal_bg: c(s.surface_terminal),
+            terminal_fg: c(s.terminal_fg),
             terminal_cursor: c(s.terminal_cursor),
             // Unless the theme names its own: the text selection, and that
             // at 55% while inactive (po-theme's rules).
@@ -1598,11 +1629,11 @@ impl Theme {
         self.agent_stage = enabled;
         if enabled {
             self.sidebar = self.agent_sidebar;
+            self.terminal_bg = self.agent_terminal_bg;
             if !self.dark {
                 self.menu_bg = self.panel_raised;
-                self.sidebar_utility = mix(self.muted, self.sidebar, 0.8);
+                self.sidebar_utility = self.agent_sidebar_utility;
             }
-            self.sidebar_divider = alpha(self.text, if self.dark { 0.04 } else { 0.045 });
         }
         self
     }
@@ -1640,11 +1671,11 @@ impl Theme {
     /// Quiet facts beside the content: step lines, counts, timestamps,
     /// captions, pane actions, the account row.
     pub fn ink_tertiary(&self) -> Rgba {
-        alpha(self.subtle, 0.78)
+        self.ink_tertiary
     }
     /// What is barely there: placeholders, inactive actions, separators.
     pub fn ink_faint(&self) -> Rgba {
-        alpha(self.subtle, 0.45)
+        self.ink_faint
     }
 }
 
@@ -1684,259 +1715,8 @@ pub mod pane {
     pub const WINDOW_MIN_HEIGHT: f32 = 520.;
 }
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    /// CIELAB lightness of `c` laid over `ground`.
-    fn lightness_over(c: Rgba, ground: Rgba) -> f32 {
-        let a = c.a;
-        let channel = |x: f32, y: f32| {
-            let v = x * a + y * (1. - a);
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let y = 0.2126 * channel(c.r, ground.r)
-            + 0.7152 * channel(c.g, ground.g)
-            + 0.0722 * channel(c.b, ground.b);
-        if y > 0.008856 {
-            116. * y.cbrt() - 16.
-        } else {
-            903.3 * y
-        }
-    }
-
-    /// Text, then the secondary, tertiary and faint inks step steadily away
-    /// from it toward the ground, never two within a hair of each other (at
-    /// least 10 L*; the greys this ladder replaced sat 1-3 L* apart), in
-    /// every theme, light and dark, on the canvas and on the sidebar.
-    #[test]
-    fn the_quiet_inks_are_four_clearly_separate_steps() {
-        for pack in [
-            "default.neutral",
-            "default.warm",
-            "default.graphite",
-            "default.github",
-            "default.newspaper",
-        ] {
-            for dark in [false, true] {
-                let t = pack_theme(pack, dark).with_agent_stage(true);
-                for ground in [t.canvas, t.sidebar] {
-                    let ladder = [
-                        lightness_over(t.text, ground),
-                        lightness_over(t.ink_secondary(), ground),
-                        lightness_over(t.ink_tertiary(), ground),
-                        lightness_over(t.ink_faint(), ground),
-                        lightness_over(ground, ground),
-                    ];
-                    for step in ladder.windows(2) {
-                        let gap = if dark {
-                            step[0] - step[1]
-                        } else {
-                            step[1] - step[0]
-                        };
-                        assert!(
-                            gap >= 10.,
-                            "{pack} dark={dark}: inks {ladder:?} step by only {gap:.1} L*"
-                        );
-                    }
-                }
-            }
-        }
-    }
-    /// OKLCH lands where CSS puts it, and each Space's tint keeps one hue:
-    /// a light, clearly coloured canvas that differs between Spaces.
-    #[test]
-    fn oklch_and_space_tints_are_clean_and_distinct() {
-        let close = |a: f32, b: f32| (a - b).abs() < 0.01;
-        let white = oklch(1., 0., 0., 1.);
-        assert!(close(white.r, 1.) && close(white.g, 1.) && close(white.b, 1.));
-        let black = oklch(0., 0., 0., 1.);
-        assert!(close(black.r, 0.) && close(black.g, 0.) && close(black.b, 0.));
-        let neutral = oklch(0.985, 0., 0., 1.);
-        assert!(close(neutral.r, neutral.g) && close(neutral.g, neutral.b));
-        for dark in [false, true] {
-            let base = Theme::new(dark);
-            let amber = space_tint(base, 3);
-            let violet = space_tint(base, 1);
-            assert_ne!(amber.canvas, violet.canvas);
-            assert_ne!(amber.canvas, base.canvas);
-            // Amber is warm (red over blue); violet leans blue.
-            assert!(amber.canvas.r > amber.canvas.b);
-            assert!(violet.canvas.b > violet.canvas.g);
-            // Text keeps its contrast against the tinted canvas.
-            let lum = |c: Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-            assert!((lum(amber.text) - lum(amber.canvas)).abs() > 0.6);
-        }
-    }
-    #[test]
-    fn every_file_icon_binding_uses_the_active_palette_and_inherited_ink() {
-        for (pack, _) in pack_choices() {
-            for dark in [false, true] {
-                let palette = pack_theme(pack, dark);
-                for id in crate::file_kind::themes() {
-                    for token in crate::file_kind::theme(id).ink_tokens() {
-                        let ink = palette.file_ink(token, palette.muted);
-                        assert!(ink.r.is_finite() && ink.g.is_finite() && ink.b.is_finite());
-                        if token == "currentColor" {
-                            assert_eq!(ink, palette.muted);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    /// `readTerminalTheme`: a terminal selects with the product's pair, the
-    /// text selection and the same at 55% while inactive, unless the theme
-    /// names an inactive text selection or a terminal pair of its own.
-    #[test]
-    fn a_terminal_selects_with_the_product_pair_unless_the_theme_names_its_own() {
-        // A light theme stating `pairs` (`--po-<name>` values) over Neutral.
-        let theme = |pairs: &[(&str, &str)]| {
-            let appearance = po_theme::Appearance::Light;
-            let neutral = po_theme::Registry::builtin()
-                .family(po_theme::NEUTRAL)
-                .and_then(|f| f.theme(appearance))
-                .unwrap();
-            let style = pairs
-                .iter()
-                .map(|(name, value)| {
-                    let c = parse_color(value);
-                    let index = po_theme::tokens::style_index(&name.replace('-', ".")).unwrap();
-                    (index, po_theme::Color { r: c.r, g: c.g, b: c.b, a: c.a })
-                })
-                .collect();
-            let own = po_theme::file::ThemeEntry {
-                appearance,
-                inherits: None,
-                style,
-                markdown: Vec::new(),
-                table: Vec::new(),
-            };
-            Theme::from_style(&po_theme::resolve::resolve(&[neutral, &own], appearance).0, false)
-        };
-        let near = |a: Rgba, b: Rgba| {
-            [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)]
-                .iter()
-                .all(|(x, y)| (x - y).abs() < 1e-5)
-        };
-        let product = theme(&[("text-selection-bg", "rgba(30, 120, 80, 0.3)")]);
-        assert_eq!(product.terminal_selection, product.selection);
-        assert!(near(
-            product.terminal_selection_inactive,
-            Rgba {
-                a: product.selection.a * 0.55,
-                ..product.selection
-            }
-        ));
-        let text = theme(&[
-            ("text-selection-bg", "rgba(30, 120, 80, 0.3)"),
-            ("text-selection-inactive-bg", "rgba(30, 120, 80, 0.15)"),
-        ]);
-        assert_eq!(text.terminal_selection, text.selection);
-        assert_eq!(
-            text.terminal_selection_inactive,
-            parse_color("rgba(30, 120, 80, 0.15)")
-        );
-        let own = theme(&[
-            ("text-selection-bg", "rgba(30, 120, 80, 0.3)"),
-            ("text-selection-inactive-bg", "rgba(30, 120, 80, 0.15)"),
-            ("terminal-selection", "rgba(10, 20, 30, 0.4)"),
-            ("terminal-selection-inactive", "rgba(140, 90, 200, 0.2)"),
-        ]);
-        assert_eq!(own.terminal_selection, parse_color("rgba(10, 20, 30, 0.4)"));
-        assert_eq!(
-            own.terminal_selection_inactive,
-            parse_color("rgba(140, 90, 200, 0.2)")
-        );
-        for (pack, _) in pack_choices() {
-            for dark in [false, true] {
-                let t = pack_theme(pack, dark);
-                assert!(
-                    t.terminal_selection_inactive.a < t.terminal_selection.a,
-                    "{pack}"
-                );
-            }
-        }
-    }
-    /// `semanticNavigationCursor`: actions keep the arrow; links and
-    /// navigation destinations take the hand only while Pointer cursors is on.
-    #[test]
-    fn the_hand_is_only_for_destinations_and_only_when_asked_for() {
-        use gpui::CursorStyle::{Arrow, PointingHand};
-        set_pointer_cursors(false);
-        assert_eq!((clickable_cursor(), navigation_cursor()), (Arrow, Arrow));
-        set_pointer_cursors(true);
-        assert_eq!(
-            (clickable_cursor(), navigation_cursor()),
-            (Arrow, PointingHand)
-        );
-        set_pointer_cursors(false);
-    }
-
-    #[test]
-    fn the_product_scrollbar_reveals_on_hover_and_for_900ms_after_a_scroll() {
-        let scrollbar = product_scrollbar(&Theme::new(false));
-        assert_eq!(scrollbar.mode(), gpui_kit::base::ScrollbarMode::Hover);
-        assert_eq!(
-            scrollbar.motion().idle(),
-            std::time::Duration::from_millis(900)
-        );
-    }
-
-    #[test]
-    fn semantic_tokens_follow_the_web_formulas() {
-        let dark = Theme::new(true);
-        // --desktop-sidebar-text-color = mix(muted 84%, text) = #afafb7.
-        let c = dark.sidebar_text;
-        assert_eq!(
-            (
-                (c.r * 255.).round(),
-                (c.g * 255.).round(),
-                (c.b * 255.).round()
-            ),
-            (175., 175., 183.)
-        );
-        assert_eq!(pack_choices().next().unwrap().0, "default.neutral");
-        set_pack("default.github");
-        assert_eq!(pack_id(), "default.github");
-        set_pack("missing");
-        assert_eq!(pack_id(), "default.neutral");
-        // --desktop-sidebar-utility-icon-color = mix(muted 80%, sidebar).
-        assert_eq!(dark.sidebar_utility, mix(dark.muted, dark.sidebar, 0.8));
-        assert!(dark.sidebar_utility != dark.muted);
-        // color-mix with transparent only scales alpha.
-        assert!((dark.shell_divider.a - 0.10).abs() < 1e-6);
-        let half = mix(rgba(0xffffff80), rgba(0x00000000), 0.5);
-        assert!((half.a - 0.251).abs() < 0.01 && (half.r - 1.).abs() < 1e-6);
-    }
-
-    #[test]
-    fn computer_banner_surface_keeps_chroma_and_readable_contrast() {
-        let luminance = |c: Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-        for dark in [false, true] {
-            let t = Theme::new(dark);
-            for color in [
-                0x5D7D9C, 0x8C71A8, 0x618F78, 0x9C7C57, 0x9C616E, 0x7A8C5C, 0x5C8A8A,
-            ] {
-                let s = computer_banner_surface(color, t.canvas, t.text, dark);
-                let spread = s.bg.r.max(s.bg.g).max(s.bg.b) - s.bg.r.min(s.bg.g).min(s.bg.b);
-                assert!(
-                    spread > 0.04,
-                    "banner bg for #{color:06x} (dark={dark}) must stay visibly colored (spread={spread})"
-                );
-                let contrast = (luminance(s.bg) - luminance(s.ink)).abs();
-                assert!(
-                    contrast > 0.45,
-                    "banner ink contrast too low for #{color:06x} (dark={dark}, diff={contrast})"
-                );
-            }
-        }
-    }
-}
-#[cfg(test)]
-#[path = "theme/golden_tests.rs"]
+#[path = "../../../tests/regression/ui/integration/po_ui/theme/golden_tests.rs"]
 mod integration_tests;
+#[cfg(test)]
+#[path = "../../../tests/regression/ui/unit/po_ui/theme.rs"]
+mod unit_tests;

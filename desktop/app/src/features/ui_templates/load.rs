@@ -3,7 +3,7 @@
 use super::{Artwork, Catalog, SidebarView, Views, builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle, IMAGE_LIMIT, asset_limit, image_name, PORTRAIT_AREA},
+    bundle::{Adaptive, Bundle, IMAGE_LIMIT, PORTRAIT_AREA, asset_limit, image_name},
     live::{self, Package},
     package::{self, MAX_BYTES, Manifest},
 };
@@ -268,64 +268,68 @@ pub(super) fn load_bundle(
     let old = old.bundles.get(id);
     let mut total = 0;
     let mut assets = BTreeMap::new();
-    let mut resolve =
-        |manifest: Bundle,
-         preview_name: &str,
-         previous: Option<&Arc<super::Skin>>|
-         -> Result<_, String> {
-            let mut skin = super::Skin {
-                program: program.clone(),
-                activity: manifest.activity.map(Arc::new),
-                layouts: super::official().layouts.clone(),
-                panels: manifest.panels,
-                ..Default::default()
-            };
-            skin.layouts.extend(manifest.templates);
-            for (area, digest) in manifest.images {
-                let key = (area.clone(), digest.clone());
-                if let Some(shared) = assets.get(&key) {
-                    skin.art.insert(area, Arc::clone(shared));
-                    continue;
-                }
-                let name = if version >= 3 {
-                    image_name(&area, &digest)?
-                } else {
-                    package::WALLPAPER.to_string()
-                };
-                let bytes = asset(&area, &name)?;
-                total += bytes.len();
-                if total > IMAGE_LIMIT {
-                    return Err("package artwork exceeds 2 MiB".into());
-                }
-                let asset = decode_image(
-                    bytes,
-                    previous.and_then(|s| s.art.get(&area)),
-                    Some(&digest),
-                    area == PORTRAIT_AREA,
-                )?;
-                assets.insert(key, asset.clone());
-                skin.art.insert(area, asset);
-            }
-            skin.preview = asset("", preview_name)
-                .ok()
-                .or_else(|| asset("", "preview.jpg").ok())
-                .and_then(|bytes| {
-                    decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
-                });
-            let views = manifest
-                .sidebar
-                .into_iter()
-                .map(|(name, spec)| {
-                    let artwork = skin
-                        .art
-                        .get("agent_sidebar")
-                        .filter(|_| spec.has_wallpaper())
-                        .cloned();
-                    (name, Arc::new(SidebarView { spec, artwork }))
-                })
-                .collect::<Views>();
-            Ok((views, Arc::new(skin)))
+    let mut resolve = |manifest: Bundle,
+                       preview_name: &str,
+                       previous: Option<&Arc<super::Skin>>|
+     -> Result<_, String> {
+        let mut skin = super::Skin {
+            program: program.clone(),
+            activity: manifest
+                .activity
+                .map(Arc::new)
+                .or_else(|| super::official().activity.clone()),
+            layouts: super::official().layouts.clone(),
+            panels: manifest.panels,
+            ..Default::default()
         };
+        for (region, layout) in manifest.templates {
+            skin.set_layout(region, layout)?;
+        }
+        for (area, digest) in manifest.images {
+            let key = (area.clone(), digest.clone());
+            if let Some(shared) = assets.get(&key) {
+                skin.art.insert(area, Arc::clone(shared));
+                continue;
+            }
+            let name = if version >= 3 {
+                image_name(&area, &digest)?
+            } else {
+                package::WALLPAPER.to_string()
+            };
+            let bytes = asset(&area, &name)?;
+            total += bytes.len();
+            if total > IMAGE_LIMIT {
+                return Err("package artwork exceeds 2 MiB".into());
+            }
+            let asset = decode_image(
+                bytes,
+                previous.and_then(|s| s.art.get(&area)),
+                Some(&digest),
+                area == PORTRAIT_AREA,
+            )?;
+            assets.insert(key, asset.clone());
+            skin.art.insert(area, asset);
+        }
+        skin.preview = asset("", preview_name)
+            .ok()
+            .or_else(|| asset("", "preview.jpg").ok())
+            .and_then(|bytes| {
+                decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
+            });
+        let views = manifest
+            .sidebar
+            .into_iter()
+            .map(|(name, spec)| {
+                let artwork = skin
+                    .art
+                    .get("agent_sidebar")
+                    .filter(|_| spec.has_wallpaper())
+                    .cloned();
+                (name, Arc::new(SidebarView { spec, artwork }))
+            })
+            .collect::<Views>();
+        Ok((views, Arc::new(skin)))
+    };
     let (views, skin) = resolve(light, "preview-light.jpg", old.map(|b| &b.skin))?;
     let dark = dark
         .map(|b| {

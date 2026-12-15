@@ -137,6 +137,8 @@ impl AgentSidebar {
         );
         let align_to_machine = self.layout.mode.aligns_with_machine();
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
+        use po_ui_templates::surface::Region;
+        let card_style = self.card_skin.root(Region::ChatCard);
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
@@ -247,6 +249,26 @@ impl AgentSidebar {
         if !info.draft && !ghost {
             row = row.action(self.card_more_action(&id, menu_open, cx));
         }
+        let paint = if info.shown || menu_open {
+            card_style.paint.without_background()
+        } else {
+            card_style.paint.clone()
+        };
+        row = paint
+            .apply(row, false)
+            .gap(px(card_style.gap_px().into()))
+            .when_some(
+                card_style.states.hover.map(theme::template_color),
+                |r, color| r.hover_tint(color),
+            )
+            .when_some(
+                card_style
+                    .states
+                    .selected
+                    .filter(|_| info.shown || menu_open)
+                    .map(theme::template_color),
+                |r, color| r.bg(color),
+            );
         if !ghost && let Some(spring) = self.drag.spring_visual_for(&id) {
             if let Some(fill_color) = Self::spring_fill_color(spring, t) {
                 row = row.bg(fill_color);
@@ -437,7 +459,22 @@ impl AgentSidebar {
                 AVATAR_GAP
             };
             let row_h = two_line_row_height() - 2.;
-            h_flex()
+            let card_style = self
+                .card_skin
+                .root(po_ui_templates::surface::Region::ChatCard);
+            let rest_bg = if lit {
+                card_style.states.selected
+            } else {
+                card_style.paint.background
+            }
+            .map(theme::template_color)
+            .unwrap_or(rest_bg);
+            let hover_bg = card_style
+                .states
+                .hover
+                .map(theme::template_color)
+                .unwrap_or(hover_bg);
+            let row = h_flex()
                 .id(row_id)
                 .group(row_group.clone())
                 .relative()
@@ -448,8 +485,11 @@ impl AgentSidebar {
                 .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
                 .py(px(6.))
                 .gap(px(two_line_gap))
-                .items_start()
-                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .items_start();
+            card_style
+                .paint
+                .without_background()
+                .apply(row, false)
                 .bg(rest_bg)
                 .text_color(title_color)
                 .cursor(theme::clickable_cursor())
@@ -584,9 +624,7 @@ impl AgentSidebar {
             .flex()
             .items_center()
             .justify_center()
-            .when(!ghost, |d| {
-                d.debug_selector(move || dot_selector.clone())
-            })
+            .when(!ghost, |d| d.debug_selector(move || dot_selector.clone()))
             .when_some(mark, |d, mark| {
                 d.child(
                     div()
@@ -636,9 +674,7 @@ impl AgentSidebar {
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(3.))
-                .when(!ghost, |d| {
-                    d.debug_selector(move || logo_selector.clone())
-                });
+                .when(!ghost, |d| d.debug_selector(move || logo_selector.clone()));
             for key in &info.agent_icon_keys {
                 logos = logos.child(card_mark::inline_agent_glyph(key.as_deref(), 12., t));
             }
@@ -714,9 +750,7 @@ impl AgentSidebar {
             .child(div().min_w_0().truncate().child(title))
             .child(
                 div()
-                    .when(!ghost, |d| {
-                        d.debug_selector(move || lock_selector.clone())
-                    })
+                    .when(!ghost, |d| d.debug_selector(move || lock_selector.clone()))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -820,12 +854,7 @@ impl AgentSidebar {
         )
     }
 
-    fn card_more_action(
-        &self,
-        id: &str,
-        menu_open: bool,
-        cx: &Context<Self>,
-    ) -> RowActionButton {
+    fn card_more_action(&self, id: &str, menu_open: bool, cx: &Context<Self>) -> RowActionButton {
         let menu_id = id.to_owned();
         RowActionButton::more(SharedString::from(format!("agent-sidebar-more-{id}")))
             .label(tr("puppytwo.sidebar.more"))

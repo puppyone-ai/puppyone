@@ -628,5 +628,5 @@ fn versioned_disable(
 }
 
 #[cfg(test)]
-#[path = "registration_tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/agent_activity/registration_tests.rs"]
 pub(super) mod integration_tests;

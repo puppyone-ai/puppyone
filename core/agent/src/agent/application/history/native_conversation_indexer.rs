@@ -736,5 +736,5 @@ impl NativeConversationIndexer {
 }
 
 #[cfg(test)]
-#[path = "tests/indexer.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_agent/application/history/tests/indexer.rs"]
 mod unit_tests;

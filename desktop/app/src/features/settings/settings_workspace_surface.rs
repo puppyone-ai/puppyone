@@ -28,6 +28,8 @@ pub enum SettingsEvent {
     ForgetProject(PathBuf),
     /// `onOpenImport`: Settings closes for the import dialog.
     OpenImport,
+    /// Select a folder on this computer, then ask for a sharing grant.
+    AddSharedFolder,
     /// Computer access: a folder this computer shares, its settings.
     FolderSharing {
         folder: String,

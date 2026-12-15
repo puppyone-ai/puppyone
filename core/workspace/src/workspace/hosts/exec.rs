@@ -7,8 +7,8 @@
 //! cloud CLI credentials, browser data, this app's data) can be neither read
 //! nor written. System directories and tool chains stay readable, and every
 //! child inherits the sandbox (Git hooks and package scripts included).
-//! macOS uses Seatbelt (`sandbox-exec`), Linux bubblewrap; where neither is
-//! available nothing runs — there is no unsandboxed tier.
+//! macOS uses Seatbelt. Linux and a configured Windows WSL guest use bubblewrap. Without an
+//! available sandbox, guest execution is disabled.
 use super::files::Folders;
 use russh::{Channel, ChannelMsg, server::Msg};
 use std::{
@@ -172,22 +172,11 @@ pub fn bubblewrap_args(
     writable: &[PathBuf],
 ) -> Vec<String> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    let mut args: Vec<String> = [
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--die-with-parent",
-        "--bind",
-    ]
-    .iter()
-    .map(|a| (*a).to_owned())
-    .collect();
+    let mut args: Vec<String> = crate::platform::process::BUBBLEWRAP_BASE
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect();
+    args.push("--bind".into());
     args.push(s(root));
     args.push(s(root));
     for item in CACHE_HOME_PATHS
@@ -222,12 +211,14 @@ pub fn bubblewrap_args(
 pub enum Mechanism {
     Seatbelt(PathBuf),
     Bubblewrap(PathBuf),
+    Wsl(crate::platform::process::WslSandbox),
 }
 impl Mechanism {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Seatbelt(_) => "seatbelt",
             Self::Bubblewrap(_) => "bubblewrap",
+            Self::Wsl(_) => "wsl-bubblewrap",
         }
     }
     /// `detectSandbox`: a sandbox that actually runs, or none.
@@ -235,6 +226,7 @@ impl Mechanism {
         match crate::platform::process::detect_sandbox()? {
             crate::platform::process::SandboxTool::Seatbelt(path) => Some(Self::Seatbelt(path)),
             crate::platform::process::SandboxTool::Bubblewrap(path) => Some(Self::Bubblewrap(path)),
+            crate::platform::process::SandboxTool::Wsl(sandbox) => Some(Self::Wsl(sandbox)),
         }
     }
 }
@@ -273,6 +265,7 @@ impl FolderSandbox {
             return Err("sandbox_unavailable");
         }
         let (wrapper, mut wrapped) = match mechanism {
+            Mechanism::Wsl(_) => return Err("sandbox_unavailable"),
             Mechanism::Seatbelt(path) => (
                 path.clone(),
                 vec![
@@ -305,6 +298,37 @@ impl FolderSandbox {
             ],
         })
     }
+    /// Keep guest paths and CLI state in the chosen distribution. No native
+    /// Windows process is ever substituted for a missing Linux executable.
+    fn prepare_wsl(
+        &self,
+        root: &Path,
+        tool: &str,
+        args: &[String],
+        state: &[String],
+    ) -> Result<Prepared, &'static str> {
+        let Some(Mechanism::Wsl(wsl)) = &self.mechanism else {
+            return Err("sandbox_unavailable");
+        };
+        let root = crate::platform::paths::canonical_user_path(root).map_err(|_| "root_changed")?;
+        if root == self.home
+            || self
+                .app_data
+                .iter()
+                .any(|data| data.starts_with(&root) || root.starts_with(data))
+        {
+            return Err("sandbox_unavailable");
+        }
+        let args = wsl
+            .prepare(&root, tool, args, state)
+            .ok_or("sandbox_unavailable")?;
+        Ok(Prepared {
+            program: wsl.program().to_owned(),
+            args,
+            env: vec![],
+        })
+    }
+
     /// `program` from the search path with `args`, wrapped for the folder at
     /// `root` (the folder Git of [`super::git::SandboxedGit`]).
     pub fn prepare_program(
@@ -313,6 +337,9 @@ impl FolderSandbox {
         args: Vec<String>,
         root: &Path,
     ) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            return self.prepare_wsl(root, program, &args, &[]);
+        }
         let path = self.find(program).ok_or("launcher_unavailable")?;
         self.wrap(&path, args, root, &[])
     }
@@ -333,6 +360,12 @@ impl FolderSandbox {
         args: Vec<String>,
         root: &Path,
     ) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            if !super::protocol::is_agent_launcher(launcher) {
+                return Err("launcher_unavailable");
+            }
+            return self.prepare_wsl(root, launcher, &args, &agent_state_paths(launcher));
+        }
         let state: Vec<PathBuf> = agent_state_paths(launcher)
             .iter()
             .map(|p| self.home.join(p))
@@ -357,12 +390,35 @@ impl FolderSandbox {
 }
 impl Execution for FolderSandbox {
     fn prepare(&self, root: &Path, run: &Run) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            return match run {
+                Run::Shell => self.prepare_wsl(root, "sh", &["-i".into()], &[]),
+                Run::Command(command) => {
+                    self.prepare_wsl(root, "sh", &["-c".into(), command.clone()], &[])
+                }
+                Run::Agent(launcher) | Run::SignIn(launcher) => {
+                    if !super::protocol::is_agent_launcher(launcher) {
+                        return Err("launcher_unavailable");
+                    }
+                    let args = if matches!(run, Run::SignIn(_)) {
+                        crate::agent::contract::provider_catalog::remote_sign_in_args(launcher)
+                            .ok_or("launcher_unavailable")?
+                            .iter()
+                            .map(|s| (*s).to_owned())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    self.prepare_wsl(root, launcher, &args, &agent_state_paths(launcher))
+                }
+            };
+        }
         match run {
             Run::Shell => {
                 let shell = std::env::var_os("SHELL")
                     .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .unwrap_or_else(|| "/bin/zsh".into());
+                    .filter(|p| p.is_absolute() && p.is_file())
+                    .unwrap_or_else(|| "/bin/sh".into());
                 self.wrap(&shell, vec!["-l".into()], root, &[])
             }
             Run::Agent(launcher) => {
@@ -636,194 +692,9 @@ fn spawn_plain(
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    /// The profile allows writing only the folder, temporaries, caches and
-    /// an Agent's own state, and denies the credentials last, so they win.
-    #[test]
-    fn the_folder_sandbox_writes_only_where_it_may_and_never_reads_credentials() {
-        let home = Path::new("/Users/someone");
-        let profile = seatbelt_profile(
-            Path::new("/work/folder"),
-            home,
-            &[PathBuf::from(
-                "/Users/someone/Library/Application Support/PuppyOne GPUI",
-            )],
-            &[PathBuf::from("/Users/someone/.codex")],
-            &[PathBuf::from("/tmp")],
-        )
-        .unwrap();
-        let allow = profile.find("(allow file-write*").unwrap();
-        let deny = profile.find("(deny file-read* file-write*").unwrap();
-        assert!(allow < deny);
-        assert!(profile[allow..deny].contains("\"/work/folder\""));
-        assert!(profile[allow..deny].contains("\"/Users/someone/.codex\""));
-        assert!(profile[deny..].contains("\"/Users/someone/.ssh\""));
-        assert!(profile[deny..].contains("PuppyOne GPUI"));
-        assert!(profile.contains("com.apple.SecurityServer"));
-        assert!(seatbelt_profile(Path::new("/a\nb"), home, &[], &[], &[]).is_err());
-        let args = bubblewrap_args(Path::new("/work/folder"), home, &[], &[]);
-        assert_eq!(&args[..3], ["--ro-bind", "/", "/"]);
-        assert_eq!(args.last().map(String::as_str), Some("/work/folder"));
-        // No sandbox: nothing runs.
-        let none = FolderSandbox {
-            mechanism: None,
-            home: home.into(),
-            app_data: vec![],
-            search_path: String::new(),
-            temp: vec![],
-        };
-        assert_eq!(
-            none.prepare(Path::new("/work/folder"), &Run::Shell),
-            Err("sandbox_unavailable")
-        );
-    }
-
-    /// `bubblewrapArgs`: everything read-only but the folder, the caches and
-    /// the Agent's own state, which are bound writable; credentials are
-    /// hidden (a folder under an empty tmpfs, a file under /dev/null); the
-    /// program follows "--" and starts in the folder. Each Agent's state is
-    /// known; a shell has none.
-    #[test]
-    fn bubblewrap_binds_the_folder_writable_and_hides_credentials() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        for dir in [".ssh", ".cache", ".codex", "Notes"] {
-            std::fs::create_dir_all(home.join(dir)).unwrap();
-        }
-        std::fs::write(home.join(".netrc"), "machine x").unwrap();
-        let root = home.join("Notes");
-        let args = bubblewrap_args(&root, &home, &[], &[home.join(".codex")]);
-        assert_eq!(&args[..4], ["--ro-bind", "/", "/", "--dev"]);
-        let pairs = args.join(" ");
-        let at = |p: &str| home.join(p).to_string_lossy().into_owned();
-        for expected in [
-            format!("--bind {0} {0}", at("Notes")),
-            format!("--bind {0} {0}", at(".cache")),
-            format!("--bind {0} {0}", at(".codex")),
-            format!("--tmpfs {}", at(".ssh")),
-            format!("--ro-bind /dev/null {}", at(".netrc")),
-        ] {
-            assert!(pairs.contains(&expected), "{expected} in {pairs}");
-        }
-        assert_eq!(args[args.len() - 2], "--chdir");
-        let sandbox = FolderSandbox {
-            mechanism: Some(Mechanism::Bubblewrap(PathBuf::from("/usr/bin/bwrap"))),
-            home: home.clone(),
-            app_data: vec![],
-            search_path: "/usr/bin:/bin".into(),
-            temp: vec![],
-        };
-        let prepared = sandbox.prepare(&root, &Run::Shell).unwrap();
-        assert_eq!(prepared.program, Path::new("/usr/bin/bwrap"));
-        let dash = prepared.args.iter().position(|a| a == "--").unwrap();
-        assert!(prepared.args.len() > dash + 1);
-        assert!(prepared.env.iter().any(|(k, v)| k == "HISTFILE"
-            && v.ends_with(&format!("puppyone-host-{}.history", std::process::id()))));
-        assert!(agent_state_paths("shell").is_empty());
-    }
-
-    /// A person at another computer signs this computer's Agent in: the
-    /// Agent's own sign-in that needs no browser here, in the folder's
-    /// sandbox with the Agent's own state writable (where it keeps what it
-    /// signs in with). An Agent without such a sign-in is not started.
-    #[test]
-    fn an_agent_signs_in_for_another_computer_in_its_sandbox() {
-        crate::workspace::hosts::testing::install_fixture_providers();
-        let temp = tempfile::tempdir().unwrap();
-        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        let bin = home.join("bin");
-        for dir in [".codex", "Notes", "bin"] {
-            std::fs::create_dir_all(home.join(dir)).unwrap();
-        }
-        for program in ["codex", "pi"] {
-            std::fs::write(bin.join(program), "#!/bin/sh\n").unwrap();
-        }
-        let root = home.join("Notes");
-        let sandbox = FolderSandbox {
-            mechanism: Some(Mechanism::Bubblewrap(PathBuf::from("/usr/bin/bwrap"))),
-            home: home.clone(),
-            app_data: vec![],
-            search_path: bin.to_string_lossy().into_owned(),
-            temp: vec![],
-        };
-        let prepared = sandbox
-            .prepare(&root, &Run::SignIn("codex".into()))
-            .unwrap();
-        let dash = prepared.args.iter().position(|a| a == "--").unwrap();
-        assert_eq!(
-            &prepared.args[dash + 1..],
-            [
-                bin.join("codex").to_string_lossy().into_owned(),
-                "login".into(),
-                "--device-auth".into(),
-            ]
-        );
-        let state = home.join(".codex").to_string_lossy().into_owned();
-        assert!(
-            prepared.args[..dash]
-                .join(" ")
-                .contains(&format!("--bind {state} {state}")),
-            "{:?}",
-            prepared.args
-        );
-        assert_eq!(
-            sandbox.prepare(&root, &Run::SignIn("pi".into())),
-            Err("launcher_unavailable")
-        );
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/exec.rs"]
+mod integration_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "native-probes"))]
-mod e2e_native_tests {
-    use super::*;
-
-    /// On this computer's own sandbox: a command runs in the folder, and
-    /// writing outside it or reading a credential is refused.
-    #[test]
-    fn a_command_in_the_seatbelt_stays_in_its_folder() {
-        let mechanism = Mechanism::detect().expect("macOS seatbelt unavailable");
-        let temp = tempfile::tempdir().unwrap();
-        let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        let root = home.join("folder");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(home.join(".ssh")).unwrap();
-        std::fs::write(home.join(".ssh/id_ed25519"), "secret").unwrap();
-        let sandbox = FolderSandbox {
-            mechanism: Some(mechanism),
-            home: home.clone(),
-            app_data: vec![],
-            search_path: "/usr/bin:/bin".into(),
-            // The test's home lives in the temporary directory itself.
-            temp: vec![],
-        };
-        let run = |command: &str| {
-            let prepared = sandbox
-                .prepare(&root, &Run::Command(command.into()))
-                .unwrap();
-            std::process::Command::new(&prepared.program)
-                .args(&prepared.args)
-                .current_dir(&root)
-                .output()
-                .unwrap()
-        };
-        assert!(run("echo inside > note.md").status.success());
-        assert_eq!(
-            std::fs::read_to_string(root.join("note.md")).unwrap(),
-            "inside\n"
-        );
-        assert!(
-            !run(&format!("echo outside > {}/escape.md", home.display()))
-                .status
-                .success()
-        );
-        assert!(!home.join("escape.md").exists());
-        assert!(
-            !run(&format!("cat {}/.ssh/id_ed25519", home.display()))
-                .status
-                .success()
-        );
-    }
-}
+#[path = "../../../../../tests/regression/hosts/native/po_workspace/hosts/exec.rs"]
+mod e2e_native_tests;

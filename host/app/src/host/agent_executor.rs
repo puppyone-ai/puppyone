@@ -74,6 +74,8 @@ pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 /// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
 /// deterministic tests over real `russh` without spawning external CLIs).
 pub trait HostRuntimeDriver: Send + Sync {
+    fn release_guest_root(&self, _root: &Path) {}
+
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError>;
     /// One runtime's provider and readiness, inspecting only that runtime
     /// (see [`HostAgentExecutor::runtime_capabilities`]).
@@ -395,6 +397,14 @@ impl RuntimeHostAgentExecutor {
 }
 
 impl HostAgentExecutor for RuntimeHostAgentExecutor {
+    fn release_guest_root(&self, root: &Path) {
+        self.run_roots
+            .lock()
+            .unwrap()
+            .retain(|_, path| path != root);
+        self.driver.release_guest_root(root);
+    }
+
     /// The Core walks each turn's workspace and reports new artifacts as
     /// artifact activities, which the run projector publishes.
     fn projects_artifacts(&self) -> bool {
@@ -785,7 +795,7 @@ impl AgentHostRuntimeDriver {
         Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, true)
     }
 
-    /// A cloud computer's Channel 1 driver. The computer is its owner's
+    /// An owner-only Channel 1 driver. The computer is its owner's
     /// alone and only the owner reaches it (through the Cloud), so the
     /// folder the Channel 1 server resolved opens as the owner's: no guest
     /// sandbox, the computer itself is the boundary.
@@ -1163,6 +1173,17 @@ impl AgentHostRuntimeDriver {
 }
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
+    fn release_guest_root(&self, root: &Path) {
+        if self.managed_guest_roots
+            && let Ok(handle) = self.handle()
+        {
+            let mut set = self.authorized_roots.lock().unwrap();
+            if set.remove(root.to_string_lossy().as_ref()) {
+                handle.configure_remote_guest(self.window_id, set.iter().cloned());
+            }
+        }
+    }
+
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
         self.inventory()
     }
@@ -2113,10 +2134,10 @@ pub fn build_window_host_agent_executor_with_models(
 /// run as on this Host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteTurns {
-    /// A person's computer: another computer is a guest, sandboxed to the
+    /// A guest deployment runs another computer's turns sandboxed to the
     /// shared folder (the in-process Built-in Agent refuses it).
     Guest,
-    /// A cloud computer: only its owner reaches it, so turns run as the
+    /// A verified personal or cloud owner runs turns as the
     /// owner's, Built-in Agent included.
     Owner,
 }
@@ -2154,4 +2175,5 @@ pub fn build_local_host_agent_executor_with_models(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/agent_executor/integration_tests.rs"]
 mod integration_tests;

@@ -73,7 +73,8 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: PuppyOneTests
+      - path: ../../tests/regression/workbench/unit/ios
+        group: PuppyOneTests
     dependencies:
       - target: PuppyOne
     settings:
@@ -86,7 +87,10 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: PuppyOneUITests
+      - path: ../../tests/regression/chat/native/ios
+        group: PuppyOneUITests/Chat
+      - path: ../../tests/smoke/chat/ios
+        group: PuppyOneUITests/Smoke
     dependencies:
       - target: PuppyOne
     settings:

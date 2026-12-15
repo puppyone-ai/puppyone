@@ -6,6 +6,7 @@
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the host.
 use super::{
+    access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
     exec::{FolderSandbox, Mechanism},
     git::{GitService, SandboxedGit},
@@ -157,6 +158,8 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
+    supported: FolderAccess,
+    authority: super::access::AgentAuthority,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
     /// `status` and `revoked`, for whoever watches the host.
@@ -186,6 +189,30 @@ impl HostService {
         keys: Keys,
         sandbox: Option<Mechanism>,
     ) -> Arc<Self> {
+        let supported = FolderAccess::personal(true, sandbox.is_some());
+        Self::with_access(
+            dir,
+            app_data,
+            app_version,
+            gateways,
+            keys,
+            sandbox,
+            supported,
+            super::access::AgentAuthority::Guest,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn with_access(
+        dir: PathBuf,
+        app_data: Vec<PathBuf>,
+        app_version: &str,
+        gateways: Option<Gateways>,
+        keys: Keys,
+        sandbox: Option<Mechanism>,
+        supported: FolderAccess,
+        authority: super::access::AgentAuthority,
+    ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox =
                 FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
@@ -204,6 +231,8 @@ impl HostService {
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
+            supported,
+            authority,
             channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
@@ -367,6 +396,9 @@ impl HostService {
             let _ = self.save(|s| s.active = None);
         }
         *services.owner.lock().unwrap() = None;
+        if let Some(ssh) = services.ssh.lock().unwrap().take() {
+            ssh.close_all();
+        }
         let roots = services.registry.forget_device(owner);
         services.identity.forget(owner);
         self.emit(
@@ -400,6 +432,7 @@ impl HostService {
             }),
             services.authorities.clone(),
             Arc::new(Shared {
+                supported: self.supported,
                 registry: services.registry.clone(),
                 owner: services.owner.clone(),
             }),
@@ -450,6 +483,9 @@ impl HostService {
         if current.as_ref().map(|s| &s.deployment) != Some(&deployment) {
             if let Some(previous) = current {
                 previous.connector.stop();
+                if let Some(ssh) = previous.ssh.lock().unwrap().take() {
+                    ssh.close_all();
+                }
             }
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
@@ -484,6 +520,9 @@ impl HostService {
                 .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
+            "supported": self.supported,
+            "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
+                && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
             "sandbox": self.sandbox.as_ref().and_then(|s| s.mechanism.as_ref()).map(|m| m.name()),
         });
         if folders {
@@ -578,6 +617,14 @@ impl HostService {
             account_id: session.user_id,
             device_id: device.to_owned(),
         };
+        if self.authority == super::access::AgentAuthority::PersonalOwner
+            && (root.parent().is_none() || super::agent_session::is_home_directory(root))
+        {
+            return Err("folder_unavailable".into());
+        }
+        if !self.supported.read || (writable && !self.supported.write) {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let (folder, root) =
             services
                 .registry
@@ -595,6 +642,28 @@ impl HostService {
         self.emit("status", self.status_value(false));
         Ok(json!({"folderId": folder, "rootPath": root}))
     }
+    /// Only the signed-in desktop on the sharing computer can finish an
+    /// owner grant. Never accept an account, path or role from the remote UI.
+    fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<bool, String> {
+        let services = self.services()?;
+        let (_, session) = self.session(&services)?;
+        let _serial = self.serial.lock().unwrap();
+        let sharing = self.sharing();
+        if self.authority != super::access::AgentAuthority::PersonalOwner
+            || !self.supported.allows(super::protocol::Capability::Agent)
+            || session.user_id != owner.account_id
+            || sharing.active.as_ref() != Some(owner)
+            || sharing.paused
+            || sharing.deployment.as_ref() != Some(&services.deployment)
+            || services.identity.key(owner).is_err()
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        services.registry.enable_owner_path(owner, folder)?;
+        self.enforce(&services, folder);
+        Ok(true)
+    }
+
     /// The folder's name and editing here; view-only ends what runs there.
     pub fn registry_set_access(
         &self,
@@ -604,6 +673,9 @@ impl HostService {
         writable: bool,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if writable && !self.supported.write {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let changed = services
             .registry
             .set_access(owner, folder, name, writable)?;
@@ -619,6 +691,9 @@ impl HostService {
         execution: Execution,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if !self.supported.permits_execution(execution) {
+            return Err("sandbox_unavailable".into());
+        }
         services.registry.set_execution(owner, folder, execution)?;
         self.enforce(&services, folder);
         Ok(true)
@@ -633,6 +708,9 @@ impl HostService {
             device_id: device.to_owned(),
         };
         let removed = services.registry.remove(&owner, folder, || {
+            // Local denial is durable now. Interrupt guests before waiting
+            // for a possibly offline control plane.
+            self.enforce(&services, folder);
             person
                 .api(
                     "DELETE",
@@ -641,7 +719,6 @@ impl HostService {
                 )
                 .map(|_| ())
         });
-        self.enforce(&services, folder);
         if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
             services.connector.stop();
         }
@@ -654,6 +731,9 @@ impl HostService {
         let services = self.services()?;
         if self.sharing().active.as_ref() != Some(owner) {
             services.connector.stop();
+            if let Some(ssh) = services.ssh.lock().unwrap().take() {
+                ssh.close_all();
+            }
             self.save(|s| s.active = Some(owner.clone()))?;
         }
         if self.sharing().paused {
@@ -767,6 +847,9 @@ impl HostService {
                 &text("name"),
                 params["writable"] == true,
             ),
+            "registryEnableOwnerPath" => {
+                value(self.enable_owner_path(&owner()?, &text("folderId")))
+            }
             "registrySetAccess" => value(self.registry_set_access(
                 &owner()?,
                 &text("folderId"),
@@ -801,247 +884,5 @@ impl HostService {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::super::identity::MemoryKeys;
-    use super::*;
-
-    const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
-    const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
-    const API: &str = "https://api.puppyone.ai/api/v1";
-
-    /// The App's person in memory: what the host asked of the Cloud.
-    #[derive(Default)]
-    struct App(Mutex<Vec<(String, String, Option<Value>)>>);
-    impl Person for App {
-        fn session(&self) -> Option<PersonSession> {
-            Some(PersonSession {
-                user_id: ACCOUNT.into(),
-                session_generation: "g1".into(),
-                api_base_url: API.into(),
-                payments: false,
-            })
-        }
-        fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {
-            assert!(is_host_route(route), "{route}");
-            self.0
-                .lock()
-                .unwrap()
-                .push((method.into(), route.into(), body.clone()));
-            Ok(match (method, route) {
-                ("POST", "/hosts/devices") => json!({"device_id": DEVICE}),
-                ("POST", _) => json!({"folder_id": body.unwrap()["folder_id"]}),
-                _ => json!({}),
-            })
-        }
-    }
-
-    /// Sharing a folder from here: this computer registers once, the folder
-    /// is registered without its path, its consent stays here, and removing
-    /// it denies here before the Cloud is told.
-    #[test]
-    fn this_computer_shares_a_folder_through_the_apps_person() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let keys: Keys = {
-            let shared = Arc::new(MemoryKeys::default());
-            Arc::new(move || {
-                let shared = shared.clone();
-                struct Same(Arc<MemoryKeys>);
-                impl KeyStore for Same {
-                    fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
-                        self.0.put(item, secret)
-                    }
-                    fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String> {
-                        self.0.get(item)
-                    }
-                    fn delete(&self, item: &str) -> Result<(), String> {
-                        self.0.delete(item)
-                    }
-                }
-                Box::new(Same(shared)) as Box<dyn KeyStore>
-            })
-        };
-        let host = HostService::new(temp.path().join("host"), vec![], "0.4.0", None, keys, None);
-        assert!(
-            host.identity_register("Mac", "darwin").is_err(),
-            "not configured"
-        );
-        host.configure(API).unwrap();
-        assert!(
-            host.identity_register("Mac", "darwin")
-                .unwrap_err()
-                .contains("sign in")
-        );
-        let app = Arc::new(App::default());
-        host.set_person(Some(app.clone()));
-        let owner = host.identity_register("Mac", "darwin").unwrap();
-        assert_eq!(owner.device_id, DEVICE);
-        let registered = host
-            .registry_register(DEVICE, &root, "notes", true)
-            .unwrap();
-        let folder = registered["folderId"].as_str().unwrap().to_owned();
-        let asked = app.0.lock().unwrap().clone();
-        assert_eq!(asked[1].1, format!("/hosts/devices/{DEVICE}/folders"));
-        assert!(
-            !asked[1].2.as_ref().unwrap().to_string().contains("notes/"),
-            "no path leaves this computer"
-        );
-        host.set_paused(true).unwrap();
-        host.connect(&owner).unwrap();
-        let status = host.status();
-        assert_eq!(status["paused"], true);
-        assert_eq!(status["folders"][0]["folderId"], folder.as_str());
-        assert_eq!(status["folders"][0]["execution"]["terminal"], false);
-        host.call(
-            "registrySetExecution",
-            &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-        )
-        .unwrap();
-        assert_eq!(host.status()["folders"][0]["execution"]["terminal"], true);
-        assert_eq!(
-            host.call(
-                "registryRemove",
-                &json!({"deviceId": DEVICE, "folderId": folder})
-            )
-            .unwrap(),
-            json!(true)
-        );
-        assert_eq!(app.0.lock().unwrap().last().unwrap().0, "DELETE");
-        assert!(host.status()["folders"].as_array().unwrap().is_empty());
-        assert!(HostService::has_state(&temp.path().join("host")));
-    }
-
-    /// A Cloud this computer cannot reach: the connection keeps trying.
-    struct Unreachable;
-    impl Gateway for Unreachable {
-        fn challenge(
-            &self,
-            _: &str,
-            _: Value,
-        ) -> futures_util::future::BoxFuture<'static, Result<Value, super::super::connector::Refused>>
-        {
-            Box::pin(async { Err(Default::default()) })
-        }
-        fn connect(
-            &self,
-            _: url::Url,
-        ) -> futures_util::future::BoxFuture<
-            'static,
-            Result<Box<dyn super::super::remote::Socket>, String>,
-        > {
-            Box::pin(async { Err("offline".into()) })
-        }
-        fn authorities(
-            &self,
-        ) -> futures_util::future::BoxFuture<'static, Result<Vec<String>, String>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-        fn deployment(&self) -> &str {
-            API
-        }
-    }
-
-    /// Sharing belongs to the host, not the App: it keeps going with the
-    /// App gone and resumes by itself after a restart. A pause stops it and
-    /// survives a restart, keeping every folder. Signing out here stops it
-    /// (the identity stays) across restarts; someone else signing in does
-    /// not resume it, and the owner does.
-    #[test]
-    fn sharing_outlives_the_app_and_follows_who_is_signed_in() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let dir = temp.path().join("host");
-        let shared = Arc::new(MemoryKeys::default());
-        let host = || {
-            let shared = shared.clone();
-            let keys: Keys = Arc::new(move || {
-                struct Same(Arc<MemoryKeys>);
-                impl KeyStore for Same {
-                    fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
-                        self.0.put(item, secret)
-                    }
-                    fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String> {
-                        self.0.get(item)
-                    }
-                    fn delete(&self, item: &str) -> Result<(), String> {
-                        self.0.delete(item)
-                    }
-                }
-                Box::new(Same(shared.clone())) as Box<dyn KeyStore>
-            });
-            let gateways: Gateways = Arc::new(|_: &str| Arc::new(Unreachable) as Arc<dyn Gateway>);
-            HostService::new(dir.clone(), vec![], "0.4.0", Some(gateways), keys, None)
-        };
-        let state = |host: &Arc<HostService>| host.status()["state"].as_str().unwrap().to_owned();
-        let first = host();
-        first.configure(API).unwrap();
-        first.set_person(Some(Arc::new(App::default())));
-        let owner = first.identity_register("Mac", "darwin").unwrap();
-        first
-            .registry_register(DEVICE, &root, "notes", false)
-            .unwrap();
-        first.connect(&owner).unwrap();
-        assert_ne!(state(&first), "off");
-        // The App goes: sharing goes on.
-        first.set_person(None);
-        assert_ne!(state(&first), "off");
-        // A restart with nobody signed in resumes by itself.
-        first.dispose();
-        let second = host();
-        second.start();
-        assert_ne!(state(&second), "off");
-        assert_eq!(second.status()["active"]["deviceId"], DEVICE);
-        // A pause stops it, and outlives a restart with its folders.
-        second.set_paused(true).unwrap();
-        assert_eq!(state(&second), "off");
-        second.dispose();
-        let third = host();
-        third.start();
-        assert_eq!(third.status()["paused"], true);
-        assert_eq!(state(&third), "off");
-        assert_eq!(third.status()["folders"][0]["name"], "notes");
-        third.set_paused(false).unwrap();
-        assert_ne!(state(&third), "off");
-        // Signing out here stops it, across a restart.
-        third.stop_sharing().unwrap();
-        assert_eq!(state(&third), "off");
-        third.dispose();
-        let fourth = host();
-        fourth.start();
-        assert_eq!(state(&fourth), "off");
-        // Someone else signing in does not resume it; the owner does.
-        let stranger = Owner {
-            account_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd".into(),
-            device_id: DEVICE.into(),
-        };
-        fourth.connect(&stranger).unwrap();
-        assert_eq!(state(&fourth), "off");
-        fourth.connect(&owner).unwrap();
-        assert_ne!(state(&fourth), "off");
-        fourth.dispose();
-    }
-
-    #[test]
-    fn the_host_asks_the_app_only_for_its_own_routes() {
-        let device = DEVICE;
-        for route in [
-            "/hosts/devices".to_owned(),
-            format!("/hosts/devices/{device}"),
-            format!("/hosts/devices/{device}/folders"),
-            format!("/hosts/devices/{device}/folders/{device}"),
-        ] {
-            assert!(is_host_route(&route), "{route}");
-        }
-        for route in [
-            "/projects/".to_owned(),
-            "/hosts".into(),
-            format!("/hosts/devices/{device}/ssh-certificate"),
-            format!("/hosts/devices/{device}/folders/{device}/x"),
-            "/hosts/devicesX".into(),
-        ] {
-            assert!(!is_host_route(&route), "{route}");
-        }
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/service.rs"]
+mod integration_tests;

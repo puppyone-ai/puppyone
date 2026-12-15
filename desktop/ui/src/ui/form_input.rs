@@ -703,7 +703,7 @@ mod platform_input;
 use platform_input::PlatformInput;
 
 #[cfg(test)]
-#[path = "form_input/tests.rs"]
+#[path = "../../../../tests/regression/ui/component/po_ui/form_input/tests.rs"]
 mod component_tests;
 
 // Kit owns the modal scope. Our form actions keep Tab navigation inside it,

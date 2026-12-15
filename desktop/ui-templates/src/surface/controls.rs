@@ -89,6 +89,9 @@ impl Region {
         matches!(
             self,
             Self::Composer
+                | Self::NewMachine
+                | Self::SessionMenu
+                | Self::SessionHistory
                 | Self::UserMessage
                 | Self::AssistantMessage
                 | Self::Activity
@@ -175,7 +178,7 @@ impl Layout {
     // styles one existing element type. Order never changes the document.
     pub(super) fn reading_style_valid(&self, slots: &[Slot]) -> bool {
         use Slot::*;
-        self.root.gap == 0
+        self.root.gap_px() == 0
             && self.root.paint.background_only()
             && self.root.children.iter().all(|n| {
                 let p = &n.paint;
@@ -202,7 +205,7 @@ impl Layout {
         if n.slot != Slot::Column
             || !n.children.is_empty()
             || !n.value.is_empty()
-            || n.gap != 0
+            || n.gap_px() != 0
             || !p.text_only()
             || n.states != ButtonColors::default()
             || self.metrics.width.is_some()
@@ -269,10 +272,74 @@ impl Layout {
         self.root.slot == Slot::Column
             && self.root.children.len() == 1
             && self.root.children[0].slot == slot
-            && self.root.paint == Paint::default()
-            && self.root.states == ButtonColors::default()
-            && self.root.gap == 0
+            && (matches!(slot, Slot::CardBody | Slot::FileItemBody) && !self.root.paint.has_size()
+                || self.root.paint == Paint::default()
+                    && self.root.states == ButtonColors::default()
+                    && self.root.gap_px() == 0)
     }
+    // These controls keep their native state and actions. Reject nested or
+    // duplicate parts, even for directly supplied package data.
+    pub(super) fn validate_agent_controls(&self, r: Region, slots: &[Slot]) -> bool {
+        use Slot::*;
+        let expected: &[Slot] = match r {
+            Region::NewMachine => &[MachineHeader, MachineHero, MachineBody],
+            Region::SessionMenu => &[ProviderRail, ProviderButton],
+            Region::SessionHistory => &[
+                HistoryToolbar,
+                HistoryViewport,
+                HistoryFooter,
+                ConversationRow,
+            ],
+            _ => return false,
+        };
+        if slots != expected
+            || self
+                .root
+                .children
+                .iter()
+                .map(|n| n.slot)
+                .ne(expected.iter().copied())
+            || self.root.paint.vertical_inset() > 48
+            || self.root.paint.horizontal_inset() > 48
+        {
+            return false;
+        }
+        for node in &self.root.children {
+            let p = &node.paint;
+            if p.horizontal_inset() > 48
+                || p.vertical_inset() > 32
+                || match node.slot {
+                    ProviderRail => {
+                        p.height_px().is_some()
+                            || p.width_px().is_some_and(|w| !(36..=96).contains(&w))
+                    }
+                    ProviderButton => {
+                        p.width_px() != p.height_px()
+                            || p.has_padding()
+                            || p.width_px().is_some_and(|w| !(24..=56).contains(&w))
+                    }
+                    ConversationRow => {
+                        p.width_px().is_some()
+                            || p.height_px().is_some_and(|h| {
+                                !(28..=80).contains(&h) || u16::from(h) < p.vertical_inset() + 22
+                            })
+                    }
+                    _ => p.has_size(),
+                }
+            {
+                return false;
+            }
+        }
+        if r == Region::SessionMenu {
+            let rail = &self.root.children[0].paint;
+            let button = &self.root.children[1].paint;
+            if let (Some(w), Some(b)) = (rail.width_px(), button.width_px()) {
+                return u16::from(w) >= rail.horizontal_inset() + u16::from(b);
+            }
+        }
+        true
+    }
+
     pub(super) fn parts_valid(&self, r: Region, s: &[Slot]) -> bool {
         use Slot::*;
         // A native instance mounts at most once. Spacers and labels hold no state.
@@ -500,13 +567,17 @@ impl Node {
         let group = matches!(self.slot, Column | Row);
         let surface = self.slot.fills_page() || matches!(self.slot, Body | ActivityBody);
         let root = d == 0;
-        let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator | Body);
+        let ink = self.slot == ConversationRow
+            || self.slot.ink_part()
+            || matches!(self.slot, Text | Identity | Indicator | Body);
         let p = &self.paint;
         p.height(ink, 0)?;
+        let toolbar = matches!(self.slot, DrawerHeader | FilesToolbar);
         if d > 4
             || *count > 48
-            || self.gap > 24
-            || !group && (!self.children.is_empty() || self.gap != 0)
+            || self.gap_px() > 24
+            || !group && (!self.children.is_empty() || !toolbar && self.gap_px() != 0)
+            || toolbar && (p.has_size() || p.vertical_inset() > 8 || p.horizontal_inset() > 40 || self.gap_px() > 12)
             || self.slot == Wallpaper
                 && (d != 1
                     || !matches!(
@@ -554,20 +625,18 @@ impl Node {
             || matches!(
                 self.slot,
                 Attachments
-                    | Editor
                     | Leading
                     | Spacer
                     | Actions
                     | CardBody
                     | FileItemBody
                     | NativeBody
-                    | DrawerHeader
-                    | FilesToolbar
             ) && p != &Paint::default()
+            || self.slot == Editor && !p.padding_only()
             || r == Region::Composer
                 && (p.horizontal_inset() > 24
                     || p.vertical_inset() > 24
-                    || self.gap > 12
+                    || self.gap_px() > 12
                     || p.width_px().is_some_and(|w| w > 64)
                     || p.height_px().is_some_and(|h| h > 64))
             || matches!(self.slot, Primary | Attach | Copy)

@@ -78,25 +78,44 @@ impl Identity {
     }
 }
 
-/// This build: the channel and release coordinates a release build stamped
-/// (`PUPPYONE_BUILD_CHANNEL`, `_VERSION`, `_ID`, `_COMMIT`, `_TIME`,
-/// `_DIRTY`; a development build of the crate version otherwise), and
-/// whether the executable lives in `*.app/Contents/MacOS`.
+/// Coordinates that change with every package, captured by the final
+/// executable. Channel and update policy stay compiled into the platform.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuildCoordinates {
+    pub version: Option<&'static str>,
+    pub build_id: Option<&'static str>,
+    pub commit: Option<&'static str>,
+    pub built_at: Option<&'static str>,
+    pub source_dirty: bool,
+}
+
+static COORDINATES: std::sync::OnceLock<BuildCoordinates> = std::sync::OnceLock::new();
+
+/// Called once at process entry, before any host, CLI or UI dispatch.
+pub fn install_coordinates(build: BuildCoordinates) {
+    COORDINATES
+        .set(build)
+        .expect("build coordinates already installed");
+}
+
 pub fn current() -> Identity {
+    identity_for(COORDINATES.get().copied().unwrap_or_default())
+}
+
+fn identity_for(build: BuildCoordinates) -> Identity {
     let stamp = |value: Option<&'static str>| value.filter(|v| !v.is_empty()).map(str::to_owned);
     Identity {
         channel: option_env!("PUPPYONE_BUILD_CHANNEL")
             .and_then(Channel::parse)
             .unwrap_or(Channel::Dev),
-        version: stamp(option_env!("PUPPYONE_BUILD_VERSION"))
-            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: stamp(build.version).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
         packaged: std::env::current_exe()
             .ok()
             .is_some_and(|exe| bundled(&exe)),
-        build_id: stamp(option_env!("PUPPYONE_BUILD_ID")),
-        commit: stamp(option_env!("PUPPYONE_BUILD_COMMIT")),
-        built_at: stamp(option_env!("PUPPYONE_BUILD_TIME")),
-        source_dirty: option_env!("PUPPYONE_BUILD_DIRTY") == Some("true"),
+        build_id: stamp(build.build_id),
+        commit: stamp(build.commit),
+        built_at: stamp(build.built_at),
+        source_dirty: build.source_dirty,
     }
 }
 
@@ -184,70 +203,5 @@ fn sysctl_string(name: &std::ffi::CStr) -> Option<String> {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    use std::path::Path;
-
-    #[test]
-    fn only_an_application_bundle_counts_as_packaged() {
-        assert!(bundled(Path::new(
-            "/Applications/PuppyOne.app/Contents/MacOS/puppy-one-rust"
-        )));
-        assert!(!bundled(Path::new(
-            "/Users/me/puppy-one-rust/target/release/puppy-one-rust"
-        )));
-        assert!(!bundled(Path::new(
-            "/Users/me/puppy-one-rust/target/debug/PuppyOne Rust Dev.app/Contents/MacOS/puppy-one-rust"
-        )));
-        assert!(!bundled(Path::new("/x/Contents/MacOS/puppy-one-rust")));
-        assert!(!bundled(Path::new("puppy-one-rust")));
-    }
-
-    #[test]
-    fn channels_and_node_names_follow_the_product() {
-        assert_eq!(Channel::parse("stable"), Some(Channel::Stable));
-        assert_eq!(Channel::parse("qubits"), None);
-        for unsupported in ["beta", "preview", "rc", "archive", "production"] {
-            assert_eq!(Channel::parse(unsupported), None, "{unsupported}");
-        }
-        for channel in [Channel::Dev, Channel::Internal, Channel::Stable] {
-            assert_eq!(Channel::parse(channel.key()), Some(channel));
-        }
-        // A test executable is never bundled; an unstamped build is Dev.
-        assert!(!current().packaged);
-        if option_env!("PUPPYONE_BUILD_CHANNEL").is_none() {
-            assert_eq!(current().channel, Channel::Dev);
-        }
-        assert!(["darwin", "win32", "linux"].contains(&node_platform()));
-        assert!(!node_architecture().is_empty());
-        #[cfg(target_os = "macos")]
-        assert!(
-            system_version()
-                .split('.')
-                .next()
-                .is_some_and(|major| major.parse::<u32>().is_ok())
-        );
-    }
-
-    /// `formatDesktopBuildDiagnostics`: every coordinate on its own line.
-    #[test]
-    fn diagnostics_name_every_coordinate() {
-        let identity = Identity {
-            channel: Channel::Internal,
-            version: "0.4.4-internal.7".into(),
-            packaged: true,
-            build_id: Some("7".into()),
-            commit: Some("abc".into()),
-            built_at: None,
-            source_dirty: false,
-        };
-        assert_eq!(identity.json()["buildId"], "7");
-        assert_eq!(identity.json()["builtAt"], serde_json::Value::Null);
-        assert_eq!(
-            identity.diagnostics(),
-            "PuppyOne GPUI\nChannel: internal\nVersion: 0.4.4-internal.7\nBuild ID: 7\n\
-             Commit: abc\nBuilt at: unknown\nSource dirty: false"
-        );
-    }
-}
+#[path = "../../../../tests/regression/release/unit/po_platform/build_identity.rs"]
+mod unit_tests;

@@ -66,7 +66,7 @@ impl TerminalView {
             .without_background()
             .apply(frame, false)
             .when(root.slot == Slot::Row, |d| d.flex_row())
-            .gap(px(root.gap as f32))
+            .gap(px(root.gap_px() as f32))
             .bg(ground(t))
             .children(self.skin.background(Region::Terminal));
         let mut grid = Some(surface);

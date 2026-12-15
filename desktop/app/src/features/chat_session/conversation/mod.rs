@@ -128,6 +128,8 @@ pub struct UnifiedChatConversation {
     pub(in crate::features::chat_session) typing_wake_emitted: bool,
     loading_reveal_task: Option<Task<()>>,
     loading_reveal_ready: bool,
+    // Presentation only. The port remains bound to the grant, never this label.
+    folder_label: Option<String>,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
     /// What the chat keeps beside its session and the work it drives for it.
@@ -144,6 +146,11 @@ pub struct UnifiedChatConversation {
 }
 
 impl UnifiedChatConversation {
+    pub(crate) fn session_menu_layout(&self) -> po_ui_templates::surface::Layout {
+        self.skin
+            .layout(po_ui_templates::surface::Region::SessionMenu)
+            .clone()
+    }
     pub(super) fn apply_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -168,6 +175,17 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_in_folder(controller, changes, media_source, None, window, cx)
+    }
+
+    pub(crate) fn new_in_folder(
+        controller: UnifiedSessionController,
+        changes: async_channel::Receiver<()>,
+        media_source: Option<WorkspaceMediaSource>,
+        folder_label: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let listener = cx.spawn_in(window, async move |this, cx| {
             while changes.recv().await.is_ok() {
                 while changes.try_recv().is_ok() {}
@@ -180,6 +198,7 @@ impl UnifiedChatConversation {
             }
         });
         let mut view = Self::with_session(controller, listener, media_source, window, cx);
+        view.folder_label = folder_label;
         if view.reports_agent_state() {
             view.start_setup_watchers(cx);
         }
@@ -223,7 +242,8 @@ impl UnifiedChatConversation {
             s.composer_event(event, window, cx);
         })
         .detach();
-        let docks = cx.new(|_| DocksView::default());
+        let skin = crate::features::ui_templates::official();
+        let docks = cx.new(|_| DocksView::new(skin.width()));
         cx.subscribe_in(&docks, window, |s: &mut Self, _, event, window, cx| {
             s.dock_event(event, cx);
             // Hand typing back at the local click, not when a delayed receipt
@@ -234,7 +254,7 @@ impl UnifiedChatConversation {
         })
         .detach();
         Self {
-            skin: crate::features::ui_templates::official(),
+            skin,
             _session_listener: listener,
             session,
             presented: true,
@@ -251,6 +271,7 @@ impl UnifiedChatConversation {
             typing_wake_emitted: false,
             loading_reveal_task: None,
             loading_reveal_ready: false,
+            folder_label: None,
             before_submit: None,
             draft_runtime_override: None,
             setup: ChatSetup {

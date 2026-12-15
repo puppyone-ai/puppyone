@@ -713,5 +713,5 @@ pub(super) fn bottom_fade(offset_y: f32, max_y: f32) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workspace/integration/po_app/app/explorer/tests.rs"]
 mod integration_tests;

@@ -9,6 +9,6 @@ mod theme;
 mod turn_view;
 pub use dock::view as composer;
 pub use layout::view as chat;
-pub use root_view::view as root;
+pub use root_view::{panes, view as root};
 pub use theme::theme;
 pub use turn_view::view as turn;

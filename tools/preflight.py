@@ -29,7 +29,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT  # the Rust workspace is the repository root
 # The toolchain the release and acceptance workflows install.
 RUST = '1.97.1'
-LLVM_COV = '0.9.1'
 VENV = ROOT / 'target/verification-python'
 
 
@@ -76,12 +75,7 @@ class Environment:
         if f'rustc {RUST} ' not in rustc + ' ':
             self.problem(f'rustc is {rustc or "missing"}; the workflows build with {RUST}',
                          f'rustup toolchain install {RUST} --component rustfmt --component clippy '
-                         f'--component llvm-tools-preview && rustup override set {RUST} (in {ROOT})')
-        installed = output(['cargo', 'llvm-cov', '--version'], env=self.env)
-        if LLVM_COV not in installed:
-            if not (self.setup and self.run(['cargo', 'install', 'cargo-llvm-cov', '--version', LLVM_COV, '--locked'])):
-                self.problem(f'cargo-llvm-cov {LLVM_COV} is not installed ({installed or "missing"})',
-                             f'cargo install cargo-llvm-cov --version {LLVM_COV} --locked')
+                         f'&& rustup override set {RUST} (in {ROOT})')
         oracle = json.loads((ROOT / 'fixtures/ui/number-format-oracle.json').read_text())['icu']
         icu = output(['node', '-p', 'process.versions.icu'], env=self.env)
         if icu != oracle:

@@ -1360,6 +1360,7 @@ impl AgentBenchLauncher {
             colors,
             cx,
         );
+        let peers = self.remote_place_groups(slot, colors, cx);
         let cloud_group = self.render_cloud_place_group(
             slot,
             group,
@@ -1415,6 +1416,7 @@ impl AgentBenchLauncher {
                             .overflow_y_scroll()
                             .track_scroll(&menu_scroll)
                             .child(local_group)
+                            .children(peers)
                             .child(cloud_group),
                     )
                     .child(crate::ui::scrollbar::vertical(
@@ -1431,6 +1433,124 @@ impl AgentBenchLauncher {
         )
         .with_priority(POPUP_PRIORITY)
         .into_any_element()
+    }
+
+    // A peer grants individual paths. Neither its machine row nor a
+    // file-only folder can be used as an Agent working directory.
+    fn remote_place_groups(
+        &self,
+        slot: LauncherSlot,
+        (ink, muted, subtle, line, hover, _, _): (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
+        use crate::ui::components::tooltip;
+        let mut groups = Vec::new();
+        if !self
+            .preferences
+            .as_ref()
+            .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+        {
+            return groups;
+        }
+        let (Some(catalog), Some(sessions), Some(account)) = (
+            crate::features::hosts::current(cx),
+            self.sessions.as_ref().and_then(WeakEntity::upgrade),
+            crate::app::cloud_authority::account_key(cx),
+        ) else {
+            return groups;
+        };
+        let generation = sessions.read(cx).context().generation();
+        let m = theme::ty();
+        for host in catalog.others().filter(|host| catalog.reachable(host, cx)) {
+            let mut paths: Vec<_> = host.shared_paths().collect();
+            if paths.is_empty() {
+                continue;
+            }
+            paths.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
+            let mut section = v_flex().w_full().child(
+                h_flex()
+                    .relative()
+                    .items_center()
+                    .w_full()
+                    .h(px(MACHINE_ROW_HEIGHT))
+                    .px(px(8.))
+                    .text_size(px(m.left.content))
+                    .text_color(ink)
+                    .child(down_stub(0, MACHINE_ROW_HEIGHT, line))
+                    .child(icon_slot(
+                        ComputerMark::from_identity(&ComputerIdentity::local_default()).size(16.),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(catalog.device_label(host)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .text_color(muted)
+                            .child(catalog.machine_detail(host, true)),
+                    ),
+            );
+            let count = paths.len();
+            for (i, path) in paths.into_iter().enumerate() {
+                let device = host.id.clone();
+                let folder = path.id.clone();
+                let authority = account.clone();
+                let selector = format!("place-path-{device}-{folder}");
+                let name = host.path_label(path);
+                let hint = catalog
+                    .path_hint(&device, &folder)
+                    .unwrap_or_else(|| name.clone());
+                let guide = if i + 1 == count {
+                    Guide::Elbow
+                } else {
+                    Guide::Tee
+                };
+                let row = h_flex()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .relative()
+                    .items_center()
+                    .w_full()
+                    .h(px(ROW_HEIGHT))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .text_size(px(m.left.content))
+                    .text_color(if path.agent() { ink } else { muted })
+                    .tooltip(tooltip(hint))
+                    .child(render_guides(&[guide], line))
+                    .child(icon_slot(
+                        Icon::product(ProductIcon::Folder)
+                            .with_size(px(14.))
+                            .color(subtle),
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(name));
+                section = section.child(if path.agent() {
+                    row.cursor(theme::clickable_cursor())
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.close_place_menu(slot, cx);
+                            cx.emit(LauncherEvent::SelectRemotePath {
+                                device: device.clone(),
+                                folder: folder.clone(),
+                                authority: authority.clone(),
+                                generation,
+                            });
+                        }))
+                } else {
+                    row.child(
+                        div()
+                            .text_size(px(m.left.meta))
+                            .child(tr("hosts.paths.filesOnly")),
+                    )
+                });
+            }
+            groups.push(section);
+        }
+        groups
     }
 
     #[inline(never)]
@@ -2119,107 +2239,9 @@ fn folder_name(path: &Path) -> String {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn dedup_local_roots_keeps_ancestors_and_includes_uncovered_current() {
-        let home = PathBuf::from("/Users/test");
-        let repo = PathBuf::from("/Users/test/project/puppyone-qubits");
-        let sub = repo.join("puppy-one-rust");
-        let downloads = PathBuf::from("/Users/test/Downloads");
-        let other = PathBuf::from("/Users/test/Documents/notes");
-
-        let roots = dedup_local_roots(
-            vec![
-                (sub.clone(), "puppy-one-rust".into()),
-                (repo.clone(), "puppyone-qubits".into()),
-                (downloads.clone(), "Downloads".into()),
-            ],
-            Some(&sub),
-            &home,
-        );
-        assert_eq!(
-            roots,
-            vec![
-                (repo.clone(), "puppyone-qubits".into()),
-                (downloads.clone(), "Downloads".into()),
-            ],
-            "nested subfolder is deduplicated under its ancestor root"
-        );
-
-        let with_other = dedup_local_roots(roots, Some(&other), &home);
-        assert_eq!(with_other[0], (other, "notes".into()));
-    }
-
-    #[test]
-    fn breadcrumb_segments_and_auto_expand_ancestors_follow_root_hierarchy() {
-        let repo = PathBuf::from("/Users/test/project/puppyone-qubits");
-        let rust = repo.join("puppy-one-rust");
-        let src = rust.join("src");
-        let app = src.join("app");
-        let roots = vec![(repo.clone(), "puppyone-qubits".into())];
-
-        assert_eq!(
-            breadcrumb_segments(&rust, &roots),
-            vec![
-                ("puppyone-qubits".into(), repo.clone()),
-                ("puppy-one-rust".into(), rust.clone()),
-            ]
-        );
-        assert_eq!(ancestors_to_expand(&repo, &roots), Vec::<PathBuf>::new());
-        assert_eq!(ancestors_to_expand(&rust, &roots), vec![repo.clone()]);
-        assert_eq!(
-            ancestors_to_expand(&app, &roots),
-            vec![repo.clone(), rust.clone(), src.clone()]
-        );
-
-        assert_eq!(
-            visible_breadcrumb_slots(2),
-            vec![BreadcrumbSlot::Segment(0), BreadcrumbSlot::Segment(1)]
-        );
-        assert_eq!(
-            visible_breadcrumb_slots(3),
-            vec![
-                BreadcrumbSlot::Segment(0),
-                BreadcrumbSlot::Segment(1),
-                BreadcrumbSlot::Segment(2),
-            ]
-        );
-        assert_eq!(
-            visible_breadcrumb_slots(4),
-            vec![
-                BreadcrumbSlot::Segment(0),
-                BreadcrumbSlot::Ellipsis,
-                BreadcrumbSlot::Segment(2),
-                BreadcrumbSlot::Segment(3),
-            ]
-        );
-    }
-}
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/place.rs"]
+mod unit_tests;
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn list_immediate_subdirs_sorts_skips_hidden_and_detects_nested_children() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("src/app")).unwrap();
-        std::fs::create_dir_all(dir.path().join("Docs")).unwrap();
-        std::fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
-        std::fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
-        std::fs::write(dir.path().join("README.md"), "# hi").unwrap();
-
-        let visible = list_immediate_subdirs(dir.path(), false);
-        assert_eq!(
-            visible
-                .iter()
-                .map(|e| (e.name.as_str(), e.has_children))
-                .collect::<Vec<_>>(),
-            vec![("Docs", false), ("src", true)]
-        );
-    }
-}
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/agent_bench/place.rs"]
+mod integration_tests;

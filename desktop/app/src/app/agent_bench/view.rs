@@ -3,7 +3,9 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
+use crate::features::chat_session::{
+    AgentTheme, create_agent_chat_history_target, format_history_date,
+};
 use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -471,7 +473,6 @@ impl AgentBenchLauncher {
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });
 
-        let _ = stage_width;
         Some(
             div()
                 .flex_shrink_0()
@@ -483,7 +484,7 @@ impl AgentBenchLauncher {
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(crate::features::chat_session::CHAT_COLUMN_MAX))
+                        .max_w(px(stage_width))
                         .items_center()
                         .justify_between()
                         .pt(px(8.))
@@ -567,7 +568,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(history) = context.tab.and_then(|tab| self.render_history(tab)) {
+        if let Some(history) = context
+            .tab
+            .and_then(|tab| self.render_history(tab, &context.skin, cx))
+        {
             return history;
         }
         self.launcher(context, window, cx).into_any_element()
@@ -616,6 +620,7 @@ impl AgentBenchLauncher {
             chats,
             terminals,
             cloud_project.as_deref(),
+            context.root.as_deref().filter(|_| context.ade_view),
             window,
             cx,
         );
@@ -906,7 +911,10 @@ impl AgentBenchLauncher {
         let mut hero = Some(hero_card);
         let card = style
             .paint
-            .apply(v_flex().min_w_0().w_full().gap(px(style.gap as f32)), false)
+            .apply(
+                v_flex().min_w_0().w_full().gap(px(style.gap_px() as f32)),
+                false,
+            )
             .children(style.children.iter().filter_map(|node| {
                 match node.slot {
                     Slot::Text => Some(

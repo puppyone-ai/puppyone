@@ -18,6 +18,7 @@ use super::agent_executor::{
     HOST_VIRTUAL_WINDOW_ID, RemoteTurns, build_local_host_agent_executor_with_models,
     build_remote_host_agent_executor_with_models,
 };
+use super::channel1::HostAgentSessionService;
 use super::config::{HostConfig, KeyStorage, Records};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
@@ -27,7 +28,7 @@ use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::model_connections::ModelConnectionService;
-use super::channel1::HostAgentSessionService;
+use crate::workspace::hosts::access::AgentAuthority;
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
 use crate::workspace::hosts::remote::runtime;
@@ -171,19 +172,23 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     let engine = handle.clone();
     // A new cloud computer enrolls itself once its code arrives.
     let enrolling = config.enrollment.clone().zip(config.deployment.clone());
+    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
     let code = run_host(
         &config.data_dir,
         &config.version,
         HostProcessOptions {
             keys,
-            channel1: Some(Arc::new(HostAgentSessionService::new(build_remote_host_agent_executor_with_models(
-                handle.clone(),
-                Some(models.clone()),
-                remote_turns(&config.records),
-            )))),
+            channel1: Some(Arc::new(HostAgentSessionService::new(
+                build_remote_host_agent_executor_with_models(
+                    handle.clone(),
+                    Some(models.clone()),
+                    remote_turns(agent_authority),
+                ),
+            ))),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
+            agent_authority,
             stop_on_signals,
             started: Some(Box::new(move |service| {
                 *host.lock().unwrap() = std::sync::Arc::downgrade(service);
@@ -204,13 +209,21 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     code
 }
 
-/// A cloud computer (its records are the Cloud's) is its owner's alone and
-/// only its owner reaches it, so its Channel 1 turns run as the owner's; a
-/// person's computer answers other computers as a guest.
-fn remote_turns(records: &Records) -> RemoteTurns {
+/// Only a personal Desktop and the existing single-owner cloud runtime
+/// accept owner turns. Headless local-record deployments remain guests.
+/// The user certificate and folder ACL are verified by HostSsh first.
+fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
     match records {
-        Records::Cloud => RemoteTurns::Owner,
-        Records::Local => RemoteTurns::Guest,
+        Records::Cloud => AgentAuthority::CloudOwner,
+        Records::Local if personal_desktop => AgentAuthority::PersonalOwner,
+        Records::Local => AgentAuthority::Guest,
+    }
+}
+
+fn remote_turns(authority: AgentAuthority) -> RemoteTurns {
+    match authority {
+        AgentAuthority::CloudOwner | AgentAuthority::PersonalOwner => RemoteTurns::Owner,
+        AgentAuthority::Guest => RemoteTurns::Guest,
     }
 }
 
@@ -294,12 +307,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "serve_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
     mod serve;
 
-    #[path = "serve_agent_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
     mod agent;
 
-    #[path = "channel1_parity_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
     mod channel1_parity;
 }

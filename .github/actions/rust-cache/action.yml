@@ -1,0 +1,38 @@
+name: Rust dependency caches
+description: Share immutable Cargo downloads and isolate compiled dependencies by ABI and build profile.
+inputs:
+  profile:
+    description: Distinct toolchain profile and feature set for this job
+    required: true
+  directory:
+    description: Optional Cargo profile directory relative to the workspace
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Cargo downloads
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-src-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'tools/source-index/Cargo.lock') }}
+        restore-keys: |
+          cargo-src-v3-${{ runner.os }}-${{ runner.arch }}-
+    # Keep compiler fingerprints and dependencies. Workspace binaries, test
+    # programs, coverage profiles and signing material stay out of this cache.
+    - name: Compiled dependencies
+      if: inputs.directory != ''
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ${{ inputs.directory }}/.fingerprint
+          ${{ inputs.directory }}/build
+          ${{ inputs.directory }}/deps
+          !${{ inputs.directory }}/deps/*po_*
+          !${{ inputs.directory }}/deps/*puppy*
+          !${{ inputs.directory }}/deps/*.pdb
+          !${{ inputs.directory }}/deps/*.dSYM
+        key: rust-deps-v3-1.97.1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}

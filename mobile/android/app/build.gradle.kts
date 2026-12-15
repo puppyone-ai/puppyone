@@ -31,6 +31,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    sourceSets {
+        getByName("test").kotlin.srcDir("../../../tests/regression/workbench/unit/android")
+        getByName("androidTest").kotlin.srcDir("../../../tests/smoke/chat/android")
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }

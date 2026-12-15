@@ -70,7 +70,7 @@ jobs:
     name: Build ad-hoc macOS release once
     needs: resolve
     runs-on: macos-15
-    # verify.py runs the whole Rust gate (coverage, clippy, release build,
+    # verify.py runs the whole Rust gate (workspace tests, clippy, release build,
     # editor frame budgets) before packaging.
     timeout-minutes: 240
     permissions:
@@ -128,7 +128,7 @@ jobs:
       - name: Test shared release-infrastructure and Rust release tooling
         run: |
           npm run test:release-infra
-          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+          python3 -B tools/run_python_tests.py release
 
       - name: Cache Cargo release package build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -157,6 +157,7 @@ jobs:
         env:
           CI_RUN_ID: ${{ needs.resolve.outputs.ci_run_id }}
           GH_TOKEN: ${{ github.token }}
+          REQUIRE_FULL: ${{ inputs.publish_release }}
         shell: bash
         run: |
           set -euo pipefail
@@ -182,6 +183,9 @@ jobs:
                   f"Verification receipt commit {receipt.get('baseCommit')} != {os.environ['GITHUB_SHA']}"
               )
           verify_source_receipt(receipt, root)
+          if os.environ['REQUIRE_FULL'] == 'true':
+              from ci_sections import validate_candidate
+              validate_candidate(receipt, os.environ['CI_RUN_ID'])
           print(f"Verified Rust desktop acceptance receipt for {os.environ['GITHUB_SHA']} (run {os.environ['CI_RUN_ID']}).")
           PY
           python3 tools/release/verify-electron-to-gpui-ota.py
@@ -207,6 +211,7 @@ jobs:
             --flat-out \
             --build-info-out generated/desktop-build-info.json
           python3 tools/release/verify-macos-release.py release --channel internal
+          python3 -B tests/smoke/installation/macos/check_archives.py release internal
           python3 tools/release/package-excalidraw-pack.py --out artifacts/viewer-packs
           node scripts/publish-viewer-packs-r2.mjs verify-local \
             --packs-dir artifacts/viewer-packs \
@@ -436,7 +441,7 @@ jobs:
           rustup default 1.97.1
           cargo fetch --locked
           python3 tools/fetch-pdfium.py --target win-x64
-          python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+          python3 -B tools/run_python_tests.py release
 
       - name: Build unsigned Windows Rust Internal package
         env:
@@ -478,6 +483,8 @@ jobs:
           $installedPdfium = Join-Path $installDirectory "pdfium.dll"
           if (-not (Test-Path $installedApp)) { throw "Installed puppy-one-rust.exe was not found." }
           if (-not (Test-Path $installedPdfium)) { throw "Installed pdfium.dll was not found." }
+          python -B tests/smoke/installation/windows/check_install.py release/stage "$installDirectory"
+          if ($LASTEXITCODE -ne 0) { throw "Windows installation differs from the staged application." }
           # A windows-subsystem app: the call operator neither waits for it nor
           # sets $LASTEXITCODE, so wait for it and read its stdout from a file.
           $identityFile = Join-Path $env:RUNNER_TEMP "internal-installed-identity.json"
@@ -565,7 +572,7 @@ jobs:
 
   publish:
     name: Publish GitHub and R2 release
-    needs: build
+    needs: [build, build-windows]
     if: ${{ inputs.publish_release }}
     permissions:
       contents: write

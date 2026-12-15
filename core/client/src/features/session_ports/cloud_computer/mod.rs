@@ -19,7 +19,7 @@ mod agents;
 mod catalog;
 mod history;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/chat/integration/po_client/session_ports/cloud_computer/tests.rs"]
 mod integration_tests;
 mod port;
 mod reach;

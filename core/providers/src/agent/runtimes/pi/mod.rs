@@ -3,7 +3,7 @@ pub mod bundle;
 pub mod hooks;
 pub mod installation;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/integration/po_providers/runtimes/pi/tests.rs"]
 mod integration_tests;
 pub mod pi_discovery;
 pub mod pi_history_source;

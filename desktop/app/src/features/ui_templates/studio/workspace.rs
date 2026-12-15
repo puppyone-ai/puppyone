@@ -3,7 +3,7 @@ use super::super::{Catalog, load, watch};
 use crate::platform::{paths, template_tools};
 use po_ui_templates::{
     areas::AREAS,
-    bundle::{Adaptive, PAIR_LIMIT, image_name, asset_limit, PORTRAIT_AREA},
+    bundle::{Adaptive, PAIR_LIMIT, PORTRAIT_AREA, asset_limit, image_name},
     live::{self, Package},
 };
 use std::collections::BTreeSet;
@@ -115,6 +115,12 @@ impl Workspace {
     pub fn theme_source(&self) -> Result<PathBuf, String> {
         let file = self.prepare()?.join("theme.rs");
         let sample = self.sdk().join("styles/default/theme.rs");
+        if !file.exists() {
+            create_once(
+                &file.with_file_name("palette.rs"),
+                &fs::read(sample.with_file_name("palette.rs")).map_err(err)?,
+            )?;
+        }
         create_once(&file, &fs::read(sample).map_err(err)?)?;
         if !file.symlink_metadata().map_err(err)?.is_file() {
             return Err("Expected a local theme.rs".into());
@@ -243,10 +249,7 @@ impl Workspace {
                 continue;
             }
             let dir = subdir(&dest, area)?;
-            let art = bounded_read(
-                &staged.join(area).join(&name),
-                asset_limit(area) as u64,
-            )?;
+            let art = bounded_read(&staged.join(area).join(&name), asset_limit(area) as u64)?;
             if blake3::hash(&art).to_hex().as_str() != digest {
                 return Err("Wallpaper changed during export".into());
             }
@@ -429,7 +432,9 @@ impl Workspace {
                     .and_then(Path::to_str)
                     .unwrap_or_default()
                     .replace('\\', "/");
-                if name == Path::new("theme.rs")
+                if name == Path::new("palette.rs") || area == "variants" {
+                    copy(&native)?;
+                } else if name == Path::new("theme.rs")
                     || area == PORTRAIT_AREA
                     || AREAS.contains(&area.as_str())
                 {

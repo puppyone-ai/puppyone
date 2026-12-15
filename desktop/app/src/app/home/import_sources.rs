@@ -752,5 +752,5 @@ fn finish_add_app_folders(
 }
 
 #[cfg(test)]
-#[path = "import_sources/tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/home/import_sources/tests.rs"]
 mod integration_tests;

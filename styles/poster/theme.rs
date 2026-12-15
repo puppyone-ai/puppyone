@@ -1,6 +1,13 @@
 use po_ui_templates::theme::*;
 
 pub fn theme(t: &mut Theme) {
+    let dark = is_dark();
+    let rule = rgba(if dark { 0xf4f1e8ff } else { 0x0a0a0aff });
+    t.style.shell_divider = Some(rule);
+    t.style.sidebar_divider = Some(rule);
+    t.style.composer_focus = Some(rgb(if dark { 0xffd83a } else { 0x0a0a0a }));
+    t.style.surface_terminal = Some(rgb(if dark { 0x1a1a1a } else { 0xffffff }));
+    t.style.terminal_cursor = Some(rgb(if dark { 0xffd83a } else { 0x0a0a0a }));
     t.style.user_bubble = Some(rgb(0xffda39));
     if is_dark() {
         t.style.surface_canvas = Some(rgb(0x111111));

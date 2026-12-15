@@ -35,6 +35,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((target, message)) = pumped.device_failure
+            && let Some((device, folder)) = target.remote_target()
+            && self.active_context(cx).matches_remote(device, folder)
+        {
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.fail_device(device, folder, message, cx));
+        }
         if let Some((path, message)) = pumped.failure {
             self.session.project.update(cx, |p, _| {
                 if p.record
@@ -115,16 +123,10 @@ impl Shell {
             }
         }
         if let Some((ws, nodes)) = pumped.entered {
-            if self.session.active_context.workspace().is_none() {
-                if let Some(target) = ws.agent_target() {
-                    self.session
-                        .active_context
-                        .browse_workspace(active_context::WorkspaceTarget::Cloud(target.project));
-                } else if let Some(root) = ws.local_root() {
-                    self.session.active_context.browse_workspace(
-                        active_context::WorkspaceTarget::Local(root.to_path_buf()),
-                    );
-                }
+            if let Some(target) = ws.target() {
+                self.agent
+                    .sessions
+                    .update(cx, |s, cx| s.browse_workspace(target, cx));
             }
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
@@ -375,15 +377,16 @@ impl Shell {
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
         self.file = Some(file);
     }
-    /// What the window's features read of the session, handed over when it
-    /// changed.
     /// The other computer's folder on screen hands its tools what that
     /// computer allows now; leaving it closes them.
-    fn sync_host_tools(&mut self, view: &session::SessionView, cx: &mut Context<Self>) {
-        let target = view
-            .device
+    pub(in crate::app) fn sync_host_tools(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .session
+            .project
+            .read(cx)
+            .device(cx)
             .as_ref()
-            .and_then(|remote| crate::features::hosts::read(cx)?.tools_target(remote));
+            .and_then(|remote| crate::features::hosts::current(cx)?.tools_target(remote));
         let gone = target.is_none();
         if gone {
             self.sidebar.update(cx, |s, cx| s.leave_host_tools(cx));
@@ -419,7 +422,7 @@ impl Shell {
             entries: self.session.project.read(cx).record.entries,
             fixture: self.session.project.read(cx).record.fixture,
         };
-        self.sync_host_tools(&view, cx);
+        self.sync_host_tools(cx);
         self.home
             .update(cx, |h, cx| h.set_session(view.clone(), cx));
         self.chrome
@@ -437,11 +440,8 @@ impl Shell {
             s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
         });
         let sidebar_hosted = if self.is_agent_view(cx) {
-            if self.session.active_context.workspace().is_some() {
-                self.session
-                    .active_context
-                    .hosted_project()
-                    .map(str::to_owned)
+            if self.active_context(cx).workspace().is_some() {
+                self.active_context(cx).hosted_project().map(str::to_owned)
             } else {
                 hosted_id.or_else(|| opening_cloud.clone())
             }

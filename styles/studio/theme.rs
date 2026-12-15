@@ -1,6 +1,13 @@
 use po_ui_templates::theme::*;
 
 pub fn theme(t: &mut Theme) {
+    let dark = is_dark();
+    let rule = rgba(if dark { 0xffffff20 } else { 0x1b1c1e25 });
+    t.style.shell_divider = Some(rule);
+    t.style.sidebar_divider = Some(rule);
+    t.style.composer_focus = Some(rgb(if dark { 0xf3a35f } else { 0xc2560e }));
+    t.style.surface_terminal = Some(rgb(if dark { 0x1a1c1f } else { 0xffffff }));
+    t.style.terminal_cursor = Some(rgb(if dark { 0xf3a35f } else { 0xc2560e }));
     if is_dark() {
         t.style.surface_canvas = Some(rgb(0x121315));
         t.style.surface_chrome = Some(rgb(0x0d0e10));

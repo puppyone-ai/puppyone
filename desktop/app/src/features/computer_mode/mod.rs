@@ -21,7 +21,7 @@ use std::{
 };
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/computer-mode/integration/po_app/computer_mode/tests.rs"]
 mod integration_tests;
 
 /// What a computer's screen can show now.

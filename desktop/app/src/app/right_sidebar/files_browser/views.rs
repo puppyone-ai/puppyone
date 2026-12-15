@@ -278,8 +278,6 @@ impl FilesBrowser {
             .w_full()
             .h(px(38.))
             .flex_shrink_0()
-            .px(px(6.))
-            .gap(px(2.))
             .items_center();
 
         if self.search_open
@@ -514,11 +512,15 @@ impl FilesBrowser {
                 bar.child(back_btn)
                     .child(fwd_btn)
                     .child(trail)
-                    .child(search_btn)
-                    .into_any_element(),
+                    .child(search_btn),
             );
             return parts::children(root, |n| match n.slot {
-                Slot::FilesToolbar => toolbar.take(),
+                Slot::FilesToolbar => Some(
+                    n.paint
+                        .apply(toolbar.take()?, false)
+                        .gap(px(n.gap_px().into()))
+                        .into_any_element(),
+                ),
                 Slot::FileViewport => Some(parts::viewport(n, body.take()?)),
                 _ => None,
             });
@@ -946,10 +948,11 @@ impl FilesBrowser {
                             .debug_selector(move || path_selector.clone())
                             .w_full()
                             .h(px(height))
-                            .when(custom.is_none(), |d| d.px(px(10.)))
-                            .gap(px(10.))
+                            .when(custom.is_none(), |d| {
+                                let style = s.skin.root(Region::FileCard);
+                                style.paint.apply(d, false).gap(px(style.gap_px().into()))
+                            })
                             .items_center()
-                            .rounded(px(7.))
                             .cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(t.hover))
                             .on_click(cx.listener(move |s, _, _, cx| {
@@ -1131,10 +1134,11 @@ impl FilesBrowser {
                             .debug_selector(move || path_selector.clone())
                             .w_full()
                             .h(px(height))
-                            .when(custom.is_none(), |d| d.px(px(10.)))
-                            .gap(px(10.))
+                            .when(custom.is_none(), |d| {
+                                let style = s.skin.root(Region::FileCard);
+                                style.paint.apply(d, false).gap(px(style.gap_px().into()))
+                            })
                             .items_center()
-                            .rounded(px(7.))
                             .cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(t.hover))
                             .on_click(cx.listener(move |s, _, _, cx| {
