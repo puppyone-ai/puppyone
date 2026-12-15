@@ -1661,8 +1661,9 @@ impl WindowCloud {
                     .into_iter()
                     .collect::<Vec<_>>(),
             )
-            .child(rows)
-            .child(facts)
+            .when(chat.platform != Platform::Slack, |d| {
+                d.child(rows).child(facts)
+            })
             .children(slack_reconnect)
             .when(change_failed, |d| {
                 d.child(hint(tr("cloud.share.agent.changeFailed")).text_color(t.danger))

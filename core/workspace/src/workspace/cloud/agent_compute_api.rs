@@ -207,6 +207,34 @@ impl Client {
         Ok(())
     }
 
+    /// A recent-session list cannot rule out a Slack conversation. Use the
+    /// exact lookup before resuming a saved session on the cloud computer.
+    pub fn is_slack_session(&self, project_id: &str, session_id: &str) -> Result<bool> {
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path: format!(
+                "/projects/{}/chat-apps/sessions",
+                services::segment(project_id)?
+            ),
+            query: vec![("session_id".into(), session_id.to_owned())],
+            body: None,
+            idempotency_key: None,
+        })?;
+        #[derive(serde::Deserialize)]
+        struct Index {
+            sessions: Vec<Link>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Link {
+            session_id: String,
+            platform: String,
+        }
+        let index: Index = services::decode(value, "chat origins")?;
+        Ok(index.sessions.iter().any(|s| {
+            s.session_id == session_id && s.platform == "slack"
+        }))
+    }
+
     /// Zero-allocation status of the caller's cloud computer in `project_id`.
     pub fn status(&self, project_id: &str) -> Result<Option<PersonalAgentWorkbench>> {
         let path = format!(

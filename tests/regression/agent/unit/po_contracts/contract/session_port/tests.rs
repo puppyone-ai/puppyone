@@ -258,6 +258,21 @@ fn project_durable_runs_produces_transcript_parts_and_preserves_tool_media() {
 }
 
 #[test]
+fn host_history_preserves_submission_for_chat_attribution() {
+    let runs = [DurableRun {
+        id: "agent-turn".into(),
+        request_id: "host-run-42".into(),
+        prompt: "hello".into(),
+        ..Default::default()
+    }];
+    let projection = project_durable_runs(&runs, None);
+    let question = crate::agent::contract::dto::Part::of_message(&projection.messages[0]);
+    assert_eq!(question.text, "hello");
+    assert_eq!(question.turn_id.as_deref(), Some("agent-turn"));
+    assert_eq!(question.submission_id.as_deref(), Some("host-run-42"));
+}
+
+#[test]
 fn session_port_types_roundtrip_json_cleanly() {
     let turn = SubmitTurn {
         request_id: "550e8400-e29b-41d4-a716-446655440000".into(),

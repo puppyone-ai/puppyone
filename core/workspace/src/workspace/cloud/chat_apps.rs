@@ -442,6 +442,17 @@ impl Client {
         let path = format!("{}/sessions", Self::base(project)?);
         decode(self.send(Method::GET, path, None)?, "chat sessions")
     }
+    /// An opened conversation can be older than the recent project index.
+    pub fn session_origin(&self, project: &str, session: &str) -> Result<ChatSessions> {
+        let data = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path: format!("{}/sessions", Self::base(project)?),
+            query: vec![("session_id".into(), session.to_owned())],
+            body: None,
+            idempotency_key: None,
+        })?;
+        decode(data, "chat origin")
+    }
     pub fn set_sync(&self, project: &str, session_id: &str, synced: bool) -> Result<SessionLink> {
         let path = format!(
             "{}/sessions/{}/sync",

@@ -28,6 +28,23 @@ impl Transport for MockTransport {
 }
 
 #[test]
+fn slack_context_check_is_exact_and_fails_closed_on_bad_response() {
+    let transport = MockTransport::new(vec![
+        Ok(json!({"sessions": [{"session_id": "other", "platform": "slack"}]})),
+        Ok(json!({"sessions": [{"session_id": "s1", "platform": "slack"}]})),
+        Ok(json!({})),
+    ]);
+    let client = Client::new(transport.clone());
+    assert!(!client.is_slack_session("p1", "s1").unwrap());
+    assert!(client.is_slack_session("p1", "s1").unwrap());
+    assert!(client.is_slack_session("p1", "s1").is_err());
+    assert!(client.is_slack_session("p1", "s1").is_err());
+    let calls = transport.recorded.lock().unwrap();
+    assert_eq!(calls[0].path, "/projects/p1/chat-apps/sessions");
+    assert_eq!(calls[0].query, vec![("session_id".to_owned(), "s1".to_owned())]);
+}
+
+#[test]
 fn status_and_open_wire_contracts_preserve_host_device_id() {
     let transport = MockTransport::new(vec![
         Ok(json!({

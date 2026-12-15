@@ -180,7 +180,13 @@ impl AgentBenchItem for UnifiedChatItem {
 
     fn snapshot(&self, cx: &App) -> ItemSnapshot {
         match self.conversation.read(cx).presentation() {
-            Some(presentation) => present_agent_chat_workbench_item(presentation, tr("agent.name")),
+            Some(presentation) => {
+                let mut item = present_agent_chat_workbench_item(presentation, tr("agent.name"));
+                if let Some(link) = self.conversation.read(cx).slack_link(cx) {
+                    item.title = format!("{} · {}", item.title, link.chat_name);
+                }
+                item
+            }
             None => {
                 let title = tr("agent.header.newChat").to_string();
                 ItemSnapshot {
@@ -251,55 +257,64 @@ impl AgentBenchItem for UnifiedChatItem {
     fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         let root = self.root.clone();
         let preferences = self.preferences.clone();
-        cx.subscribe(&self.conversation, move |_, _, event, cx| match event {
-            UnifiedChatEvent::Presentation => cx.notify(),
-            UnifiedChatEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
-                root: root.clone(),
-                path: path.clone(),
-            }),
-            UnifiedChatEvent::OpenUrl(url) => cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone())),
-            UnifiedChatEvent::ForkTask { title, owner_name } => {
-                cx.emit(AgentBenchEvent::ForkCloudTask {
+        cx.subscribe(
+            &self.conversation,
+            move |_, source, event, cx| match event {
+                UnifiedChatEvent::PrivateCloudChat => cx.emit(AgentBenchEvent::PrivateCloudChat {
+                    source: source.downgrade(),
+                }),
+                UnifiedChatEvent::Presentation => cx.notify(),
+                UnifiedChatEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
                     root: root.clone(),
-                    title: title.clone(),
-                    owner_name: owner_name.clone(),
-                })
-            }
-            UnifiedChatEvent::ComputeIntent { submit } => {
-                cx.emit(AgentBenchEvent::CloudComputeIntent {
-                    root: root.clone(),
-                    submit: *submit,
-                })
-            }
-            UnifiedChatEvent::OpenModelConnections => {
-                cx.emit(AgentBenchEvent::OpenModelConnections)
-            }
-            UnifiedChatEvent::OpenAccount => cx.emit(AgentBenchEvent::OpenAccount),
-            UnifiedChatEvent::PreferredRuntime(runtime) => {
-                if let Some(store) = &preferences {
-                    let runtime = runtime.clone();
-                    store.update(cx, |store, cx| {
-                        store.change(
-                            |p| {
-                                p.agent_routing = p.agent_routing.select_runtime(runtime.as_deref())
-                            },
-                            cx,
-                        )
-                    });
+                    path: path.clone(),
+                }),
+                UnifiedChatEvent::OpenUrl(url) => {
+                    cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone()))
                 }
-            }
-            UnifiedChatEvent::PreferredRoute(patch) => {
-                if let Some(store) = &preferences {
-                    let patch = patch.clone();
-                    store.update(cx, |store, cx| {
-                        store.change(
-                            |p| p.agent_routing = p.agent_routing.set_preferred_route(&patch),
-                            cx,
-                        )
-                    });
+                UnifiedChatEvent::ForkTask { title, owner_name } => {
+                    cx.emit(AgentBenchEvent::ForkCloudTask {
+                        root: root.clone(),
+                        title: title.clone(),
+                        owner_name: owner_name.clone(),
+                    })
                 }
-            }
-        })
+                UnifiedChatEvent::ComputeIntent { submit } => {
+                    cx.emit(AgentBenchEvent::CloudComputeIntent {
+                        root: root.clone(),
+                        submit: *submit,
+                    })
+                }
+                UnifiedChatEvent::OpenModelConnections => {
+                    cx.emit(AgentBenchEvent::OpenModelConnections)
+                }
+                UnifiedChatEvent::OpenAccount => cx.emit(AgentBenchEvent::OpenAccount),
+                UnifiedChatEvent::PreferredRuntime(runtime) => {
+                    if let Some(store) = &preferences {
+                        let runtime = runtime.clone();
+                        store.update(cx, |store, cx| {
+                            store.change(
+                                |p| {
+                                    p.agent_routing =
+                                        p.agent_routing.select_runtime(runtime.as_deref())
+                                },
+                                cx,
+                            )
+                        });
+                    }
+                }
+                UnifiedChatEvent::PreferredRoute(patch) => {
+                    if let Some(store) = &preferences {
+                        let patch = patch.clone();
+                        store.update(cx, |store, cx| {
+                            store.change(
+                                |p| p.agent_routing = p.agent_routing.set_preferred_route(&patch),
+                                cx,
+                            )
+                        });
+                    }
+                }
+            },
+        )
     }
 }
 

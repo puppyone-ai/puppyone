@@ -226,6 +226,18 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        // Desktop talks directly to Host. A missing or stale presentation index
+        // must not leak a private prompt into Slack's future model context.
+        if let (Some(history), Some(sid)) = (&self.cloud_history, turn.session_id.as_deref())
+            && history
+                .client
+                .is_slack_session(&history.project_id, sid)
+                .map_err(map_history_error)?
+        {
+            return Err(SessionPortError::conflict(
+                crate::localization::t("native.chatApps.privateRequired").to_owned(),
+            ));
+        }
         let choice = self.choice.lock().unwrap().clone();
         let agent = choice.agent.clone();
         turn.provider_id = Some(choice.agent);

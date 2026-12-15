@@ -82,6 +82,7 @@ pub type ChatSyncToggleHook = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 #[derive(Clone, Debug)]
 pub enum UnifiedChatEvent {
     Presentation,
+    PrivateCloudChat,
     OpenFile(String),
     OpenUrl(String),
     ForkTask {
@@ -296,6 +297,14 @@ impl UnifiedChatConversation {
         self.chat_sync_provider = Some(provider);
         self.chat_sync_toggle = Some(on_toggle);
         self.on_state_change(window, cx);
+    }
+
+    pub fn slack_link(&self, cx: &App) -> Option<ChatSyncState> {
+        let provider = self.chat_sync_provider.as_ref()?;
+        let sid = self.session.snapshot().session_id?;
+        provider(&sid, cx)
+            .0
+            .filter(|link| link.platform_wire == "slack")
     }
 
     pub fn refresh_chat_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {

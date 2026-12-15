@@ -1743,7 +1743,11 @@ impl Render for AgentSidebar {
 /// they are not known yet.
 fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -> MenuItem {
     let platforms = crate::features::cloud::read_global_chat_sessions(cx)
-        .map(|index| index.platforms().to_vec())
+        .map(|index| {
+            index.platforms().iter().copied()
+                .filter(|p| *p != crate::workspace::cloud::chat_apps::Platform::Slack)
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let item = MenuItem::new(tr("native.chatApps.addToChat"))
         .selector("agent-sidebar-add-to-chat")

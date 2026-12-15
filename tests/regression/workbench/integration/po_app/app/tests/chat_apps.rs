@@ -573,10 +573,10 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
         cx.debug_bounds("cloud-agents-choose").is_some(),
         "Add to chat dialog must open with platform chooser"
     );
-    assert!(cx.debug_bounds("agents-add:slack").is_some());
+    assert!(cx.debug_bounds("agents-add:slack").is_none());
     assert!(cx.debug_bounds("agents-add:telegram").is_some());
 
-    // Once the apps are known, the menu lists them: Slack opens on Slack.
+    // Slack lives in Settings, not the machine's menu.
     view.update_in(cx, |s, window, cx| {
         s.cloud
             .update(cx, |c, cx| c.close_agents_dialog(window, cx))
@@ -603,16 +603,7 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
         let id = format!("agent-sidebar-add-to-chat:{app}");
         assert!(cx.debug_bounds(Box::leak(id.into_boxed_str())).is_some());
     }
-    let slack = cx
-        .debug_bounds("agent-sidebar-add-to-chat:slack")
-        .expect("the submenu lists Slack");
-    cx.simulate_mouse_move(slack.center(), None, Modifiers::none());
-    cx.simulate_click(slack.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    assert!(cx.debug_bounds("cloud-agents-choose").is_none());
-    assert!(cx.debug_bounds("cloud-chat-add").is_some());
-    assert!(cx.debug_bounds("cloud-chat-slack-add").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-add-to-chat:slack").is_none());
 }
 
 /// In ADE View, an "Open in PuppyOne" deep-link routes through `open_cloud_entry`
@@ -874,21 +865,10 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
         "IM-originated user message avatar must display Slack logo badge"
     );
 
-    // 3. Composer sync toggle appears ON and clicking it toggles sync OFF via PATCH.
-    let toggle = cx
-        .debug_bounds("chat-sync-toggle")
-        .expect("Slack-linked conversation must display composer sync toggle");
-    assert!(cx.debug_bounds("chat-sync-toggle:on").is_some());
-    assert!(cx.debug_bounds("chat-sync-platform:slack").is_some());
-    cx.simulate_click(toggle.center(), Modifiers::none());
-    settle_cloud(&view, cx, "sync toggled off", &|_, cx| {
-        crate::features::cloud::read_global_chat_sessions(cx)
-            .and_then(|idx| idx.session_link("project-a", "sess-slack-1"))
-            .is_some_and(|link| !link.synced)
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("chat-sync-toggle:off").is_some());
-    assert_eq!(*sync_patches.lock().unwrap(), vec![false]);
+    // Even a legacy server advertising synced=true gets no Slack toggle.
+    assert!(cx.debug_bounds("chat-sync-toggle").is_none());
+    assert!(cx.debug_bounds("slack-private-hint").is_some());
+    assert!(sync_patches.lock().unwrap().is_empty());
 
     // 4. Switching to a plain Cloud session hides the composer sync toggle completely.
     view.update_in(cx, |s, window, cx| {
@@ -1137,7 +1117,7 @@ fn a_slack_channel_is_picked_and_the_agent_is_in_at_once(cx: &mut TestAppContext
 /// A Slack chat offers "Project members" and the language it speaks; both
 /// are changed in place.
 #[gpui::test]
-fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
+fn a_slack_chat_only_offers_removal(cx: &mut TestAppContext) {
     let mut slack = chat("c-slack", "#kyoto-trip", "active");
     slack["platform"] = "slack".into();
     slack["who_can_ask"] = "members".into();
@@ -1153,37 +1133,10 @@ fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
             .update(cx, |c, cx| c.open_chat(Some("c-slack".into()), window, cx))
     });
     draw(cx);
-    assert!(cx.debug_bounds("cloud-chat-language").is_some());
-    view.update(cx, |s, cx| {
-        s.cloud.update(cx, |c, cx| {
-            c.chats.update(cx, |c, cx| {
-                c.change(
-                    "c-slack",
-                    crate::workspace::cloud::chat_apps::Change {
-                        locale: Some("zh"),
-                        ..Default::default()
-                    },
-                    cx,
-                )
-            })
-        })
-    });
-    settle_cloud(&view, cx, "the language", &|s, cx| {
-        s.cloud
-            .read(cx)
-            .chats
-            .read(cx)
-            .chat("c-slack")
-            .is_some_and(|c| c.locale.as_deref() == Some("zh"))
-    });
-    assert_eq!(
-        writes(&server).last().unwrap(),
-        &(
-            "PATCH".to_owned(),
-            "/conversations/c-slack".to_owned(),
-            json!({"locale": "zh"})
-        )
-    );
+    assert!(cx.debug_bounds("cloud-chat-language").is_none());
+    assert!(cx.debug_bounds("cloud-chat-settings").is_none());
+    assert!(cx.debug_bounds("cloud-chat-remove").is_some());
+    assert!(writes(&server).is_empty());
     // A Telegram chat has no "Project members" and no language from an
     // older Cloud.
     assert_eq!(
@@ -1200,7 +1153,13 @@ fn a_slack_chat_changes_who_asks_and_its_language(cx: &mut TestAppContext) {
 /// set for each failure, and clicking the action restarts OAuth via `renew`.
 /// One failure: its reason, the team it names, the button that restarts
 /// OAuth, and the buttons that must and must not show.
-type FailureCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a [&'a str], &'a [&'a str]);
+type FailureCase<'a> = (
+    &'a str,
+    Option<&'a str>,
+    &'a str,
+    &'a [&'a str],
+    &'a [&'a str],
+);
 
 #[gpui::test]
 fn slack_install_failure_stops_waiting_and_shows_reason_and_buttons(cx: &mut TestAppContext) {
@@ -1350,7 +1309,7 @@ fn slack_install_failure_stops_waiting_and_shows_reason_and_buttons(cx: &mut Tes
 
 /// ADE Slack parity (B2/B3/B4/B5):
 /// - Sidebar card title strips `[Slack · #kyoto-trip · 小林]\n` prefix;
-/// - Composer sync toggle keeps the channel name visible both ON and OFF;
+/// - The composer offers a private question and no Slack sync switch;
 /// - Missing `asker_label` falls back to localized `native.chatApps.unknownAsker`;
 /// - Approval card renders the muted Slack hint ONLY when `can_approve_in_chat` is true.
 #[gpui::test]
@@ -1364,6 +1323,23 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
 
     let (view, cx) = setup(cx);
     let comp = computer_testing::computer(true, &[]);
+    comp.host.seed_session(
+        SessionSummary {
+            id: "slack-completed".into(),
+            title: Some("Slack question".into()),
+            provider_id: Some("puppyone-agent".into()),
+            ..Default::default()
+        },
+        vec![DurableRun {
+            id: "agent-turn".into(),
+            request_id: "host-run-42".into(),
+            session_id: "slack-completed".into(),
+            state: DurableRunState::Succeeded,
+            prompt: "[Slack · #design · Mia]\nSlack question".into(),
+            assistant_text: "Done".into(),
+            ..Default::default()
+        }],
+    );
     comp.host.seed_session(
         SessionSummary {
             id: "sess-kyoto-approve".into(),
@@ -1449,6 +1425,12 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
                 "can_manage": true,
                 "sessions": [
                     {
+                        "thread_id": "th-completed", "conversation_id": "conv-design",
+                        "session_id": "slack-completed", "platform": "slack", "chat_name": "#design",
+                        "chat_kind": "group", "synced": false, "muted": false, "active": true,
+                        "can_approve_in_chat": false
+                    },
+                    {
                         "thread_id": "th-kyoto-1",
                         "conversation_id": "conv-kyoto",
                         "session_id": "sess-kyoto-approve",
@@ -1474,6 +1456,10 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
                     }
                 ],
                 "runs": [
+                    {
+                        "run_id": "host-run-42", "session_id": "slack-completed",
+                        "platform": "slack", "asker_label": "Mia", "chat_name": "#design"
+                    },
                     {
                         "run_id": "run-anon-1",
                         "session_id": "sess-kyoto-approve",
@@ -1634,25 +1620,8 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
     );
     assert!(!crate::localization::t("native.chatApps.unknownAsker").is_empty());
 
-    // B3 check: sync toggle shows channel name both ON and OFF.
-    assert!(cx.debug_bounds("chat-sync-toggle:on").is_some());
-    assert!(
-        cx.debug_bounds("chat-sync-name").is_some(),
-        "Channel name must show when sync toggle is ON"
-    );
-    let toggle = cx.debug_bounds("chat-sync-toggle").unwrap();
-    cx.simulate_click(toggle.center(), Modifiers::none());
-    settle_cloud(&view, cx, "sync toggled off", &|_, cx| {
-        crate::features::cloud::read_global_chat_sessions(cx)
-            .and_then(|idx| idx.session_link("project-a", "sess-kyoto-approve"))
-            .is_some_and(|link| !link.synced)
-    });
-    draw(cx);
-    assert!(cx.debug_bounds("chat-sync-toggle:off").is_some());
-    assert!(
-        cx.debug_bounds("chat-sync-name").is_some(),
-        "Channel name must still show when sync toggle is OFF"
-    );
+    assert!(cx.debug_bounds("chat-sync-toggle").is_none());
+    assert!(cx.debug_bounds("slack-private-hint").is_some());
 
     // B4 check: Slack approval hint stays visible for Slack-origin run when can_approve_in_chat=true,
     // and disappears on a Slack session where can_approve_in_chat=false.
@@ -1676,4 +1645,69 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
         cx.debug_bounds("agent-approval-slack-hint").is_none(),
         "Slack approval hint must NOT show when can_approve_in_chat is false"
     );
+
+    // The real composer must reach the same machine exactly once, on a fresh
+    // private session, with the image and without the Slack history.
+    view.update_in(cx, |s, window, cx| {
+        s.open_cloud_link(
+            "project-a".into(),
+            Some("slack-completed".into()),
+            window,
+            cx,
+        );
+    });
+    wait_ui(
+        &view,
+        cx,
+        "Slack submission mapped to its Agent turn",
+        &|cx| {
+            cx.debug_bounds("agent-user-chat-origin:agent-turn:user")
+                .is_some()
+        },
+    );
+    let source = view.read_with(cx, |s, cx| {
+        s.agent
+            .bench
+            .read(cx)
+            .active_item_view(crate::features::agent_bench::ItemKind::Chat)
+            .unwrap()
+            .downcast::<crate::features::chat_session::UnifiedChatConversation>()
+            .ok()
+            .unwrap()
+    });
+    source.update_in(cx, |chat, window, cx| {
+        let controller = chat.controller();
+        controller.set_draft("Private question".into());
+        drop(
+            controller.add_files(vec![crate::agent::contract::protocol::StageFile {
+                name: "private.png".into(),
+                mime: "image/png".into(),
+                size: 3.,
+                bytes: Some(Arc::new(vec![2, 3, 4])),
+                ..Default::default()
+            }]),
+        );
+        assert_eq!(controller.inline_image_count(), 1);
+        chat.submit(window, cx);
+    });
+    wait_ui(
+        &view,
+        cx,
+        "new private session on the same computer",
+        &|cx| {
+            !comp.host.turns.lock().unwrap().is_empty()
+                && cx.debug_bounds("slack-private-hint").is_none()
+        },
+    );
+    assert_eq!(*comp.host.turn_images.lock().unwrap(), vec![1]);
+    let turns = comp.host.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].1, "Private question");
+    let sessions = comp.host.turn_sessions.lock().unwrap();
+    assert_ne!(sessions[0], "slack-completed");
+    source.read_with(cx, |chat, _| {
+        let old = chat.controller().snapshot();
+        assert_eq!(old.session_id.as_deref(), Some("slack-completed"));
+        assert!(old.draft.is_empty() && old.references.is_empty());
+    });
 }

@@ -250,11 +250,6 @@ impl CloudChats {
         self.drive(fx, cx);
     }
 
-    pub fn pick_who(&mut self, who: WhoCanAsk, cx: &mut Context<Self>) {
-        let fx = self.core.pick_who(who);
-        self.drive(fx, cx);
-    }
-
     pub fn bind(&mut self, cx: &mut Context<Self>) {
         let fx = self
             .core
@@ -431,6 +426,15 @@ impl ChatSessionIndex {
     /// Fetches `/projects/{project_id}/chat-apps/sessions` in the background.
     /// Silently ignores 403/404 or network failures (e.g. older Cloud deployments).
     pub fn refresh_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        self.refresh_origin(project_id, None, cx);
+    }
+
+    pub fn refresh_origin(
+        &mut self,
+        project_id: &str,
+        session: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((broker, binding)) = account::broker_and_binding(cx) else {
             return;
         };
@@ -445,9 +449,11 @@ impl ChatSessionIndex {
             binding,
             cancel: Default::default(),
         }));
-        let Some(job) = self.core.refresh_project(project_id, &key, client) else {
-            return;
+        let job = match session {
+            Some(sid) => self.core.refresh_session(project_id, sid, &key, client),
+            None => self.core.refresh_project(project_id, &key, client),
         };
+        let Some(job) = job else { return };
         let task = cx.background_spawn(async move { job.run() });
         cx.spawn(async move |this, cx| {
             let done = task.await;

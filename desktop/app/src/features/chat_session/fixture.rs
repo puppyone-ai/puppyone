@@ -1472,6 +1472,7 @@ impl UnifiedChatConversation {
         let flag_read = synced_flag.clone();
         let provider = Rc::new(move |_sid: &str, _cx: &gpui::App| {
             let sync = Some(ChatSyncState {
+                project_id: "project-a".into(),
                 platform_wire: "slack".into(),
                 app_name: "Slack".into(),
                 logo_asset: "integrations/slack.png",

@@ -21,6 +21,8 @@ type ToggleHandler = std::rc::Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Pure UI state describing a chat-linked session's thread sync status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatSyncState {
+    /// A private follow-up must use the source's computer, not the focused one.
+    pub project_id: String,
     pub platform_wire: String,
     pub app_name: String,
     pub logo_asset: &'static str,
@@ -34,7 +36,7 @@ pub struct ChatSyncState {
     pub can_approve_in_chat: bool,
 }
 
-/// Platform badge button inside the composer toolbar (`[Slack ●]` / `[Slack Off]`).
+/// Platform badge button for sources which support outbound sync.
 #[derive(IntoElement)]
 pub struct ChatSyncToggle {
     state: ChatSyncState,

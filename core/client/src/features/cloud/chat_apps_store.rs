@@ -141,8 +141,6 @@ pub struct AddFlow {
     pub channels: Option<SlackChannels>,
     /// Slack: the channel picked (its id).
     pub channel: Option<String>,
-    /// Slack: who may ask in the channel picked.
-    pub who: WhoCanAsk,
     /// Slack: this Cloud has no channel list; the invite line and the knock.
     pub legacy: bool,
     deadline_ms: i64,
@@ -163,7 +161,6 @@ impl AddFlow {
             reconnecting_chat: None,
             channels: None,
             channel: None,
-            who: WhoCanAsk::Members,
             legacy: false,
             deadline_ms: 0,
         }
@@ -1379,16 +1376,6 @@ impl CloudChatsCore {
         }
     }
 
-    pub fn pick_who(&mut self, who: WhoCanAsk) -> ChatsEffects {
-        if let Some(flow) = &mut self.flow {
-            flow.who = who;
-        }
-        ChatsEffects {
-            notify: true,
-            ..Default::default()
-        }
-    }
-
     pub fn bind(&mut self, locale: String) -> ChatsEffects {
         let (Some(scope), Some(flow)) = (&self.scope, &mut self.flow) else {
             return ChatsEffects::default();
@@ -1410,7 +1397,7 @@ impl CloudChatsCore {
                 project: scope.project.clone(),
                 connection,
                 channel,
-                who: flow.who,
+                who: WhoCanAsk::Members,
                 locale,
             }],
             notify: true,
@@ -1648,6 +1635,13 @@ impl CloudChatsCore {
         let Some(scope) = &self.scope else {
             return ChatsEffects::default();
         };
+        if self
+            .session_links
+            .get(session_id)
+            .is_some_and(|s| s.platform == Platform::Slack)
+        {
+            return ChatsEffects::default();
+        }
         let previous = self.session_links.get(session_id).map(|s| s.synced);
         let mut notify = false;
         if let Some(link) = self.session_links.get_mut(session_id) {
@@ -1679,6 +1673,12 @@ struct ProjectChatSessions {
 
 /// Blocking work requested by [`ChatSessionIndexCore`].
 pub enum IndexJob {
+    RefreshSession {
+        expected_key: String,
+        project_id: String,
+        session_id: String,
+        client: Client,
+    },
     RefreshProject {
         expected_key: String,
         project_id: String,
@@ -1696,6 +1696,17 @@ pub enum IndexJob {
 impl IndexJob {
     pub fn run(self) -> IndexDone {
         match self {
+            Self::RefreshSession {
+                expected_key,
+                project_id,
+                session_id,
+                client,
+            } => IndexDone::RefreshSession {
+                result: client.session_origin(&project_id, &session_id),
+                expected_key,
+                project_id,
+                session_id,
+            },
             Self::RefreshProject {
                 expected_key,
                 project_id,
@@ -1723,6 +1734,12 @@ impl IndexJob {
 
 /// Completed [`IndexJob`] handed back to [`ChatSessionIndexCore::finish`].
 pub enum IndexDone {
+    RefreshSession {
+        expected_key: String,
+        project_id: String,
+        session_id: String,
+        result: services::Result<ChatSessions>,
+    },
     RefreshProject {
         expected_key: String,
         project_id: String,
@@ -1800,7 +1817,7 @@ impl ChatSessionIndexCore {
     }
 
     pub fn store_project(&mut self, project_id: &str, data: ChatSessions) {
-        let entry = ProjectChatSessions {
+        let mut entry = ProjectChatSessions {
             can_manage: data.can_manage,
             sessions: data
                 .sessions
@@ -1813,6 +1830,20 @@ impl ChatSessionIndexCore {
                 .map(|r| (r.run_id.clone(), r))
                 .collect(),
         };
+        // A later, truncated project refresh must not erase an opened Slack
+        // conversation's attribution or turn it into an ordinary chat.
+        if let Some(previous) = self.projects.remove(project_id) {
+            for (id, link) in previous.sessions {
+                if link.platform == Platform::Slack {
+                    entry.sessions.entry(id).or_insert(link);
+                }
+            }
+            for (id, origin) in previous.runs {
+                if origin.platform == Platform::Slack {
+                    entry.runs.entry(id).or_insert(origin);
+                }
+            }
+        }
         self.projects.insert(project_id.to_owned(), entry);
     }
 
@@ -1825,6 +1856,26 @@ impl ChatSessionIndexCore {
     pub fn set_fixture_sessions(&mut self, project_id: &str, data: ChatSessions) {
         self.fixture_projects.insert(project_id.to_owned());
         self.store_project(project_id, data);
+    }
+
+    pub fn refresh_session(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        account_key: &str,
+        client: Client,
+    ) -> Option<IndexJob> {
+        #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return None;
+        }
+        self.sync_account(account_key);
+        Some(IndexJob::RefreshSession {
+            expected_key: account_key.to_owned(),
+            project_id: project_id.to_owned(),
+            session_id: session_id.to_owned(),
+            client,
+        })
     }
 
     pub fn refresh_project(
@@ -1855,11 +1906,11 @@ impl ChatSessionIndexCore {
         synced: bool,
         client: Option<Client>,
     ) -> (bool, Option<IndexJob>) {
-        let previous = self
-            .projects
-            .get(project_id)
-            .and_then(|p| p.sessions.get(session_id))
-            .map(|s| s.synced);
+        let link = self.session_link(project_id, session_id);
+        if link.is_some_and(|s| s.platform == Platform::Slack) {
+            return (false, None);
+        }
+        let previous = link.map(|s| s.synced);
         let mut notify = false;
         if let Some(link) = self
             .projects
@@ -1886,6 +1937,33 @@ impl ChatSessionIndexCore {
     /// Applies a completed [`IndexJob`]. Returns `true` if subscribers should be notified.
     pub fn finish(&mut self, done: IndexDone) -> bool {
         match done {
+            IndexDone::RefreshSession {
+                expected_key,
+                project_id,
+                session_id,
+                result,
+            } => {
+                if self.account_key.as_deref() != Some(expected_key.as_str()) {
+                    return false;
+                }
+                let Ok(data) = result else { return false };
+                let Some(link) = data
+                    .sessions
+                    .into_iter()
+                    .find(|s| s.session_id == session_id)
+                else {
+                    return false;
+                };
+                let entry = self.projects.entry(project_id).or_default();
+                entry.can_manage = data.can_manage;
+                for run in data.runs {
+                    if run.session_id == session_id && run.platform == link.platform {
+                        entry.runs.insert(run.run_id.clone(), run);
+                    }
+                }
+                entry.sessions.insert(session_id, link);
+                true
+            }
             IndexDone::RefreshProject {
                 expected_key,
                 project_id,
