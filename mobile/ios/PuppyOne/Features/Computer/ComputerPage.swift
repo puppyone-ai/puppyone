@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// A computer, opened from Home. At the top the computer and what it is doing; below, one of its views — its
-/// chats, its files or (a cloud computer's) screen — chosen by the tabs at the bottom, with the composer just above
-/// them, so a new chat starts right here. Back, or a swipe in from the left edge, goes Home; beside Back, how many
-/// chats wait on the other computers. The other computers stay out of the way: pull the page down, or tap the ⌄
-/// beside the name, and they show above it.
+/// A computer, opened from Home (v6, the look learnt from Codex). The bar: Back (Home) with the count of what waits
+/// elsewhere, this computer's name in the middle (tap, or pull the page down, to see the others), its settings. The
+/// page: its chats, its files or (a cloud computer's) screen, chosen by the icon tabs at the bottom. Above the tabs
+/// one box, doing what the tab is for: a new chat on Chats, search on Files, and on Screen a word to the Agent that
+/// is using it (the keyboard beside it types straight into the computer, full screen).
 struct ComputerPage: View {
     @Environment(AppStore.self) private var store
     let cid: String
@@ -12,13 +12,18 @@ struct ComputerPage: View {
     @State private var others = false
     /// A pull that showed them must let the page settle before another can.
     @State private var pullArmed = true
-    /// The name went up under the bar, so the bar says it.
-    @State private var pastHeader = false
     @State private var typing = false
+    /// A suggestion tapped on an empty computer, for the box.
+    @State private var prefill: String?
+    @State private var filesQuery = ""
+    @State private var instruction = ""
+    /// The Agent the last word from Screen went to ("Sent to Claude Code").
+    @State private var sentTo: String?
+    @State private var fullScreen = false
+    @FocusState private var boxFocus: Bool
 
     /// Where the page is scrolled, kept to what the page reacts to so scrolling doesn't redraw it.
     private struct Scroll: Equatable {
-        var pastHeader = false
         var pulled = false
         var settled = true
     }
@@ -33,13 +38,10 @@ struct ComputerPage: View {
                         ComputerSwitcher(current: cid) { pick($0) }
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    ComputerHeader(c: c, othersShown: others, canSwitch: canSwitch,
-                                   toggleOthers: { withAnimation(.snappy) { others.toggle() } },
-                                   openFace: { select(c.isCloud ? .screen : .files) })
                     switch tab {
-                    case .chats: ComputerChatList(c: c)
-                    case .files: ComputerFiles(c: c)
-                    case .screen: ComputerScreen(c: c)
+                    case .chats: ComputerChatList(c: c) { prefill = $0 }
+                    case .files: ComputerFiles(c: c, query: filesQuery)
+                    case .screen: ComputerScreen(c: c, sentTo: sentTo)
                     }
                 }
                 .padding(.bottom, 24)
@@ -48,9 +50,10 @@ struct ComputerPage: View {
             .id(tab)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
+            .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Scroll.self) { g in
                 let y = g.contentOffset.y + g.contentInsets.top
-                return Scroll(pastHeader: y > 64, pulled: y < -72, settled: y > -6)
+                return Scroll(pulled: y < -72, settled: y > -6)
             } action: { _, s in scrolled(s) }
             .background(PO.canvas)
             .safeAreaInset(edge: .bottom) { bottom(c, tabs: tabs, tab: tab) }
@@ -59,23 +62,60 @@ struct ComputerPage: View {
             .navigationTitle(c.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(c) }
+            .fullScreenCover(isPresented: $fullScreen) { FullScreenView(cid: cid) }
+            .task(id: sentTo) {
+                guard sentTo != nil else { return }
+                try? await Task.sleep(for: .seconds(4))
+                withAnimation { sentTo = nil }
+            }
         } else {
             ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
         }
     }
 
-    /// The composer, and under it the tabs (out of the keyboard's way while typing).
+    /// The box, and under it the tabs (out of the keyboard's way while typing).
     private func bottom(_ c: Computer, tabs: [ComputerTab], tab: ComputerTab) -> some View {
-        VStack(spacing: 6) {
-            ChatStarter(place: Place(cid: c.id, folder: c.folders.first), showPlace: false, editing: $typing) { id in
-                store.navigator.path.append(.chat(id))
-            }
-            if !typing && tabs.count > 1 {
+        let editing = typing || boxFocus
+        return VStack(spacing: 6) {
+            box(c, tab)
+            if !editing && tabs.count > 1 {
                 ComputerTabBar(tabs: tabs, selection: tab) { select($0) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: typing)
+        .animation(.snappy, value: editing)
+    }
+
+    /// What the box does on each tab.
+    @ViewBuilder
+    private func box(_ c: Computer, _ tab: ComputerTab) -> some View {
+        switch tab {
+        case .chats:
+            ChatStarter(place: Place(cid: c.id, folder: c.folders.first), showPlace: false, editing: $typing, prefill: $prefill) { id in
+                store.navigator.path.append(.chat(id))
+            }
+        case .files:
+            ComposerBar(text: $filesQuery, placeholder: String(localized: "Search \(store.navigator.filesPath[c.id]?.last ?? c.name)"),
+                        typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
+                        canSend: false, send: {}, sends: false) { EmptyView() }
+        case .screen:
+            ComposerBar(text: $instruction, placeholder: String(localized: "Tell \(c.name) what to do…"),
+                        typing: $boxFocus, identifier: "screen-box", leading: icon("sparkles", label: "Tell the Agent"),
+                        canSend: !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, send: { tell(c) },
+                        idle: AnyView(Button { fullScreen = true } label: {
+                            Image(systemName: "keyboard").font(.system(size: 18)).foregroundStyle(PO.ink)
+                        }
+                        .accessibilityLabel("Type on \(c.name)")
+                        .accessibilityIdentifier("screen-keyboard"))) { EmptyView() }
+        }
+    }
+
+    /// The box's plain leading icon; it only puts the cursor in the box.
+    private func icon(_ symbol: String, label: LocalizedStringKey) -> some View {
+        Button { boxFocus = true } label: {
+            Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(PO.ink)
+        }
+        .accessibilityLabel(label)
     }
 
     @ToolbarContentBuilder
@@ -90,12 +130,10 @@ struct ComputerPage: View {
                     .accessibilityHint("Goes to all your computers")
                     .accessibilityIdentifier("asks-elsewhere")
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         ToolbarItem(placement: .principal) {
-            Text(c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
-                .opacity(pastHeader ? 1 : 0)
-                .animation(.easeOut(duration: 0.15), value: pastHeader)
-                .accessibilityHidden(!pastHeader)
+            ComputerTitle(c: c, othersShown: others, canSwitch: canSwitch) { withAnimation(.snappy) { others.toggle() } }
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
@@ -103,6 +141,25 @@ struct ComputerPage: View {
                 .accessibilityLabel("Settings")
                 .accessibilityIdentifier("computer-settings")
         }
+    }
+
+    /// A word from the Screen tab goes to the Agent using this computer, so you can steer it while you watch; with
+    /// none on it, it starts a chat here (with the Agent this computer last used).
+    private func tell(_ c: Computer) {
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        instruction = ""
+        boxFocus = false
+        if let on = store.directory.chats(on: c.id).first(where: { $0.st == .working || $0.st == .approval }) {
+            store.send(on.id, text: text)
+            withAnimation(.snappy) { sentTo = on.agent.name }
+            return
+        }
+        let info = store.capabilities.personalAgents ? store.agentsInfo(for: c.id) : nil
+        let cli = info?.selectedCli.flatMap { sel in info?.clis.first { $0.id == sel } }
+        let id = store.newChat(on: c.id, folder: c.folders.first, agent: cli.map { AgentKind(agentId: $0.id) } ?? .puppy,
+                               model: cli?.selectedModel, effort: cli?.selectedEffort, text: text)
+        store.navigator.path.append(.chat(id))
     }
 
     /// The tab showing: the one last chosen for this computer, its chats otherwise.
@@ -118,6 +175,7 @@ struct ComputerPage: View {
 
     private func select(_ t: ComputerTab) {
         others = false
+        boxFocus = false
         store.navigator.computerTab[cid] = t
     }
 
@@ -130,9 +188,8 @@ struct ComputerPage: View {
         }
     }
 
-    /// The bar takes the name once the header has gone up; pulling down past the top shows the other computers.
+    /// Pulling down past the top shows the other computers.
     private func scrolled(_ s: Scroll) {
-        pastHeader = s.pastHeader
         if s.pulled && pullArmed && canSwitch && !others {
             pullArmed = false
             withAnimation(.snappy) { others = true }

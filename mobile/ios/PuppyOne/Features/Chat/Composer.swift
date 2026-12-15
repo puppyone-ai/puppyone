@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The chat's composer, one glass row: + on the left, what you type in the middle (it grows up to six lines), and
+/// The chat's composer, the box at the bottom: + on the left, what you type in the middle (it grows up to six lines), and
 /// on the right Send, or Stop while the Agent works and nothing is typed. While it works you can still type: what
 /// you send waits its turn.
 struct Composer: View {
@@ -43,7 +43,7 @@ struct Composer: View {
 
     private var attachmentButton: some View {
         Button(action: attach) {
-            Image(systemName: "plus").font(.system(size: 17, weight: .medium)).foregroundStyle(PO.ink)
+            Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(PO.ink)
         }
         .accessibilityLabel("Attach")
     }
@@ -66,8 +66,9 @@ struct Composer: View {
     }
 }
 
-/// Starting a chat and replying use the same glass, text metrics and action slots.
-/// Only the leading action (Agent, attachment or none) and the content above the row differ.
+/// The one box at the bottom (v6): a quiet pill with a 1 pt edge. Starting a chat, replying, searching files and
+/// telling the Agent on a screen what to do all use it; only the leading action, the trailing one and the content
+/// above the row differ. Its icons have no fill; Send turns into an ink circle once there is something to send.
 struct ComposerBar<Leading: View, Header: View>: View {
     @Binding var text: String
     var placeholder: String
@@ -77,55 +78,71 @@ struct ComposerBar<Leading: View, Header: View>: View {
     var canSend: Bool
     var send: () -> Void
     var stop: (() -> Void)? = nil
+    /// No Send button (a search box filters as you type).
+    var sends = true
+    /// Shown instead of Send while the box is empty (Screen: the keyboard, to type into the computer).
+    var idle: AnyView?
     @ViewBuilder var header: Header
-    // The vertical callout TextField occupies 21 pt for one line at the default text size.
-    @ScaledMetric(relativeTo: .callout) private var lineHeight: CGFloat = 21
+    // The vertical body TextField occupies 22 pt for one line at the default text size.
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
 
     var body: some View {
         let rowHeight = max(44, lineHeight)
         VStack(alignment: .leading, spacing: 6) {
             header
             // Bottom-align the controls with the final line as the editor grows upward.
-            HStack(alignment: .bottom, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 2) {
                 if let leading {
                     leading.buttonStyle(ComposerButtonStyle()).frame(minHeight: rowHeight)
                 }
-                TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(PO.subtle), axis: .vertical)
-                    .font(.callout)
+                field
+                    .font(PO.text)
                     .foregroundStyle(PO.ink)
-                    .lineLimit(1...6)
                     .focused(typing)
                     .accessibilityIdentifier(identifier)
-                    .padding(.leading, leading == nil ? 12 : 0)
+                    .padding(.leading, leading == nil ? 13 : 0)
+                    .padding(.trailing, sends ? 0 : 13)
                     .padding(.vertical, (rowHeight - lineHeight) / 2)
                     .frame(minHeight: rowHeight)
-                Group {
-                    if let stop {
-                        StopCircle(action: stop)
-                    } else {
-                        SendCircle(enabled: canSend, action: send)
-                    }
+                if let stop {
+                    StopCircle(action: stop).frame(minHeight: rowHeight)
+                } else if let idle, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    idle.buttonStyle(ComposerButtonStyle()).frame(minHeight: rowHeight)
+                } else if sends {
+                    SendCircle(enabled: canSend, action: send).frame(minHeight: rowHeight)
                 }
-                .frame(minHeight: rowHeight)
             }
         }
-        .padding(4)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
-        .padding(.horizontal, 12)
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 25, style: .continuous).fill(PO.surface))
+        .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+        .padding(.horizontal, 18)
         .padding(.bottom, 4)
+    }
+
+    /// What you write grows up to six lines; a search is one line, and Return searches and puts the keyboard away.
+    @ViewBuilder private var field: some View {
+        let prompt = Text(placeholder).foregroundStyle(PO.subtle)
+        if sends {
+            TextField(placeholder, text: $text, prompt: prompt, axis: .vertical).lineLimit(1...6)
+        } else {
+            TextField(placeholder, text: $text, prompt: prompt)
+                .submitLabel(.search)
+                .onSubmit { typing.wrappedValue = false }
+        }
     }
 }
 
-/// A 36 pt visible circle inside a 44 pt hit target. With the bar's 4 pt padding this
-/// leaves 8 pt to the glass edge and 10 pt between the visible circle and the text.
-private struct ComposerButtonStyle: ButtonStyle {
-    var fill: Color = PO.control
+/// A button in the box: a 44 pt target; `fill` draws a 34 pt circle behind its glyph (Send, Stop), none for the
+/// leading icon (+, the search glass, the sparkles).
+struct ComposerButtonStyle: ButtonStyle {
+    var fill: Color = .clear
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(width: 36, height: 36)
+            .frame(width: 34, height: 34)
             .background(Circle().fill(fill))
-            .opacity(configuration.isPressed ? 0.65 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
@@ -138,10 +155,10 @@ struct SendCircle: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(enabled ? PO.canvas : PO.muted)
+            Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(enabled ? PO.canvas : PO.subtle)
         }
-        .buttonStyle(ComposerButtonStyle(fill: enabled ? PO.ink : PO.control))
+        .buttonStyle(ComposerButtonStyle(fill: enabled ? PO.ink : PO.surface2))
         .disabled(!enabled)
         .sensoryFeedback(.impact(weight: .light), trigger: enabled) { was, now in !was && now }
         .accessibilityLabel("Send")

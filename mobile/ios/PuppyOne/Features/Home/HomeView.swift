@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Home: whatever waits for you on top, each answerable here, then all your computers in one grid (cloud and your
-/// own together), each saying what it is doing. Tap one to go into it (`ComputerPage`); Back comes here.
+/// Home (v6, the look learnt from Codex): a greeting that says what needs you, the asks as a stacked card with
+/// Allow right on it, then all your computers (cloud and your own) in one rounded group, a line each. The box at the
+/// bottom searches. Your avatar (Settings) top left, a new chat top right. Tap a computer to go into it
+/// (`ComputerPage`); Back comes here.
 struct HomeView: View {
     @Environment(AppStore.self) private var store
     @State private var query = ""
+    @FocusState private var searching: Bool
 
     var body: some View {
         #if DEBUG
@@ -13,18 +16,22 @@ struct HomeView: View {
         Group {
             if !query.isEmpty {
                 List { SearchResults(query: query) }.listStyle(.insetGrouped).scrollContentBackground(.hidden)
-            } else if store.directory.computers.isEmpty {
-                ScrollView { EmptyHome() }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        OfflineNote()
-                        AsksSection()
-                        SectionLabel(title: "Computers")
-                        grid.opacity(store.account?.state == .offline ? 0.6 : 1)
+                        Greeting()
+                        if store.directory.computers.isEmpty {
+                            EmptyHome()
+                        } else {
+                            AsksStack()
+                            Text("Computers").font(PO.note.weight(.medium)).foregroundStyle(PO.subtle)
+                                .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 8)
+                            ComputersGroup().opacity(store.account?.state == .offline ? 0.55 : 1)
+                        }
                     }
                     .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .scrollIndicators(.hidden)
@@ -32,87 +39,102 @@ struct HomeView: View {
         .refreshable { store.reload() }
         .navigationTitle("Computers")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search")
+        .safeAreaInset(edge: .bottom) {
+            ComposerBar(text: $query, placeholder: String(localized: "Search chats and computers"), typing: $searching,
+                        identifier: "home-search", leading: Button { searching = true } label: {
+                            Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(PO.ink)
+                        }.accessibilityLabel("Search"),
+                        canSend: false, send: {}, sends: false) { EmptyView() }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { store.navigator.path.append(.settings) } label: { Avatar(name: store.user.name, size: 34) }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { store.navigator.path.append(.settings) } label: { Avatar(name: store.user.name, size: 30) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Settings")
+                    .accessibilityIdentifier("home-settings")
             }
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.fixed, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
+            // The greeting says where you are; the bar keeps only its two buttons.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { store.navigator.showNewChat = true } label: { Image(systemName: "square.and.pencil") }
                     .accessibilityLabel("New chat")
+                    .accessibilityIdentifier("home-new-chat")
             }
         }
     }
-
-    private var grid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
-        let hasOwn = store.directory.computers.contains { !$0.isCloud }
-        return LazyVGrid(columns: columns, spacing: 4) {
-            ForEach(store.directory.computers) { ComputerTile(c: $0) }
-            if store.capabilities.createComputer { AddTile(title: "New", route: .newComputer) }
-            if !hasOwn { AddTile(title: "Add Yours", route: .useOwnComputer) }
-        }
-        .padding(.horizontal, 12)
-    }
 }
 
-/// A quiet label over a part of Home.
-private struct SectionLabel: View {
-    var title: LocalizedStringKey
-    var body: some View {
-        Text(title).font(PO.text).foregroundStyle(PO.muted)
-            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
-    }
-}
-
-/// Without a connection Home shows the computers as they were, and says when that was.
-private struct OfflineNote: View {
+/// Two lines: hello in ink, then in grey what needs you (or what's going on, or that this is how they were).
+private struct Greeting: View {
     @Environment(AppStore.self) private var store
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(hello).foregroundStyle(PO.ink)
+            Text(news).foregroundStyle(PO.subtle)
+        }
+        .font(PO.hero)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24).padding(.top, 14)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var hello: String {
+        let name = store.user.name
+        let h = Calendar.current.component(.hour, from: .now)
+        if store.directory.computers.isEmpty && store.loadState == .ready {
+            return name.isEmpty ? String(localized: "Welcome") : String(localized: "Welcome, \(name)")
+        }
+        let part = h >= 5 && h < 12 ? String(localized: "Good morning") : h >= 12 && h < 18 ? String(localized: "Good afternoon") : String(localized: "Good evening")
+        return name.isEmpty ? part : "\(part), \(name)"
+    }
+
+    private var news: String {
+        let computers = store.directory.computers
         if store.account?.state == .offline {
-            HStack(spacing: 10) {
-                Image(systemName: "wifi.slash").font(.system(size: 15))
-                if let at = store.directory.syncedAt {
-                    Text("No connection. This is how they were at \(at.formatted(date: .omitted, time: .shortened)).")
-                } else {
-                    Text("No connection.")
-                }
-            }
-            .font(PO.text).foregroundStyle(PO.muted)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.control))
-            .padding(.horizontal, 16).padding(.top, 6)
+            return store.directory.syncedAt.map { String(localized: "No connection. As they were at \($0.formatted(date: .omitted, time: .shortened)).") }
+                ?? String(localized: "No connection.")
         }
+        if case .failed = store.loadState { return String(localized: "Couldn’t load your computers.") }
+        if store.loadState != .ready { return String(localized: "Getting your computers…") }
+        if computers.isEmpty { return String(localized: "Where should your Agents work?") }
+        let asks = store.asks.count
+        if asks > 0 { return asks == 1 ? String(localized: "1 thing needs you.") : String(localized: "\(asks) things need you.") }
+        let working = store.directory.allChats.filter { $0.st == .working }.count
+        if working > 0 { return working == 1 ? String(localized: "1 Agent is working.") : String(localized: "\(working) Agents are working.") }
+        return computers.count == 1 ? String(localized: "Your Agents are on 1 computer.") : String(localized: "Your Agents are on \(computers.count) computers.")
     }
 }
 
-/// Every chat waiting for you, newest first. Nothing waits: no room taken.
-private struct AsksSection: View {
+/// What waits for you: the newest as a card with Allow on it, the others peeking under it; tap them to see all.
+private struct AsksStack: View {
     @Environment(AppStore.self) private var store
+    @State private var all = false
+
     var body: some View {
         let asks = store.asks
         if !asks.isEmpty {
-            HStack(spacing: 6) {
-                WaitingDot(size: 7)
-                Text("Needs you · \(asks.count)")
+            VStack(spacing: 10) {
+                if all || asks.count == 1 {
+                    ForEach(asks, id: \.id) { ask in StackedCard { AskCard(chat: ask) } }
+                } else {
+                    StackedCard(depth: min(asks.count - 1, 2)) { AskCard(chat: asks[0]) }
+                    Button { withAnimation(.snappy) { all = true } } label: {
+                        Text(asks.count == 2 ? "1 more" : "\(asks.count - 1) more").font(PO.note.weight(.medium)).foregroundStyle(PO.muted)
+                            .frame(minHeight: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("asks-more")
+                }
             }
-            .font(PO.text).foregroundStyle(PO.muted)
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 2)
-            VStack(spacing: 0) {
-                ForEach(asks, id: \.id) { AskRow(chat: $0) }
-            }
+            .padding(.horizontal, 16).padding(.top, 18)
         }
     }
 }
 
 /// One ask: who and what (the chat opens on tap), where and the command, and Allow right here when this phone can
 /// decide it (bound to the request shown, so a newer one is never allowed by mistake). Otherwise Review.
-private struct AskRow: View {
+private struct AskCard: View {
     @Environment(AppStore.self) private var store
     var chat: ChatModel
 
@@ -121,12 +143,14 @@ private struct AskRow: View {
         let command = chat.turns.last?.ask?.cmd
         HStack(spacing: 12) {
             NavigationLink(value: Route.chat(chat.id)) {
-                HStack(spacing: 12) {
-                    AgentMark(kind: chat.agent, size: 22)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(chat.t).font(PO.text).foregroundStyle(PO.ink).lineLimit(1)
+                HStack(spacing: 14) {
+                    AgentMark(kind: chat.agent, size: 24)
+                        .frame(width: 46, height: 46)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(chat.t).font(PO.text.weight(.bold)).foregroundStyle(PO.ink).lineLimit(1)
                         HStack(spacing: 0) {
-                            Text(command == nil ? computer : "\(computer) · ").font(PO.text).foregroundStyle(PO.subtle)
+                            Text(command == nil ? computer : "\(computer) · ").font(PO.note).foregroundStyle(PO.muted)
                                 .lineLimit(1).layoutPriority(1)
                             if let command {
                                 Text(command).font(PO.mono).foregroundStyle(PO.muted).lineLimit(1)
@@ -141,8 +165,8 @@ private struct AskRow: View {
             .accessibilityIdentifier("ask-\(chat.id)")
             if store.canDecide(chat.id), let request = chat.approvalId {
                 Button { store.decide(chat.id, .once, requestId: request) } label: {
-                    Text("Allow").font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.canvas)
-                        .padding(.horizontal, 16).frame(height: 40)
+                    Text("Allow").font(PO.note.weight(.semibold)).foregroundStyle(PO.canvas)
+                        .padding(.horizontal, 16).frame(height: 36)
                         .background(Capsule().fill(PO.ink))
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -150,17 +174,42 @@ private struct AskRow: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("allow-\(chat.id)")
             } else {
-                Text("Review").font(PO.label).foregroundStyle(PO.muted)
+                Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(Capsule().fill(PO.surface2))
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 64)
-        .padding(.horizontal, 8)
     }
 }
 
-/// One computer on Home: the object itself, its name, and one short line.
-private struct ComputerTile: View {
+/// Every computer in one rounded group, a line each: the computer, its name, what it is doing.
+private struct ComputersGroup: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let computers = store.directory.computers
+        VStack(spacing: 0) {
+            ForEach(Array(computers.enumerated()), id: \.element.id) { i, c in
+                if i > 0 { Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64) }
+                ComputerLine(c: c)
+            }
+            if store.capabilities.createComputer {
+                Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64)
+                AddLine(title: "New cloud computer", route: .newComputer, id: "home-new")
+            }
+            if !computers.contains(where: { !$0.isCloud }) {
+                Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64)
+                AddLine(title: "Use your own computer", route: .useOwnComputer, id: "home-own")
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(PO.surface))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct ComputerLine: View {
     @Environment(AppStore.self) private var store
     var c: Computer
 
@@ -169,17 +218,20 @@ private struct ComputerTile: View {
         let _ = RenderCount.tick("ComputerTile")
         #endif
         Button { store.navigator.openComputer(c.id) } label: {
-            VStack(spacing: 2) {
-                BigComputer(c, size: 76)
-                Text(c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
-                    .padding(.top, 4)
-                PresenceLine(p: store.directory.presence[c.id] ?? .empty, short: true).font(PO.text)
+            HStack(spacing: 14) {
+                BigComputer(c, size: 34, badge: false)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(c.name).font(PO.text.weight(.semibold)).foregroundStyle(PO.ink).lineLimit(1)
+                    PresenceLine(p: store.directory.presence[c.id] ?? .empty, short: true).font(PO.note)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(PO.subtle)
             }
-            .padding(.top, 8).padding(.bottom, 10).padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TileStyle())
+        .buttonStyle(PressRowStyle())
         .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
             Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
@@ -191,25 +243,73 @@ private struct ComputerTile: View {
     }
 }
 
-/// The free place after the computers: a new cloud computer, or your own.
-private struct AddTile: View {
+/// The last lines of the group: a new cloud computer, or your own.
+private struct AddLine: View {
     @Environment(AppStore.self) private var store
     var title: LocalizedStringKey
     var route: Route
+    var id: String
 
     var body: some View {
         Button { store.navigator.path.append(route) } label: {
-            VStack(spacing: 2) {
-                NewComputerSlot(size: 76)
-                Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(PO.muted).padding(.top, 4)
-                Text(" ").font(PO.text)
+            HStack(spacing: 14) {
+                NewComputerSlot(size: 34)
+                Text(title).font(PO.text).foregroundStyle(PO.muted)
+                Spacer(minLength: 8)
             }
-            .padding(.top, 8).padding(.bottom, 10).padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TileStyle())
+        .buttonStyle(PressRowStyle())
         .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// No computers yet (the greeting asks where your Agents should work): two cards, a cloud computer or your own;
+/// while they load, a ring; if they couldn't load, why and Try Again.
+private struct EmptyHome: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        if case .failed(let message) = store.loadState {
+            Notice(title: nil, text: message, retry: { store.reload() })
+        } else if store.loadState != .ready {
+            Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 120)
+        } else {
+            VStack(spacing: 12) {
+                if store.capabilities.createComputer {
+                    choice(symbol: nil, title: "A cloud computer", note: "Keeps working while your phone is locked", go: "Get", route: .newComputer)
+                }
+                choice(symbol: "laptopcomputer", title: "Your own computer", note: "Open PuppyOne on your Mac or PC", go: nil, route: .useOwnComputer)
+            }
+            .padding(.horizontal, 16).padding(.top, 22)
+        }
+    }
+
+    private func choice(symbol: String?, title: LocalizedStringKey, note: LocalizedStringKey, go: LocalizedStringKey?, route: Route) -> some View {
+        Button { store.navigator.path.append(route) } label: {
+            StackedCard {
+                HStack(spacing: 14) {
+                    Group {
+                        if let symbol { Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(PO.ink) } else { NewComputerSlot(size: 30) }
+                    }
+                    .frame(width: 46, height: 46)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(PO.text.weight(.bold)).foregroundStyle(PO.ink)
+                        Text(note).font(PO.note).foregroundStyle(PO.muted)
+                    }
+                    Spacer(minLength: 0)
+                    if let go {
+                        Text(go).font(PO.note.weight(.semibold)).foregroundStyle(PO.canvas)
+                            .padding(.horizontal, 16).frame(height: 36).background(Capsule().fill(PO.ink))
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -220,32 +320,5 @@ struct TileStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PO.press).opacity(configuration.isPressed ? 1 : 0))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
-    }
-}
-
-/// No computers yet: say so and offer one; while they load, a ring; if they couldn't load, why and Try Again.
-private struct EmptyHome: View {
-    @Environment(AppStore.self) private var store
-    var body: some View {
-        if case .failed(let message) = store.loadState {
-            Notice(title: "Couldn’t load your computers", text: message, retry: { store.reload() })
-        } else if store.loadState != .ready {
-            Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 220)
-        } else {
-            VStack(spacing: 0) {
-                NewComputerSlot(size: 104)
-                Text("No computers yet").font(PO.title).foregroundStyle(PO.ink).padding(.top, 18)
-                Text("A cloud computer keeps working while your phone sleeps.").font(PO.text).foregroundStyle(PO.subtle)
-                    .multilineTextAlignment(.center).padding(.top, 4)
-                if store.capabilities.createComputer {
-                    Button("Get a Cloud Computer") { store.navigator.path.append(.newComputer) }
-                        .buttonStyle(InkButtonStyle()).padding(.top, 24)
-                }
-                Button("Use Your Own Computer") { store.navigator.path.append(.useOwnComputer) }
-                    .buttonStyle(QuietButtonStyle()).padding(.top, 12)
-            }
-            .padding(.horizontal, 40).padding(.top, 140)
-            .frame(maxWidth: .infinity)
-        }
     }
 }

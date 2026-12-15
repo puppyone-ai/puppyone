@@ -1,7 +1,8 @@
 import SwiftUI
 
-// The parts of a computer's page: its header (the computer, its name with ⌄, what it is doing), the other
-// computers that show above it, the tabs at the bottom, the count of what waits elsewhere, and its chats.
+// The parts of a computer's page (v6): the title (the computer and its name with ⌄, tap to see the others), the
+// other computers that show above the page, the icon tabs at the bottom, the count of what waits elsewhere, its
+// chats (two lines each), and what an empty computer says.
 
 extension ComputerTab {
     var symbol: String {
@@ -24,49 +25,41 @@ extension ComputerTab {
     static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.chats, .files] }
 }
 
-/// The computer, its name and what it is doing. The computer opens its screen (its files, on your own computer);
-/// the name, with a ⌄ after it, shows the other computers above the page.
-struct ComputerHeader: View {
+/// The title: this computer, its name with ⌄ (tap: the other computers above the page) and, when it is asleep,
+/// offline or starting, that in grey under it.
+struct ComputerTitle: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     var othersShown: Bool
     var canSwitch: Bool
-    var toggleOthers: () -> Void
-    var openFace: () -> Void
+    var toggle: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button(action: openFace) { BigComputer(c, size: 56) }
-                .buttonStyle(.plain)
-                .accessibilityLabel(c.isCloud ? "\(c.name)’s screen" : "\(c.name)’s files")
-            VStack(alignment: .leading, spacing: 1) {
-                Button(action: toggleOthers) {
-                    HStack(spacing: 6) {
-                        Text(c.name).font(PO.title).foregroundStyle(PO.ink).lineLimit(1).minimumScaleFactor(0.8)
-                        if canSwitch {
-                            Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(PO.subtle)
-                                .rotationEffect(.degrees(othersShown ? 180 : 0))
-                        }
+        let p = store.directory.presence[c.id] ?? .empty
+        let quiet = [.asleep, .off, .boot].contains(p.tone)
+        Button(action: toggle) {
+            VStack(spacing: 0) {
+                HStack(spacing: 7) {
+                    BigComputer(c, size: 22, face: .plain, badge: false)
+                    Text(c.name).font(PO.headline).foregroundStyle(PO.ink).lineLimit(1)
+                    if canSwitch {
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(PO.subtle)
+                            .rotationEffect(.degrees(othersShown ? 180 : 0))
                     }
-                    // A 44 pt target that keeps the line its own height.
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .padding(.vertical, -9)
-                .disabled(!canSwitch)
-                .accessibilityLabel(c.name)
-                .accessibilityHint(canSwitch ? String(localized: "Shows your other computers") : "")
-                .accessibilityIdentifier("computer-switch")
-                if let p = store.directory.presence[c.id], !p.text.isEmpty {
-                    PresenceLine(p: p).font(PO.text)
+                if quiet {
+                    Text(p.short).font(.caption).foregroundStyle(PO.subtle).lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .buttonStyle(.plain)
+        .disabled(!canSwitch)
+        .accessibilityLabel(c.name)
+        .accessibilityValue(quiet ? p.short : "")
+        .accessibilityHint(canSwitch ? String(localized: "Shows your other computers") : "")
+        .accessibilityIdentifier("computer-switch")
     }
 }
 
@@ -110,8 +103,9 @@ struct ComputerSwitcher: View {
             }
             .padding(.horizontal, 4)
             .frame(width: 80, height: 88)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(here ? PO.control : .clear))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(here ? PO.surface : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(here ? PO.edge : .clear, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .id(c.id)
@@ -136,37 +130,33 @@ struct ComputerSwitcher: View {
     }
 }
 
-/// The computer's views as tabs at the bottom, in floating glass: icon over name, the one showing in a light fill.
+/// The computer's views as tabs at the bottom (v6): icons only, the one showing in a small pill; no bar around them.
 struct ComputerTabBar: View {
     var tabs: [ComputerTab]
     var selection: ComputerTab
     var select: (ComputerTab) -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 24) {
             ForEach(tabs, id: \.self) { t in
                 let on = t == selection
                 Button { select(t) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: t.symbol).font(.system(size: 19, weight: on ? .semibold : .regular)).frame(height: 24)
-                        Text(t.title).font(.system(size: 11, weight: on ? .semibold : .medium))
-                    }
-                    .foregroundStyle(on ? PO.ink : PO.muted)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Capsule().fill(on ? PO.control : .clear))
-                    .contentShape(Capsule())
+                    Image(systemName: t.symbol).font(.system(size: 19, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? PO.ink : PO.subtle)
+                        .frame(width: 64, height: 32)
+                        .background(Capsule().fill(on ? PO.selected : .clear))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t.title)
                 .accessibilityIdentifier("tab-\(t.rawValue)")
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer()
+                .accessibilityShowsLargeContentViewer { Label(t.title, systemImage: t.symbol) }
             }
         }
-        .padding(4)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
     }
 }
 
@@ -175,30 +165,23 @@ struct AsksBadge: View {
     var count: Int
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(PO.amber).frame(width: 7, height: 7)
-            Text("\(count)").font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(PO.ink)
-        }
-        .padding(.horizontal, 2)
+        Text("\(count)").font(.system(size: 13, weight: .bold)).monospacedDigit().foregroundStyle(.white)
+            .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+            .background(Capsule().fill(PO.amber))
     }
 }
 
-/// A computer's chats, flat, as desktop's sidebar lists them: no card, no lines between them.
+/// A computer's chats, flat: two lines each (the title; who and when, or what it is doing), no lines between them.
+/// None yet: a greeting and things to try.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
+    var suggest: (String) -> Void
 
     var body: some View {
         let chats = store.directory.chats(on: c.id)
         if chats.isEmpty {
-            VStack(spacing: 2) {
-                Text("No chats on \(c.name) yet").foregroundStyle(PO.ink)
-                Text("Type below to start one.").foregroundStyle(PO.subtle)
-            }
-            .font(PO.text)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 32).padding(.top, 64)
+            ComputerGreeting(c: c, suggest: suggest)
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(chats, id: \.id) { ch in
@@ -214,13 +197,13 @@ struct ComputerChatList: View {
                     }
                 }
             }
-            .padding(.top, 20)
+            .padding(.top, 6)
         }
     }
 }
 
-/// A chat on a computer's page, on one line: who works on it, its title (bold while it waits for you), and on
-/// the right when it last moved, or a ring while it works, an amber dot when it waits for you.
+/// A chat on a computer's page: who works on it; its title (bold while it waits for you); under it, the Agent and
+/// when it last moved, "working", or in amber "needs you"; on the right a ring while it works, Review when it asks.
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -230,21 +213,111 @@ private struct ComputerChatRow: View {
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
         HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
-            Text(chat.t).foregroundStyle(dim ? PO.muted : PO.ink).fontWeight(chat.st == .approval ? .semibold : .regular)
-                .lineLimit(1)
+            AgentMark(kind: chat.agent, size: 22).opacity(dim ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chat.t).font(PO.text).fontWeight(chat.st == .approval ? .semibold : .regular)
+                    .foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
+                HStack(spacing: 6) {
+                    if chat.st == .approval { WaitingDot(size: 6) }
+                    Text(second).lineLimit(1)
+                }
+                .font(PO.note)
+                .foregroundStyle(chat.st == .approval ? PO.amber : PO.subtle)
+            }
             Spacer(minLength: 8)
             switch chat.st {
             case .working: Ring().frame(width: 16)
-            case .approval: WaitingDot().frame(width: 16)
-            case .queued: Text("Waiting").foregroundStyle(PO.subtle)
-            default: Text(chat.tm).foregroundStyle(PO.subtle).monospacedDigit()
+            case .approval:
+                Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(Capsule().fill(PO.surface2))
+            default: EmptyView()
             }
         }
-        .font(PO.text)
         .padding(.horizontal, 12)
-        .frame(minHeight: 48)
+        .frame(minHeight: 62)
         .contentShape(Rectangle())
+    }
+
+    private var second: String {
+        switch chat.st {
+        case .working: String(localized: "\(chat.agent.name) · working")
+        case .approval: String(localized: "\(chat.agent.name) · needs you")
+        case .queued: String(localized: "\(chat.agent.name) · waiting")
+        default: chat.tm.isEmpty ? chat.agent.name : "\(chat.agent.name) · \(chat.tm)"
+        }
+    }
+}
+
+/// A computer without chats: the computer, a line in ink and one in grey, then things to try (Codex's stacked card;
+/// tap puts it in the box, swipe for the next).
+struct ComputerGreeting: View {
+    var c: Computer
+    var suggest: (String) -> Void
+    @State private var turn = 0
+
+    static let tries = [String(localized: "Make a one-page site about my project"),
+                        String(localized: "Tidy up a folder of downloads"),
+                        String(localized: "Write a script that runs every night")]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            BigComputer(c, size: 68).padding(.bottom, 18)
+            Text("\(c.name) is ready").foregroundStyle(PO.ink)
+            Text("What should it work on?").foregroundStyle(PO.subtle)
+            StackedCard(depth: Self.tries.count - 1) {
+                HStack(spacing: 14) {
+                    Image(systemName: "sparkles").font(.system(size: 19)).foregroundStyle(PO.ink)
+                        .frame(width: 46, height: 46)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.tries[turn % Self.tries.count]).font(PO.text.weight(.bold)).foregroundStyle(PO.ink).lineLimit(1)
+                        Text("Tap to put it in the box").font(PO.note).foregroundStyle(PO.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.top, 26)
+            .contentShape(Rectangle())
+            .onTapGesture { suggest(Self.tries[turn % Self.tries.count]) }
+            .gesture(DragGesture(minimumDistance: 20).onEnded { g in
+                if abs(g.translation.width) > 40 { withAnimation(.snappy) { turn += g.translation.width < 0 ? 1 : Self.tries.count - 1 } }
+            })
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Next") { turn += 1 }
+            .accessibilityIdentifier("try")
+        }
+        .font(PO.hero)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 16)
+        .padding(.top, 90)
+    }
+}
+
+/// Codex's card: a panel with a 1 pt edge; with `depth`, the next ones peek out under it.
+struct StackedCard<Content: View>: View {
+    var depth = 0
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(minHeight: 76)
+            .background(panel(0))
+            .background(alignment: .bottom) {
+                ZStack(alignment: .bottom) {
+                    if depth > 1 { panel(2).padding(.horizontal, 20).frame(height: 30).offset(y: 15) }
+                    if depth > 0 { panel(1).padding(.horizontal, 10).frame(height: 30).offset(y: 8) }
+                }
+            }
+            .padding(.bottom, depth > 1 ? 15 : depth > 0 ? 8 : 0)
+    }
+
+    private func panel(_ level: Int) -> some View {
+        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(PO.surface)
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+            .brightness(level == 0 ? 0 : level == 1 ? -0.04 : -0.08)
     }
 }
 

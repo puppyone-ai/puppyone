@@ -61,7 +61,7 @@ struct DiffView: View {
             Button { showInFiles() } label: {
                 Label("Show in Files", systemImage: "folder").font(PO.label)
             }
-            .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
+            .buttonStyle(QuietButtonStyle(height: 50, wide: true))
             .padding(.horizontal, 20).padding(.bottom, 8)
         }
         .navigationTitle(name)

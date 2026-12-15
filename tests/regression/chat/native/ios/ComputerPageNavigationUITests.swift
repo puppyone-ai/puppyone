@@ -1,8 +1,9 @@
 import XCTest
 
-/// Home, then a computer: its chats, files and screen as tabs at the bottom with the composer above them. Back,
-/// or a swipe in from the left edge, goes Home; the other computers show above the page when you pull it down or
-/// tap the ⌄ beside the name, and switching keeps the page one step from Home.
+/// Home, then a computer: its chats, files and screen as icon tabs at the bottom with one box above them that does
+/// what the tab is for (a new chat, search, a word to the Agent on the screen). Back, or a swipe in from the left
+/// edge, goes Home; the other computers show above the page when you pull it down or tap the name in the bar, and
+/// switching keeps the page one step from Home.
 @MainActor
 final class ComputerPageNavigationUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -32,31 +33,36 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 5), "A swipe in from the left edge did not go Home")
 
         openComputer("todo", named: "To-Do-List")
-        let back = app.navigationBars["To-Do-List"].buttons.matching(
-            NSPredicate(format: "label IN %@", ["Computers", "Back"])).firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the computer's page")
-        back.tap()
+        goBack(from: "To-Do-List")
         XCTAssertTrue(home.waitForExistence(timeout: 5), "Back did not go Home")
     }
 
-    func testTheTabsShowChatsFilesAndScreenUnderTheComposer() {
+    func testTheBoxDoesWhatEachTabIsFor() {
         openComputer("todo", named: "To-Do-List")
-        let composer = app.descendants(matching: .any)["starter-composer"]
+        let any = app.descendants(matching: .any)
         XCTAssertTrue(app.buttons["tab-Chats"].isSelected, "A computer does not open on its chats")
         XCTAssertTrue(app.buttons["chat-c1"].exists, "No chats on the Chats tab")
-        XCTAssertTrue(composer.exists, "No composer on Chats")
+        XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
         attach("chats")
 
         app.buttons["tab-Files"].tap()
         XCTAssertTrue(app.buttons["computer-history"].waitForExistence(timeout: 5), "No History at the top of Files")
         XCTAssertTrue(app.buttons["tab-Files"].isSelected)
-        XCTAssertTrue(composer.exists, "No composer on Files")
-        XCTAssertLessThan(composer.frame.maxY, app.buttons["tab-Files"].frame.minY, "The composer is not above the tabs")
-        attach("files")
+        let search = any["files-search"]
+        XCTAssertTrue(search.exists, "The box on Files does not search")
+        XCTAssertFalse(any["starter-composer"].exists, "Files still has the new-chat box")
+        XCTAssertLessThan(search.frame.maxY, app.buttons["tab-Files"].frame.minY, "The box is not above the tabs")
+        search.tap()
+        search.typeText(".md")
+        XCTAssertTrue(any["files-found"].waitForExistence(timeout: 3), "Searching did not narrow the folder")
+        XCTAssertFalse(app.buttons["Archived"].exists, "A folder that doesn't match is still listed")
+        attach("files, searching")
+        app.typeText("\n")
 
         app.buttons["tab-Screen"].tap()
         XCTAssertTrue(app.buttons["Take Over"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
-        XCTAssertTrue(composer.exists, "No composer on Screen")
+        XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
+        XCTAssertTrue(app.buttons["screen-keyboard"].exists, "No keyboard beside the box on Screen")
         attach("screen")
 
         // Your own computer: its chats and files; phones see cloud computers' screens only.
@@ -64,6 +70,20 @@ final class ComputerPageNavigationUITests: XCTestCase {
         openComputer("mac", named: "ThinkPad")
         XCTAssertTrue(app.buttons["tab-Files"].exists)
         XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
+    }
+
+    /// On Screen, the box's words go to the Agent using the computer, and the page stays on the screen.
+    func testTheBoxOnScreenTellsTheAgentUsingIt() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        let box = app.descendants(matching: .any)["screen-box"]
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.tap()
+        box.typeText("Scroll to the chart")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen-sent"].waitForExistence(timeout: 5), "No word that it was sent")
+        XCTAssertTrue(app.buttons["Take Over"].exists, "Sending left the screen")
+        attach("screen, sent")
     }
 
     func testTheNameShowsTheOtherComputersAndSwitchingStaysOneStepFromHome() {
@@ -79,7 +99,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["ThinkPad"].waitForExistence(timeout: 5), "Did not switch to ThinkPad")
         settle()
         XCTAssertTrue(app.buttons["tab-Chats"].isSelected, "Switching did not land on the chats")
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        goBack(from: "ThinkPad")
         XCTAssertTrue(home.waitForExistence(timeout: 5), "Back after switching did not go Home")
     }
 
@@ -137,7 +157,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
         attach("new computer, filling in", after: 0.7)
         XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 10), "The new computer's page did not open")
         XCTAssertFalse(app.navigationBars["New Cloud Computer"].exists, "Still on New Cloud Computer")
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        settle()
+        goBack(from: nil)
         XCTAssertTrue(home.waitForExistence(timeout: 5), "Back from the new computer did not go Home")
     }
 
@@ -168,8 +189,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
     /// Home's New tile; returns the new-computer page's button.
     private func openNewComputerPage() -> XCUIElement {
         XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
-        let new = app.buttons["New"]
-        XCTAssertTrue(new.waitForExistence(timeout: 5), "No New on Home")
+        let new = app.buttons["home-new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "No New cloud computer on Home")
         new.tap()
         let get = app.buttons["new-cloud-computer"]
         XCTAssertTrue(get.waitForExistence(timeout: 5), "New did not open the new-computer page")
@@ -183,6 +204,15 @@ final class ComputerPageNavigationUITests: XCTestCase {
         tile.tap()
         XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), "\(name)'s page did not open")
         settle()
+    }
+
+    /// The bar's Back. (Whether one step back is Home is what these tests check; the edge swipe itself is
+    /// `testBackAndASwipeFromTheLeftEdgeGoHome`.)
+    private func goBack(from page: String?) {
+        let bar = page.map { app.navigationBars[$0] } ?? app.navigationBars.firstMatch
+        let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "Back"])).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the page")
+        back.tap()
     }
 
     private func drag(from start: CGVector, to end: CGVector, slow: Bool = false) {

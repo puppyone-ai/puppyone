@@ -76,6 +76,8 @@ extension AppStore {
 struct ComputerFiles: View {
     @Environment(AppStore.self) private var store
     var c: Computer
+    /// The box's search: what to keep of the open folder (by name).
+    var query = ""
     @State private var rootError: String?
 
     var body: some View {
@@ -90,10 +92,10 @@ struct ComputerFiles: View {
                 if c.status != .creating {
                     NavigationLink(value: Route.history(c.id)) {
                         HStack(spacing: 5) {
-                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).foregroundStyle(PO.muted)
+                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(PO.muted)
                             Text(c.isCloud ? "History" : "Changes").foregroundStyle(PO.ink)
                         }
-                        .font(PO.text)
+                        .font(PO.note)
                         .frame(minHeight: 22)
                         .padding(.vertical, 11)
                         .contentShape(Rectangle())
@@ -111,7 +113,7 @@ struct ComputerFiles: View {
             } else if !store.filesReady(c.id) {
                 FilesWaiting(cid: c.id, name: c.name)
             } else if let path {
-                FolderContents(cid: c.id, path: path) { name in go(path + [name]) }
+                FolderContents(cid: c.id, path: path, query: query) { name in go(path + [name]) }
                     .id(path)
                     .transition(.opacity)
             } else if let rootError {
@@ -120,7 +122,7 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .padding(.top, 18)
+        .padding(.top, 8)
         .task(id: store.filesState[c.id]) {
             if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
                 store.openFiles(c.id)
@@ -191,14 +193,22 @@ private struct FolderContents: View {
     @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
+    var query = ""
     var enter: (String) -> Void
     @State private var items: [FileItem]?
     @State private var error: String?
 
     var body: some View {
         Group {
-            if let items {
-                if items.isEmpty {
+            if let all = items {
+                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
+                if !q.isEmpty {
+                    Text("\(items.count) of \(all.count) in \(path.last ?? "")").font(PO.note).foregroundStyle(PO.subtle)
+                        .padding(.horizontal, 24).padding(.bottom, 4)
+                        .accessibilityIdentifier("files-found")
+                }
+                if all.isEmpty {
                     Notice(title: path.count < 2 ? "No files yet" : "Empty folder",
                            text: path.count < 2 ? "Files Agents make here show up here." : nil)
                 } else {
@@ -237,13 +247,12 @@ struct FileItemRow: View {
     var item: FileItem
     var body: some View {
         HStack(spacing: 14) {
-            FileTile(kind: item.kind)
-            Text(item.name).foregroundStyle(PO.ink).lineLimit(1).truncationMode(.middle)
+            FileTile(kind: item.kind, size: 26)
+            Text(item.name).font(PO.text).foregroundStyle(PO.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            Text(item.when).foregroundStyle(PO.subtle).monospacedDigit()
+            Text(item.when).font(PO.note).foregroundStyle(PO.subtle).monospacedDigit()
         }
-        .font(PO.text)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .frame(height: 52)
         .contentShape(Rectangle())
     }
@@ -274,14 +283,14 @@ struct PathRow: View {
                 if let back, !here {
                     Button(part) { back(i) }.buttonStyle(.plain).foregroundStyle(PO.subtle)
                 } else {
-                    Text(part).foregroundStyle(here ? PO.ink : PO.subtle)
+                    Text(part).foregroundStyle(here ? PO.ink : PO.subtle).fontWeight(here ? .medium : .regular)
                 }
             }
         }
-        .font(PO.text)
+        .font(PO.note)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 24)
     }
 }
 

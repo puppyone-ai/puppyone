@@ -189,9 +189,10 @@ final class ChatUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(rect.height, 44)
             XCTAssertEqual(rect.midY, field.frame.midY, accuracy: 1)
         }
-        XCTAssertEqual(left.midX - screen.minX, 38, accuracy: 1)
-        XCTAssertEqual(screen.maxX - right.midX, 38, accuracy: 1)
-        XCTAssertEqual(field.frame.minX - screen.minX, 66, accuracy: 1)
+        // The box: 18 pt from the edges, 3 pt inside it, 44 pt targets (v6).
+        XCTAssertEqual(left.midX - screen.minX, 43, accuracy: 1)
+        XCTAssertEqual(screen.maxX - right.midX, 43, accuracy: 1)
+        XCTAssertEqual(field.frame.minX - screen.minX, 67, accuracy: 1)
         return (left, field.frame, right)
     }
 

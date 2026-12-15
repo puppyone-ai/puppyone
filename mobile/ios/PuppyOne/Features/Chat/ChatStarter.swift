@@ -14,6 +14,8 @@ struct ChatStarter: View {
     var demoOpenAgentMenu = false
     /// Told whether the person is typing (a computer's page moves its tabs out of the keyboard's way).
     var editing: Binding<Bool>?
+    /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
+    var prefill: Binding<String?>?
     var sent: (String) -> Void
     @State private var agent: AgentKind = .puppy
     @State private var model: String?
@@ -41,6 +43,12 @@ struct ChatStarter: View {
         }
         .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
         .onChange(of: typing) { _, now in editing?.wrappedValue = now }
+        .onChange(of: prefill?.wrappedValue) { _, next in
+            guard let next else { return }
+            text = next
+            typing = true
+            prefill?.wrappedValue = nil
+        }
     }
 
     /// The Agent this computer last used (core remembers it per computer).
@@ -226,7 +234,8 @@ struct ChatStarter: View {
                 }
             }
         } label: {
-            AgentMark(kind: agent, size: 20)
+            // v6: a plain +, as Codex's box has; the placeholder says which Agent ("Ask Claude Code…").
+            Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(PO.ink)
         }
         .accessibilityLabel(pickerLabel)
         .accessibilityHint("Change the Agent")
