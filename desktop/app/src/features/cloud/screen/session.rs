@@ -284,7 +284,6 @@ impl CloudScreen {
                 });
 
                 let ui_this = this.clone();
-                let ui_flag = connected_flag.clone();
                 let pump = cx.spawn(async move |cx| {
                     while wake_rx.recv().await.is_ok() {
                         let Some(payload) = slot.take() else {
@@ -293,9 +292,6 @@ impl CloudScreen {
                         let stats = slot.stats();
                         let ok = ui_this.update(cx, |s, cx| {
                             if s.generation == generation {
-                                if ui_flag.load(Ordering::Acquire) {
-                                    s.phase = StreamPhase::Connected;
-                                }
                                 s.stream_stats = stats;
                                 s.present_payload(payload, cx);
                             }
@@ -386,6 +382,12 @@ impl CloudScreen {
         let Some(surface) = ScreenSurface::from_payload(payload) else {
             return;
         };
+        // VideoToolbox publishes the frame before the transport calls
+        // on_connected. A static desktop may not send a second frame.
+        if self.phase == StreamPhase::Connecting {
+            self.phase = StreamPhase::Connected;
+            crate::platform::diagnostics::note("[cloud-screen] first frame presented", &[]);
+        }
         self.present_surface(surface, cx);
     }
 
