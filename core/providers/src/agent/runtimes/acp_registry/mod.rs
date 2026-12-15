@@ -153,7 +153,7 @@ impl AcpRegistryProduct {
             ));
         }
         if let Some(command) = entry.distribution.command.as_ref()
-            && !program_name(&command.cmd)
+            && !po_provider_catalog::acp_specs::valid_program_name(&command.cmd)
         {
             return Err(AgentError::new(format!(
                 "Invalid ACP registry entry: command must be a program name ({})",
@@ -288,16 +288,6 @@ fn valid_provider_id(id: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && (2..=40).contains(&id.len())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-/// A bare program name for a `PATH` lookup: no directories, no spaces.
-fn program_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        && !name.starts_with('.')
 }
 
 /// `path` as a relative path that stays inside its base (`./a/b` → `a/b`).

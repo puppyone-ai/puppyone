@@ -2,10 +2,12 @@
 //! its launch program and the generic ACP adapter, with no product policy.
 use super::{AcpRegistryProduct, LaunchExecutable, current_platform_key};
 use crate::agent::contract::js::Obj;
+use crate::agent::contract::local_installation::Locator;
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::protocols::acp::acp_runtime_adapter::{
     AcpRuntimeAdapter, Logger, readiness_args_prefix,
 };
+use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
 use crate::agent::runtime::agent_runtime_manifest::{
     define_agent_runtime_manifest, runtime_descriptor_from_manifest,
 };
@@ -16,13 +18,17 @@ use crate::agent::runtime::provider_bundle::{
 };
 use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::runtimes::cursor::cursor_runtime_definition::{
-    acp_adapter_options, apply_acp_sandbox,
+    acp_adapter_options, acp_standby_dispose, apply_acp_sandbox,
 };
 use crate::agent::tooling::connections::runtime_discovery_cache::CachedRuntimeDiscovery;
-use crate::agent::tooling::installation::installation_definition::NameSpec;
+use crate::agent::tooling::discovery::executable_discovery_port::ReadEnvironment;
+use crate::agent::tooling::installation::installation_definition::{
+    CandidateSpec, InstallationDefinition, NameSpec, join,
+};
 use crate::agent::transports::executable_discovery::{
     DiscoverExecutableOptions, discover_executable, parse_semantic_version, runtime_readiness,
 };
+use po_provider_catalog::acp_specs::{BuiltinAcpProduct, builtin_acp_products};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -30,9 +36,9 @@ use std::rc::Rc;
 /// bundles. An entry that does not read is left out with a diagnostic (the
 /// tests read every entry).
 pub fn builtin_bundles() -> Vec<ProviderBundle> {
-    po_contracts::acp_agents::builtin_acp_agents()
-        .iter()
-        .filter_map(|agent| {
+    builtin_acp_products()
+        .filter_map(|catalog| {
+            let agent = catalog.agent;
             let read = agent.agent_json().ok_or_else(|| {
                 crate::agent::domain::agent_error::AgentError::new("agent.json is missing")
             });
@@ -43,7 +49,7 @@ pub fn builtin_bundles() -> Vec<ProviderBundle> {
                     std::path::Path::new(&agent.asset_dir()),
                 )
             }) {
-                Ok(product) => Some(bundle(product)),
+                Ok(product) => Some(bundle(product, catalog)),
                 Err(error) => {
                     po_platform::diagnosticln!(
                         "puppyone skipped the built-in ACP product {}: {}",
@@ -57,32 +63,73 @@ pub fn builtin_bundles() -> Vec<ProviderBundle> {
         .collect()
 }
 
-/// A data-defined product as a Provider bundle: its catalog entry and its
-/// one runtime.
-pub fn bundle(product: AcpRegistryProduct) -> ProviderBundle {
-    let spec = product.provider_spec();
-    ProviderBundle {
-        runtimes: Some(Rc::new(move |context: &RuntimeBuildContext| {
-            let discovery = context.discoveries.get(&product.provider_id).cloned();
-            match create_acp_registry_runtime_definition(
-                product.clone(),
-                discovery,
-                context.logger.clone(),
-                context.app_version(),
-            ) {
-                Ok(definition) => ProviderRuntimes::of(vec![definition]),
-                Err(error) => {
-                    po_platform::diagnosticln!(
-                        "puppyone could not define the ACP product {}: {}",
-                        product.provider_id,
-                        error.message
-                    );
-                    ProviderRuntimes::default()
+/// Register an installed CLI in both the Host scanner and the desktop picker.
+/// A package runner or an archive alone provides no local CLI to scan for.
+fn bundle(product: AcpRegistryProduct, catalog: BuiltinAcpProduct) -> ProviderBundle {
+    let mut bundle = ProviderBundle::new(catalog.spec);
+    if let Some(agent) = catalog.local_agent
+        && let Locator::Path(names) = agent.locator
+    {
+        let definition = InstallationDefinition::named(agent.id, agent.label, names)
+            .with_candidates(move |context| {
+                if context.platform == "win32" || !context.homedir.is_absolute() {
+                    return Ok(Vec::new());
                 }
-            }
-        })),
-        ..ProviderBundle::new(spec)
+                Ok(names
+                    .iter()
+                    .map(|name| {
+                        CandidateSpec::new(
+                            join(context.homedir, &[".local", "bin", name]),
+                            "product-fallback",
+                        )
+                    })
+                    .collect())
+            });
+        bundle.installations.push(definition);
+        bundle.local_agents.push(agent);
     }
+    let product = Rc::new(product);
+    bundle.runtimes = Some(Rc::new(move |context: &RuntimeBuildContext| {
+        let discovery = context
+            .discoveries
+            .get(&product.provider_id)
+            .cloned()
+            .unwrap_or_else(|| {
+                cached_discovery(product.clone(), Some(context.read_environment.clone()))
+            });
+        match build_runtime(
+            product.clone(),
+            discovery,
+            context.logger.clone(),
+            context.app_version(),
+            Some(context.acp_standby.clone()),
+        ) {
+            Ok(definition) => ProviderRuntimes::of(vec![definition]),
+            Err(error) => {
+                po_platform::diagnosticln!(
+                    "puppyone could not define the ACP product {}: {}",
+                    product.provider_id,
+                    error.message
+                );
+                ProviderRuntimes::default()
+            }
+        }
+    }));
+    bundle
+}
+
+fn cached_discovery(
+    product: Rc<AcpRegistryProduct>,
+    read_environment: Option<ReadEnvironment>,
+) -> Rc<dyn RuntimeDiscovery> {
+    Rc::new(CachedRuntimeDiscovery::new(
+        Rc::new(move |signal| {
+            let product = product.clone();
+            let read_environment = read_environment.clone();
+            Box::pin(async move { discover(&product, Some(signal), read_environment).await })
+        }),
+        None,
+    ))
 }
 
 /// The runtime definition for `product`. `discovery` replaces the generic
@@ -93,20 +140,21 @@ pub fn create_acp_registry_runtime_definition(
     logger: Option<Logger>,
     app_version: Option<&str>,
 ) -> AgentResult<RuntimeDefinition> {
+    let product = Rc::new(product);
+    let discovery = discovery.unwrap_or_else(|| cached_discovery(product.clone(), None));
+    build_runtime(product, discovery, logger, app_version, None)
+}
+
+fn build_runtime(
+    product: Rc<AcpRegistryProduct>,
+    discovery: Rc<dyn RuntimeDiscovery>,
+    logger: Option<Logger>,
+    app_version: Option<&str>,
+    standby: Option<AcpStandbyPool>,
+) -> AgentResult<RuntimeDefinition> {
     let manifest = define_agent_runtime_manifest(&manifest(&product))?;
     let descriptor = runtime_descriptor_from_manifest(&manifest)?;
     let app_version = app_version.unwrap_or("0.0.0").to_string();
-    let product = Rc::new(product);
-    let discovery = discovery.unwrap_or_else(|| {
-        let product = product.clone();
-        Rc::new(CachedRuntimeDiscovery::new(
-            Rc::new(move |signal| {
-                let product = product.clone();
-                Box::pin(async move { discover_acp_registry_product(&product, Some(signal)).await })
-            }),
-            None,
-        ))
-    });
     let agent_args = product
         .launch(current_platform_key().as_deref())
         .map(|launch| launch.args)
@@ -114,8 +162,10 @@ pub fn create_acp_registry_runtime_definition(
     Ok(RuntimeDefinition {
         manifest,
         discovery,
+        dispose: acp_standby_dispose(standby.clone()),
         create_adapter: Rc::new(move |options| {
             let mut acp = acp_adapter_options(&options, &descriptor, &app_version, logger.clone());
+            acp.standby = standby.clone();
             apply_acp_sandbox(&mut acp, &options, &product.provider_id)?;
             let name = &product.entry.name;
             acp.account_type = Some(product.provider_id.clone());
@@ -127,7 +177,6 @@ pub fn create_acp_registry_runtime_definition(
             acp.event_source = Some(format!("{}-acp", product.provider_id));
             Ok(Rc::new(AcpRuntimeAdapter::new(acp)?) as Rc<dyn AgentRuntimeAdapter>)
         }),
-        dispose: None,
     })
 }
 
@@ -137,6 +186,14 @@ pub fn create_acp_registry_runtime_definition(
 pub async fn discover_acp_registry_product(
     product: &AcpRegistryProduct,
     signal: Option<CancelSignal>,
+) -> AgentResult<Value> {
+    discover(product, signal, None).await
+}
+
+async fn discover(
+    product: &AcpRegistryProduct,
+    signal: Option<CancelSignal>,
+    read_environment: Option<ReadEnvironment>,
 ) -> AgentResult<Value> {
     let id = product.provider_id.as_str();
     let name = product.entry.name.as_str();
@@ -159,7 +216,14 @@ pub async fn discover_acp_registry_product(
             true
         }
         LaunchExecutable::UserInstalled(program) => {
-            options.executable_names = vec![NameSpec::from(program.as_str())];
+            // Only a shipped command has an installation definition. Use the
+            // same login-shell snapshot and fallback paths as the picker.
+            if let Some(read_environment) = read_environment {
+                options.installation_id = Some(id.to_owned());
+                options.read_environment = Some(read_environment);
+            } else {
+                options.executable_names = vec![NameSpec::from(program.as_str())];
+            }
             false
         }
         LaunchExecutable::Installed(path) => {

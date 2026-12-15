@@ -41,14 +41,20 @@ const AGENT_JSON: &str = r#"{
 /// request, and only speaks ACP when started with the entry's `--acp` and env.
 const FAKE_AGENT: &str = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then echo "fixture-agent 1.2.3"; exit 0; fi
-if [ "$1" != "--acp" ] || [ "$FIXTURE_MODE" != "registry" ]; then echo "not started as the entry says" >&2; exit 2; fi
+if [ "${0##*/}" = agy ]; then
+  [ "$1" = "acp" ] && [ "$#" = 1 ] || exit 2
+  echo started >> "$0.starts"
+elif [ "$1" != "--acp" ] || [ "$FIXTURE_MODE" != "registry" ]; then
+  echo "not started as the entry says" >&2
+  exit 2
+fi
 while IFS= read -r line; do
   id=$(printf '%s\n' "$line" | grep -o '"id":[0-9]*' | head -n 1 | cut -d: -f2)
   case "$line" in
     *'"method":"initialize"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Fixture Agent","version":"1.2.3"},"agentCapabilities":{},"authMethods":[]}}\n' "$id" ;;
     *'"method":"session/new"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"fixture-session"}}\n' "$id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"fixture-session","models":{"currentModelId":"auto","availableModels":[{"id":"auto","name":"Auto"}]}}}\n' "$id" ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from the registry fixture"}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
@@ -171,49 +177,7 @@ fn the_registry_product_completes_one_turn_through_the_generic_acp_adapter() {
         assert_eq!(readiness["version"], "1.2.3");
         assert_eq!(readiness["environment"]["FIXTURE_MODE"], "registry");
 
-        let events: Rc<RefCell<Vec<Value>>> = Rc::default();
-        let recorded = events.clone();
-        let adapter = registry
-            .create_adapter(
-                PRODUCT_ID,
-                AdapterOptions {
-                    readiness,
-                    workspace_root: fixture.workspace.to_string_lossy().into_owned(),
-                    on_event: Rc::new(move |event| recorded.borrow_mut().push(event)),
-                    on_exit: Rc::new(|_| {}),
-                    on_session_persisted: None,
-                    sandbox_folder_root: None,
-                },
-            )
-            .unwrap();
-        adapter
-            .bootstrap_session(json!({ "kind": "create" }))
-            .await
-            .unwrap();
-        adapter
-            .start_turn(crate::agent::runtime::adapter_commands::command(json!({ "prompt": "hello" })))
-            .await
-            .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !events
-            .borrow()
-            .iter()
-            .any(|e| e["type"] == "turn.completed")
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "no turn.completed: {:?}",
-                events.borrow()
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let emitted = serde_json::to_string(&*events.borrow()).unwrap();
-        assert!(
-            emitted.contains("Hello from the registry fixture"),
-            "{emitted}"
-        );
-        assert!(!events.borrow().iter().any(|e| e["type"] == "turn.failed"));
-        adapter.dispose().await.unwrap();
+        assert_chat_turn(&registry, PRODUCT_ID, readiness, &fixture.workspace).await;
         registry.dispose().await.unwrap();
     });
 }
@@ -232,7 +196,10 @@ fn a_command_entry_starts_the_users_own_cli_before_any_runner() {
     let product =
         AcpRegistryProduct::from_agent_json("own-cli", COMMAND_JSON, &fixture.entry_dir).unwrap();
     let launch = product.launch(Some("darwin-aarch64")).unwrap();
-    assert_eq!(launch.executable, LaunchExecutable::UserInstalled("own-cli".into()));
+    assert_eq!(
+        launch.executable,
+        LaunchExecutable::UserInstalled("own-cli".into())
+    );
     assert!(launch.runner_args.is_empty());
     assert_eq!(launch.args, ["acp"]);
     // An installed registry binary still comes first.
@@ -245,7 +212,10 @@ fn a_command_entry_starts_the_users_own_cli_before_any_runner() {
         .with_install_dir(&fixture.install_dir)
         .launch(Some("darwin-aarch64"))
         .unwrap();
-    assert!(matches!(installed.executable, LaunchExecutable::Installed(_)));
+    assert!(matches!(
+        installed.executable,
+        LaunchExecutable::Installed(_)
+    ));
     // A command that would leave PATH lookup is refused.
     let escaping = COMMAND_JSON.replace(r#""cmd": "own-cli""#, r#""cmd": "../own-cli""#);
     assert!(AcpRegistryProduct::from_agent_json("own-cli", &escaping, &fixture.entry_dir).is_err());
@@ -262,8 +232,14 @@ fn every_built_in_data_entry_is_a_registered_chat_product_with_a_bundled_icon() 
         assert_eq!(spec, bundle.spec);
         assert!(spec.capabilities.chat && !spec.capabilities.terminal && !spec.capabilities.cloud);
         let icon = spec.brand.light_asset.as_ref();
-        assert!(icon.starts_with(&format!("agents/acp/{}/", entry.id)), "{icon}");
-        assert!(po_contracts::acp_agents::asset(icon).is_some(), "{icon} is bundled");
+        assert!(
+            icon.starts_with(&format!("agents/acp/{}/", entry.id)),
+            "{icon}"
+        );
+        assert!(
+            po_contracts::acp_agents::asset(icon).is_some(),
+            "{icon} is bundled"
+        );
         assert!(bundle.runtimes.is_some());
     }
 }
@@ -271,17 +247,22 @@ fn every_built_in_data_entry_is_a_registered_chat_product_with_a_bundled_icon() 
 #[test]
 fn built_in_data_products_join_the_runtime_registry() {
     run_local(async {
-        let host = crate::agent::host::create_agent_runtime_host::create_default_agent_runtime_host(
-            Default::default(),
-        )
-        .unwrap();
+        let host =
+            crate::agent::host::create_agent_runtime_host::create_default_agent_runtime_host(
+                Default::default(),
+            )
+            .unwrap();
         let ids: Vec<String> = host
             .descriptors()
             .iter()
             .map(|d| d["id"].as_str().unwrap().to_string())
             .collect();
         for entry in po_contracts::acp_agents::builtin_acp_agents() {
-            assert!(ids.iter().any(|id| id == entry.id), "{} in {ids:?}", entry.id);
+            assert!(
+                ids.iter().any(|id| id == entry.id),
+                "{} in {ids:?}",
+                entry.id
+            );
         }
         host.dispose().await.unwrap();
     });
@@ -304,6 +285,166 @@ fn antigravity_is_a_data_product_that_runs_agy_acp() {
     )
     .unwrap();
     let launch = product.launch(current_platform_key().as_deref()).unwrap();
-    assert_eq!(launch.executable, LaunchExecutable::UserInstalled("agy".into()));
+    assert_eq!(
+        launch.executable,
+        LaunchExecutable::UserInstalled("agy".into())
+    );
     assert_eq!(launch.args, ["acp"]);
+}
+
+#[test]
+fn antigravity_is_discoverable_in_the_local_chat_picker_and_host() {
+    use crate::agent::contract::local_installation::{Locator, local_agents};
+    use crate::agent::host::provider_registry::builtin_installation_definitions;
+    use crate::agent::tooling::installation::installation_definition::{
+        NameSpec, define_local_agent_installation,
+    };
+
+    crate::install();
+    let local = local_agents()
+        .iter()
+        .find(|agent| agent.id == "antigravity")
+        .expect("desktop local chat inventory");
+    assert_eq!(local.runtime.canonical_id(), local.id);
+    assert_eq!(local.label, "Antigravity");
+    let Locator::Path(names) = local.locator else {
+        panic!("expected a CLI on PATH");
+    };
+    assert_eq!(names, ["agy"]);
+
+    let definition = builtin_installation_definitions()
+        .into_iter()
+        .find(|definition| definition.id == local.id)
+        .expect("Host installation discovery");
+    let definition = define_local_agent_installation(definition).unwrap();
+    assert_eq!(definition.executable_names, [NameSpec::from("agy")]);
+    assert!(definition.search_path);
+    let spec = provider_catalog::lookup_provider(local.id).unwrap();
+    assert_eq!(spec.sign_in_args, ["login"]);
+    let offline = po_provider_catalog::acp_specs::builtin_acp_specs()
+        .into_iter()
+        .find(|candidate| candidate.id == spec.id)
+        .unwrap();
+    assert_eq!(spec, offline, "the Host and the offline client must agree");
+}
+
+async fn assert_chat_turn(
+    registry: &AgentRuntimeRegistry,
+    id: &str,
+    readiness: Value,
+    workspace: &std::path::Path,
+) {
+    let events: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let recorded = events.clone();
+    let adapter = registry
+        .create_adapter(
+            id,
+            AdapterOptions {
+                readiness,
+                workspace_root: workspace.to_string_lossy().into_owned(),
+                on_event: Rc::new(move |event| recorded.borrow_mut().push(event)),
+                on_exit: Rc::new(|_| {}),
+                on_session_persisted: None,
+                sandbox_folder_root: None,
+            },
+        )
+        .unwrap();
+    adapter
+        .bootstrap_session(json!({ "kind": "create" }))
+        .await
+        .unwrap();
+    adapter
+        .start_turn(crate::agent::runtime::adapter_commands::command(
+            json!({ "prompt": "hello" }),
+        ))
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !events
+        .borrow()
+        .iter()
+        .any(|e| e["type"] == "turn.completed")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no turn.completed: {:?}",
+            events.borrow()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let emitted = serde_json::to_string(&*events.borrow()).unwrap();
+    assert!(
+        emitted.contains("Hello from the registry fixture"),
+        "{emitted}"
+    );
+    assert!(!events.borrow().iter().any(|e| e["type"] == "turn.failed"));
+    adapter.dispose().await.unwrap();
+}
+
+#[test]
+fn antigravity_uses_the_host_login_path_and_completes_a_turn() {
+    use crate::agent::host::create_agent_runtime_host::{
+        DefaultRuntimeHostOptions, create_default_agent_runtime_host,
+    };
+    use crate::agent::runtime::adapter_commands::AdapterCommand;
+    use crate::agent::tooling::discovery::command_environment::{
+        CachedCommandEnvironment, EnvironmentSnapshot,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("login shell bin");
+    let executable = bin.join("agy");
+    installed_shell_fixture(&executable, FAKE_AGENT);
+    let env = CachedCommandEnvironment::new(
+        Some(Rc::new(move |mut environment, _, _, _| {
+            environment.insert("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()));
+            Box::pin(async move {
+                Ok(EnvironmentSnapshot {
+                    environment,
+                    complete: true,
+                    source: "provided".into(),
+                    reason_code: None,
+                })
+            })
+        })),
+        None,
+        None,
+    );
+    run_local(async {
+        let host = create_default_agent_runtime_host(DefaultRuntimeHostOptions {
+            command_environment: Some(env),
+            ..Default::default()
+        })
+        .unwrap();
+        let rows = host.discover(true, Some("antigravity")).await;
+        let readiness = rows[0].readiness.clone();
+        assert_eq!(
+            readiness["executablePath"],
+            executable.to_string_lossy().as_ref()
+        );
+        assert_eq!(readiness["status"], "ready");
+        let inspector = host
+            .create_adapter(
+                "antigravity",
+                AdapterOptions {
+                    readiness: readiness.clone(),
+                    workspace_root: root.path().to_string_lossy().into_owned(),
+                    on_event: Rc::new(|_| {}),
+                    on_exit: Rc::new(|_| {}),
+                    on_session_persisted: None,
+                    sandbox_folder_root: None,
+                },
+            )
+            .unwrap();
+        let inspection = inspector.inspect().await.unwrap().to_value();
+        assert_eq!(inspection["models"][0]["model"], "auto");
+        inspector.dispose().await.unwrap();
+
+        assert_chat_turn(&host, "antigravity", readiness, root.path()).await;
+        assert_eq!(
+            std::fs::read_to_string(executable.with_extension("starts")).unwrap(),
+            "started\n",
+            "the first message should reuse the inspected process"
+        );
+        host.dispose().await.unwrap();
+    });
 }

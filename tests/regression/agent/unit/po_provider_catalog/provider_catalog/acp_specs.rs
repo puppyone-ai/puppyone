@@ -18,3 +18,15 @@ fn builtin_acp_specs_use_forward_slash_asset_paths_that_resolve_on_every_os() {
         );
     }
 }
+
+#[test]
+fn antigravity_offers_local_chat_and_explicit_login_only() {
+    let spec = builtin_acp_specs()
+        .into_iter()
+        .find(|spec| spec.id.as_str() == "antigravity")
+        .unwrap();
+    assert!(spec.capabilities.chat && spec.capabilities.local_install);
+    assert_eq!(spec.sign_in_args, ["login"]);
+    assert!(!spec.capabilities.cloud && !spec.capabilities.terminal);
+    assert!(spec.remote_sign_in_args.is_empty());
+}

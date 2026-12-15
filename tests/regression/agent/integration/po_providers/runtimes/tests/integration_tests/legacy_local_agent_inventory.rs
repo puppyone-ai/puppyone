@@ -18,24 +18,19 @@ fn installation_inventory_keeps_failed_probes_distinct_from_absence() {
             .collect::<Vec<_>>(),
         vec!["claude", BUILT_IN_AGENT_ID]
     );
-    assert_eq!(result.observations.len(), 8);
-    assert_eq!(
-        result.observations[0],
-        Observation::new("claude", ObservationStatus::Found)
-    );
-    assert_eq!(
-        result.observations[1],
-        Observation {
-            id: "codex".into(),
-            status: ObservationStatus::Failed,
-            failure: Some(ObservationFailure::Product)
-        }
-    );
-    assert!(
-        result.observations[2..]
-            .iter()
-            .all(|o| o.status == ObservationStatus::NotFound && o.failure.is_none())
-    );
+    assert_eq!(result.observations.len(), local_agents().len());
+    for (agent, observation) in local_agents().iter().zip(&result.observations) {
+        let expected = match agent.id {
+            "claude" => Observation::new("claude", ObservationStatus::Found),
+            "codex" => Observation {
+                id: "codex".into(),
+                status: ObservationStatus::Failed,
+                failure: Some(ObservationFailure::Product),
+            },
+            id => Observation::new(id, ObservationStatus::NotFound),
+        };
+        assert_eq!(observation, &expected);
+    }
     assert!(
         !result
             .observations

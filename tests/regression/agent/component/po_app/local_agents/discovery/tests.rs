@@ -122,6 +122,31 @@ fn ids(store: &Entity<Installations>, cx: &mut TestAppContext) -> Vec<&'static s
     })
 }
 
+#[gpui::test]
+fn a_detected_antigravity_cli_is_available_for_chat_until_removed(cx: &mut TestAppContext) {
+    let (store, script) = scripted(cx, |scan, id| match (scan, id) {
+        (1, "antigravity") => found(id),
+        _ => missing(),
+    });
+    script.scan.send_blocking(()).unwrap();
+    script.slow.send_blocking(()).unwrap();
+    until(cx, |cx| !store.read_with(cx, |s, _| s.scanning));
+    assert_eq!(ids(&store, cx), ["antigravity", "puppyone-agent"]);
+    store.read_with(cx, |s, _| {
+        let inventory = s.inventory();
+        let agent = &inventory.installations[0];
+        assert!(agent.chat);
+        assert_eq!(agent.label, "Antigravity");
+        assert_eq!(super::super::agent_chat_runtime_id(agent), "antigravity");
+        assert_eq!(super::super::sign_in_args(agent.id), Some(&["login"][..]));
+    });
+    store.update(cx, |s, cx| s.refresh(cx));
+    script.scan.send_blocking(()).unwrap();
+    until(cx, |cx| !store.read_with(cx, |s, _| s.scanning));
+    assert_eq!(ids(&store, cx), ["puppyone-agent"]);
+    cx.update(App::shutdown);
+}
+
 /// `shows installed Agents incrementally`, `reopening during the first scan
 /// keeps the same request`, `retains results while refreshing, clears old
 /// warnings, and removes only definitive missing installations`: what a
