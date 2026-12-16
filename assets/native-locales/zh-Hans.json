@@ -317,6 +317,8 @@
   "hosts.paths.filesOnly": "仅文件",
   "hosts.paths.askIn": "在 {folder} 中提问",
   "hosts.paths.askMachine": "向 {machine} 提问",
+  "hosts.agent.discovering": "正在查找 Agent…",
+  "hosts.agent.noneAvailable": "这台电脑上暂无可用的 Agent",
   "hosts.agent.filesAndAgent": "可编辑 · Agent",
   "hosts.paths.ownerDetail": "在本人已验证的其他电脑上，你可以编辑文件，并以本人身份运行这台电脑的 Agent。Agent 以你的本机身份运行，可能访问此目录之外的文件。",
   "hosts.paths.ownerTitle": "在我的电脑上使用 {name}",

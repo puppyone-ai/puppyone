@@ -96,7 +96,7 @@ pub trait AgentBenchHost {
         None
     }
     /// The product mark of the Agent a new chat's prompt starts on.
-    fn draft_icon_key(&self, _cx: &App) -> Option<String> {
+    fn draft_icon_key(&self, _tab: Id, _cx: &App) -> Option<String> {
         None
     }
     /// The item a saved tab of `root` reopens as (`restore*`).

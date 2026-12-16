@@ -108,6 +108,10 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) {
         let tab_root = self.slot_tab_root(tab, cx);
+        if self.is_remote_slot(slot, tab_root.as_deref()) {
+            self.set_notice(slot, tr("agent.reference.workspaceMismatch"), cx);
+            return;
+        }
         if let Some(cloud_project) = self.slot_cloud_project(slot, tab_root.as_deref()) {
             match drag.cloud_project_id() {
                 Some(project_id) if project_id == cloud_project => {
@@ -214,7 +218,9 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) {
         let tab_root = self.slot_tab_root(tab, cx);
-        if self.is_slot_cloud(slot, tab_root.as_deref()) {
+        if self.is_slot_cloud(slot, tab_root.as_deref())
+            || self.is_remote_slot(slot, tab_root.as_deref())
+        {
             return;
         }
         let Some(root) = tab_root else {

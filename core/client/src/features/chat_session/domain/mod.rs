@@ -18,6 +18,7 @@ pub mod markdown;
 pub mod markdown_policy;
 pub mod panel_presentation;
 pub mod prompt_mentions;
+pub mod runtime_inventory;
 pub mod seeded;
 pub mod session_controls;
 pub mod stream_presentation;

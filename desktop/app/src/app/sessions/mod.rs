@@ -751,7 +751,12 @@ impl Sessions {
     }
 
     /// A live draft belongs to its computer and Space.
-    fn unsent(&self, machine: &Machine, space: &Option<String>) -> Option<String> {
+    fn unsent(
+        &self,
+        machine: &Machine,
+        space: &Option<String>,
+        remote_folder: Option<&str>,
+    ) -> Option<String> {
         self.library
             .cards
             .iter()
@@ -759,7 +764,9 @@ impl Sessions {
                 &c.machine == machine
                     && &c.space == space
                     && !self.listed(c)
-                    && c.sessions.iter().any(|x| self.live.contains_key(&x.id))
+                    && c.sessions.iter().any(|x| {
+                        self.live.contains_key(&x.id) && x.remote_folder.as_deref() == remote_folder
+                    })
             })
             .map(|c| c.id.clone())
     }
@@ -781,7 +788,10 @@ impl Sessions {
                     .unwrap_or_else(|| SHELL_MARK.to_owned()),
             ),
             Some(RetainedItem::Panel { .. }) => None,
-            _ => self.launcher.read(cx).draft_icon_key(),
+            _ => self
+                .launcher
+                .read(cx)
+                .draft_icon_key(self.live.get(&session.id).map(|l| l.tab)),
         }
     }
 
@@ -1584,7 +1594,7 @@ impl Sessions {
             return false;
         }
         let blank = |this: &Self, cx: &App| {
-            let card = this.unsent(&Machine::Local, &None)?;
+            let card = this.unsent(&Machine::Local, &None, None)?;
             let session = this.library.card(&card)?.sessions.first()?;
             let tab = this.live.get(&session.id)?.tab;
             let group = this.workbench.read(cx).group_of(tab)?;
@@ -1593,7 +1603,7 @@ impl Sessions {
                 .can_seed_prompt(group, tab, cx)
                 .then_some((group, tab))
         };
-        if self.unsent(&Machine::Local, &None).is_some() && blank(self, cx).is_none() {
+        if self.unsent(&Machine::Local, &None, None).is_some() && blank(self, cx).is_none() {
             return false;
         }
         self.new_session(None, window, cx);
@@ -1631,6 +1641,22 @@ impl Sessions {
         folder.agent().then(|| folder.id.clone())
     }
 
+    /// One binding for both a new card and a split pane. A remote draft
+    /// must have an exact folder before it can become a workbench tab.
+    fn draft_on(machine: &Machine, folder: Option<&str>) -> Option<(Session, PathBuf)> {
+        Some(match machine {
+            Machine::Local => (Session::draft(None), crate::platform::paths::home_dir()),
+            Machine::Cloud(id) => (Session::cloud_draft(id), Machine::cloud_tab_root(id)),
+            Machine::Remote(id) => {
+                let folder = folder?;
+                (
+                    Session::remote_draft(id, folder),
+                    Machine::remote_tab_root(id, folder),
+                )
+            }
+        })
+    }
+
     /// A new conversation on `This Mac`, as a card of its own in `space`.
     pub fn new_session(
         &mut self,
@@ -1641,7 +1667,7 @@ impl Sessions {
         self.new_session_on(Machine::Local, space, window, cx);
     }
 
-    /// A new conversation on `machine` (`This Mac` or `Cloud(project_id)`),
+    /// A new conversation on the requested machine and path,
     /// reusing an untouched unsent blank launcher in place (zero tab/TextInput
     /// rebuild) when one already exists.
     pub fn new_session_on(
@@ -1665,55 +1691,23 @@ impl Sessions {
         self.pending_cloud_card = None;
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
-        if let Machine::Remote(ref device_id) = machine {
-            let folder_id = self.remote_chat_folder(device_id, cx);
-            let Some(folder_id) = folder_id else {
-                return;
-            };
-            let tab_root = Machine::remote_tab_root(device_id, &folder_id);
-            self.make_room(&tab_root, cx);
-            let session = Session::remote_draft(device_id.clone(), folder_id.clone());
-            let session_id = session.id.clone();
-            let card = Card::of(machine.clone(), space, session);
-            let card_id = card.id.clone();
-            self.library.insert_first(card);
-            match self.launcher.update(cx, |l, cx| {
-                l.open_remote_host_chat(device_id, &folder_id, None, window, cx)
-            }) {
-                Ok(tab) => {
-                    self.live.insert(
-                        session_id.clone(),
-                        Live::new(tab, State::Agent(AgentState::Idle)),
-                    );
-                    self.show_card(&card_id, Some(session_id), window, cx);
-                }
-                Err(_) => {
-                    self.library.remove(&card_id);
-                    cx.notify();
-                }
-            }
+        let folder = machine
+            .remote_id()
+            .and_then(|id| self.remote_chat_folder(id, cx));
+        let Some((session, root)) = Self::draft_on(&machine, folder.as_deref()) else {
             return;
-        }
-        let home = crate::platform::paths::home_dir();
-        if reuse_blank && let Some(card_id) = self.unsent(&machine, &space) {
+        };
+        if reuse_blank && let Some(card_id) = self.unsent(&machine, &space, folder.as_deref()) {
             return self.show_card(&card_id, None, window, cx);
         }
-        let room_root = match &machine {
-            Machine::Cloud(project_id) => Machine::cloud_tab_root(project_id),
-            _ => home.clone(),
-        };
-        self.make_room(&room_root, cx);
-        let session = match &machine {
-            Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
-            _ => Session::draft(None),
-        };
+        self.make_room(&root, cx);
         let session_id = session.id.clone();
         let card = Card::of(machine.clone(), space, session);
         let card_id = card.id.clone();
         self.library.insert_first(card);
         match self
             .launcher
-            .update(cx, |l, cx| l.open_blank_chat_on(machine, home, window, cx))
+            .update(cx, |l, cx| l.open_blank_chat(root, window, cx))
         {
             Some((_, tab)) => {
                 self.live.insert(
@@ -1786,37 +1780,27 @@ impl Sessions {
     }
 
     /// A new conversation on pane `tab`'s `edge`, in its card, inheriting the
-    /// parent pane's Machine (`This Mac` or `Cloud(project_id)`).
+    /// parent pane's machine and, on a remote host, its exact grant.
     fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((card, after, machine)) = self.session_of_tab(tab).and_then(|session| {
-            let c = self.library.card_of(&session)?;
-            let machine = c
-                .sessions
-                .iter()
-                .find(|x| x.id == session)
-                .map(Session::machine)
-                .unwrap_or_else(|| c.machine.clone());
-            Some((c.id.clone(), session, machine))
-        }) else {
+        let Some(after) = self.session_of_tab(tab) else {
             return;
         };
-        if self
-            .library
-            .card(&card)
-            .is_some_and(|c| c.sessions.len() >= CARD_SESSIONS)
-        {
+        let Some(card) = self.library.card_of(&after) else {
+            return;
+        };
+        if card.sessions.len() >= CARD_SESSIONS {
             return;
         }
-        let home = crate::platform::paths::home_dir();
-        let room_root = match &machine {
-            Machine::Cloud(project_id) => Machine::cloud_tab_root(project_id),
-            _ => home.clone(),
+        let Some(parent) = card.sessions.iter().find(|x| x.id == after) else {
+            return;
         };
-        self.make_room(&room_root, cx);
-        let session = match &machine {
-            Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
-            _ => Session::draft(None),
+        let Some((session, root)) =
+            Self::draft_on(&parent.machine(), parent.remote_folder.as_deref())
+        else {
+            return;
         };
+        let card = card.id.clone();
+        self.make_room(&root, cx);
         let session_id = session.id.clone();
         if !self
             .library
@@ -1826,7 +1810,7 @@ impl Sessions {
         }
         match self
             .launcher
-            .update(cx, |l, cx| l.open_blank_chat_on(machine, home, window, cx))
+            .update(cx, |l, cx| l.open_blank_chat(root, window, cx))
         {
             Some((_, tab)) => {
                 self.live.insert(

@@ -317,6 +317,8 @@
   "hosts.paths.filesOnly": "Solo archivos",
   "hosts.paths.askIn": "Preguntar en {folder}",
   "hosts.paths.askMachine": "Preguntar a {machine}",
+  "hosts.agent.discovering": "Buscando agentes…",
+  "hosts.agent.noneAvailable": "No hay agentes disponibles en este equipo",
   "hosts.agent.filesAndAgent": "Editable · Agent",
   "hosts.paths.ownerDetail": "Desde tus otros equipos verificados, podrás editar archivos e iniciar el agente en esta carpeta con tus derechos de usuario en este equipo. El agente puede acceder a archivos fuera de esta carpeta.",
   "hosts.paths.ownerTitle": "Abrir {name} en mis equipos",

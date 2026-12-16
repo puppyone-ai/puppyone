@@ -317,6 +317,8 @@
   "hosts.paths.filesOnly": "파일만",
   "hosts.paths.askIn": "{folder}에서 질문하기",
   "hosts.paths.askMachine": "{machine}에 질문하기",
+  "hosts.agent.discovering": "에이전트 찾는 중…",
+  "hosts.agent.noneAvailable": "이 컴퓨터에 사용 가능한 에이전트가 없습니다",
   "hosts.agent.filesAndAgent": "편집 가능 · Agent",
   "hosts.paths.ownerDetail": "본인의 다른 인증된 컴퓨터에서 파일을 편집하고 이 폴더에서 로컬 권한으로 에이전트를 실행할 수 있습니다. 에이전트가 폴더 외부의 파일에도 접근할 수 있습니다.",
   "hosts.paths.ownerTitle": "내 컴퓨터에서 {name} 열기",

@@ -38,7 +38,10 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
 
         let input = self.ensure_page_input(slot, group, tab, window, cx);
-        let placeholder = if cloud {
+        let remote = self.remote_draft(slot);
+        let placeholder = if let Some(draft) = remote {
+            draft.prompt.clone()
+        } else if cloud {
             launcher_placeholder(active)
         } else {
             root.filter(|p| MachineId::from_tab_root(p).is_local())
@@ -55,7 +58,8 @@ impl AgentBenchLauncher {
         } else {
             self.has_attachments(slot)
         };
-        let can_send = (has_text || has_attachments) && chats && active.is_some();
+        let ready = active.is_some() || remote.is_some_and(|draft| draft.selected().is_some());
+        let can_send = (has_text || has_attachments) && chats && ready;
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, window, cx);
         let has_visual = visual.is_some();
@@ -95,10 +99,16 @@ impl AgentBenchLauncher {
         // never spins: an Agent's models are read only once its menu opens.
         // An Agent whose last check needed a sign-in, or could not read its
         // models, wears a "!".
-        let summary = self.trigger_summary(active, cloud_project, cx);
+        let remote = self.remote_draft(slot);
+        let summary = remote
+            .map(|draft| draft.trigger())
+            .unwrap_or_else(|| self.trigger_summary(active, cloud_project, cx));
         let attention = !cloud
             && active.is_some_and(|inst| self.needs_attention(&agent_chat_runtime_id(inst), cx));
-        let icon_key = active.map(|inst| inst.runtime.icon_key());
+        let icon_key = remote
+            .and_then(|draft| draft.selected())
+            .and_then(|p| p.icon_key.clone())
+            .or_else(|| active.map(|inst| inst.runtime.icon_key()));
         let trigger = marked_session_trigger(
             ("launcher-agent-picker", key_id),
             "launcher-agent-picker",

@@ -262,7 +262,17 @@ fn models() -> MachineCapabilities {
 
 #[gpui::test]
 fn choosing_a_model_and_effort_changes_the_actual_next_turn(cx: &mut TestAppContext) {
-    let (chat, cx) = setup_on(cx, models(), None);
+    check_model_and_effort(cx, models());
+}
+
+#[gpui::test]
+fn a_single_remote_agent_still_allows_model_and_effort_selection(cx: &mut TestAppContext) {
+    let provider = models().providers.remove(0);
+    check_model_and_effort(cx, MachineCapabilities::remote_host(vec![provider]));
+}
+
+fn check_model_and_effort(cx: &mut TestAppContext, caps: MachineCapabilities) {
+    let (chat, cx) = setup_on(cx, caps, None);
     cx.simulate_input("check");
     click(cx, "agent-unified-picker:Alpha");
     click(cx, "agent-unified-model-1");

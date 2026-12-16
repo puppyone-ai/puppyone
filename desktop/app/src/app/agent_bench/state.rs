@@ -379,6 +379,25 @@ pub(super) fn route_patch_for_control(
     }
 }
 
+/// The draft owns its inventory source. Changing the target drops any
+/// outstanding discovery and the old port together.
+#[derive(Default)]
+pub(super) enum DraftTarget {
+    #[default]
+    Local,
+    Cloud(String),
+    Remote(Box<super::remote::RemoteDraft>),
+}
+
+impl DraftTarget {
+    pub fn cloud_id(&self) -> Option<&str> {
+        match self {
+            Self::Cloud(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// Cohesive per-tab UI state for one launcher page instance.
 pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
@@ -394,10 +413,7 @@ pub(super) struct LauncherPageState {
     pub attachments: Vec<StagedAttachment>,
     pub next_attachment_id: u64,
     pub scroll: ScrollHandle,
-    /// Target Machine for this blank launcher tab (`MachineId::Local` or
-    /// `MachineId::Cloud(project_id)`), updated in place without rebuilding the
-    /// tab or its `TextInput`.
-    pub draft_machine: crate::workspace::machine::MachineId,
+    pub target: DraftTarget,
     /// Whether the computer/folder place menu above the prompt is open.
     pub place_menu_open: bool,
     /// Measured screen bounds of the place trigger so its menu hangs flush-left
@@ -436,7 +452,7 @@ impl LauncherPageState {
             attachments: Vec::new(),
             next_attachment_id: 1,
             scroll: ScrollHandle::new(),
-            draft_machine: crate::workspace::machine::MachineId::Local,
+            target: DraftTarget::Local,
             place_menu_open: false,
             place_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             place_menu_focus,
