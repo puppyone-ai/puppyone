@@ -1,5 +1,6 @@
 //! Inline Computer Appearance customization (icon shape, color, and Space livery banner).
 use super::{ContextDrawer, ResolvedComputer};
+use crate::theme::visuals;
 use crate::{
     localization::t as tr,
     theme,
@@ -17,10 +18,12 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::{base::{h_flex, v_flex}, component::Sizable as _};
+use gpui_kit::{
+    base::{h_flex, v_flex},
+    component::Sizable as _,
+};
 
 impl ContextDrawer {
-
     fn set_computer_shape(&mut self, key: String, shape: ComputerShape, cx: &mut Context<Self>) {
         let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade) else {
             return;
@@ -42,7 +45,11 @@ impl ContextDrawer {
         if identity.color == color {
             return;
         }
-        if identity.banner == Some(ComputerBanner::Color { color: identity.color }) {
+        if identity.banner
+            == Some(ComputerBanner::Color {
+                color: identity.color,
+            })
+        {
             identity.banner = Some(ComputerBanner::Color { color });
         }
         if identity.banner_color == Some(identity.color) {
@@ -53,12 +60,7 @@ impl ContextDrawer {
         cx.notify();
     }
 
-    fn set_computer_banner(
-        &mut self,
-        key: String,
-        banner: ComputerBanner,
-        cx: &mut Context<Self>,
-    ) {
+    fn set_computer_banner(&mut self, key: String, banner: ComputerBanner, cx: &mut Context<Self>) {
         let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade) else {
             return;
         };
@@ -102,8 +104,8 @@ impl ContextDrawer {
             .w_full()
             .h(px(36.))
             .flex_shrink_0()
-            .px(px(8.))
-            .gap(px(6.))
+            .px(px(visuals::spacing().normal))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .bg(t.canvas)
             .border_b_1()
@@ -114,11 +116,11 @@ impl ContextDrawer {
                     .debug_selector(|| "inspector-appearance-back".into())
                     .flex_shrink_0()
                     .h(px(26.))
-                    .pl(px(4.))
-                    .pr(px(8.))
-                    .gap(px(4.))
+                    .pl(px(visuals::spacing().tight))
+                    .pr(px(visuals::spacing().normal))
+                    .gap(px(visuals::spacing().tight))
                     .items_center()
-                    .rounded(px(7.))
+                    .rounded(px(visuals::corners().field))
                     .text_size(px(ty.left.content))
                     .line_height(px(ty.left.line_height))
                     .text_color(back_fg)
@@ -159,7 +161,7 @@ impl ContextDrawer {
         let top_strip: AnyElement = {
             let mut strip = div()
                 .relative()
-                .mx(px(10.))
+                .mx(px(visuals::spacing().content))
                 .h(px(36.))
                 .rounded_t(px(8.))
                 .overflow_hidden();
@@ -177,8 +179,8 @@ impl ContextDrawer {
                         ),
                     );
                     h_flex()
-                        .px(px(2.))
-                        .gap(px(6.))
+                        .px(px(visuals::spacing().micro))
+                        .gap(px(visuals::spacing().inline))
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
@@ -211,8 +213,8 @@ impl ContextDrawer {
                     let s = theme::computer_banner_surface(hex, a.canvas, t.text, t.dark);
                     strip = strip.bg(s.bg);
                     h_flex()
-                        .px(px(2.))
-                        .gap(px(6.))
+                        .px(px(visuals::spacing().micro))
+                        .gap(px(visuals::spacing().inline))
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
@@ -246,8 +248,8 @@ impl ContextDrawer {
                         if t.dark { 0.09 } else { 0.075 },
                     ));
                     h_flex()
-                        .px(px(2.))
-                        .gap(px(6.))
+                        .px(px(visuals::spacing().micro))
+                        .gap(px(visuals::spacing().inline))
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
@@ -281,7 +283,7 @@ impl ContextDrawer {
                         .relative()
                         .w_full()
                         .h(px(29.))
-                        .px(px(6.))
+                        .px(px(visuals::spacing().inline))
                         .items_center()
                         .child(row_content),
                 )
@@ -294,19 +296,19 @@ impl ContextDrawer {
             .child(
                 div()
                     .relative()
-                    .mt(px(-7.))
+                    .mt(px(-visuals::spacing().control))
                     .w_full()
                     .h(px(18.))
-                    .rounded(px(9.))
+                    .rounded(px(visuals::corners().menu))
                     .border_1()
                     .border_color(a.composer_border)
                     .bg(a.composer_surface),
             );
 
         // Compact 6×2 computer icon grid + 8 icon color swatches.
-        let mut shape_rows = v_flex().w_full().gap(px(5.));
+        let mut shape_rows = v_flex().w_full().gap(px(visuals::spacing().compact));
         for chunk in ComputerShape::ALL.chunks(6) {
-            let mut row = h_flex().w_full().gap(px(5.));
+            let mut row = h_flex().w_full().gap(px(visuals::spacing().compact));
             for &shape in chunk {
                 let selected = shape == current_shape;
                 let key_for_click = computer.key.clone();
@@ -321,7 +323,7 @@ impl ContextDrawer {
                         .flex_1()
                         .min_w_0()
                         .h(px(36.))
-                        .rounded(px(8.))
+                        .rounded(px(visuals::corners().card))
                         .bg(if selected { t.selected } else { tile_bg })
                         .border(px(if selected { 1.5 } else { 1. }))
                         .border_color(if selected {
@@ -348,7 +350,10 @@ impl ContextDrawer {
             shape_rows = shape_rows.child(row);
         }
 
-        let mut swatches = h_flex().w_full().gap(px(8.)).items_center();
+        let mut swatches = h_flex()
+            .w_full()
+            .gap(px(visuals::spacing().normal))
+            .items_center();
         for &color in &COMPUTER_COLORS {
             let selected = color == current_color;
             let key_for_click = computer.key.clone();
@@ -384,11 +389,9 @@ impl ContextDrawer {
             .unwrap_or_else(|| resolve_machine_livery(&computer.key, None, None).seed);
         let active_livery = resolved_banner.livery_spec();
         let active_banner_label: String = match resolved_banner {
-            ComputerBanner::Livery { family, seed } => format!(
-                "{} {}",
-                tr(family.label_key()),
-                format_livery_serial(seed)
-            ),
+            ComputerBanner::Livery { family, seed } => {
+                format!("{} {}", tr(family.label_key()), format_livery_serial(seed))
+            }
             ComputerBanner::Color { color } => tr(computer_color_label_key(color)).to_owned(),
             ComputerBanner::Neutral => tr("puppytwo.computer.bannerColorNone").to_owned(),
         };
@@ -404,9 +407,9 @@ impl ContextDrawer {
             Some(LiveryFamily::Crackle),
             Some(LiveryFamily::Signal),
         ];
-        let mut livery_grid = v_flex().w_full().gap(px(6.));
+        let mut livery_grid = v_flex().w_full().gap(px(visuals::spacing().inline));
         for chunk in banner_options.chunks(4) {
-            let mut row = h_flex().w_full().gap(px(6.));
+            let mut row = h_flex().w_full().gap(px(visuals::spacing().inline));
             for &opt in chunk {
                 let key_for_click = computer.key.clone();
                 let (id, sel, label, selected, target, swatch_inner): (
@@ -426,7 +429,7 @@ impl ContextDrawer {
                         div()
                             .w_full()
                             .h(px(26.))
-                            .rounded(px(6.))
+                            .rounded(px(visuals::corners().button))
                             .bg(neutral_tile_bg)
                             .into_any_element(),
                     ),
@@ -445,7 +448,7 @@ impl ContextDrawer {
                             div()
                                 .w_full()
                                 .h(px(26.))
-                                .rounded(px(6.))
+                                .rounded(px(visuals::corners().button))
                                 .overflow_hidden()
                                 .child(
                                     LiverySurface::new(LiverySpec {
@@ -470,7 +473,7 @@ impl ContextDrawer {
                         .debug_selector(move || sel.to_string())
                         .flex_1()
                         .min_w_0()
-                        .gap(px(3.))
+                        .gap(px(visuals::spacing().mark))
                         .items_center()
                         .cursor(theme::clickable_cursor())
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -479,8 +482,8 @@ impl ContextDrawer {
                         .child(
                             div()
                                 .w_full()
-                                .p(px(2.))
-                                .rounded(px(8.))
+                                .p(px(visuals::spacing().micro))
+                                .rounded(px(visuals::corners().card))
                                 .border(px(1.5))
                                 .border_color(ring_color)
                                 .when(!selected, |d| d.hover(move |s| s.border_color(hover_ring)))
@@ -515,10 +518,10 @@ impl ContextDrawer {
                 .id("inspector-banner-livery-reroll")
                 .debug_selector(|| "inspector-banner-livery-reroll".into())
                 .h(px(22.))
-                .px(px(7.))
-                .gap(px(4.))
+                .px(px(visuals::spacing().control))
+                .gap(px(visuals::spacing().tight))
                 .items_center()
-                .rounded(px(6.))
+                .rounded(px(visuals::corners().button))
                 .border_1()
                 .border_color(t.border_subtle)
                 .text_size(px(ty.right.micro))
@@ -542,15 +545,15 @@ impl ContextDrawer {
 
         let body = v_flex()
             .w_full()
-            .px(px(12.))
-            .pt(px(12.))
-            .pb(px(18.))
-            .gap(px(16.))
+            .px(px(visuals::spacing().section))
+            .pt(px(visuals::spacing().section))
+            .pb(px(visuals::spacing().dialog))
+            .gap(px(visuals::spacing().panel))
             .child(banner_preview)
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .child(
                         h_flex()
                             .w_full()
@@ -577,18 +580,18 @@ impl ContextDrawer {
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .child(
                         h_flex()
                             .w_full()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.))
+                            .gap(px(visuals::spacing().normal))
                             .child(
                                 h_flex()
                                     .min_w_0()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(px(visuals::spacing().inline))
                                     .child(
                                         div()
                                             .text_size(px(ty.left.meta))

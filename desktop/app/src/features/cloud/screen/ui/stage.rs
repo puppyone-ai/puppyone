@@ -4,6 +4,7 @@
 //! and the main area's `Take control` / `Release control`, for
 //! [`super::super::CloudScreen`].
 use super::motion::{Place, STAGE_RADIUS, bezel_rect, modal_bezel_rect};
+use crate::theme::visuals;
 use crate::{
     features::{
         cloud::screen::{CloudScreen, ScreenLayout, StreamPhase},
@@ -178,43 +179,42 @@ impl CloudScreen {
             && let (fw, fh) = surface.dims()
             && let Some(shot) = pose.picture(fw, fh)
         {
-            live_viewport = live_viewport
-                .child(surface.paint(rect, shot, radius).absolute().inset_0())
-                .when(shutter_alpha > 0.005, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(theme::alpha(rgb(0xffffff), shutter_alpha)),
-                    )
-                })
-                .when(veil_alpha > 0.005, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(theme::alpha(rgb(0x000000), veil_alpha)),
-                    )
-                })
-                .when(scanline_alpha > 0.005, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(2.))
-                                    .bg(theme::alpha(rgb(0xffffff), scanline_alpha)),
-                            ),
-                    )
-                })
-                .when(on_stage && !self.display_sleeping, |d| {
-                    d.children(self.stage_controls(entity))
-                });
+            live_viewport =
+                live_viewport
+                    .child(surface.paint(rect, shot, radius).absolute().inset_0())
+                    .when(shutter_alpha > 0.005, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
+                        )
+                    })
+                    .when(veil_alpha > 0.005, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
+                        )
+                    })
+                    .when(scanline_alpha > 0.005, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().w_full().h(px(2.)).bg(theme::alpha(
+                                    rgba(visuals::screen().flash),
+                                    scanline_alpha,
+                                ))),
+                        )
+                    })
+                    .when(on_stage && !self.display_sleeping, |d| {
+                        d.children(self.stage_controls(entity))
+                    });
         } else if stream_off {
             let enable = entity.clone();
             let saving = self.saving;
@@ -307,10 +307,10 @@ impl CloudScreen {
                     })
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .text_color(theme::alpha(rgb(0xffffff), 0.34))
+                            .text_size(px(visuals::labels().meta))
+                            .text_color(rgba(visuals::screen().hint))
                             .group_hover("cloud-screen-live", |s| {
-                                s.text_color(theme::alpha(rgb(0xffffff), 0.62))
+                                s.text_color(rgba(visuals::screen().hint_hover))
                             })
                             .child(caption),
                     ),
@@ -349,11 +349,11 @@ impl CloudScreen {
                 let ku = entity.clone();
                 let md = entity.clone();
                 d.track_focus(&self.focus)
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .border_1()
-                    .border_color(theme::alpha(rgb(0xffffff), 0.12))
+                    .border_color(rgba(visuals::screen().frame_border))
                     .shadow(vec![BoxShadow {
-                        color: theme::alpha(rgb(0x000000), 0.55).into(),
+                        color: rgba(visuals::screen().modal_shadow).into(),
                         offset: point(px(0.), px(20.)),
                         blur_radius: px(48.),
                         spread_radius: px(0.),
@@ -415,7 +415,7 @@ impl CloudScreen {
                 container
                     .id("cloud-screen-modal-backdrop")
                     .debug_selector(|| "cloud-screen-modal-backdrop".into())
-                    .bg(theme::alpha(rgb(0x000000), 0.78 * pose.opacity))
+                    .bg(theme::alpha(rgba(visuals::screen().backdrop), pose.opacity))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         dismiss_bg.update(cx, |s, cx| s.set_expanded(false, cx));
@@ -432,13 +432,13 @@ impl CloudScreen {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(theme::alpha(rgb(0x18191d), 0.86))
+                            .bg(rgba(visuals::screen().close_fill))
                             .border_1()
-                            .border_color(theme::alpha(rgb(0xffffff), 0.16))
+                            .border_color(rgba(visuals::screen().action_border))
                             .cursor(theme::clickable_cursor())
                             .hover(|s| {
-                                s.bg(theme::alpha(rgb(0xffffff), 0.16))
-                                    .border_color(theme::alpha(rgb(0xffffff), 0.30))
+                                s.bg(rgba(visuals::screen().action_border))
+                                    .border_color(rgba(visuals::screen().close_border_hover))
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
@@ -449,7 +449,7 @@ impl CloudScreen {
                                 Icon::new("x")
                                     .with_size(px(16.))
                                     .stroke(2.)
-                                    .color(theme::alpha(rgb(0xffffff), 0.90)),
+                                    .color(rgba(visuals::screen().close_ink)),
                             ),
                     )
                     .child(screen)
@@ -477,7 +477,7 @@ impl CloudScreen {
                     .child(
                         pill()
                             .h(px(30.))
-                            .px(px(12.))
+                            .px(px(visuals::spacing().section))
                             .text_size(px(ty.meta))
                             .child(tr("puppytwo.inspector.connectingThisComputer")),
                     )
@@ -504,8 +504,8 @@ impl CloudScreen {
                         .id("cloud-screen-take-control")
                         .debug_selector(|| "cloud-screen-take-control".into())
                         .h(px(36.))
-                        .px(px(16.))
-                        .gap(px(7.))
+                        .px(px(visuals::spacing().panel))
+                        .gap(px(visuals::spacing().control))
                         .text_size(px(ty.control))
                         .opacity(0.)
                         .group_hover("cloud-screen-live", |s| s.opacity(1.))
@@ -529,8 +529,8 @@ impl CloudScreen {
                             .top(px(12.))
                             .right(px(12.))
                             .h(px(30.))
-                            .px(px(12.))
-                            .gap(px(6.))
+                            .px(px(visuals::spacing().section))
+                            .gap(px(visuals::spacing().inline))
                             .text_size(px(ty.meta))
                             .opacity(0.)
                             .group_hover("cloud-screen-live", |s| s.opacity(1.))
@@ -562,18 +562,18 @@ fn monitor_notice(
         .debug_selector(move || id.to_string())
         .absolute()
         .inset_0()
-        .p(px(20.))
+        .p(px(visuals::spacing().wide))
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(visuals::spacing().section))
         .items_center()
         .justify_center()
         .child(
             div()
                 .max_w(px(300.))
-                .text_size(px(12.5))
+                .text_size(px(visuals::labels().tag))
                 .line_height(relative(1.45))
-                .text_color(theme::alpha(rgb(0xffffff), 0.48))
+                .text_color(rgba(visuals::screen().caption))
                 .text_center()
                 .child(message),
         );
@@ -582,21 +582,21 @@ fn monitor_notice(
             div()
                 .id(btn_id)
                 .debug_selector(move || btn_id.to_string())
-                .px(px(12.))
-                .py(px(4.))
+                .px(px(visuals::spacing().section))
+                .py(px(visuals::spacing().tight))
                 .rounded(px(metric::CONTROL_RADIUS))
                 .border_1()
-                .border_color(theme::alpha(rgb(0xffffff), 0.16))
-                .bg(theme::alpha(rgb(0xffffff), 0.06))
-                .text_size(px(12.))
+                .border_color(rgba(visuals::screen().action_border))
+                .bg(rgba(visuals::screen().action_fill))
+                .text_size(px(visuals::labels().meta))
                 .text_color(if disabled {
-                    theme::alpha(rgb(0xffffff), 0.35)
+                    rgba(visuals::screen().action_disabled)
                 } else {
-                    theme::alpha(rgb(0xffffff), 0.88)
+                    rgba(visuals::screen().action_ink)
                 })
                 .when(!disabled, |d| {
                     d.cursor(theme::clickable_cursor())
-                        .hover(|s| s.bg(theme::alpha(rgb(0xffffff), 0.12)))
+                        .hover(|s| s.bg(rgba(visuals::screen().frame_border)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

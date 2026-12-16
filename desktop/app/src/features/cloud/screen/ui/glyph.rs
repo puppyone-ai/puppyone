@@ -2,6 +2,7 @@
 //! drawn above the main area's notices (`40×32`), plus a crisp vector IEC power
 //! symbol for the monitor's hardware sleep/wake button.
 use crate::theme;
+use crate::theme::visuals;
 use gpui::{IntoElement, ParentElement, PathBuilder, Rgba, Styled, canvas, div, point, px};
 use std::f32::consts::PI;
 
@@ -29,7 +30,7 @@ pub(in crate::features::cloud::screen) fn screen_glyph(
                 .top(px(1.5 * sy))
                 .w(px(17. * sx))
                 .h(px(10.5 * sy))
-                .rounded(px(2.25 * s))
+                .rounded(px(visuals::corners().screen * s))
                 .border(px(sw))
                 .border_color(stroke)
                 .bg(fill),

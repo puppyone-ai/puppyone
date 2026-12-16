@@ -1,6 +1,7 @@
 //! Unified 38px Row 2 breadcrumb path bar (`<` `>` `[… ›] root › dir › file`) and
 //! empty-preview placeholder for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
+use crate::theme::visuals;
 use crate::{
     app::right_sidebar::files_browser::{
         collapse_breadcrumbs, path_breadcrumbs, root_crumb_mark, selector_path,
@@ -45,7 +46,7 @@ impl ContextDrawer {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -71,7 +72,7 @@ impl ContextDrawer {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -92,10 +93,10 @@ impl ContextDrawer {
             .debug_selector(|| "context-preview-crumbs".into())
             .flex_1()
             .min_w_0()
-            .ml(px(4.))
+            .ml(px(visuals::spacing().tight))
             .overflow_hidden()
             .items_center()
-            .gap(px(3.));
+            .gap(px(visuals::spacing().mark));
 
         if !collapsed.hidden.is_empty() {
             let hidden_ancestors = collapsed.hidden;
@@ -103,9 +104,9 @@ impl ContextDrawer {
             let ellipsis_trigger = gpui_kit::base::Button::new("context-preview-crumb-ellipsis")
                 .debug_selector(|| "context-preview-crumb-ellipsis".into())
                 .h(px(22.))
-                .px(px(5.))
+                .px(px(visuals::spacing().compact))
                 .flex_none()
-                .rounded(px(5.))
+                .rounded(px(visuals::corners().control))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -207,9 +208,9 @@ impl ContextDrawer {
                 .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
                 .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
                 .truncate()
-                .px(px(5.))
-                .py(px(1.))
-                .rounded(px(5.))
+                .px(px(visuals::spacing().compact))
+                .py(px(visuals::spacing().stroke))
+                .rounded(px(visuals::corners().control))
                 .text_size(px(ty.left.content))
                 .line_height(px(ty.left.line_height))
                 .font_weight(if is_here {
@@ -284,8 +285,8 @@ impl ContextDrawer {
             .w_full()
             .h(px(38.))
             .flex_shrink_0()
-            .px(px(6.))
-            .gap(px(2.))
+            .px(px(visuals::spacing().inline))
+            .gap(px(visuals::spacing().micro))
             .items_center()
             .bg(t.canvas)
             .child(back_btn)
@@ -309,8 +310,8 @@ impl ContextDrawer {
             .bg(t.canvas)
             .items_center()
             .justify_center()
-            .p(px(24.))
-            .gap(px(12.))
+            .p(px(visuals::spacing().outer))
+            .gap(px(visuals::spacing().section))
             .child(
                 Icon::new("file-text")
                     .with_size(px(24.))

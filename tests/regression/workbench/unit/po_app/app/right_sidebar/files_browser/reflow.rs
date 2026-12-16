@@ -1,5 +1,10 @@
 use super::*;
 
+// Independent reference for the shipped geometry regression cases.
+const GRID_PAD_TOP: f32 = 6.;
+const GRID_CELL_STEP: f32 = 86.;
+const GRID_ROW_HEIGHT: f32 = 85.;
+
 fn approx(a: f32, b: f32) {
     assert!(
         (a - b).abs() < 0.05,

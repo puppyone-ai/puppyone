@@ -16,20 +16,13 @@
 //!   scrolled down, computing FLIP deltas in viewport space so `t = 0` has zero
 //!   visual jump even when `scroll_top` changes or clamps.
 //! - Reduce Motion disables gliding and snaps straight to the new slots.
+use crate::theme::visuals;
 use crate::ui::motion::cubic_bezier;
 use std::{
     ops::Range,
     time::{Duration, Instant},
 };
 
-pub(super) const GRID_PAD_X: f32 = 10.;
-pub(super) const GRID_PAD_TOP: f32 = 6.;
-pub(super) const GRID_PAD_BOTTOM: f32 = 12.;
-pub(super) const GRID_TILE_WIDTH: f32 = 82.;
-pub(super) const GRID_COL_GAP: f32 = 4.;
-#[cfg(test)]
-pub(super) const GRID_CELL_STEP: f32 = GRID_TILE_WIDTH + GRID_COL_GAP; // 86.
-pub(super) const GRID_ROW_HEIGHT: f32 = 85.;
 pub(super) const GRID_REFLOW_DURATION: Duration = Duration::from_millis(240);
 
 /// Maximum number of candidate exiting tiles inspected per term during a 240ms
@@ -51,8 +44,8 @@ pub(super) struct GridGeometry {
 impl Default for GridGeometry {
     fn default() -> Self {
         Self {
-            width: GRID_TILE_WIDTH,
-            pitch: GRID_ROW_HEIGHT,
+            width: visuals::files().tile_width,
+            pitch: visuals::files().row_height,
         }
     }
 }
@@ -64,8 +57,8 @@ impl GridGeometry {
         if !pane_width.is_finite() || pane_width <= 0. {
             return 4;
         }
-        let inner = (pane_width - 2. * GRID_PAD_X).max(self.width);
-        ((inner + GRID_COL_GAP) / (self.width + GRID_COL_GAP))
+        let inner = (pane_width - 2. * visuals::files().grid_inset).max(self.width);
+        ((inner + visuals::files().column_gap) / (self.width + visuals::files().column_gap))
             .floor()
             .max(1.) as usize
     }
@@ -78,7 +71,7 @@ impl GridGeometry {
         let row = idx / cols;
         let col = idx % cols;
         (
-            col as f32 * (self.width + GRID_COL_GAP),
+            col as f32 * (self.width + visuals::files().column_gap),
             row as f32 * self.pitch,
         )
     }
@@ -100,15 +93,17 @@ impl GridGeometry {
         }
         let old_cols = old_cols.max(1);
         let new_cols = new_cols.max(1);
-        let old_inner_top = (old_scroll_top - GRID_PAD_TOP).max(0.0);
+        let old_inner_top = (old_scroll_top - visuals::files().grid_top).max(0.0);
         let anchor_row = (old_inner_top / self.pitch).floor() as usize;
-        let sub_row_px = old_scroll_top - (GRID_PAD_TOP + anchor_row as f32 * self.pitch);
+        let sub_row_px =
+            old_scroll_top - (visuals::files().grid_top + anchor_row as f32 * self.pitch);
         let anchor_idx = (anchor_row * old_cols).min(item_count - 1);
         let new_anchor_row = anchor_idx / new_cols;
-        let desired = GRID_PAD_TOP + new_anchor_row as f32 * self.pitch + sub_row_px;
+        let desired = visuals::files().grid_top + new_anchor_row as f32 * self.pitch + sub_row_px;
 
         let new_rows = item_count.div_ceil(new_cols);
-        let content_height = GRID_PAD_TOP + GRID_PAD_BOTTOM + new_rows as f32 * self.pitch;
+        let content_height =
+            visuals::files().grid_top + visuals::files().grid_bottom + new_rows as f32 * self.pitch;
         let max_scroll = if viewport_height > 0.0 {
             (content_height - viewport_height).max(0.0)
         } else {
@@ -338,7 +333,7 @@ impl GridReflow {
 
         let mut candidates: Vec<usize> = Vec::new();
         for term in &anim.from_terms {
-            let r_start = ((term.scroll_top - GRID_PAD_TOP) / self.geometry.pitch)
+            let r_start = ((term.scroll_top - visuals::files().grid_top) / self.geometry.pitch)
                 .floor()
                 .max(0.0) as usize;
             let r_end = ((term.scroll_top + viewport_height) / self.geometry.pitch)
@@ -361,7 +356,7 @@ impl GridReflow {
         candidates.sort_unstable();
         candidates.dedup();
 
-        let vis_top = scroll_top - GRID_PAD_TOP;
+        let vis_top = scroll_top - visuals::files().grid_top;
         let vis_bottom = vis_top + viewport_height;
         let mut out = Vec::with_capacity(candidates.len());
         for idx in candidates {
@@ -381,9 +376,8 @@ fn push_merged_term(terms: &mut Vec<BlendTerm>, next: BlendTerm) {
     if let Some(existing) = terms.iter_mut().find(|t| t.cols == next.cols) {
         let combined = existing.weight + next.weight;
         if combined > 1e-6 {
-            existing.scroll_top = (existing.scroll_top * existing.weight
-                + next.scroll_top * next.weight)
-                / combined;
+            existing.scroll_top =
+                (existing.scroll_top * existing.weight + next.scroll_top * next.weight) / combined;
             existing.weight = combined;
         }
     } else {

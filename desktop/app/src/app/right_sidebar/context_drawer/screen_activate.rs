@@ -1,5 +1,6 @@
 //! In-place Cloud Computer Screen activation prompt inside `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
+use crate::theme::visuals;
 use crate::{
     localization::t as tr,
     theme,
@@ -57,7 +58,7 @@ impl ContextDrawer {
         let skin = self.files_browser.read(cx).skin.clone();
         let icon = div()
             .size(px(48.))
-            .rounded(px(12.))
+            .rounded(px(visuals::corners().dialog))
             .bg(badge_bg)
             .border_1()
             .border_color(t.divider)
@@ -121,7 +122,10 @@ impl ContextDrawer {
             };
             items.push((
                 Slot::NoticeAction,
-                div().pt(px(4.)).child(cta).into_any_element(),
+                div()
+                    .pt(px(visuals::spacing().tight))
+                    .child(cta)
+                    .into_any_element(),
             ));
         }
 
@@ -140,7 +144,7 @@ impl ContextDrawer {
                     .id("inspector-screen-install-error")
                     .debug_selector(|| "inspector-screen-install-error".into())
                     .max_w(px(300.))
-                    .pt(px(2.))
+                    .pt(px(visuals::spacing().micro))
                     .text_center()
                     .text_size(px(ty.right.caption))
                     .line_height(px(ty.right.caption_line_height))

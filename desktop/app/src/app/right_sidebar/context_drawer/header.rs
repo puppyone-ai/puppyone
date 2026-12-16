@@ -1,6 +1,7 @@
 //! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
 use crate::features::ui_templates as parts;
+use crate::theme::visuals;
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
     features::settings::AdeFilesView,
@@ -64,8 +65,8 @@ impl ContextDrawer {
                 .id(id)
                 .debug_selector(move || selector.into())
                 .h(px(theme::control_compact()))
-                .px(px(8.))
-                .gap(px(4.))
+                .px(px(visuals::spacing().normal))
+                .gap(px(visuals::spacing().tight))
                 .items_center()
                 .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .bg(bg)
@@ -190,10 +191,10 @@ impl ContextDrawer {
             .flex_shrink(1.)
             .overflow_hidden()
             .h(px(theme::control_compact()))
-            .px(px(4.))
+            .px(px(visuals::spacing().tight))
             .flex()
             .flex_row()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .cursor(theme::clickable_cursor())
@@ -523,9 +524,9 @@ impl ContextDrawer {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .ml(px(4.))
+                    .ml(px(visuals::spacing().tight))
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(visuals::spacing().micro))
                     .child(files_tab)
                     .when_some(screen_tab, |d, tab| d.child(tab)),
             )

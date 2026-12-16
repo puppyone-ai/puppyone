@@ -12,6 +12,7 @@ use super::{
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
+use crate::theme::visuals;
 use crate::{
     app::{
         context::ContextHandles,
@@ -614,8 +615,8 @@ impl Render for ContextDrawer {
                 .size_full()
                 .pl(seam_inset)
                 .bg(self.surface_bg(cx))
-                .p_4()
-                .gap_2()
+                .p(px(visuals::spacing().panel))
+                .gap(px(visuals::spacing().normal))
                 .child(computer.label)
                 .child(
                     div()

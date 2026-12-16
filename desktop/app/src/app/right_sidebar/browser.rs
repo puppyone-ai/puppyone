@@ -3,6 +3,7 @@
 //! inside the Right Sidebar using the shared native `WebFrame` engine, with a
 //! clean 40px toolbar (`Back`, URL pill with full-URL tooltip, `Reload`, and
 //! `Open in external browser`).
+use crate::theme::visuals;
 use crate::{
     file_bench::viewers::web::{WebFallbackAction, WebFrame},
     localization::t as tr,
@@ -130,8 +131,8 @@ impl Render for BrowserPane {
                     .debug_selector(|| "context-browser-back".into())
                     .flex_shrink_0()
                     .h(px(26.))
-                    .px(px(6.))
-                    .gap(px(4.))
+                    .px(px(visuals::spacing().inline))
+                    .gap(px(visuals::spacing().tight))
                     .items_center()
                     .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                     .text_color(back_fg)
@@ -156,10 +157,10 @@ impl Render for BrowserPane {
                     .flex_1()
                     .min_w_0()
                     .h(px(26.))
-                    .px(px(8.))
-                    .gap(px(6.))
+                    .px(px(visuals::spacing().normal))
+                    .gap(px(visuals::spacing().inline))
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .bg(t.sidebar)
                     .tooltip(tooltip(url_str.clone()))
                     .child(
@@ -222,8 +223,8 @@ impl Render for BrowserPane {
             .w_full()
             .h(px(40.))
             .flex_shrink_0()
-            .px(px(8.))
-            .gap(px(6.))
+            .px(px(visuals::spacing().normal))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .bg(t.canvas)
             .border_b_1()

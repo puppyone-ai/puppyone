@@ -13,13 +13,11 @@
 //!   the right.
 use super::{
     FilesBrowser,
-    reflow::{
-        GRID_COL_GAP, GRID_PAD_BOTTOM, GRID_PAD_TOP, GRID_PAD_X, GRID_ROW_HEIGHT, GRID_TILE_WIDTH,
-        GridGeometry,
-    },
+    reflow::GridGeometry,
     state::{collapse_breadcrumbs, format_modified_date},
 };
 use crate::features::ui_templates as parts;
+use crate::theme::visuals;
 use crate::{
     features::{cloud::CatalogState, settings::AdeFilesView},
     localization::{Arg, t as tr, tf},
@@ -42,9 +40,6 @@ use gpui_kit::{
 };
 use po_ui_templates::surface::{Region, Slot};
 use std::{path::PathBuf, time::Instant};
-
-/// Uniform row height for virtualized List and Search result rows.
-const LIST_ROW_HEIGHT: f32 = 30.;
 
 impl FilesBrowser {
     fn entry_selected(&self, path: &std::path::Path, cx: &App) -> bool {
@@ -234,7 +229,7 @@ impl FilesBrowser {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -256,7 +251,7 @@ impl FilesBrowser {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -294,12 +289,12 @@ impl FilesBrowser {
                 .flex_1()
                 .min_w_0()
                 .h(px(28.))
-                .ml(px(4.))
-                .mr(px(2.))
-                .px(px(8.))
-                .gap(px(6.))
+                .ml(px(visuals::spacing().tight))
+                .mr(px(visuals::spacing().micro))
+                .px(px(visuals::spacing().normal))
+                .gap(px(visuals::spacing().inline))
                 .items_center()
-                .rounded(px(7.))
+                .rounded(px(visuals::corners().field))
                 .bg(find_bg)
                 .child(
                     Icon::new("search")
@@ -313,9 +308,9 @@ impl FilesBrowser {
                         .id("ade-files-search-close")
                         .debug_selector(|| "ade-files-search-close".into())
                         .flex_none()
-                        .px(px(4.))
-                        .py(px(1.))
-                        .rounded(px(4.))
+                        .px(px(visuals::spacing().tight))
+                        .py(px(visuals::spacing().stroke))
+                        .rounded(px(visuals::corners().chip))
                         .text_size(px(ty.right.micro))
                         .line_height(px(ty.right.micro_line_height))
                         .text_color(t.muted)
@@ -354,10 +349,10 @@ impl FilesBrowser {
             .debug_selector(|| "ade-files-crumbs".into())
             .flex_1()
             .min_w_0()
-            .ml(px(4.))
+            .ml(px(visuals::spacing().tight))
             .overflow_hidden()
             .items_center()
-            .gap(px(3.));
+            .gap(px(visuals::spacing().mark));
 
         if !collapsed.hidden.is_empty() {
             let hidden_ancestors = collapsed.hidden;
@@ -365,9 +360,9 @@ impl FilesBrowser {
             let ellipsis_trigger = gpui_kit::base::Button::new("ade-files-crumb-ellipsis")
                 .debug_selector(|| "ade-files-crumb-ellipsis".into())
                 .h(px(22.))
-                .px(px(5.))
+                .px(px(visuals::spacing().compact))
                 .flex_none()
-                .rounded(px(5.))
+                .rounded(px(visuals::corners().control))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -473,9 +468,9 @@ impl FilesBrowser {
                     .when(is_here, |d| d.flex_shrink_0().max_w(px(160.)))
                     .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
                     .truncate()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(5.))
+                    .px(px(visuals::spacing().compact))
+                    .py(px(visuals::spacing().stroke))
+                    .rounded(px(visuals::corners().control))
                     .text_size(px(ty.left.content))
                     .line_height(px(ty.left.line_height))
                     .font_weight(if is_here {
@@ -499,7 +494,7 @@ impl FilesBrowser {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -580,7 +575,7 @@ impl FilesBrowser {
                                 .debug_selector(move || id.into())
                                 .accessibility_label(tr(label))
                                 .size(px(24.))
-                                .rounded(px(6.))
+                                .rounded(px(visuals::corners().button))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -623,12 +618,12 @@ impl FilesBrowser {
                 .paint
                 .width_px()
                 .map(f32::from)
-                .unwrap_or(GRID_TILE_WIDTH),
+                .unwrap_or(visuals::files().tile_width),
             pitch: card
                 .paint
                 .height_px()
                 .map(|h| f32::from(h) + 2.)
-                .unwrap_or(GRID_ROW_HEIGHT),
+                .unwrap_or(visuals::files().row_height),
         };
         self.grid_reflow.geometry = geometry;
         let cols = geometry.grid_columns(self.current_grid_width(cx));
@@ -689,8 +684,8 @@ impl FilesBrowser {
                     let mut row = h_flex()
                         .w_full()
                         .h(px(geometry.pitch))
-                        .pb(px(2.))
-                        .gap(px(GRID_COL_GAP))
+                        .pb(px(visuals::spacing().micro))
+                        .gap(px(visuals::files().column_gap))
                         .items_start();
 
                     for (offset, entry) in entries[start..end].iter().enumerate() {
@@ -765,12 +760,12 @@ impl FilesBrowser {
                                 })
                                 .when(content.len() == 2, |d| {
                                     d.items_center()
-                                        .gap(px(5.))
-                                        .pt(px(8.))
-                                        .pb(px(6.))
-                                        .px(px(2.))
+                                        .gap(px(visuals::spacing().compact))
+                                        .pt(px(visuals::spacing().normal))
+                                        .pb(px(visuals::spacing().inline))
+                                        .px(px(visuals::spacing().micro))
                                 })
-                                .rounded(px(8.))
+                                .rounded(px(visuals::corners().card))
                                 .cursor(theme::clickable_cursor())
                                 .maybe_tooltip(overflow_tooltip(
                                     name,
@@ -816,9 +811,9 @@ impl FilesBrowser {
             }),
         )
         .size_full()
-        .px(px(GRID_PAD_X))
-        .pt(px(GRID_PAD_TOP))
-        .pb(px(GRID_PAD_BOTTOM))
+        .px(px(visuals::files().grid_inset))
+        .pt(px(visuals::files().grid_top))
+        .pb(px(visuals::files().grid_bottom))
         .track_scroll(&scroll)
         .when(reflowing, |list| {
             list.with_decoration(ExitingTilesDecoration {
@@ -949,7 +944,7 @@ impl FilesBrowser {
                         .paint
                         .height_px()
                         .map(f32::from)
-                        .unwrap_or(LIST_ROW_HEIGHT);
+                        .unwrap_or(visuals::files().list_height);
                     rows.push(
                         h_flex()
                             .id(("ade-files-row", idx))
@@ -983,10 +978,10 @@ impl FilesBrowser {
                                             .flex_1()
                                             .min_w_0()
                                             .items_center()
-                                            .gap(px(8.))
+                                            .gap(px(visuals::spacing().normal))
                                             .child(
                                                 div()
-                                                    .w(px(18.))
+                                                    .w(px(visuals::files().icon))
                                                     .h(px(18.))
                                                     .flex_none()
                                                     .flex()
@@ -996,14 +991,14 @@ impl FilesBrowser {
                                                     .child(if folder {
                                                         FileTileIcon::folder(icon_theme.clone())
                                                             .folder_empty(folder_empty)
-                                                            .size_px(18.)
+                                                            .size_px(visuals::files().icon)
                                                             .into_any_element()
                                                     } else {
                                                         FileTileIcon::file(
                                                             name.clone(),
                                                             icon_theme.clone(),
                                                         )
-                                                        .size_px(18.)
+                                                        .size_px(visuals::files().icon)
                                                         .into_any_element()
                                                     }),
                                             )
@@ -1020,7 +1015,7 @@ impl FilesBrowser {
                                     )
                                     .child(
                                         div()
-                                            .w(px(96.))
+                                            .w(px(visuals::files().date_width))
                                             .flex_none()
                                             .truncate()
                                             .text_size(px(ty.left.meta))
@@ -1030,7 +1025,7 @@ impl FilesBrowser {
                                     )
                                     .child(
                                         div()
-                                            .w(px(60.))
+                                            .w(px(visuals::files().size_width))
                                             .flex_none()
                                             .text_right()
                                             .text_size(px(ty.left.meta))
@@ -1047,9 +1042,9 @@ impl FilesBrowser {
             }),
         )
         .size_full()
-        .px(px(8.))
-        .pt(px(4.))
-        .pb(px(16.))
+        .px(px(visuals::spacing().normal))
+        .pt(px(visuals::spacing().tight))
+        .pb(px(visuals::spacing().panel))
         .track_scroll(&scroll);
 
         let t = cx.palette();
@@ -1135,7 +1130,7 @@ impl FilesBrowser {
                         .paint
                         .height_px()
                         .map(f32::from)
-                        .unwrap_or(LIST_ROW_HEIGHT);
+                        .unwrap_or(visuals::files().list_height);
                     rows.push(
                         h_flex()
                             .id(("ade-files-search-row", idx))
@@ -1169,10 +1164,10 @@ impl FilesBrowser {
                                             .flex_1()
                                             .min_w_0()
                                             .items_center()
-                                            .gap(px(8.))
+                                            .gap(px(visuals::spacing().normal))
                                             .child(
                                                 div()
-                                                    .w(px(18.))
+                                                    .w(px(visuals::files().icon))
                                                     .h(px(18.))
                                                     .flex_none()
                                                     .flex()
@@ -1182,14 +1177,14 @@ impl FilesBrowser {
                                                     .child(if folder {
                                                         FileTileIcon::folder(icon_theme.clone())
                                                             .folder_empty(folder_empty)
-                                                            .size_px(18.)
+                                                            .size_px(visuals::files().icon)
                                                             .into_any_element()
                                                     } else {
                                                         FileTileIcon::file(
                                                             name.clone(),
                                                             icon_theme.clone(),
                                                         )
-                                                        .size_px(18.)
+                                                        .size_px(visuals::files().icon)
                                                         .into_any_element()
                                                     }),
                                             )
@@ -1223,9 +1218,9 @@ impl FilesBrowser {
             }),
         )
         .size_full()
-        .px(px(8.))
-        .pt(px(4.))
-        .pb(px(16.))
+        .px(px(visuals::spacing().normal))
+        .pt(px(visuals::spacing().tight))
+        .pb(px(visuals::spacing().panel))
         .track_scroll(&scroll);
 
         div()
@@ -1292,8 +1287,8 @@ impl FilesBrowser {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .p(px(24.))
-                .gap(px(8.))
+                .p(px(visuals::spacing().outer))
+                .gap(px(visuals::spacing().normal))
                 .child(
                     div()
                         .max_w(px(280.))
@@ -1323,7 +1318,7 @@ impl FilesBrowser {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
                     .child(
                         div()
@@ -1339,9 +1334,9 @@ impl FilesBrowser {
             let retry_path = self.nav.current.clone();
             let retry = div()
                 .id("ade-files-retry")
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(6.))
+                .px(px(visuals::spacing().content))
+                .py(px(visuals::spacing().tight))
+                .rounded(px(visuals::corners().button))
                 .bg(t.hover)
                 .text_size(px(ty.right.caption))
                 .line_height(px(ty.right.caption_line_height))
@@ -1374,8 +1369,8 @@ impl FilesBrowser {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .p(px(24.))
-                .gap(px(8.))
+                .p(px(visuals::spacing().outer))
+                .gap(px(visuals::spacing().normal))
                 .child(detail)
                 .child(retry)
                 .into_any_element();
@@ -1388,7 +1383,7 @@ impl FilesBrowser {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .p(px(24.))
+                .p(px(visuals::spacing().outer))
                 .child(
                     div()
                         .text_size(px(ty.right.meta))
@@ -1413,12 +1408,12 @@ fn grid_tile_visuals(
     let art = if folder {
         FileTileIcon::folder(icon_theme)
             .folder_empty(folder_empty)
-            .size_px(48.)
+            .size_px(visuals::files().tile_icon)
             .pose(pose)
             .into_any_element()
     } else {
         FileTileIcon::file(name.clone(), icon_theme)
-            .size_px(48.)
+            .size_px(visuals::files().tile_icon)
             .pose(pose)
             .into_any_element()
     };
@@ -1433,7 +1428,7 @@ fn grid_tile_visuals(
     let ty = theme::ty();
     let label = div()
         .w_full()
-        .px(px(2.))
+        .px(px(visuals::spacing().micro))
         .truncate()
         .text_center()
         .text_size(px(ty.left.meta))
@@ -1474,7 +1469,9 @@ impl UniformListDecoration for ExitingTilesDecoration {
             .min(item_count);
         let rendered_end = visible_range.end.saturating_mul(self.cols).min(item_count);
         let scroll_top = (-f32::from(scroll_offset.y)).max(0.0);
-        let viewport_h = f32::from(bounds.size.height) + GRID_PAD_TOP + GRID_PAD_BOTTOM;
+        let viewport_h = f32::from(bounds.size.height)
+            + visuals::files().grid_top
+            + visuals::files().grid_bottom;
 
         let exiting = s.grid_reflow.exiting_tiles(
             rendered_start..rendered_end,
@@ -1528,12 +1525,12 @@ impl UniformListDecoration for ExitingTilesDecoration {
                     .w(px(geometry.width))
                     .when(content.len() == 2, |d| {
                         d.items_center()
-                            .gap(px(5.))
-                            .pt(px(8.))
-                            .pb(px(6.))
-                            .px(px(2.))
+                            .gap(px(visuals::spacing().compact))
+                            .pt(px(visuals::spacing().normal))
+                            .pb(px(visuals::spacing().inline))
+                            .px(px(visuals::spacing().micro))
                     })
-                    .rounded(px(8.))
+                    .rounded(px(visuals::corners().card))
                     .children(content),
             );
         }

@@ -1,5 +1,6 @@
 //! Inline Computer Settings overview and quick actions for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
+use crate::theme::visuals;
 use crate::{
     features::{cloud::ScreenState, settings::AdeFilesView},
     localization::t as tr,
@@ -63,10 +64,10 @@ impl ContextDrawer {
             h_flex()
                 .w_full()
                 .h(px(32.))
-                .px(px(10.))
-                .gap(px(10.))
+                .px(px(visuals::spacing().content))
+                .gap(px(visuals::spacing().content))
                 .items_center()
-                .rounded(px(7.))
+                .rounded(px(visuals::corners().field))
                 .when(idx % 2 == 1, |d| d.bg(zebra))
                 .child(
                     div()
@@ -89,7 +90,7 @@ impl ContextDrawer {
         };
 
         let status_val = h_flex()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .when(computer.running, |d| {
                 d.child(div().size(px(6.)).rounded_full().bg(t.success))
@@ -134,9 +135,9 @@ impl ContextDrawer {
         };
         let mut files_view_control = h_flex()
             .id("inspector-settings-files-view")
-            .p(px(2.))
-            .gap(px(1.))
-            .rounded(px(8.))
+            .p(px(visuals::spacing().micro))
+            .gap(px(visuals::spacing().stroke))
+            .rounded(px(visuals::corners().card))
             .bg(seg_bg)
             .items_center();
         for (mode, id, icon_name, label_key) in [
@@ -166,10 +167,10 @@ impl ContextDrawer {
                     .id(id)
                     .debug_selector(move || id.into())
                     .h(px(22.))
-                    .px(px(7.))
-                    .gap(px(4.))
+                    .px(px(visuals::spacing().control))
+                    .gap(px(visuals::spacing().tight))
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .when(active, |d| d.bg(active_bg))
                     .cursor(theme::clickable_cursor())
                     .text_size(px(ty.right.micro))
@@ -253,8 +254,8 @@ impl ContextDrawer {
                     div()
                         .id("inspector-screen-install-error")
                         .debug_selector(|| "inspector-screen-install-error".into())
-                        .px(px(10.))
-                        .py(px(6.))
+                        .px(px(visuals::spacing().content))
+                        .py(px(visuals::spacing().inline))
                         .text_size(px(ty.right.caption))
                         .line_height(px(ty.right.caption_line_height))
                         .text_color(t.danger)
@@ -265,8 +266,8 @@ impl ContextDrawer {
                     div()
                         .id("inspector-screen-installing")
                         .debug_selector(|| "inspector-screen-installing".into())
-                        .px(px(10.))
-                        .py(px(6.))
+                        .px(px(visuals::spacing().content))
+                        .py(px(visuals::spacing().inline))
                         .text_size(px(ty.right.caption))
                         .line_height(px(ty.right.caption_line_height))
                         .text_color(t.muted)
@@ -291,7 +292,7 @@ impl ContextDrawer {
                 ComputerBanner::Livery { family, seed } => div()
                     .w(px(28.))
                     .h(px(14.))
-                    .rounded(px(4.))
+                    .rounded(px(visuals::corners().chip))
                     .overflow_hidden()
                     .child(
                         LiverySurface::new(LiverySpec { family, seed })
@@ -304,14 +305,14 @@ impl ContextDrawer {
                     div()
                         .w(px(28.))
                         .h(px(14.))
-                        .rounded(px(4.))
+                        .rounded(px(visuals::corners().chip))
                         .bg(s.bg)
                         .into_any_element()
                 }
                 ComputerBanner::Neutral => div()
                     .w(px(28.))
                     .h(px(14.))
-                    .rounded(px(4.))
+                    .rounded(px(visuals::corners().chip))
                     .bg(theme::mix(
                         a.text,
                         a.canvas,
@@ -327,10 +328,10 @@ impl ContextDrawer {
                     .debug_selector(|| "inspector-settings-appearance".into())
                     .w_full()
                     .h(px(34.))
-                    .px(px(10.))
-                    .gap(px(10.))
+                    .px(px(visuals::spacing().content))
+                    .gap(px(visuals::spacing().content))
                     .items_center()
-                    .rounded(px(7.))
+                    .rounded(px(visuals::corners().field))
                     .when(next_idx % 2 == 1, |d| d.bg(zebra))
                     .cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg))
@@ -349,7 +350,7 @@ impl ContextDrawer {
                     .child(
                         h_flex()
                             .flex_shrink_0()
-                            .gap(px(7.))
+                            .gap(px(visuals::spacing().control))
                             .items_center()
                             .child(
                                 ComputerMark::from_identity(&computer.identity)
@@ -379,9 +380,9 @@ impl ContextDrawer {
             Slot::ComputerActions,
             h_flex()
                 .w_full()
-                .pt(px(16.))
-                .px(px(10.))
-                .gap(px(8.))
+                .pt(px(visuals::spacing().panel))
+                .px(px(visuals::spacing().content))
+                .gap(px(visuals::spacing().normal))
                 .flex_wrap()
                 .children(cloud_action)
                 .child(project_action)
@@ -396,9 +397,9 @@ impl ContextDrawer {
                 Slot::DeleteComputer,
                 div()
                     .w_full()
-                    .mt(px(16.))
-                    .pt(px(12.))
-                    .px(px(2.))
+                    .mt(px(visuals::spacing().panel))
+                    .pt(px(visuals::spacing().section))
+                    .px(px(visuals::spacing().micro))
                     .border_t_1()
                     .border_color(t.divider)
                     .child(
@@ -407,10 +408,10 @@ impl ContextDrawer {
                             .debug_selector(|| "inspector-settings-delete-computer".into())
                             .w_full()
                             .h(px(32.))
-                            .px(px(10.))
-                            .gap(px(8.))
+                            .px(px(visuals::spacing().content))
+                            .gap(px(visuals::spacing().normal))
                             .items_center()
-                            .rounded(px(7.))
+                            .rounded(px(visuals::corners().field))
                             .text_size(px(ty.left.content))
                             .line_height(px(ty.left.line_height))
                             .text_color(t.danger)
@@ -443,9 +444,9 @@ impl ContextDrawer {
         } else {
             v_flex()
                 .w_full()
-                .px(px(8.))
-                .pt(px(8.))
-                .pb(px(16.))
+                .px(px(visuals::spacing().normal))
+                .pt(px(visuals::spacing().normal))
+                .pb(px(visuals::spacing().panel))
                 .children(sections.into_iter().map(|(_, el)| el))
         };
         div()
