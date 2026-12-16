@@ -118,6 +118,8 @@ extension SampleBackend {
     }
 
     func startSampleWork() {
+        // A UI test can hold its recipient until it explicitly submits to it.
+        if ProcessInfo.processInfo.environment["PUPPYONE_HOLD_SAMPLE_WORK"] == "1" { return }
         for h in handles.values where h.state == .working && !h.turns.isEmpty {
             let n = h.turns.count - 1
             let total = h.turns[n].total ?? 60

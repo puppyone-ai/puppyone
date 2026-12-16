@@ -1,0 +1,110 @@
+use super::*;
+use po_client::features::session_ports::cloud_computer::Access;
+use po_contracts::agent::contract::session_port::{
+    ProviderCapability, SessionPortError, SubmitTurn,
+};
+use po_workspace::workspace::hosts::remote::Hosts;
+use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
+
+struct Listener;
+impl MobileEvents for Listener {
+    fn changed(&self, _: Change) {}
+}
+impl ChatEvents for Listener {
+    fn changed(&self) {}
+}
+
+fn phone(host: Arc<Fake>) -> Mobile {
+    po_provider_catalog::install();
+    let (broker, _browser) =
+        auth::responding_account_fixture(Arc::new(|_| Err(auth::Error::Http(404))));
+    auth::sign_in_again(&broker, ACCOUNT);
+    let shared = Arc::new(Shared {
+        broker,
+        events: Arc::new(Listener),
+        places: Mutex::default(),
+        files: Mutex::default(),
+        agents: agents::AgentsCore::new(Pace::FAST),
+    });
+    let access = Access {
+        client: agents::capture_access(&shared).unwrap().client,
+        hosts: Hosts::new(host),
+    };
+    shared
+        .agents
+        .set_access_provider(Arc::new(move || Some(access.clone())));
+    Mobile { shared }
+}
+
+#[test]
+fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_access() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("note.md"), "mobile note").unwrap();
+    let host = fake(po_platform::platform::paths::canonical_user_path(dir.path()).unwrap());
+    let mobile = phone(host.clone());
+    let computers = runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    assert_eq!(computers.len(), 1);
+    let grant = &computers[0].folders[0];
+    assert_eq!(grant.id, FOLDER);
+    assert!(!grant.agent);
+    assert!(grant.handle.open_chat(None, Arc::new(Listener)).is_err());
+    assert!(host.tunnels.lock().unwrap().is_empty());
+    let files = runtime::get()
+        .block_on(grant.handle.clone().list_files(String::new()))
+        .unwrap();
+    assert_eq!(files[0].name, "note.md");
+    let content = runtime::get()
+        .block_on(grant.handle.clone().read_file("note.md".into()))
+        .unwrap();
+    assert!(matches!(content, FileContent::Text { text, .. } if text == "mobile note"));
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    assert!(
+        runtime::get()
+            .block_on(grant.handle.clone().list_files(String::new()))
+            .is_err()
+    );
+}
+
+struct Echo;
+impl agent_peer::Agent for Echo {
+    fn providers(&self) -> Vec<ProviderCapability> {
+        vec![ProviderCapability {
+            id: "codex".into(),
+            ..Default::default()
+        }]
+    }
+    fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
+        Ok(turn.prompt_text())
+    }
+}
+
+#[test]
+fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let mobile = phone(agent_peer::fake_with_agent(root, Arc::new(Echo)));
+    let computers = runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    let grant = &computers[0].folders[0];
+    assert!(grant.agent);
+    let live = grant.handle.open_chat(None, Arc::new(Listener)).unwrap();
+    assert!(!live.choose(Some("codex".into()), None, None));
+    live.send("bound to notes".into()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while live.info().session_id.is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let info = live.info();
+    assert!(info.error.is_none(), "{:?}", info.error);
+    let rows = runtime::get()
+        .block_on(grant.handle.clone().sessions())
+        .unwrap();
+    assert_eq!(rows[0].id, info.session_id.unwrap());
+    assert_eq!(rows[0].title, "bound to notes");
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    assert!(live.send("old login".into()).is_err());
+    live.leave();
+}

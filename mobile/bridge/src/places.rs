@@ -63,6 +63,27 @@ pub struct SpaceInfo {
     pub can_create_projects: bool,
 }
 
+/// A read-only directory hint. Never a grant to resolve an interaction.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionActivity {
+    Working,
+    NeedsReview,
+}
+
+fn activity(raw: Option<&str>) -> Option<SessionActivity> {
+    use po_client::features::session_ports::cloud_computer::map_run_state;
+    use po_contracts::agent::contract::session_port::DurableRunState as Run;
+    let state = raw?.trim().to_ascii_lowercase();
+    if matches!(state.as_str(), "needs_answer" | "waiting_answer") {
+        return Some(SessionActivity::NeedsReview);
+    }
+    match map_run_state(&state, Run::OutcomeUnknown) {
+        Run::WaitingApproval => Some(SessionActivity::NeedsReview),
+        Run::Running | Run::Publishing | Run::Queued => Some(SessionActivity::Working),
+        _ => None,
+    }
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct SessionInfo {
     pub id: String,
@@ -74,6 +95,8 @@ pub struct SessionInfo {
     pub updated_at: String,
     /// Visible to the Project's members.
     pub shared: bool,
+    #[uniffi(default = None)]
+    pub activity: Option<SessionActivity>,
 }
 
 #[derive(uniffi::Enum, Clone, Debug, Default, PartialEq, Eq)]
@@ -406,8 +429,12 @@ fn read_directory(
         let previous = seen.len();
         for record in &page {
             if seen.insert(record.id.clone())
-                && let Some(row) = host_session_info(id, &session_record_to_summary(record))
-            { rows.push(row); }
+                && record.archived_at.is_none()
+                && let Some(mut row) = host_session_info(id, &session_record_to_summary(record))
+            {
+                row.activity = activity(record.last_state.as_deref());
+                rows.push(row);
+            }
         }
         if page.len() < PAGE { break; }
         if previous == seen.len() {
@@ -435,6 +462,7 @@ pub(crate) fn host_session_info(
     let title = chat.title.clone().filter(|t| !t.trim().is_empty());
     Some(SessionInfo {
         shared: false,
+        activity: None,
         id: chat.id.clone(),
         computer_id: computer_id.to_owned(),
         title: title.unwrap_or_else(|| "New chat".into()),

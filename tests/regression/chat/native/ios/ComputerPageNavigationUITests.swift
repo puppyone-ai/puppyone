@@ -18,6 +18,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-PuppyOneSampleData"]
         app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
+        app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
@@ -62,10 +63,14 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.typeText("\n")
 
         app.buttons["tab-Screen"].tap()
-        XCTAssertTrue(app.buttons["Take Over"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
         XCTAssertTrue(app.buttons["screen-fullscreen"].exists, "No Full screen action in the Screen top strip")
         XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
-        XCTAssertTrue(app.buttons["screen-keyboard"].exists, "No keyboard beside the box on Screen")
+        XCTAssertFalse(app.buttons["screen-keyboard"].exists)
+        app.buttons["screen-input"].tap()
+        XCTAssertTrue(app.buttons["screen-keyboard"].waitForExistence(timeout: 3), "Input must be enabled before typing")
+        app.buttons["screen-input"].tap()
+        XCTAssertFalse(app.buttons["screen-keyboard"].exists)
         attach("screen")
 
         // Your own computer: its chats and files; phones see cloud computers' screens only.
@@ -75,18 +80,40 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
     }
 
-    /// On Screen, the box's words go to the Agent using the computer, and the page stays on the screen.
-    func testTheBoxOnScreenTellsTheAgentUsingIt() {
+    /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
+    func testTheBoxOnScreenRequiresAChosenChat() {
         openComputer("todo", named: "To-Do-List")
         app.buttons["tab-Screen"].tap()
         let box = app.descendants(matching: .any)["screen-box"]
         XCTAssertTrue(box.waitForExistence(timeout: 5))
+        app.buttons["screen-recipient"].tap()
+        let recipient = app.buttons["recipient-c2"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 3))
+        recipient.tap()
         box.tap()
         box.typeText("Scroll to the chart")
         app.buttons["Send"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["screen-sent"].waitForExistence(timeout: 5), "No word that it was sent")
-        XCTAssertTrue(app.buttons["Take Over"].exists, "Sending left the screen")
-        attach("screen, sent")
+        XCTAssertTrue(app.descendants(matching: .any)["screen-message"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["screen-input"].exists, "Sending left the screen")
+        app.buttons["screen-message"].tap()
+        let message = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Scroll to the chart")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 6))
+    }
+
+    func testSearchFindsAComputerAndFolderChoiceSurvivesTabSwitch() {
+        let search = app.descendants(matching: .any)["home-search"]
+        search.tap()
+        search.typeText("to-do-list")
+        let result = app.buttons["search-computer-todo"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        let folder = app.buttons["chats-folder"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        folder.tap()
+        app.buttons["notes"].tap()
+        app.buttons["tab-Files"].tap()
+        app.buttons["tab-Chats"].tap()
+        XCTAssertEqual(folder.label, "notes")
     }
 
     func testTheNameShowsTheOtherComputersAndSwitchingStaysOneStepFromHome() {

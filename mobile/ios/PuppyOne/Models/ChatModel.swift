@@ -15,6 +15,8 @@ final class ChatModel: Identifiable {
     var t: String
     var tm: String
     var st: ChatState
+    // A directory summary may draw a badge but cannot grant controls or a Live Activity.
+    var directoryOnly = false
     var previewText: String
     var alwaysAllow: Bool
     var sessionId: String?
@@ -124,13 +126,14 @@ final class ChatModel: Identifiable {
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
-            st: .done,
+            st: v.summaryState,
             turns: [],
             updated: updated,
             owner: v.ownerName,
             shared: v.shared,
             computerName: computerName
         )
+        directoryOnly = true
     }
 
     func toggleStep(_ key: String) {
@@ -198,6 +201,8 @@ final class ChatModel: Identifiable {
 
     /// Applies a refreshed `ChatSnapshot` in place without mutating `AppStore`'s chat collections.
     func apply(_ snap: ChatSnapshot, computerName: String?) {
+        if directoryOnly && snap.loading && snap.approvalId == nil && snap.error == nil && snap.state == .done { return }
+        directoryOnly = false
         if turns != snap.turns { turns = snap.turns }
         if approvalId != snap.approvalId { approvalId = snap.approvalId }
         if canAllowAlways != snap.canAllowAlways { canAllowAlways = snap.canAllowAlways }
@@ -220,6 +225,7 @@ final class ChatModel: Identifiable {
             if t.isEmpty && !row.title.isEmpty { t = row.title }
         } else {
             if t != row.title { t = row.title }
+            applySummary(row)
             let nextAgent = AgentKind(agentId: row.agentId).rawValue
             if a != nextAgent { a = nextAgent }
         }
@@ -228,6 +234,12 @@ final class ChatModel: Identifiable {
         if updated != nextUpdated { updated = nextUpdated }
         if tm != nextTm { tm = nextTm }
         recomputePreview(computerName: computerName)
+    }
+
+    private func applySummary(_ row: SessionInfo) {
+        if st != row.summaryState { st = row.summaryState }
+        if approvalId != nil { approvalId = nil }
+        if !directoryOnly { directoryOnly = true }
     }
 
     /// Merges fetched `SessionInfo` rows for one computer with existing chats in place,
@@ -240,7 +252,11 @@ final class ChatModel: Identifiable {
         openIds: Set<String>,
         computerName: String?
     ) -> [ChatModel] {
-        let rowsById = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let rows = rows.filter { row in
+            row.computerId == cid && seen.insert(row.id).inserted && (existingById[row.id]?.c ?? cid) == cid
+        }
+        let rowsById = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         let local = existing.filter { chat in
             guard chat.c == cid, chat.id.hasPrefix("new-") else { return false }
             guard let sid = chat.sessionId else { return true }
@@ -259,6 +275,10 @@ final class ChatModel: Identifiable {
         }
         for ch in local {
             if let sid = ch.sessionId, let row = rowsById[sid] {
+                if !openIds.contains(ch.id) {
+                    ch.applySummary(row)
+                    ch.recomputePreview(computerName: computerName)
+                }
                 let nextUpdated = Chat.parseDate(row.updatedAt)
                 let nextTm = nextUpdated.map(Chat.compactTime) ?? ch.tm
                 if ch.updated != nextUpdated { ch.updated = nextUpdated }
@@ -292,6 +312,16 @@ struct ChatActivityDigest: Equatable {
     var lastStep: String?
     var approvalCmd: String?
     var requestId: String?
+}
+
+extension SessionInfo {
+    var summaryState: ChatState {
+        switch activity {
+        case .working: .working
+        case .needsReview: .approval
+        case nil: .done
+        }
+    }
 }
 
 private extension MdBlockInfo {

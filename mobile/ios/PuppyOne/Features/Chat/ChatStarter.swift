@@ -16,11 +16,17 @@ struct ChatStarter: View {
     var editing: Binding<Bool>?
     /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
     var prefill: Binding<String?>?
+    var saved: Binding<String>?
     var sent: (String) -> Void
     @State private var agent: AgentKind = .puppy
     @State private var model: String?
     @State private var effort: String?
-    @State private var text = ""
+    @State private var localText = ""
+    private var input: Binding<String> { saved ?? $localText }
+    private var text: String {
+        get { input.wrappedValue }
+        nonmutating set { input.wrappedValue = newValue }
+    }
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -39,10 +45,11 @@ struct ChatStarter: View {
         }
         .onAppear {
             if text.isEmpty { text = initialText }
-            typing = !text.isEmpty
+            typing = saved == nil && !text.isEmpty
         }
         .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
         .onChange(of: typing) { _, now in editing?.wrappedValue = now }
+        .onDisappear { editing?.wrappedValue = false }
         .onChange(of: prefill?.wrappedValue) { _, next in
             guard let next else { return }
             text = next
@@ -177,12 +184,12 @@ struct ChatStarter: View {
 
     /// The sheet shows the place above the row; the computer page already says where it runs.
     private var composer: some View {
-        ComposerBar(text: $text, placeholder: prompt, typing: $typing, identifier: "starter-composer",
+        ComposerBar(text: input, placeholder: prompt, typing: $typing, identifier: "starter-composer",
                     leading: agentMenu, canSend: canSend, send: send) {
             if showPlace, let p = place, let c = store.directory.computer(p.cid) {
                 HStack(spacing: 6) {
                     ComputerMark(c, size: 16)
-                    Text(p.folder ?? c.name).lineLimit(1)
+                    Text(p.folder.map(c.label(for:)) ?? c.name).lineLimit(1)
                 }
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(.horizontal, 13).padding(.top, 5)
@@ -298,7 +305,8 @@ struct ChatStarter: View {
     }
 
     private var canSend: Bool {
-        place != nil && !byoBlocked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard let place, let c = store.directory.computer(place.cid), c.canSend(in: place.folder) else { return false }
+        return !byoBlocked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {

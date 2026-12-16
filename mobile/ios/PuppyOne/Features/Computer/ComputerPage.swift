@@ -14,11 +14,9 @@ struct ComputerPage: View {
     @State private var typing = false
     /// A suggestion tapped on an empty computer, for the box.
     @State private var prefill: String?
-    @State private var filesQuery = ""
-    @State private var instruction = ""
-    /// The Agent the last word from Screen went to ("Sent to Claude Code").
-    @State private var sentTo: String?
     @State private var fullScreen = false
+    @State private var openKeyboard = false
+    private var draft: ComputerDraft { store.navigator.draft(for: cid) }
     @FocusState private var boxFocus: Bool
 
     /// Where the page is scrolled, kept to what the page reacts to so scrolling doesn't redraw it.
@@ -42,8 +40,11 @@ struct ComputerPage: View {
                         ComputerChatList(c: c, folder: chatFolder(for: c), pickFolder: { store.navigator.chatFolder[c.id] = $0 }) {
                             prefill = $0
                         }
-                    case .files: ComputerFiles(c: c, query: filesQuery)
-                    case .screen: ComputerScreen(c: c, sentTo: sentTo, openFullScreen: { fullScreen = true })
+                    case .files: ComputerFiles(c: c, query: draft.files)
+                    case .screen: ComputerScreen(c: c, draft: draft) {
+                        openKeyboard = false
+                        fullScreen = true
+                    }
                     }
                 }
                 .padding(.bottom, 24)
@@ -64,12 +65,7 @@ struct ComputerPage: View {
             .navigationTitle(c.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(c) }
-            .fullScreenCover(isPresented: $fullScreen) { FullScreenView(cid: cid) }
-            .task(id: sentTo) {
-                guard sentTo != nil else { return }
-                try? await Task.sleep(for: .seconds(4))
-                withAnimation { sentTo = nil }
-            }
+            .fullScreenCover(isPresented: $fullScreen) { FullScreenView(cid: cid, keyboard: openKeyboard) }
         } else {
             ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
         }
@@ -91,45 +87,34 @@ struct ComputerPage: View {
     /// What the box does on each tab.
     @ViewBuilder
     private func box(_ c: Computer, _ tab: ComputerTab) -> some View {
+        @Bindable var draft = draft
         switch tab {
         case .chats:
-            ChatStarter(place: Place(cid: c.id, folder: chatFolder(for: c)), showPlace: false, editing: $typing, prefill: $prefill) { id in
-                store.navigator.path.append(.chat(id))
+            let folder = chatFolder(for: c)
+            if c.canSend(in: folder) {
+                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false, editing: $typing, prefill: $prefill, saved: $draft.chat) { id in
+                    store.navigator.path.append(.chat(id))
+                }
+                .id(folder)
+            } else {
+                Text(c.status == .offline ? "Computer offline" : c.folders.isEmpty ? "No folder allows Agents" : "Choose a folder to start a chat")
+                    .font(PO.note).foregroundStyle(PO.muted).frame(minHeight: 50)
             }
         case .files:
-            ComposerBar(text: $filesQuery, placeholder: String(localized: "Search \(store.navigator.filesPath[c.id]?.last ?? c.name)"),
+            let folder = c.displayPath(store.navigator.filesPath[c.id] ?? []).last ?? c.name
+            ComposerBar(text: $draft.files, placeholder: String(localized: "Search \(folder)"),
                         typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
                         canSend: false, send: {}, sends: false) { EmptyView() }
         case .screen:
-            let active = activeChat(on: c)
-            let targetAgent = active?.agent ?? screenDefaultAgent(for: c)
-            let prompt = active.map { String(localized: "Tell \($0.agent.name) what to do…") }
-                ?? String(localized: "Tell \(c.name) what to do…")
-            ComposerBar(text: $instruction, placeholder: prompt,
-                        typing: $boxFocus, identifier: "screen-box",
-                        leading: Button { boxFocus = true } label: { AgentMark(kind: targetAgent, size: 22) }
-                            .accessibilityLabel(String(localized: "Tell \(targetAgent.name)")),
-                        canSend: !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, send: { tell(c) },
-                        idle: AnyView(Button { fullScreen = true } label: {
-                            Image(systemName: "keyboard").font(.system(size: 18)).foregroundStyle(PO.ink)
-                        }
-                        .accessibilityLabel("Type on \(c.name)")
-                        .accessibilityIdentifier("screen-keyboard"))) { EmptyView() }
+            ScreenComposer(c: c, draft: draft, focus: $boxFocus) {
+                openKeyboard = true
+                fullScreen = true
+            }
         }
     }
 
     private func chatFolder(for c: Computer) -> String? {
-        if let saved = store.navigator.chatFolder[c.id], c.folders.contains(saved) { return saved }
-        return c.folders.first
-    }
-
-    private func activeChat(on c: Computer) -> ChatModel? {
-        store.directory.chats(on: c.id).first(where: { $0.st == .working || $0.st == .approval })
-    }
-
-    private func screenDefaultAgent(for c: Computer) -> AgentKind {
-        let info = store.capabilities.personalAgents ? store.agentsInfo(for: c.id) : nil
-        return info?.selectedCli.map { AgentKind(agentId: $0) } ?? .puppy
+        c.validFolder(store.navigator.chatFolder[c.id])
     }
 
     /// The box's plain leading icon; it only puts the cursor in the box.
@@ -165,25 +150,6 @@ struct ComputerPage: View {
         }
     }
 
-    /// A word from the Screen tab goes to the Agent using this computer, so you can steer it while you watch; with
-    /// none on it, it starts a chat here (with the Agent this computer last used).
-    private func tell(_ c: Computer) {
-        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        instruction = ""
-        boxFocus = false
-        if let on = activeChat(on: c) {
-            store.send(on.id, text: text)
-            withAnimation(.snappy) { sentTo = on.agent.name }
-            return
-        }
-        let info = store.capabilities.personalAgents ? store.agentsInfo(for: c.id) : nil
-        let cli = info?.selectedCli.flatMap { sel in info?.clis.first { $0.id == sel } }
-        let id = store.newChat(on: c.id, folder: chatFolder(for: c), agent: cli.map { AgentKind(agentId: $0.id) } ?? .puppy,
-                               model: cli?.selectedModel, effort: cli?.selectedEffort, text: text)
-        store.navigator.path.append(.chat(id))
-    }
-
     /// The tab showing: the one last chosen for this computer, its chats otherwise.
     private func current(in tabs: [ComputerTab]) -> ComputerTab {
         let t = store.navigator.computerTab[cid] ?? .chats
@@ -198,6 +164,7 @@ struct ComputerPage: View {
     private func select(_ t: ComputerTab) {
         others = false
         boxFocus = false
+        if t != .screen { store.navigator.tookOver.remove(cid) }
         store.navigator.computerTab[cid] = t
     }
 

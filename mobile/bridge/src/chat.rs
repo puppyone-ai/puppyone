@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
-#[cfg(test)]
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::activity_presentation::{
@@ -167,7 +166,8 @@ struct Target {
     account: po_workspace::cloud::auth::model::Binding,
     computer: String,
     phase: PhaseSink,
-    port: Mutex<Arc<CloudComputerSessionPort>>,
+    // A personal folder owns a fixed Host port, not a replaceable cloud picker.
+    port: Option<Mutex<Arc<CloudComputerSessionPort>>>,
 }
 
 #[derive(uniffi::Object)]
@@ -238,6 +238,30 @@ pub(crate) fn open(
         .map_err(|reason| MobileError::Failed { reason })?;
 
     let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
+    let target = Target {
+        shared: Arc::downgrade(shared), account: binding, computer: computer_id,
+        phase: on_phase, port: Some(Mutex::new(port)),
+    };
+    Ok(attach(controller, target, changes, events, reach))
+}
+
+pub(crate) fn open_personal(
+    shared: &Arc<Shared>, binding: po_workspace::cloud::auth::model::Binding,
+    port: Arc<dyn AgentSessionPort>, session_id: Option<String>, events: Arc<dyn ChatEvents>,
+) -> Result<Arc<LiveChat>, MobileError> {
+    let (wake, changes) = Wake::channel();
+    let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
+    let target = Target {
+        shared: Arc::downgrade(shared), account: binding, computer: String::new(),
+        phase: Arc::new(|_| {}), port: None,
+    };
+    Ok(attach(controller, target, changes, events, Arc::default()))
+}
+
+fn attach(
+    controller: UnifiedSessionController, target: Target, changes: async_channel::Receiver<()>,
+    events: Arc<dyn ChatEvents>, reach: Arc<Mutex<Option<ChatReach>>>,
+) -> Arc<LiveChat> {
     let closed = Arc::new(AtomicBool::new(false));
     let stop = closed.clone();
     std::thread::spawn(move || {
@@ -248,17 +272,14 @@ pub(crate) fn open(
             events.changed();
         }
     });
-    Ok(Arc::new(LiveChat {
-        target: Some(Target {
-            shared: Arc::downgrade(shared), account: binding, computer: computer_id,
-            phase: on_phase, port: Mutex::new(port),
-        }),
+    Arc::new(LiveChat {
+        target: Some(target),
         cache: Mutex::default(),
         controller,
         closed,
         sent: Mutex::new(None),
         reach,
-    }))
+    })
 }
 
 fn uuid_like() -> String {
@@ -288,7 +309,8 @@ impl LiveChat {
         let state = self.controller.snapshot();
         if state.loading || state.submitting { return true; }
         let Some(id) = state.session_id.as_deref() else { return true };
-        if !target.port.lock().unwrap().invalidate_history(id) {
+        let Some(port) = &target.port else { return true };
+        if !port.lock().unwrap().invalidate_history(id) {
             // A live run already owns its Host feed. Never replace that feed or
             // start a second connection in response to a notification.
             return state.running() || state.resolving;
@@ -354,7 +376,8 @@ impl LiveChat {
     pub fn choose(&self, cli_id: Option<String>, model: Option<String>, effort: Option<String>) -> bool {
         let Some(target) = &self.target else { return false };
         let Some(shared) = target.shared.upgrade() else { return false };
-        let mut port = target.port.lock().unwrap();
+        let Some(port) = &target.port else { return false };
+        let mut port = port.lock().unwrap();
         let state = self.controller.snapshot();
         if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
             || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
@@ -378,7 +401,7 @@ impl LiveChat {
     /// Sends a message (a new chat's first message creates its session). It
     /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
-        let _selection = self.target.as_ref().map(|target| target.port.lock().unwrap());
+        let _selection = self.target.as_ref().and_then(|target| target.port.as_ref()).map(|p| p.lock().unwrap());
         if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
         let after = self.controller.projection().turns.len();
         *self.sent.lock().unwrap() = Some(Sent {

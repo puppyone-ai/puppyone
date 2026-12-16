@@ -232,7 +232,9 @@ struct ChatView: View {
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
             }
-            Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
+            if !c.isPersonalHost {
+                Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
+            }
             if store.capabilities.chatEdits {
                 Divider()
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
@@ -313,7 +315,7 @@ private struct ExpandedHeader<M: View>: View {
                 Spacer()
                 VStack(spacing: 1) {
                     Text(chat.t).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
-                    Text("\(computer.name) · \(chat.folderName)").font(.footnote).foregroundStyle(PO.subtle)
+                    Text("\(computer.name) · \(computer.label(for: chat.folderName))").font(.footnote).foregroundStyle(PO.subtle)
                 }
                 Spacer()
                 menu().buttonStyle(.glass).buttonBorderShape(.circle)

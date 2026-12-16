@@ -60,7 +60,7 @@ struct Composer: View {
         guard !text.isEmpty else { return }
         // The keyboard goes, so what you sent sits at the top with the whole screen below it for the answer.
         typing.wrappedValue = false
-        store.send(chat.id, text: text, attachments: attachments)
+        guard store.send(chat.id, text: text, attachments: attachments) else { return }
         draft = ""
         attachments = []
     }

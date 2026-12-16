@@ -98,14 +98,14 @@ private struct IslandPanel: View {
     var collapse: () -> Void
 
     var body: some View {
-        let mine = store.navigator.tookOver.contains(computer.id)
+        let mine = store.inputEnabled(computer.id)
         VStack(spacing: 0) {
             HStack {
                 ComputerMark(computer, size: 16, busy: store.directory.isBusy(computer.id))
                 Text(computer.name).font(.footnote.weight(.semibold))
                 Spacer()
-                Circle().fill(mine ? Color.orange : Color.green).frame(width: 7, height: 7)
-                Text(mine ? "You’re in control" : store.directory.isBusy(computer.id) ? "\(chat.agent.name) is using it" : computer.status.label)
+                Circle().fill(mine ? PO.amber : PO.muted).frame(width: 7, height: 7)
+                Text(mine ? String(localized: "Input enabled") : store.screenStatus(computer.id).label)
                     .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.6))
             }
             .padding(.horizontal, 10)
@@ -114,12 +114,13 @@ private struct IslandPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             HStack(spacing: 10) {
                 Button {
-                    store.navigator.toggleTakeOver(computer.id)
+                    store.toggleInput(computer.id)
                 } label: {
-                    Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill")
+                    Label(mine ? "Disable Input" : "Enable Input", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill")
                         .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .background(Capsule().fill(.white.opacity(0.15)))
+                .disabled(!store.screenStatus(computer.id).live)
                 Button(action: fullScreen) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline.weight(.medium)).frame(width: 44, height: 44)
                 }
@@ -150,16 +151,16 @@ struct ScreenWithControl: View {
         if !store.capabilities.liveScreen {
             sample
         } else {
-            LiveScreenView(cid: cid, interactive: store.navigator.tookOver.contains(cid))
+            LiveScreenView(cid: cid, interactive: store.inputEnabled(cid))
                 .overlay {
-                    if store.navigator.tookOver.contains(cid) { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
+                    if store.inputEnabled(cid) { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
                 }
         }
     }
 
     private var sample: some View {
         let c = store.directory.computer(cid)
-        let mine = store.navigator.tookOver.contains(cid)
+        let mine = store.inputEnabled(cid)
         return RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
             .overlay {
                 if mine { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
@@ -307,8 +308,13 @@ struct FullScreenView: View {
     var cid: String
     @State private var typing = false
 
+    init(cid: String, keyboard: Bool = false) {
+        self.cid = cid
+        _typing = State(initialValue: keyboard)
+    }
+
     var body: some View {
-        let mine = store.navigator.tookOver.contains(cid)
+        let mine = store.inputEnabled(cid)
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -327,14 +333,16 @@ struct FullScreenView: View {
                     Button { typing.toggle() } label: { Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 40, height: 40) }
                         .buttonStyle(.glass).buttonBorderShape(.circle)
                 }
-                Button { store.navigator.toggleTakeOver(cid) } label: {
-                    Label(mine ? "Give Back" : "Take Over", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
+                Button { store.toggleInput(cid) } label: {
+                    Label(mine ? "Disable Input" : "Enable Input", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
                 }
                 .buttonStyle(.glass)
+                .disabled(!store.screenStatus(cid).live)
             }
             .padding(.horizontal, 16).padding(.top, 8)
         }
         .environment(\.colorScheme, .dark)
+        .onChange(of: mine) { if !mine { typing = false } }
         .onAppear { Orientation.set(.landscapeRight) }
         .onDisappear { Orientation.set(.portrait) }
         .statusBarHidden()

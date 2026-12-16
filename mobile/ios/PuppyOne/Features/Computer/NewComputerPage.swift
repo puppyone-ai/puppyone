@@ -8,8 +8,6 @@ import SwiftUI
 struct NewComputerPage: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var still
-    /// Opens the new computer's page.
-    var made: (String) async -> Void
     /// Quiet escape hatch for people who want to connect their own Mac or PC instead.
     var useOwn: (() -> Void)? = nil
 
@@ -62,7 +60,7 @@ struct NewComputerPage: View {
                 .padding(.horizontal, 36).padding(.top, 12)
                 .opacity(failure == nil ? 0 : 1)
             Spacer(minLength: 8)
-            if let useOwn, rise == nil && !full {
+            if let useOwn, rise == nil {
                 Button(action: useOwn) {
                     HStack(spacing: 4) {
                         Text("Have a Mac or PC?").foregroundStyle(PO.subtle)
@@ -182,6 +180,8 @@ struct NewComputerPage: View {
         failure = nil
         rise = 0
         let started = ContinuousClock.now
+        let operation = self.operation
+        let revision = store.navigator.beginCreation(operation)
         Task {
             // One frame with nothing risen yet, so the colour is seen rising from the floor.
             try? await Task.sleep(for: .milliseconds(30))
@@ -195,11 +195,13 @@ struct NewComputerPage: View {
                 withAnimation(still ? nil : .easeOut(duration: 0.3)) { rise = 1 }
                 done += 1
                 try? await Task.sleep(for: .milliseconds(still ? 200 : 700))
-                await made(id)
+                if store.signedIn && !store.signingOut && store.directory.computer(id) != nil {
+                    store.navigator.finishCreation(id, operation: operation, revision: revision)
+                }
                 // Back here later: the next one, from the start.
                 rise = nil
                 held = nil
-                operation = UUID().uuidString
+                self.operation = UUID().uuidString
             } catch {
                 failure = (error as? MobileError).map(\.text) ?? error.localizedDescription
                 withAnimation(still ? nil : .easeIn(duration: 0.45)) { rise = 0 }

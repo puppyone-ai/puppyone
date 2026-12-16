@@ -449,7 +449,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
                             "workspace_root": "/workspace",
                             "provider_id": po_client::features::session_ports::cloud_computer::built_in_agent(),
                             "title": "Newer",
-                            "last_state": "completed",
+                            "last_state": "needs_approval",
                             "last_sequence": 1,
                             "created_at": "2026-12-11T00:00:00Z",
                             "updated_at": "2026-12-11T02:00:00Z"
@@ -520,6 +520,8 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     assert_eq!(mobile.computers()[0].compute, ComputeStatus::Asleep);
     let rows = mobile.sessions("proj-1".into());
     assert_eq!(rows[0].id, "sess-newer");
+    assert_eq!(rows[0].activity, Some(SessionActivity::NeedsReview));
+    assert_eq!(rows[1].activity, None);
     assert_eq!(rows[1].id, "sess-older");
     assert_eq!(rows[1].agent_id, "codex");
     mobile.load_sessions("proj-1".into());

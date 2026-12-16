@@ -60,7 +60,31 @@ struct Computer: Decodable, Identifiable, Hashable {
     var region: String?
     var hw: String?
     var seen: String?
+    // Granted folders use stable IDs; sample folders already have display names.
     var folders: [String]
+    var folderLabels: [String: String] = [:]
+    var isPersonalHost: Bool { !isCloud && id.hasPrefix("device:") }
+    var canStartChat: Bool { !isPersonalHost || (status.isUp && !folders.isEmpty) }
+    func label(for folder: String) -> String { folderLabels[folder] ?? folder }
+    func validFolder(_ id: String?) -> String? {
+        if let id { return folders.contains(id) ? id : nil }
+        return isPersonalHost && folders.count != 1 ? nil : folders.first
+    }
+    func displayPath(_ path: [String]) -> [String] {
+        guard isPersonalHost, let first = path.first else { return path }
+        return [label(for: first)] + path.dropFirst()
+    }
+    func canSend(in folder: String?) -> Bool {
+        !isPersonalHost || (status.isUp && folder.map(folders.contains) == true)
+    }
+    func canChatHere(_ path: [String]) -> Bool {
+        if isPersonalHost { return path.count == 1 && canSend(in: path.first) }
+        return !folders.isEmpty || path.isEmpty
+    }
+    func chatRoot(_ path: [String]) -> String? {
+        if isPersonalHost { return path.first }
+        return folders.isEmpty ? nil : path.joined(separator: "/")
+    }
     var sleepAfter: String? = "1 hour"
     /// The Space (Cloud Machine) a Cloud Computer sits in.
     var space: String?
