@@ -101,7 +101,7 @@ impl AgentBench {
             .items_center()
             .justify_between()
             .gap(px(visuals::spacing().panel))
-            .pt(px(visuals::components().dialog_padding))
+            .pt(px(visuals::components().dialog.padding))
             .px(px(visuals::spacing().panel))
             .pb(px(visuals::spacing().inline))
             .child(
@@ -222,7 +222,7 @@ impl AgentBench {
             .items_center()
             .gap(px(visuals::spacing().inline))
             .px(px(visuals::spacing().panel))
-            .pb(px(visuals::components().dialog_padding))
+            .pb(px(visuals::components().dialog.padding))
             // The footer's own `--po-overlay` fill equals the surface; GPUI
             // clips children to the rect, not the 10px corners, so it is not
             // repainted here.

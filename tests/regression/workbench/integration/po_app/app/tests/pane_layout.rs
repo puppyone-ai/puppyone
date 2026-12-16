@@ -133,7 +133,7 @@ fn dragging_the_explorer_edge_past_half_its_minimum_collapses_it(cx: &mut TestAp
     // Both commits are the stored layout.
     view.read_with(cx, |s, cx| {
         let p = &s.prefs.store.read(cx).state;
-        assert_eq!((p.sidebar_collapsed, p.explorer_width), (true, 220.));
+        assert_eq!((p.sidebar_collapsed, p.explorer_width), (true, Some(220.)));
     });
 }
 #[gpui::test]
@@ -149,7 +149,7 @@ fn the_stored_pane_layout_is_the_starting_layout(cx: &mut TestAppContext) {
         store.change(
             |p| {
                 p.sidebar_collapsed = true;
-                p.explorer_width = 260.;
+                p.explorer_width = Some(260.);
                 p.right_sidebar_width = 400.;
             },
             cx,
@@ -442,7 +442,7 @@ fn a_command_wins_over_a_drag_and_a_closed_explorer_has_no_edge(cx: &mut TestApp
     });
     command(&view, cx, Command::ToggleRightSidebar);
     drag(&view, cx, (322., 400.), &[(502., 400.)], true);
-    assert_eq!(stored(cx), (false, 500.));
+    assert_eq!(stored(cx), (false, Some(500.)));
     drag(&view, cx, (502., 400.), &[(60., 400.)], true);
     assert!(stored(cx).0);
     drag(&view, cx, (2., 400.), &[(300., 400.)], false);

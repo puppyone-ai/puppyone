@@ -309,8 +309,8 @@ fn sparse_components_keep_the_visuals_source_contract_and_validate_both_modes() 
     install(&mut c, &style, &Default::default()).unwrap();
     for mode in [false, true] {
         let skin = c.bundles["parts"].appearance(mode);
-        assert_eq!(skin.visuals.components.sidebar_divider, 7.);
-        assert_eq!(skin.visuals.components.attachment_padding, 19.);
+        assert_eq!(skin.visuals.components.sidebar.divider, 7.);
+        assert_eq!(skin.visuals.components.composer.attachment_padding, 19.);
         assert_eq!(
             skin.resolve_pane_header().header_height,
             if mode { 48. } else { 54. }
@@ -326,4 +326,85 @@ fn sparse_components_keep_the_visuals_source_contract_and_validate_both_modes() 
     });
     assert!(install(&mut c, &style, &Default::default()).is_err());
     assert!(previous == c);
+}
+
+#[test]
+fn grouped_component_overrides_are_local_and_reject_bad_geometry_before_install() {
+    use po_ui_templates::visuals::*;
+    let mut catalog = catalog().unwrap();
+    let mut style =
+        po_ui_templates::native::GroupedStyle::with_component_type("grouped", |_| Ok(()));
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        c.path_heading.height = if dark { 24. } else { 96. };
+        c.path_heading.margin_top = if dark { 0. } else { 96. };
+        c.computer_tile.size = 40.;
+        c.sidebar.width = Some(300.);
+        c
+    });
+    install(&mut catalog, &style, &Default::default()).unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["grouped"].appearance(dark);
+        let base = ComponentStyles::for_mode(&skin.visuals, dark);
+        assert_eq!(
+            skin.resolve_path_heading().total_height(),
+            if dark { 24. } else { 192. }
+        );
+        assert_eq!(skin.visuals.components.composer, base.composer);
+        assert_eq!(skin.resolve_computer_tile().edge, 40.);
+        assert_eq!(skin.visuals.components.sidebar.width, Some(300.));
+    }
+    let prior = catalog.clone();
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        if !dark {
+            c.path_heading.margin_top = f32::INFINITY;
+        }
+        c
+    });
+    let error = install(&mut catalog, &style, &Default::default()).unwrap_err();
+    assert!(error.contains("path_heading"), "{error}");
+    assert!(catalog == prior);
+}
+
+#[test]
+fn old_component_literals_keep_all_mapped_roles_and_inherit_new_ones() {
+    use po_ui_templates::visuals::*;
+    for dark in [false, true] {
+        let mut v = Visuals::for_mode(dark);
+        v.spacing.normal = 16.;
+        v.sidebar.tile_size = 40.;
+        let legacy = Components {
+            header_height: 45.,
+            header_leading: 1.,
+            header_trailing: 2.,
+            header_mark: 18.,
+            header_title_gap: 3.,
+            location: Location::DrawerButton,
+            header_secondary: true,
+            compact_account: false,
+            machine_details: false,
+            tile_badges: true,
+            sidebar_width: Some(320.),
+            tile_center: 41.,
+            sidebar_divider: 4.,
+            sidebar_customization: 5.,
+            attachment_padding: 6.,
+            launcher_inset: 7.,
+            new_machine_gap: 8.,
+            dialog_padding: 9.,
+            prompt_padding: 10.,
+            history_padding: 11.,
+            model_menu_gap: 12.,
+            code_padding: 13.,
+        };
+        let grouped = legacy.into_styles(&v, dark);
+        grouped.validate().unwrap();
+        assert_eq!(Components::from(grouped), legacy);
+        assert_eq!(grouped.path_heading.margin_top, 16.);
+        assert_eq!(grouped.computer_tile.size, 40.);
+        assert!(grouped.computer_tile.badges);
+        assert_eq!(grouped.composer.attachment_padding, 6.);
+        assert_eq!(grouped.sidebar.width, Some(320.));
+    }
 }

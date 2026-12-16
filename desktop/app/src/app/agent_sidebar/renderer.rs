@@ -20,6 +20,8 @@ impl AgentSidebar {
             source: view.source,
             rail,
             two_line,
+            group_heading: (view.source == Source::SelectedMachine && view.groups_by_path())
+                .then(|| self.card_skin.resolve_path_heading()),
         }
     }
 

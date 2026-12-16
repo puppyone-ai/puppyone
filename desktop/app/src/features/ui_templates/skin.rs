@@ -95,28 +95,35 @@ impl Skin {
     pub(crate) fn resolve_pane_header(&self) -> PaneHeaderStyle {
         let c = self.visuals.components;
         PaneHeaderStyle {
-            header_height: c.header_height,
-            header_leading: c.header_leading,
-            header_trailing: c.header_trailing,
-            header_mark: c.header_mark,
-            header_title_gap: c.header_title_gap,
-            header_secondary: c.header_secondary,
-            location: c.location,
+            header_height: c.pane_header.height,
+            header_leading: c.pane_header.leading,
+            header_trailing: c.pane_header.trailing,
+            header_mark: c.pane_header.mark,
+            header_title_gap: c.pane_header.title_gap,
+            header_secondary: c.pane_header.secondary,
+            location: c.pane_header.location,
         }
+    }
+
+    pub(crate) fn resolve_path_heading(&self) -> po_theme::visuals::PathHeading {
+        self.visuals.components.path_heading
     }
 
     pub(crate) fn resolve_computer_tile(&self) -> TileMetrics {
         let root = self.root(Region::ComputerTile);
         let v = &self.visuals;
-        let edge = root.paint.width_px().map_or(v.sidebar.tile_size, f32::from);
+        let edge = root
+            .paint
+            .width_px()
+            .map_or(v.components.computer_tile.size, f32::from);
         let mark = root
             .find(Slot::ComputerIcon)
             .and_then(|n| n.paint.width_px())
-            .map_or(v.sidebar.mark_size, f32::from);
+            .map_or(v.components.computer_tile.mark, f32::from);
         TileMetrics {
             edge,
             mark,
-            left: (v.components.tile_center - edge / 2.).max(0.),
+            left: (v.components.computer_tile.center - edge / 2.).max(0.),
         }
     }
 

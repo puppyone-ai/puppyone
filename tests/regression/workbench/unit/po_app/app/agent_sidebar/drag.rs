@@ -139,3 +139,78 @@ fn row_slide_motion_animates_smoothly_and_reverses_mid_flight() {
     assert!(!motion.sync_with(&[], true, Timeline::controlled));
     assert_eq!(motion.offset("card:c1"), 0.);
 }
+
+#[test]
+fn both_drag_kinds_use_the_final_saved_heading_height_and_margin() {
+    use crate::app::agent_sidebar::motion::DisclosureFrame;
+    use po_theme::visuals::PathHeading;
+    let source = PaneDragSource {
+        session_id: "s0".into(),
+        card_id: "c0".into(),
+        machine: Machine::Local,
+        shared: true,
+    };
+    let mut previous = None;
+    for (height, margin_top) in [
+        (32., 8.),
+        (32., 8.03125), // Must invalidate measurements even below one tenth of a pixel.
+        (32., 16.),
+        (56., 0.),
+        (96., 96.),
+    ] {
+        let mode = ListMode {
+            source: po_ui_templates::sidebar::Source::SelectedMachine,
+            group_heading: Some(PathHeading {
+                height,
+                margin_top,
+                inset: 8.,
+                padding: 8.,
+            }),
+            ..ListMode::TREE
+        };
+        let mut b = LayoutBuilder::new(mode, 30., 28.);
+        b.push_row(
+            "space".into(),
+            b.group_heading_height(),
+            SidebarRowKind::SpaceHeading {
+                space_id: "work".into(),
+                machine: Machine::Local,
+                name: "Work".into(),
+                folded: false,
+                summary: Default::default(),
+                indent: 0.,
+                frame: DisclosureFrame {
+                    openness: 1.,
+                    animating: false,
+                    closing_ghost: false,
+                },
+            },
+        );
+        b.push_row(
+            "empty".into(),
+            28.,
+            SidebarRowKind::EmptySpace {
+                place: Place {
+                    machine: Machine::Local,
+                    space: Some("work".into()),
+                },
+                space_id: "work".into(),
+                indent: 0.,
+            },
+        );
+        let list = b.finish();
+        let y = height + margin_top;
+        assert_eq!(list.rows[1].top, y);
+        assert_ne!(previous.as_ref(), Some(&list.row_keys));
+        let card = resolve_card_drag(&list, "elsewhere", &Machine::Local, y - 1.);
+        let pane = resolve_pane_drag(&list, &source, None, None, |_| true, y - 1.);
+        for target in [card, pane] {
+            let Some(DragTarget::Slot(slot)) = target else {
+                panic!("missing drop slot")
+            };
+            assert_eq!(slot.gap_y, y);
+            assert_eq!(slot.gap_row_ix, 1);
+        }
+        previous = Some(list.row_keys);
+    }
+}

@@ -10,7 +10,23 @@ use std::sync::OnceLock;
 
 include!(concat!(env!("OUT_DIR"), "/native_styles.rs"));
 
-pub(crate) static DEVELOPER: OnceLock<Style> = OnceLock::new();
+pub(crate) struct Developer {
+    pub(super) id: &'static str,
+    install: Box<dyn Fn(&mut Catalog) -> Result<(), String> + Send + Sync>,
+}
+
+#[cfg(feature = "native-ui-sdk")]
+impl Developer {
+    pub(crate) fn new<C: po_theme::visuals::IntoComponentStyles + 'static>(
+        style: Style<C>,
+    ) -> Self {
+        Self {
+            id: style.id,
+            install: Box::new(move |catalog| install(catalog, &style, &Default::default())),
+        }
+    }
+}
+pub(crate) static DEVELOPER: OnceLock<Developer> = OnceLock::new();
 pub(crate) fn reject(error: &str) -> ! {
     if let Some(ready) = std::env::var_os("PUPPYONE_NATIVE_READY") {
         let _ = std::fs::write(
@@ -48,9 +64,9 @@ pub(super) fn default_bundle_for(dark: bool) -> Result<Bundle, String> {
     preset_default::style().appearance(dark)
 }
 
-fn install(
+fn install<C: po_theme::visuals::IntoComponentStyles>(
     catalog: &mut Catalog,
-    style: &Style,
+    style: &Style<C>,
     previews: &super::distribution::Files,
 ) -> Result<(), String> {
     let id = style.id;
@@ -78,12 +94,15 @@ fn install(
             .ok_or_else(|| format!("No asset {area}/{file}"))
         })?;
     if style.visuals.is_some() || style.components.is_some() {
-        use po_ui_templates::visuals::{Components, ResolvedVisuals, Visuals};
+        use po_ui_templates::visuals::{ComponentStyles, ResolvedVisuals, Visuals};
         // Both modes must be valid before either enters the catalog.
         let resolve = |dark| -> Result<_, String> {
             let v = style.visuals.unwrap_or(Visuals::for_mode)(dark);
             v.validate()?;
-            let c = style.components.unwrap_or(Components::for_mode)(&v, dark);
+            let c = match style.components {
+                Some(build) => build(&v, dark).into_styles(&v, dark),
+                None => ComponentStyles::for_mode(&v, dark),
+            };
             c.validate()?;
             Ok(ResolvedVisuals::new(v, c))
         };
@@ -103,6 +122,17 @@ fn install(
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn install_native_for_test<C: po_theme::visuals::IntoComponentStyles>(
+    cx: &mut gpui::App,
+    style: &Style<C>,
+) {
+    super::global(cx).update(cx, |store, cx| {
+        install(&mut store.catalog, style, &Default::default()).unwrap();
+        cx.notify();
+    });
+}
+
 pub(super) fn catalog() -> Result<Catalog, String> {
     let mut c = Catalog::default();
     let previews = super::presets::previews()?;
@@ -110,7 +140,7 @@ pub(super) fn catalog() -> Result<Catalog, String> {
         install(&mut c, &style, &previews).map_err(|e| format!("{}: {e}", style.id))?;
     }
     if let Some(style) = DEVELOPER.get() {
-        install(&mut c, style, &Default::default())?;
+        (style.install)(&mut c)?;
     }
     Ok(c)
 }

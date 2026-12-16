@@ -347,99 +347,18 @@ pub enum Location {
     DrawerButton,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Components {
-    pub header_height: f32,
-    pub header_leading: f32,
-    pub header_trailing: f32,
-    pub header_mark: f32,
-    pub header_title_gap: f32,
-    pub location: Location,
-    pub header_secondary: bool,
-    pub compact_account: bool,
-    pub machine_details: bool,
-    pub tile_badges: bool,
-    pub sidebar_width: Option<f32>,
-    pub tile_center: f32,
-    pub sidebar_divider: f32,
-    pub sidebar_customization: f32,
-    pub attachment_padding: f32,
-    pub launcher_inset: f32,
-    pub new_machine_gap: f32,
-    pub dialog_padding: f32,
-    pub prompt_padding: f32,
-    pub history_padding: f32,
-    pub model_menu_gap: f32,
-    pub code_padding: f32,
-}
-
-impl Components {
-    pub fn for_mode(v: &Visuals, dark: bool) -> Self {
-        component_defaults::components(v, dark)
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        let Self {
-            header_height,
-            header_mark,
-            header_leading,
-            header_trailing,
-            header_title_gap,
-            location: _,
-            header_secondary: _,
-            compact_account: _,
-            machine_details: _,
-            tile_badges: _,
-            sidebar_width,
-            tile_center,
-            sidebar_divider,
-            sidebar_customization,
-            attachment_padding,
-            launcher_inset,
-            new_machine_gap,
-            dialog_padding,
-            prompt_padding,
-            history_padding,
-            model_menu_gap,
-            code_padding,
-        } = *self;
-        if sidebar_width.is_some_and(|w| !(200.0..=520.).contains(&w))
-            || !(32.0..=96.).contains(&header_height)
-            || !(8.0..=22.).contains(&header_mark)
-            || !(22.0..=64.).contains(&tile_center)
-            || ![
-                header_leading,
-                header_trailing,
-                header_title_gap,
-                sidebar_divider,
-                sidebar_customization,
-                attachment_padding,
-                launcher_inset,
-                new_machine_gap,
-                dialog_padding,
-                prompt_padding,
-                history_padding,
-                model_menu_gap,
-                code_padding,
-            ]
-            .into_iter()
-            .all(|v| (0.0..=96.).contains(&v))
-        {
-            return Err("Invalid header, tile centre or inset in components.rs".into());
-        }
-        Ok(())
-    }
-}
+mod components;
+pub use components::*;
 
 /// The validated roles and their source measurements travel together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedVisuals {
     values: std::sync::Arc<Visuals>,
-    pub components: Components,
+    pub components: ComponentStyles,
 }
 
 impl ResolvedVisuals {
-    pub fn new(values: Visuals, components: Components) -> Self {
+    pub fn new(values: Visuals, components: ComponentStyles) -> Self {
         Self {
             values: values.into(),
             components,
@@ -447,13 +366,13 @@ impl ResolvedVisuals {
     }
     pub fn for_mode(dark: bool) -> Self {
         let v = Visuals::for_mode(dark);
-        let components = Components::for_mode(&v, dark);
+        let components = ComponentStyles::for_mode(&v, dark);
         Self::new(v, components)
     }
 }
 impl From<Visuals> for ResolvedVisuals {
     fn from(v: Visuals) -> Self {
-        let c = Components::for_mode(&v, false);
+        let c = ComponentStyles::for_mode(&v, false);
         Self::new(v, c)
     }
 }

@@ -53,7 +53,7 @@ pub fn pack() -> io::Result<()> {
         list.push_str(&format!("{key}::style(),"));
     }
     modules.push_str(&format!(
-        "fn definitions()->Vec<po_ui_templates::native::Style>{{vec![{list}]}}"
+        "fn definitions()->Vec<po_ui_templates::native::GroupedStyle>{{vec![{list}]}}"
     ));
     fs::write(
         Path::new(&env::var_os("OUT_DIR").unwrap()).join("native_styles.rs"),

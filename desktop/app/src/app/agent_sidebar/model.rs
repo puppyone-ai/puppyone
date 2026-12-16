@@ -32,6 +32,12 @@ pub(super) struct MachineDescriptor {
 }
 
 impl MachineDescriptor {
+    /// The cursor in a computer mark always represents executing work.
+    /// A stale remote summary must not keep blinking after disconnection.
+    pub(super) fn working(&self) -> bool {
+        !self.creating && self.remote_online != Some(false) && self.summary.running > 0
+    }
+
     pub(super) fn needs_attention(&self) -> bool {
         self.remote_online != Some(false)
             && (self.summary.unread > 0 || self.summary.waiting > 0 || self.summary.failed > 0)

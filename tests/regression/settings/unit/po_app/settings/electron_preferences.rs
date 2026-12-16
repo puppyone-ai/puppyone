@@ -66,7 +66,10 @@ fn the_product_appearance_document_and_layout_carry_over() {
     assert_eq!(p.text_scale, crate::typography::Scale::Large);
     assert!(p.pointer_cursors);
     assert!(!p.show_file_icons);
-    assert_eq!((p.explorer_width, p.right_sidebar_width), (312., 480.));
+    assert_eq!(
+        (p.explorer_width, p.right_sidebar_width),
+        (Some(312.), 480.)
+    );
     assert!(p.sidebar_collapsed);
     assert_eq!(p.git_sidebar_layout, GitSidebarLayout::Dividers);
     assert!(p.first_run_sign_in_completed);

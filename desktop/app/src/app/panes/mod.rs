@@ -65,12 +65,19 @@ pub(super) enum ResizeIntent {
     Maximum,
 }
 
+/// A toggle must not turn a style-supplied width into an explicit resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaneChange {
+    Toggle,
+    Resize(Side),
+}
+
 /// What the pane layout tells its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PaneEvent {
     /// The person changed the stored layout (a toggle, a released drag, a
     /// key on an edge): store it.
-    Committed,
+    Committed(PaneChange),
     /// Which panes are open changed: the window minimum follows.
     OpenChanged,
     /// The closed right sidebar was pulled out from the window edge.
@@ -216,7 +223,12 @@ impl PaneLayout {
         }
     }
     /// Apply a change to which panes are open and say so.
-    fn changed(&mut self, before: (bool, bool), committed: bool, cx: &mut Context<Self>) {
+    fn changed(
+        &mut self,
+        before: (bool, bool),
+        committed: Option<PaneChange>,
+        cx: &mut Context<Self>,
+    ) {
         let now = (self.explorer.open, self.right.open);
         if now != before {
             let (mut start_phase, mut end_phase) = self.phases.get();
@@ -237,8 +249,8 @@ impl PaneLayout {
             self.phases.set((start_phase, end_phase));
             cx.emit(PaneEvent::OpenChanged);
         }
-        if committed {
-            cx.emit(PaneEvent::Committed);
+        if let Some(change) = committed {
+            cx.emit(PaneEvent::Committed(change));
         }
         cx.notify();
     }
@@ -254,7 +266,7 @@ impl PaneLayout {
         let before = self.open_state();
         self.abandon_drag(Side::Start);
         self.explorer.open = !self.explorer.open;
-        self.changed(before, true, cx);
+        self.changed(before, Some(PaneChange::Toggle), cx);
     }
     /// A command that opens or closes a pane wins over a drag of its edge
     /// still under way: the drag ends without committing anything.
@@ -272,7 +284,7 @@ impl PaneLayout {
         let before = self.open_state();
         self.abandon_drag(Side::End);
         self.right.open = open;
-        self.changed(before, false, cx);
+        self.changed(before, None, cx);
     }
 
     /// Initializes panes for a standalone File Mode window: no Explorer, right
@@ -283,7 +295,7 @@ impl PaneLayout {
         self.right.open = false;
         self.right.width = 380.;
         *self.motion.get_mut() = Default::default();
-        self.changed(before, false, cx);
+        self.changed(before, None, cx);
         self.phases.set((PanePhase::Closed, PanePhase::Closed));
     }
 
@@ -306,7 +318,7 @@ impl PaneLayout {
         self.explorer.width = stored.explorer_width;
         self.right.width = stored.right_width;
         *self.motion.get_mut() = Default::default();
-        self.changed(before, false, cx);
+        self.changed(before, None, cx);
         self.phases.set((
             PanePhase::settled(self.explorer.open),
             PanePhase::settled(self.right.open),
@@ -374,7 +386,7 @@ impl PaneLayout {
                 cx.emit(PaneEvent::PulledOut);
             }
         }
-        self.changed(before, result.is_some(), cx);
+        self.changed(before, result.map(|_| PaneChange::Resize(side)), cx);
         Some(result.is_some())
     }
     fn apply(&mut self, side: Side, commit: Commit) {
@@ -470,7 +482,7 @@ impl PaneLayout {
         let unchanged = self.pane(side);
         self.apply(side, commit);
         let committed = self.pane(side) != unchanged;
-        self.changed(before, committed, cx);
+        self.changed(before, committed.then_some(PaneChange::Resize(side)), cx);
     }
 
     // --------------------------------------------------------------- frames

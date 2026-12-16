@@ -54,22 +54,29 @@ pub fn visuals(dark: bool) -> Visuals {
 
 ### 只改某个组件
 
-可选的 `components.rs` 与 `visuals.rs` 放在同一目录。调用 `Components::for_mode` 会从当前风格的基础参数生成各组件的值。旧版风格可继续只保留 `visuals.rs`。
+可选的 `components.rs` 与 `visuals.rs` 放在同一目录。新风格调用 `ComponentStyles::for_mode(v, dark)`，只覆盖需要的组件。原有返回 `Components` 的函数、完整结构体写法和仅含 `visuals.rs` 的风格都可继续使用。
 
 ```rust
 use po_ui_templates::visuals::*;
 
-pub fn components(v: &Visuals, dark: bool) -> Components {
-    let mut c = Components::for_mode(v, dark);
-    c.sidebar_divider = 16.;
-    c.attachment_padding = 8.;
-    c.header_height = 48.;
-    c.location = Location::DrawerButton;
+pub fn components(v: &Visuals, dark: bool) -> ComponentStyles {
+    let mut c = ComponentStyles::for_mode(v, dark);
+    c.sidebar.width = Some(300.);
+    c.sidebar.divider = 16.;
+    c.path_heading.height = 36.;
+    c.path_heading.margin_top = 16.;
+    c.computer_tile.size = 40.;
+    c.computer_tile.badges = true;
+    c.composer.attachment_padding = 8.;
+    c.pane_header.height = 48.;
+    c.pane_header.location = Location::DrawerButton;
     c
 }
 ```
 
-电脑方块边长在 `visuals.rs` 中改 `v.sidebar.tile_size`（28–44），图标改 `v.sidebar.mark_size`（14–32）。显式设置 `computer_tile().size(px(40.))` 会覆盖共享尺寸。方块中心由 `c.tile_center` 控制。图标和内边距需要放得下。
+`sidebar.width` 指定初始宽度，用户拖过左栏之后优先使用保存的宽度。按路径分组时，目录标题和已保存分组共用 `path_heading`。高度范围为 24–96，上间距为 0–96，外侧缩进 `inset` 和内边距 `padding` 分别为 0–64。默认后三项跟随 `v.spacing.normal`。
+
+`computer_tile.size`（28–44）和 `mark`（14–32）默认继承 `v.sidebar.tile_size` 和 `v.sidebar.mark_size`。显式设置 `computer_tile().size(px(40.))` 会覆盖该尺寸，图标和内边距需要放得下。中心由 `computer_tile.center` 控制。图标闪动表示电脑有任务在运行，连接中由状态灯提示。`badges` 控制网格角标显示的细节。
 
 左右栏和会话标题的排版互相独立。按路径分组只影响侧栏会话组织。选中标题色可直接写 `chat_card().selected_text_color(rgb(0x2255ff)).child(card_body())`，在拆分标题的视图中同样生效。文件卡片要自定悬停和选中色，请用 `file_name()` 组合布局。
 

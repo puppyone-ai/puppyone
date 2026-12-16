@@ -92,7 +92,8 @@ impl WindowPreferences {
             return DEFAULT_EXPLORER_WIDTH;
         }
         crate::theme::visuals::components()
-            .sidebar_width
+            .sidebar
+            .width
             .unwrap_or_else(|| {
                 if p.experimental.left_sidebar_layout
                     == crate::features::settings::LeftSidebarLayout::ComputerGrid
@@ -106,11 +107,7 @@ impl WindowPreferences {
     pub fn pane_changes(&mut self, p: &Preferences) -> Option<StoredPanes> {
         let stored = StoredPanes {
             explorer_collapsed: p.sidebar_collapsed,
-            explorer_width: if p.explorer_width == crate::theme::pane::DEFAULT_EXPLORER_WIDTH {
-                Self::initial_width(p)
-            } else {
-                p.explorer_width
-            },
+            explorer_width: p.explorer_width.unwrap_or_else(|| Self::initial_width(p)),
             right_width: p.right_sidebar_width,
         };
         self.panes.changed(stored).copied()

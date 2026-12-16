@@ -12,17 +12,20 @@ use super::*;
 use po_ui_templates::sidebar::Source;
 
 /// Derived from the view's data requirements, never from a package/file name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct ListMode {
     pub source: Source,
     pub rail: bool,
     pub two_line: bool,
+    // Cache key and paint snapshot. Spacing-only changes must reflow the list.
+    pub group_heading: Option<po_theme::visuals::PathHeading>,
 }
 impl ListMode {
     pub const TREE: Self = Self {
         source: Source::MachineTree,
         rail: false,
         two_line: false,
+        group_heading: None,
     };
     pub fn aligns_with_machine(self) -> bool {
         !self.rail && self.source != Source::MachineTree && !self.two_line
@@ -268,7 +271,8 @@ pub(super) struct SidebarLayout {
     pub rail_machines: Vec<MachineDescriptor>,
     pub computer_groups: Vec<ComputerGroup>,
     pub blocks: Vec<MachineBlockSpan>,
-    pub row_keys: Vec<(String, u32)>,
+    // Reuse a measured row only when its logical height is unchanged.
+    pub row_keys: Vec<(String, f32)>,
     pub total_height: f32,
     pub row_stride: f32,
     pub heading_height: f32,
@@ -366,8 +370,8 @@ impl SidebarLayout {
 /// and suffix ranges.
 pub(super) fn sync_list_state(
     list_state: &ListState,
-    prev: &[(String, u32)],
-    next: &[(String, u32)],
+    prev: &[(String, f32)],
+    next: &[(String, f32)],
 ) {
     if prev == next && list_state.item_count() == next.len() {
         return;
@@ -425,6 +429,12 @@ impl LayoutBuilder {
     pub(super) fn with_rail_machines(mut self, rail_machines: Vec<MachineDescriptor>) -> Self {
         self.rail_machines = rail_machines;
         self
+    }
+
+    pub(super) fn group_heading_height(&self) -> f32 {
+        self.mode
+            .group_heading
+            .map_or(SUBHEADING_HEIGHT, |h| h.total_height())
     }
 
     pub(super) fn cursor_y(&self) -> f32 {
@@ -494,7 +504,7 @@ impl LayoutBuilder {
         let row_keys = self
             .rows
             .iter()
-            .map(|row| (row.key.clone(), (row.height * 10.).round().max(0.) as u32))
+            .map(|row| (row.key.clone(), row.height))
             .collect();
         SidebarLayout {
             mode: self.mode,

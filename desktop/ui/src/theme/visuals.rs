@@ -90,7 +90,7 @@ pub fn indicators() -> Indicators {
     ACTIVE.with_borrow(|v| v.indicators)
 }
 
-pub fn components() -> Components {
+pub fn components() -> ComponentStyles {
     ACTIVE.with_borrow(|v| v.components)
 }
 

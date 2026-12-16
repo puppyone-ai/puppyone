@@ -67,7 +67,7 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
                     "b.theme.get_or_insert_with(Default::default).apply_swatches(if po_ui_templates::is_dark() {{ {m}::DARK }} else {{ {m}::LIGHT }})?;"
                 );
             } else if name == "components.rs" {
-                init.push_str(&format!("s.components=Some({m}::components);\n"));
+                init.push_str(&format!("s.components=Some(|v,d| po_ui_templates::visuals::IntoComponentStyles::into_styles({m}::components(v,d),v,d));\n"));
             } else if name == "visuals.rs" {
                 init.push_str(&format!("s.visuals=Some({m}::visuals);\n"));
             } else if name == "native.rs" {
@@ -105,9 +105,9 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
     }
     Ok(format!(
         r#"{modules}
-    pub fn style()->po_ui_templates::native::Style {{
+    pub fn style()->po_ui_templates::native::GroupedStyle {{
         #[allow(unused_mut)]
-        let mut s=po_ui_templates::native::Style::new({id:?}, |b| {{
+        let mut s=po_ui_templates::native::GroupedStyle::with_component_type({id:?}, |b| {{
             let _=&b;
             {build}
             {board}

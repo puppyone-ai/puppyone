@@ -33,3 +33,29 @@ fn render() { let help = ".text_sm()"; div().text_sm(); }"""
                            ("card_row", "card.states.selected_text"),
                            ("customize", "visuals::spacing().group")]:
             self.assertTrue(list(violations(f"desktop/app/src/app/agent_sidebar/{name}.rs", code)))
+
+    def test_headings_measure_and_paint_one_margin(self):
+        base = "desktop/app/src/app/agent_sidebar/"
+        for module in ("path_groups", "strategies"):
+            path = base + module + ".rs"
+            good = "let h = builder.group_heading_height();"
+            self.assertFalse(list(violations(path, good)))
+            self.assertTrue(list(violations(path, "SUBHEADING_HEIGHT + if flat { 8. } else { 0. }")))
+            self.assertTrue(list(violations(path, good + "d.mt(px(visuals::spacing().normal))")))
+        self.assertTrue(list(violations(base + "list.rs", "d.pt(px(8.))")))
+        self.assertTrue(list(violations(base + "renderer.rs", "group_heading: None,")))
+
+    def test_computer_cursor_has_one_meaning(self):
+        path = "desktop/app/src/app/agent_sidebar/rail.rs"
+        valid = "mark.busy(m.working(), id);"
+        self.assertFalse(list(violations(path, valid)))
+        for expr in ("m.connecting", "if badges { m.working() } else { m.connecting }"):
+            self.assertTrue(list(violations(path, valid + f"mark.busy({expr}, id);")))
+
+    def test_width_is_no_longer_an_intent_sentinel(self):
+        for name in ("appearance", "command/pump"):
+            path = "desktop/app/src/app/" + name + ".rs"
+            self.assertFalse(list(violations(path, "p.explorer_width.unwrap_or_else(initial)")))
+            for snippet in ("p.explorer_width == DEFAULT_EXPLORER_WIDTH",
+                            "p.explorer_width != 320.", "320. == p.explorer_width"):
+                self.assertTrue(list(violations(path, snippet)))

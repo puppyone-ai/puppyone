@@ -461,7 +461,9 @@ pub struct Preferences {
     /// `explorerWidth` / `sidebarCollapsed` / `rightSidebarWidth`: the pane
     /// layout is one preference for every window, whichever folder is open.
     /// Widths are the expanded widths; the window's room bounds them above.
-    pub explorer_width: f32,
+    /// None follows the active style. Explicit values include the old 320px default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explorer_width: Option<f32>,
     pub sidebar_collapsed: bool,
     pub right_sidebar_width: f32,
     /// `puppyone.desktop.rightSidebarSurface`.
@@ -574,7 +576,7 @@ impl ExplorerPins {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             locale: "system".into(),
             dark: true,
             theme_mode: ThemeMode::System,
@@ -588,7 +590,7 @@ impl Default for Preferences {
             header_changes: true,
             header_terminal: true,
             project_switcher_rail: false,
-            explorer_width: crate::ui_preferences::pane::DEFAULT_EXPLORER_WIDTH,
+            explorer_width: None,
             sidebar_collapsed: false,
             right_sidebar_width: crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
             right_sidebar_surface: RightSidebarSurface::Chat,
@@ -614,6 +616,10 @@ impl Preferences {
     /// Read a stored value, upgrading version-1 files whose only theme
     /// choice was the explicit `dark` flag.
     pub fn from_stored(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        // Before v3 every preference file included the default width even
+        // when the user had never touched the edge. Preserve that behaviour
+        // only when importing an old document, never after a v3 save.
+        let legacy_width = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0) < 3;
         let legacy = value.get("theme_mode").is_none();
         let legacy_dark = value.get("dark").and_then(|v| v.as_bool());
         let legacy_locale = value.get("version").and_then(|v| v.as_u64()) == Some(1);
@@ -646,7 +652,7 @@ impl Preferences {
         if legacy_locale && p.locale.is_empty() {
             p.locale = "system".into();
         }
-        p.version = 2;
+        p.version = 3;
         p.create_new.normalize();
         p.local_agents.normalize_hidden_ids();
         p.local_agents.setup_suggestions =
@@ -657,11 +663,14 @@ impl Preferences {
             .into();
         // `readInitialExplorerWidth` / `readInitialRightSidebarWidth`: whole
         // pixels, never below the pane's minimum.
-        p.explorer_width = stored_width(
-            p.explorer_width,
-            crate::ui_preferences::pane::MIN_EXPLORER_WIDTH,
-            crate::ui_preferences::pane::DEFAULT_EXPLORER_WIDTH,
-        );
+        p.explorer_width = p
+            .explorer_width
+            .filter(|w| w.is_finite())
+            .map(|w| {
+                w.round()
+                    .max(crate::ui_preferences::pane::MIN_EXPLORER_WIDTH)
+            })
+            .filter(|w| !legacy_width || *w != 320.);
         p.right_sidebar_width = stored_width(
             p.right_sidebar_width,
             crate::ui_preferences::pane::MIN_RIGHT_SIDEBAR_WIDTH,

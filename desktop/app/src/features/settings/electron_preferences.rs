@@ -100,7 +100,7 @@ pub fn import(data: &ElectronData) -> Preferences {
     if let Some(width) = get(keys::EXPLORER_WIDTH).and_then(|v| v.trim().parse::<f32>().ok())
         && width.is_finite()
     {
-        p.explorer_width = width;
+        p.explorer_width = Some(width);
     }
     if let Some(width) = get(keys::RIGHT_SIDEBAR_WIDTH).and_then(|v| v.trim().parse::<f32>().ok())
         && width.is_finite()

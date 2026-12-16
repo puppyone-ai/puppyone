@@ -201,7 +201,10 @@ fn stored_pane_widths_are_whole_pixels_within_the_minimum() {
         "sidebar_collapsed": true,
     }))
     .unwrap();
-    assert_eq!((p.explorer_width, p.right_sidebar_width), (252., 320.));
+    assert_eq!(
+        (p.explorer_width, p.right_sidebar_width),
+        (Some(252.), 320.)
+    );
     assert!(p.sidebar_collapsed);
     // Large preferences stay for the live layout to bound.
     let wide = Preferences::from_stored(serde_json::json!({
@@ -211,7 +214,7 @@ fn stored_pane_widths_are_whole_pixels_within_the_minimum() {
     .unwrap();
     assert_eq!(
         (wide.explorer_width, wide.right_sidebar_width),
-        (900., 1400.)
+        (Some(900.), 1400.)
     );
     let fresh = Preferences::from_stored(serde_json::json!({ "version": 2 })).unwrap();
     assert_eq!(
@@ -220,7 +223,7 @@ fn stored_pane_widths_are_whole_pixels_within_the_minimum() {
             fresh.sidebar_collapsed,
             fresh.right_sidebar_width
         ),
-        (320., false, 560.)
+        (None, false, 560.)
     );
 }
 
@@ -253,5 +256,29 @@ fn retired_experimental_fields_in_stored_preferences_are_ignored() {
             serialized.get(retired).is_none(),
             "{retired} should be omitted"
         );
+    }
+}
+
+#[test]
+fn an_explicit_explorer_width_survives_migration_and_round_trips() {
+    use serde_json::{json, to_value};
+    for legacy in [
+        json!({}),
+        json!({"version": 1, "explorer_width": 320.}),
+        json!({"version": 2, "explorer_width": 320.}),
+    ] {
+        let prefs = Preferences::from_stored(legacy).unwrap();
+        assert_eq!(prefs.explorer_width, None);
+        assert_eq!(prefs.version, 3);
+    }
+    let old = Preferences::from_stored(json!({"version": 2, "explorer_width": 290.})).unwrap();
+    assert_eq!(old.explorer_width, Some(290.));
+    for width in [None, Some(290.), Some(320.), Some(481.)] {
+        let p = Preferences {
+            explorer_width: width,
+            ..Default::default()
+        };
+        let loaded = Preferences::from_stored(to_value(&p).unwrap()).unwrap();
+        assert_eq!(loaded.explorer_width, width);
     }
 }

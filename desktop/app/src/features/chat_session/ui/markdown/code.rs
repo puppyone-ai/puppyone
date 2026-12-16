@@ -96,7 +96,7 @@ fn diff_body(
         rows = rows.child(
             div()
                 .w_full()
-                .px(px(visuals::components().code_padding))
+                .px(px(visuals::components().markdown.code_padding))
                 .when_some(bg, |d, fill| d.bg(fill))
                 .child(line_el),
         );
@@ -458,7 +458,7 @@ pub(super) fn code_block(
                             .flex_none()
                             .when(is_diff, |d| d.py(px(visuals::spacing().normal)))
                             .when(!is_diff, |d| {
-                                d.px(px(visuals::components().code_padding))
+                                d.px(px(visuals::components().markdown.code_padding))
                                     .py(px(visuals::spacing().content))
                             })
                             .child(body)

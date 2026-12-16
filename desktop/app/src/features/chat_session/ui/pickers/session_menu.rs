@@ -1065,7 +1065,9 @@ fn render_setup_card(
         .children(mark)
         .child(
             div()
-                .when(has_mark, |d| d.mt(px(visuals::components().model_menu_gap)))
+                .when(has_mark, |d| {
+                    d.mt(px(visuals::components().composer.model_menu_gap))
+                })
                 .w_full()
                 .text_size(px(m.ui.body))
                 .line_height(px(visuals::lines().heading))
