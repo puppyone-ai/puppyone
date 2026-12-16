@@ -16,8 +16,14 @@ mod integration_tests;
 #[derive(Default)]
 pub(super) struct Library {
     saved: BTreeMap<String, Saved>,
-    pub(super) preview: Option<po_theme::Family>,
+    pub(super) preview: Option<Preview>,
     counter: u64,
+}
+
+pub(super) struct Preview {
+    pub(super) owner: gpui::EntityId,
+    pub(super) style: String,
+    pub(super) family: po_theme::Family,
 }
 
 fn family(
@@ -85,15 +91,38 @@ impl TemplateStore {
     pub(crate) fn creative_name(&self, id: &str) -> Option<&str> {
         self.creative.saved.get(id).map(|s| s.name.as_str())
     }
+    // Only the active editor may withdraw its overlay. A delayed teardown
+    // must not discard a replacement editor's preview.
+    fn clear_preview(&mut self, owner: gpui::EntityId, cx: &mut gpui::Context<Self>) {
+        if self
+            .creative
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.owner == owner)
+        {
+            self.creative.preview = None;
+            self.register_themes();
+            cx.notify();
+        }
+    }
+
     fn preview_colors(
         &mut self,
+        owner: gpui::EntityId,
+        style: &str,
         base: &str,
-        colors: Option<Swatches>,
+        colors: Swatches,
         cx: &mut gpui::Context<Self>,
     ) {
+        if colors == Swatches::default() {
+            self.clear_preview(owner, cx);
+            return;
+        }
         self.creative.counter = self.creative.counter.wrapping_add(1);
-        self.creative.preview = colors.map(|colors| {
-            family(
+        self.creative.preview = Some(Preview {
+            owner,
+            style: style.to_owned(),
+            family: family(
                 format!("style:preview-{}", self.creative.counter),
                 "Preview".into(),
                 self.catalog
@@ -101,7 +130,7 @@ impl TemplateStore {
                     .get(base)
                     .and_then(|i| i.family.as_ref()),
                 colors,
-            )
+            ),
         });
         self.register_themes();
         cx.notify();

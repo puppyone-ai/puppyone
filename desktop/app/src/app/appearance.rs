@@ -21,12 +21,11 @@ struct AppearanceInputs {
     pointer_cursors: bool,
     locale: String,
     workspace_view: WorkspaceView,
-    group_by_path: bool,
     /// A worn style may bring its own colours.
     style: (Option<String>, Option<String>),
 }
 impl AppearanceInputs {
-    fn of(p: &Preferences, group_by_path: bool) -> Self {
+    fn of(p: &Preferences) -> Self {
         Self {
             theme_mode: p.theme_mode,
             sub_theme_ids: p.sub_theme_ids.clone(),
@@ -35,7 +34,6 @@ impl AppearanceInputs {
             pointer_cursors: p.pointer_cursors,
             locale: p.locale.clone(),
             workspace_view: p.workspace_view,
-            group_by_path,
             style: (
                 p.experimental.workbench_template.clone(),
                 p.experimental
@@ -79,24 +77,37 @@ impl WindowPreferences {
         crate::file_bench::viewers::markdown::set_block_drag_enabled(
             p.experimental.markdown_block_drag,
         );
-        let grouped = crate::features::ui_templates::path_groups(&p, cx);
-        let appearance = self
-            .appearance
-            .changed(AppearanceInputs::of(&p, grouped))
-            .is_some();
+        let appearance = self.appearance.changed(AppearanceInputs::of(&p)).is_some();
         if appearance {
             self.apply(window, cx);
         }
-        (appearance, self.pane_changes(grouped, &p))
+        (appearance, self.pane_changes(&p))
     }
 
-    pub fn pane_changes(&mut self, grouped: bool, p: &Preferences) -> Option<StoredPanes> {
+    /// The Agent grid has its own starting width. Respect an explicit
+    /// resize across style changes and never infer geometry from sorting.
+    pub fn initial_width(p: &Preferences) -> f32 {
+        use crate::theme::pane::{DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH};
+        if p.workspace_view != WorkspaceView::Agent {
+            return DEFAULT_EXPLORER_WIDTH;
+        }
+        crate::theme::visuals::components()
+            .sidebar_width
+            .unwrap_or_else(|| {
+                if p.experimental.left_sidebar_layout
+                    == crate::features::settings::LeftSidebarLayout::ComputerGrid
+                {
+                    DEFAULT_AGENT_WIDTH
+                } else {
+                    DEFAULT_EXPLORER_WIDTH
+                }
+            })
+    }
+    pub fn pane_changes(&mut self, p: &Preferences) -> Option<StoredPanes> {
         let stored = StoredPanes {
             explorer_collapsed: p.sidebar_collapsed,
-            explorer_width: if grouped
-                && p.explorer_width == crate::theme::pane::DEFAULT_EXPLORER_WIDTH
-            {
-                crate::theme::pane::DEFAULT_AGENT_WIDTH
+            explorer_width: if p.explorer_width == crate::theme::pane::DEFAULT_EXPLORER_WIDTH {
+                Self::initial_width(p)
             } else {
                 p.explorer_width
             },
@@ -138,7 +149,6 @@ impl WindowPreferences {
             .with_visuals(crate::features::ui_templates::selected_visuals(&p, self.dark, cx))
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
-            .with_path_groups(crate::features::ui_templates::path_groups(&p, cx))
             .apply(Some(window), cx);
         crate::features::ui_templates::sync_appearance(cx);
         let code = crate::localization::resolve_preference(

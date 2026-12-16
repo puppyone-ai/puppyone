@@ -39,7 +39,7 @@ mod scene;
 #[cfg(test)]
 pub(crate) use scene::worker as template_worker;
 pub(crate) use scene::{ActionHandler, draw as draw_scene};
-pub(crate) use skin::{Skin, Style, background, official, official_preview};
+pub(crate) use skin::{PaneHeaderStyle, Skin, Style, background, official, official_preview};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
 #[cfg(feature = "dev-capture")]
@@ -149,24 +149,12 @@ pub(crate) fn settled(cx: &App) -> bool {
     cx.try_global::<Handle>()
         .is_none_or(|h| h.0.read(cx).scanned)
 }
-/// Resolve the same sidebar spec as the native interpreter, including Studio
-/// previews and the embedded fallback before the packages have been scanned.
-pub(crate) fn path_groups(prefs: &Preferences, cx: &App) -> bool {
-    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
-        return false;
-    }
-    match cx.try_global::<Handle>() {
-        Some(h) => h.0.read(cx).resolve(prefs).groups_by_path(),
-        None => TemplateStore::default().resolve(prefs).groups_by_path(),
-    }
-}
-
 /// Resolve geometry from the chosen style even when it has no colour theme.
 pub(crate) fn selected_visuals(
     prefs: &Preferences,
     dark: bool,
     cx: &App,
-) -> Arc<po_theme::visuals::Visuals> {
+) -> po_theme::visuals::ResolvedVisuals {
     if prefs.workspace_view == super::settings::WorkspaceView::Agent
         && let Some(handle) = cx.try_global::<Handle>()
     {
@@ -186,8 +174,11 @@ pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
         return None;
     }
     let store = cx.try_global::<Handle>()?.0.read(cx);
-    if let Some(family) = &store.creative.preview {
-        return Some(family.id.clone());
+    if let Some(preview) = &store.creative.preview
+        && preview.style == creative::current(prefs)
+        && !developer_mode()
+    {
+        return Some(preview.family.id.clone());
     }
     let id = store.workbench_choice(prefs.experimental.workbench_template.as_deref())?;
     store
@@ -255,7 +246,7 @@ impl TemplateStore {
             .bundles
             .values()
             .filter_map(|b| b.family.clone())
-            .chain(self.creative.preview.clone())
+            .chain(self.creative.preview.as_ref().map(|p| p.family.clone()))
             .collect();
         crate::theme::set_installed(families);
     }

@@ -239,3 +239,91 @@ fn reject_bad_sidebar_and_attachment_values_before_replacing_either_mode() {
     v.marks.windows_rgb = 0xff00ff00;
     assert!(v.validate().is_err());
 }
+
+#[test]
+fn sidebar_tile_frame_and_chat_card_states_use_the_final_skin() {
+    use gpui_kit::{Styled, px, rgb};
+    use po_ui_templates::{surface::*, visuals::Visuals};
+    let mut skin = (*super::super::official()).clone();
+    let mut v = Visuals::for_mode(false);
+    v.sidebar.tile_size = 40.;
+    skin.visuals = v.into();
+    let grid = skin.resolve_computer_tile();
+    assert_eq!(grid.edge, 40.);
+    assert_eq!(grid.left + grid.edge / 2., 30.);
+    let replacement = computer_tile()
+        .w(px(28.))
+        .h(px(28.))
+        .child(computer_icon().w(px(16.)).h(px(16.)))
+        .export(Region::ComputerTile)
+        .unwrap();
+    skin.set_layout(Region::ComputerTile, replacement).unwrap();
+    let small = skin.resolve_computer_tile();
+    assert_eq!((small.edge, small.mark), (28., 16.));
+    assert_eq!(small.left + small.edge / 2., grid.left + grid.edge / 2.);
+    let t = crate::theme::pack_theme(crate::theme::DEFAULT_PACK, false);
+    for combined in [true, false] {
+        let card = chat_card()
+            .selected_text_color(rgb(0x2244ee))
+            .selected_bg(rgb(0x139abc))
+            .hover_bg(rgb(0x987654));
+        let card = if combined {
+            card.child(card_body())
+        } else {
+            card.child(agent_icon())
+                .child(chat_title())
+                .child(running_indicator())
+                .child(unread_indicator())
+        };
+        skin.set_layout(Region::ChatCard, card.export(Region::ChatCard).unwrap())
+            .unwrap();
+        for (draft, unread) in [(false, false), (true, false), (false, true)] {
+            let colors = skin.resolve_chat_card(&t, true, draft, unread);
+            assert_eq!(colors.title, gpui::rgb(0x2244ee));
+            assert_eq!(colors.selected_title, Some(colors.title));
+            assert_eq!(colors.selected_bg, Some(gpui::rgb(0x139abc)));
+            assert_eq!(colors.hover, Some(gpui::rgb(0x987654)));
+        }
+        let idle = skin.resolve_chat_card(&t, false, false, true);
+        assert_eq!(idle.title, t.text);
+        assert!(idle.selected_title.is_none() && idle.selected_bg.is_none());
+    }
+}
+
+#[test]
+fn sparse_components_keep_the_visuals_source_contract_and_validate_both_modes() {
+    use po_ui_templates::visuals::*;
+    let mut c = catalog().unwrap();
+    let mut style = Style::new("parts", |_| Ok(()));
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.spacing.group = 19.;
+        v
+    });
+    style.components = Some(|v, dark| {
+        let mut parts = Components::for_mode(v, dark);
+        parts.sidebar_divider = 7.;
+        parts.header_height = if dark { 48. } else { 54. };
+        parts
+    });
+    install(&mut c, &style, &Default::default()).unwrap();
+    for mode in [false, true] {
+        let skin = c.bundles["parts"].appearance(mode);
+        assert_eq!(skin.visuals.components.sidebar_divider, 7.);
+        assert_eq!(skin.visuals.components.attachment_padding, 19.);
+        assert_eq!(
+            skin.resolve_pane_header().header_height,
+            if mode { 48. } else { 54. }
+        );
+    }
+    let previous = c.clone();
+    style.components = Some(|v, dark| {
+        let mut p = Components::for_mode(v, dark);
+        if dark {
+            p.header_height = f32::NAN;
+        }
+        p
+    });
+    assert!(install(&mut c, &style, &Default::default()).is_err());
+    assert!(previous == c);
+}

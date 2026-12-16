@@ -52,6 +52,27 @@ pub fn visuals(dark: bool) -> Visuals {
 
 优先用 `Visuals::for_mode(dark)` 继承默认值。旧版完整结构体字面量在 SDK 新增字段后需要补全，保留自己的改动并从当前版本继承其余字段即可。
 
+### 只改某个组件
+
+可选的 `components.rs` 与 `visuals.rs` 放在同一目录。调用 `Components::for_mode` 会从当前风格的基础参数生成各组件的值。旧版风格可继续只保留 `visuals.rs`。
+
+```rust
+use po_ui_templates::visuals::*;
+
+pub fn components(v: &Visuals, dark: bool) -> Components {
+    let mut c = Components::for_mode(v, dark);
+    c.sidebar_divider = 16.;
+    c.attachment_padding = 8.;
+    c.header_height = 48.;
+    c.location = Location::DrawerButton;
+    c
+}
+```
+
+电脑方块边长在 `visuals.rs` 中改 `v.sidebar.tile_size`（28–44），图标改 `v.sidebar.mark_size`（14–32）。显式设置 `computer_tile().size(px(40.))` 会覆盖共享尺寸。方块中心由 `c.tile_center` 控制。图标和内边距需要放得下。
+
+左右栏和会话标题的排版互相独立。按路径分组只影响侧栏会话组织。选中标题色可直接写 `chat_card().selected_text_color(rgb(0x2255ff)).child(card_body())`，在拆分标题的视图中同样生效。文件卡片要自定悬停和选中色，请用 `file_name()` 组合布局。
+
 ## 从一个文件开始
 
 - `../default/` 和其余风格是同级目录。只修改此目录下的文件，其他目录不会参与当前预览。

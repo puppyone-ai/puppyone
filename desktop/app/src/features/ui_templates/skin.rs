@@ -15,7 +15,7 @@ pub(crate) struct Program {
 }
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct Skin {
-    pub(crate) visuals: Arc<po_theme::visuals::Visuals>,
+    pub(crate) visuals: po_theme::visuals::ResolvedVisuals,
     pub(crate) native: Option<super::native::Functions>,
     #[cfg(test)]
     pub(crate) program: Option<Arc<Program>>,
@@ -56,7 +56,7 @@ pub(super) fn reference(dark: bool) -> Arc<Skin> {
     fn from_source(dark: bool) -> Arc<Skin> {
         let b = super::native::default_bundle_for(dark).expect("compiled Default");
         Arc::new(Skin {
-            visuals: Arc::new(po_theme::visuals::Visuals::for_mode(dark)),
+            visuals: po_theme::visuals::ResolvedVisuals::for_mode(dark),
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
             ..Default::default()
@@ -67,7 +67,102 @@ pub(super) fn reference(dark: bool) -> Arc<Skin> {
     if dark { DARK.clone() } else { LIGHT.clone() }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TileMetrics {
+    pub edge: f32,
+    pub mark: f32,
+    pub left: f32,
+}
+
+pub(crate) struct PaneHeaderStyle {
+    pub header_height: f32,
+    pub header_leading: f32,
+    pub header_trailing: f32,
+    pub header_title_gap: f32,
+    pub header_mark: f32,
+    pub header_secondary: bool,
+    pub location: po_theme::visuals::Location,
+}
+
+pub(crate) struct CardColors {
+    pub title: Rgba,
+    pub selected_title: Option<Rgba>,
+    pub selected_bg: Option<Rgba>,
+    pub hover: Option<Rgba>,
+}
+
 impl Skin {
+    pub(crate) fn resolve_pane_header(&self) -> PaneHeaderStyle {
+        let c = self.visuals.components;
+        PaneHeaderStyle {
+            header_height: c.header_height,
+            header_leading: c.header_leading,
+            header_trailing: c.header_trailing,
+            header_mark: c.header_mark,
+            header_title_gap: c.header_title_gap,
+            header_secondary: c.header_secondary,
+            location: c.location,
+        }
+    }
+
+    pub(crate) fn resolve_computer_tile(&self) -> TileMetrics {
+        let root = self.root(Region::ComputerTile);
+        let v = &self.visuals;
+        let edge = root.paint.width_px().map_or(v.sidebar.tile_size, f32::from);
+        let mark = root
+            .find(Slot::ComputerIcon)
+            .and_then(|n| n.paint.width_px())
+            .map_or(v.sidebar.mark_size, f32::from);
+        TileMetrics {
+            edge,
+            mark,
+            left: (v.components.tile_center - edge / 2.).max(0.),
+        }
+    }
+
+    pub(super) fn validate_tile(&self) -> Result<(), String> {
+        let tile = self.resolve_computer_tile();
+        let p = &self.root(Region::ComputerTile).paint;
+        if tile.mark + f32::from(p.horizontal_inset().max(p.vertical_inset())) > tile.edge
+            || tile.edge > self.visuals.sidebar.rail_width
+        {
+            return Err("ComputerTile: icon and insets must fit the tile and the rail".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_chat_card(
+        &self,
+        t: &crate::theme::Theme,
+        lit: bool,
+        draft: bool,
+        unread: bool,
+    ) -> CardColors {
+        use po_ui_templates::surface::TitleColor;
+        let s = self.root(Region::ChatCard).states;
+        let selected_title = s.selected_text.filter(|_| lit).map(rgba);
+        let title = selected_title.unwrap_or_else(|| {
+            if draft {
+                t.ink_tertiary()
+            } else if lit || unread {
+                t.text
+            } else {
+                match s.title.unwrap_or(TitleColor::SidebarText) {
+                    TitleColor::SidebarText => t.sidebar_text,
+                    TitleColor::Text => t.text,
+                    TitleColor::Rgba(color) => crate::theme::template_color(color),
+                }
+            }
+        });
+        let selected_bg = s.selected.filter(|_| lit).map(rgba);
+        CardColors {
+            title,
+            selected_title,
+            selected_bg,
+            hover: s.hover.map(rgba).or(selected_bg),
+        }
+    }
+
     pub(crate) fn has_live_view(&self) -> bool {
         #[cfg(test)]
         if self.program.is_some() {

@@ -968,8 +968,8 @@ impl AgentSidebar {
         let sharing = crate::features::hosts::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
-        let compact_footer =
-            self.view.groups_by_path() && matches!(account, UserAccountState::SignedIn { .. });
+        let compact_footer = self.card_skin.visuals.components.compact_account
+            && matches!(account, UserAccountState::SignedIn { .. });
         let settings = SidebarRow::new("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
             .variant(RowVariant::Nav)
@@ -1037,11 +1037,11 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                let grouped = self.view.groups_by_path();
+                let compact = self.card_skin.visuals.components.compact_account;
                 let groups = &self.layout.computer_groups;
                 let display_label = if let Some(group) = groups.iter().find(|group| group.active) {
                     group.name.clone()
-                } else if grouped {
+                } else if compact {
                     // Email and Settings stay in the account popover.
                     use crate::features::cloud;
                     let team = match self.sessions.read(cx).active_machine() {
@@ -1072,7 +1072,7 @@ impl AgentSidebar {
                     .debug_selector(|| "agent-sidebar-account".into())
                     .variant(RowVariant::Launcher)
                     .open(self.account_menu_open)
-                    .when(grouped, |button| {
+                    .when(compact, |button| {
                         button
                             .pl(px(visuals::spacing().normal))
                             .gap(px(visuals::spacing().normal))

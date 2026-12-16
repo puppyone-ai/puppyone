@@ -88,8 +88,7 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
 
-        let (_, mark_size) =
-            self.tile_metrics(visuals::sidebar().tile_size, visuals::sidebar().mark_size);
+        let tile = self.card_skin.resolve_computer_tile();
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
                 let tip = format!(
@@ -102,14 +101,14 @@ impl AgentSidebar {
                 let tile_group: SharedString =
                     format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
                 let mark = ComputerMark::from_identity(&m.identity)
-                    .size(mark_size)
+                    .size(tile.mark)
                     .still(true)
                     .into_any_element();
                 return self
                     .tile_frame(
                         SharedString::from(format!("agent-sidebar-rail-machine-{}", m.key)),
                         selector,
-                        visuals::sidebar().tile_size,
+                        tile.edge,
                         false,
                         t,
                     )
@@ -145,7 +144,7 @@ impl AgentSidebar {
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
-                .size(mark_size)
+                .size(tile.mark)
                 .busy(is_working, format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
@@ -155,6 +154,7 @@ impl AgentSidebar {
                 Machine::Local => MenuTarget::LocalMachine,
             };
             self.rail_tile(
+                tile.edge,
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 selected,
@@ -189,12 +189,7 @@ impl AgentSidebar {
             .map(build_tile)
             .collect();
 
-        let add_tile = self.add_computer_tile(
-            "agent-sidebar-rail-add",
-            visuals::sidebar().tile_size,
-            t,
-            cx,
-        );
+        let add_tile = self.add_computer_tile("agent-sidebar-rail-add", tile.edge, t, cx);
         let show_divider = !local_tiles.is_empty();
         let divider = show_divider.then(|| {
             div()
@@ -260,20 +255,6 @@ impl AgentSidebar {
             )
     }
 
-    /// A computer tile's side and its mark's: the skin's `computer_tile`
-    /// template (the default skin's 32px card with an 18px mark), else the
-    /// layout's own sizes.
-    fn tile_metrics(&self, size: f32, mark: f32) -> (f32, f32) {
-        use po_ui_templates::surface::{Region, Slot};
-        let root = self.card_skin.root(Region::ComputerTile);
-        let icon = root.find(Slot::ComputerIcon);
-        (
-            root.paint.width_px().map_or(size, f32::from),
-            icon.and_then(|n| n.paint.width_px())
-                .map_or(mark, f32::from),
-        )
-    }
-
     /// A computer tile: the skin's `computer_tile` geometry (and colours, if
     /// it names any). Natively a computer is selected and hovered the way a
     /// conversation row below it is, with the sidebar's one row material, not
@@ -282,7 +263,7 @@ impl AgentSidebar {
         &self,
         id: SharedString,
         selector: String,
-        fallback: f32,
+        edge: f32,
         selected: bool,
         t: &Theme,
     ) -> Stateful<Div> {
@@ -303,14 +284,15 @@ impl AgentSidebar {
             .id(id)
             .debug_selector(move || selector.clone())
             .relative()
-            .size(px(fallback))
+            .size(px(edge))
             .flex_shrink_0()
-            .rounded(px(visuals::corners().card))
+            .rounded(px(self.card_skin.visuals.corners.card))
             .flex()
             .items_center()
             .justify_center()
             .cursor(theme::clickable_cursor());
         root.paint
+            .without_size()
             .apply(frame, false)
             .when_some(rest, |d, bg| d.bg(bg))
             .hover(move |s| s.bg(hover))
@@ -320,6 +302,7 @@ impl AgentSidebar {
     #[allow(clippy::too_many_arguments)]
     fn rail_tile(
         &self,
+        edge: f32,
         id: impl Into<SharedString>,
         selector: impl Into<String>,
         selected: bool,
@@ -329,13 +312,7 @@ impl AgentSidebar {
         t: &Theme,
     ) -> Stateful<Div> {
         let mut tile = self
-            .tile_frame(
-                id.into(),
-                selector.into(),
-                visuals::sidebar().tile_size,
-                selected,
-                t,
-            )
+            .tile_frame(id.into(), selector.into(), edge, selected, t)
             .tooltip(tooltip(tip))
             .child(content);
 
@@ -453,15 +430,9 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
 
-        let flat = self.view.groups_by_path();
-        let (tile_size, mark_size) =
-            self.tile_metrics(visuals::sidebar().tile_size, visuals::sidebar().mark_size);
-        let add_tile = self.add_computer_tile(
-            "agent-sidebar-grid-add",
-            visuals::sidebar().tile_size,
-            t,
-            cx,
-        );
+        let badges = self.card_skin.visuals.components.tile_badges;
+        let tile = self.card_skin.resolve_computer_tile();
+        let add_tile = self.add_computer_tile("agent-sidebar-grid-add", tile.edge, t, cx);
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
@@ -472,14 +443,14 @@ impl AgentSidebar {
                 let tile_group: SharedString =
                     format!("agent-sidebar-grid-creating-tile-{}", m.key).into();
                 let mark = ComputerMark::from_identity(&m.identity)
-                    .size(mark_size)
+                    .size(tile.mark)
                     .still(true)
                     .into_any_element();
                 return self
                     .tile_frame(
                         SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                         selector,
-                        visuals::sidebar().tile_size,
+                        tile.edge,
                         false,
                         t,
                     )
@@ -499,7 +470,7 @@ impl AgentSidebar {
                             .group_hover(tile_group, |s| s.opacity(0.78))
                             .child(mark),
                     )
-                    .when(!flat, |tile| {
+                    .when(badges, |tile| {
                         tile.child(div().absolute().top(px(1.)).right(px(1.)).child(
                             Self::tile_led_disc(
                                 TileLed::Creating,
@@ -512,7 +483,7 @@ impl AgentSidebar {
                     .into_any_element();
             }
             let selected = active_machine == m.machine;
-            let led = if flat {
+            let led = if !badges {
                 Self::attention_dot(m, format!("grid-{}", m.key), t)
             } else {
                 Self::tile_led(m).map(|led| {
@@ -521,9 +492,9 @@ impl AgentSidebar {
             };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
-                .size(mark_size)
+                .size(tile.mark)
                 .busy(
-                    if flat {
+                    if !badges {
                         m.connecting
                     } else {
                         m.summary.running > 0
@@ -542,7 +513,7 @@ impl AgentSidebar {
             self.tile_frame(
                 SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                 selector,
-                visuals::sidebar().tile_size,
+                tile.edge,
                 selected,
                 t,
             )
@@ -587,24 +558,14 @@ impl AgentSidebar {
                     .id("agent-sidebar-grid-scroll")
                     .w_full()
                     .min_w_0()
-                    .max_h(px(124f32.max(3. * tile_size + 2. * f32::from(gap) + 12.)))
+                    .max_h(px(124f32.max(3. * tile.edge + 2. * f32::from(gap) + 12.)))
                     .overflow_y_scroll()
                     // Keep the tile centred over the chat mark even when
                     // the template changes its size.
-                    .pl(px((metric::SIDEBAR_ROW_LEFT_GAP
-                        + 2.
-                        + visuals::sidebar().tile_size / 2.
-                        - tile_size / 2.)
-                        .max(4.)))
+                    .pl(px(tile.left))
                     .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-                    .when(flat, |d| {
-                        d.pt(px(visuals::spacing().micro))
-                            .pb(px(visuals::spacing().section))
-                    })
-                    .when(!flat, |d| {
-                        d.pt(px(visuals::spacing().tight))
-                            .pb(px(visuals::spacing().normal))
-                    })
+                    .pt(px(visuals::spacing().micro))
+                    .pb(px(visuals::spacing().section))
                     .child(
                         h_flex()
                             .w_full()
@@ -618,13 +579,7 @@ impl AgentSidebar {
             .child(
                 div()
                     .w_full()
-                    .when(flat, |d| d.px(px(visuals::spacing().group)))
-                    .when(!flat, |d| {
-                        d.px(px(
-                            metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
-                        ))
-                        .pb(px(visuals::spacing().micro))
-                    })
+                    .px(px(self.card_skin.visuals.components.sidebar_divider))
                     .child(div().w_full().h(px(1.)).bg(t.sidebar_divider)),
             )
             .into_any_element()
@@ -681,8 +636,8 @@ impl AgentSidebar {
             Machine::Remote(id) => MenuTarget::RemoteMachine(id.clone()),
             Machine::Local => MenuTarget::LocalMachine,
         };
-        let flat = self.view.groups_by_path();
-        let offline = flat && m.remote_online == Some(false);
+        let details = self.card_skin.visuals.components.machine_details;
+        let offline = m.remote_online == Some(false);
         let platform = match &m.machine {
             Machine::Local => Some(crate::workspace::hosts::service::platform()),
             Machine::Remote(device) => crate::features::hosts::current(cx)
@@ -814,7 +769,7 @@ impl AgentSidebar {
         };
         let after_title: Vec<_> = header.after_title.iter().filter_map(&mut button).collect();
         let trailing: Vec<_> = header.trailing.iter().filter_map(&mut button).collect();
-        let header_pl = if flat {
+        let header_pl = if details {
             16.
         } else if self.layout.mode.rail {
             metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
@@ -851,7 +806,9 @@ impl AgentSidebar {
                         div()
                             .id("agent-sidebar-rail-header-inspect")
                             .debug_selector(|| "agent-sidebar-rail-header-title".into())
-                            .when_some(detail.filter(|_| flat), |d, text| d.tooltip(tooltip(text)))
+                            .when_some(detail.filter(|_| details), |d, text| {
+                                d.tooltip(tooltip(text))
+                            })
                             .min_w_0()
                             .truncate()
                             .text_size(px(title_size))
@@ -872,7 +829,7 @@ impl AgentSidebar {
                             }))
                             .child(title),
                     )
-                    .when_some(os.filter(|_| flat), |row, icon| {
+                    .when_some(os.filter(|_| details), |row, icon| {
                         row.child(
                             div()
                                 .flex_none()
@@ -896,7 +853,7 @@ impl AgentSidebar {
                     .children(trailing),
             )
             .into_any_element();
-        if flat {
+        if details {
             return heading;
         }
         let Some(detail) = m.remote_online.and_then(|online| {

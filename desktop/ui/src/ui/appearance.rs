@@ -25,7 +25,7 @@ pub struct Appearance {
     pub agent_stage: bool,
     /// The pack's palette in this colour mode.
     pub palette: Theme,
-    pub visuals: std::sync::Arc<po_theme::visuals::Visuals>,
+    pub visuals: po_theme::visuals::ResolvedVisuals,
 }
 impl Global for Appearance {}
 impl Default for Appearance {
@@ -46,7 +46,7 @@ impl Appearance {
             visuals: theme::visuals::default_values(dark),
         }
     }
-    pub fn with_visuals(mut self, visuals: std::sync::Arc<po_theme::visuals::Visuals>) -> Self {
+    pub fn with_visuals(mut self, visuals: po_theme::visuals::ResolvedVisuals) -> Self {
         self.visuals = visuals;
         self
     }
@@ -60,16 +60,11 @@ impl Appearance {
         self.palette = theme::pack_theme(&self.pack, self.dark).with_agent_stage(enabled);
         self
     }
-    pub fn with_path_groups(mut self, enabled: bool) -> Self {
-        self.palette.group_by_path = self.agent_stage && enabled;
-        self
-    }
     /// The same appearance in another colour mode.
     pub fn with_dark(&self, dark: bool) -> Self {
         Self::new(dark, &self.pack, self.scale, self.pointer_cursors)
             .with_fonts(self.fonts.clone())
             .with_agent_stage(self.agent_stage)
-            .with_path_groups(self.palette.group_by_path)
     }
     /// Install as the active appearance. Returns whether anything changed;
     /// windows refresh on their next frame.
@@ -83,7 +78,6 @@ impl Appearance {
                     current.pointer_cursors,
                     &current.fonts,
                     current.agent_stage,
-                    current.palette.group_by_path,
                 ) != (
                     self.dark,
                     &self.pack,
@@ -91,7 +85,6 @@ impl Appearance {
                     self.pointer_cursors,
                     &self.fonts,
                     self.agent_stage,
-                    self.palette.group_by_path,
                 )
         });
         theme::visuals::activate(self.dark, self.visuals.clone());
@@ -136,8 +129,8 @@ thread_local! { static NEUTRAL: std::cell::Cell<bool> = const { std::cell::Cell:
 
 /// Resolve palette reads inside this subtree using Default Light. This never
 /// changes the shared theme or publishes a change to other windows.
-pub fn neutral(child: impl gpui::IntoElement) -> impl gpui::IntoElement {
-    Neutral(child.into_any_element())
+pub fn neutral<T: gpui::IntoElement>(child: impl FnOnce() -> T) -> impl gpui::IntoElement {
+    Neutral::scoped(|| Neutral(child().into_any_element()))
 }
 
 struct Neutral(gpui::AnyElement);
@@ -150,7 +143,7 @@ impl Neutral {
             }
         }
         let _reset = Reset(NEUTRAL.replace(true));
-        f()
+        theme::visuals::with_neutral(f)
     }
 }
 impl gpui::IntoElement for Neutral {

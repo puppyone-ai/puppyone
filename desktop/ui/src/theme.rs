@@ -925,8 +925,6 @@ pub struct Theme {
     /// Active outer shell places the Agent stage on the primary main canvas
     /// (`WorkspaceView::Agent`) rather than inside the right auxiliary rail.
     pub agent_stage: bool,
-    /// The resolved machine header requests home conversations and flat folders.
-    pub group_by_path: bool,
     // Surfaces.
     pub header: Rgba,
     pub sidebar: Rgba,
@@ -1521,7 +1519,6 @@ impl Theme {
         Self {
             dark,
             agent_stage: false,
-            group_by_path: false,
             header,
             sidebar,
             agent_sidebar: c(s.agent_sidebar),

@@ -64,14 +64,13 @@ impl AgentBench {
             let leading = edges.left.then_some(top_chrome.leading).flatten();
             let trailing = edges.right.then_some(top_chrome.trailing).flatten();
             if panes {
-                let content_size = (
-                    width,
-                    (height - super::pane::conversation_bar_height(&t)).max(0.),
-                );
+                let metrics = self.active_skin().resolve_pane_header();
+                let content_size = (width, (height - metrics.header_height).max(0.));
                 self.render_pane_bar(
                     id,
                     g.active,
                     content_size,
+                    metrics,
                     window_top,
                     leading,
                     trailing,

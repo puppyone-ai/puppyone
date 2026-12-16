@@ -1720,6 +1720,37 @@ fn a_terminal_closes_from_its_pane_and_leaves_its_card(cx: &mut TestAppContext) 
     draw(cx);
     let rows = sidebar.read_with(cx, |s, _| s.rows_for_test());
     assert_eq!(rows.len(), 1, "the terminal is listed: {rows:?}");
+    // The session owns this action even in a sidebar without path headings.
+    let bar = Box::leak(format!("workbench-pane-bar-{}", tab.group.unwrap()).into_boxed_str());
+    let before = cx.debug_bounds(bar).unwrap().size.height;
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerRail
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(cx.debug_bounds(bar).unwrap().size.height, before);
+    let pos = cx
+        .debug_bounds(Box::leak(
+            format!("workbench-pane-name-{}", tab.group.unwrap()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("workbench-menu-copy-path").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
     // Hovered, a terminal's name bar offers to close it.
     let group = tab.group.unwrap();
     let name: &'static str =

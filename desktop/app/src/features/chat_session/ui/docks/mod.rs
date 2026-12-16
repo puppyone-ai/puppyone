@@ -130,7 +130,7 @@ impl DocksView {
             .overflow_y_scroll()
             .track_scroll(scroll)
             .flex_shrink_0()
-            .px(px(visuals::spacing().group))
+            .px(px(visuals::components().prompt_padding))
             .py(px(visuals::spacing().section))
             .rounded(px(visuals::corners().dialog))
             .border_1()

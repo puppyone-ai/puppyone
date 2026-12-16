@@ -1,18 +1,15 @@
 //! GPUI thread projection, changed atomically alongside the existing palette.
 //! Renderers copy only the group they need. No lookups by style ID.
 use po_theme::visuals::*;
-use std::{
-    cell::RefCell,
-    sync::{Arc, LazyLock},
-};
+use std::{cell::RefCell, sync::LazyLock};
 
-pub fn default_values(dark: bool) -> Arc<Visuals> {
-    static LIGHT: LazyLock<Arc<Visuals>> = LazyLock::new(|| Visuals::for_mode(false).into());
-    static DARK: LazyLock<Arc<Visuals>> = LazyLock::new(|| Visuals::for_mode(true).into());
+pub fn default_values(dark: bool) -> ResolvedVisuals {
+    static LIGHT: LazyLock<ResolvedVisuals> = LazyLock::new(|| ResolvedVisuals::for_mode(false));
+    static DARK: LazyLock<ResolvedVisuals> = LazyLock::new(|| ResolvedVisuals::for_mode(true));
     if dark { DARK.clone() } else { LIGHT.clone() }
 }
 
-thread_local! {static ACTIVE: RefCell<Arc<Visuals>> = RefCell::new(default_values(false));}
+thread_local! {static ACTIVE: RefCell<ResolvedVisuals> = RefCell::new(default_values(false));}
 thread_local! {static DARK: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
 pub fn in_mode<R>(dark: bool, read: impl FnOnce(&Visuals) -> R) -> R {
     if DARK.get() == dark {
@@ -21,7 +18,7 @@ pub fn in_mode<R>(dark: bool, read: impl FnOnce(&Visuals) -> R) -> R {
         read(&default_values(dark))
     }
 }
-pub(crate) fn activate(dark: bool, values: Arc<Visuals>) {
+pub(crate) fn activate(dark: bool, values: ResolvedVisuals) {
     DARK.set(dark);
     ACTIVE.set(values);
 }
@@ -91,4 +88,24 @@ pub fn controls() -> Controls {
 #[inline]
 pub fn indicators() -> Indicators {
     ACTIVE.with_borrow(|v| v.indicators)
+}
+
+pub fn components() -> Components {
+    ACTIVE.with_borrow(|v| v.components)
+}
+
+/// A neutral editor subtree may measure, prepaint and paint interleaved
+/// with an Agent window. Restore the enclosing frame, including on panic.
+pub(crate) fn with_neutral<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool, Option<ResolvedVisuals>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            activate(self.0, self.1.take().unwrap());
+        }
+    }
+    let _restore = Restore(
+        DARK.replace(false),
+        Some(ACTIVE.replace(default_values(false))),
+    );
+    f()
 }

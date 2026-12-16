@@ -778,7 +778,7 @@ impl AgentBenchLauncher {
             .gap(px(visuals::spacing().content))
             .pt(px(visuals::spacing().content))
             .pb(px(visuals::spacing().micro))
-            .px(px(visuals::spacing().group));
+            .px(px(visuals::components().attachment_padding));
 
         for attachment in images {
             let id = attachment.id.clone();

@@ -60,6 +60,7 @@ pub struct SidebarRow {
     disabled: bool,
     dimmed: bool,
     hover_tint: Option<Rgba>,
+    hover_ink: Option<Rgba>,
     indent: f32,
     on_click: Option<ClickHandler>,
     /// Draw with this palette instead of the window's (Settings keeps the
@@ -84,6 +85,7 @@ impl SidebarRow {
             disabled: false,
             dimmed: false,
             hover_tint: None,
+            hover_ink: None,
             indent: 0.,
             on_click: None,
             palette: None,
@@ -92,6 +94,10 @@ impl SidebarRow {
     /// Draw with `palette` instead of the window's.
     pub fn palette(mut self, palette: Theme) -> Self {
         self.palette = Some(palette);
+        self
+    }
+    pub fn hover_ink(mut self, color: Rgba) -> Self {
+        self.hover_ink = Some(color);
         self
     }
     pub fn hover_tint(mut self, color: Rgba) -> Self {
@@ -219,6 +225,7 @@ impl RenderOnce for SidebarRow {
             RowVariant::Launcher => (None, Some(solid(tint()))),
         };
         let hover = self.hover_tint.map(solid).or(hover);
+        let hover_fg = self.hover_ink.unwrap_or(hover_fg);
         let text_size = if self.variant == RowVariant::Launcher {
             theme::ty().ui.meta
         } else {

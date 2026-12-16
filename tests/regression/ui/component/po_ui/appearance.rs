@@ -161,3 +161,35 @@ fn sidebar_and_attachment_overrides_follow_the_active_style(cx: &mut gpui::TestA
         Appearance::default().apply(None, cx);
     });
 }
+
+#[gpui::test]
+fn neutral_editor_has_its_own_metrics_and_restores_nested_window_reads(
+    cx: &mut gpui::TestAppContext,
+) {
+    use po_theme::visuals::Visuals;
+    cx.update(|cx| {
+        let mut v = Visuals::for_mode(true);
+        v.sidebar.tile_size = 40.;
+        v.spacing.group = 21.;
+        Appearance::default()
+            .with_agent_stage(true)
+            .with_visuals(v.into())
+            .apply(None, cx);
+        let base = theme::visuals::components();
+        assert_eq!(base.sidebar_divider, 21.);
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Neutral::scoped(|| {
+                assert!(!cx.is_dark());
+                assert_eq!(theme::visuals::sidebar().tile_size, 32.);
+                Neutral::scoped(|| assert_eq!(theme::visuals::components().sidebar_divider, 14.));
+                assert_eq!(theme::visuals::sidebar().tile_size, 32.);
+                panic!("simulate an aborted paint");
+            });
+        }));
+        assert!(panic.is_err());
+        assert!(cx.is_dark());
+        assert_eq!(theme::visuals::sidebar().tile_size, 40.);
+        assert_eq!(theme::visuals::components(), base);
+        Appearance::default().apply(None, cx);
+    });
+}

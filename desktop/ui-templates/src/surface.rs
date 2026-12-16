@@ -579,6 +579,17 @@ impl Node {
             return Err("webview requires an HTTPS website in a community panel".into());
         }
         let states = self.states;
+        // A native file body owns its highlights in grid, list and column
+        // presentations. Only the custom row passes them to GPUI.
+        if d == 0
+            && r == Region::FileCard
+            && self.find(FileItemBody).is_some()
+            && (states.selected.is_some() || states.hover.is_some())
+        {
+            return Err(
+                "FileCard: use file_name() in a custom row for hover_bg or selected_bg".into(),
+            );
+        }
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
             || states.title.is_some_and(|color| {
@@ -598,7 +609,10 @@ impl Node {
                             | Region::ChatCard
                     )))
         {
-            return Err("unsupported state colours for this element".into());
+            return Err(format!(
+                "unsupported state colours for this element in {r:?} on {:?}",
+                self.slot
+            ));
         }
         // Only the task bar may share a row with the transcript. Approval
         // prompts and the input dock always keep the whole available width.

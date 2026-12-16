@@ -648,6 +648,22 @@ impl Node {
         let p = &self.paint;
         p.height(ink, 0)?;
         let toolbar = matches!(self.slot, DrawerHeader | FilesToolbar);
+        if r == Region::ComputerTile {
+            if root && self.gap_px() != 0 {
+                return Err("ComputerTile contains one icon and has no gap".into());
+            }
+            if self.slot == ComputerIcon && !p.size_only() {
+                return Err(
+                    "ComputerIcon supports square size only, decorate computer_tile()".into(),
+                );
+            }
+        }
+        if self.slot == TreeIndent && (!p.size_only() || p.height_px().is_some()) {
+            return Err("TreeIndent only consumes width".into());
+        }
+        if r == Region::ChatCard && root && p.height_px().is_some_and(|v| v < 28) {
+            return Err("ChatCard requires a row height of at least 28px".into());
+        }
         if d > 4
             || *count > 48
             || self.gap_px() > 24

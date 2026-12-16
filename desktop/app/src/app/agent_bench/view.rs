@@ -58,12 +58,12 @@ fn portrait_greeting(
         })
         .when(stacked, |b| {
             b.py(px(visuals::spacing().field))
-                .pl(px(visuals::spacing().group))
+                .pl(px(visuals::components().launcher_inset))
                 .pr(px(visuals::spacing().content))
                 .rounded(px(visuals::corners().hero))
         })
         .when(!stacked && !label.paint.has_padding(), |b| {
-            b.py(px(visuals::spacing().group))
+            b.py(px(visuals::components().launcher_inset))
                 .pl(px(visuals::spacing().nested))
                 .pr(px(visuals::spacing().section))
         })
@@ -841,7 +841,7 @@ impl AgentBenchLauncher {
             div()
                 .debug_selector(|| "launcher-place".into())
                 .relative()
-                .mx(px(visuals::spacing().group))
+                .mx(px(visuals::components().launcher_inset))
                 .child(
                     strip.child(
                         h_flex()

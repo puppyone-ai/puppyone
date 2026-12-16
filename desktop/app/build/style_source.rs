@@ -45,7 +45,12 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
             if !areas::AREAS.contains(&area)
                 && !matches!(
                     file,
-                    "canvas.rs" | "visuals.rs" | "theme.rs" | "main.rs" | "native.rs"
+                    "canvas.rs"
+                        | "components.rs"
+                        | "visuals.rs"
+                        | "theme.rs"
+                        | "main.rs"
+                        | "native.rs"
                 )
             {
                 continue;
@@ -61,6 +66,8 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
                 board = format!(
                     "b.theme.get_or_insert_with(Default::default).apply_swatches(if po_ui_templates::is_dark() {{ {m}::DARK }} else {{ {m}::LIGHT }})?;"
                 );
+            } else if name == "components.rs" {
+                init.push_str(&format!("s.components=Some({m}::components);\n"));
             } else if name == "visuals.rs" {
                 init.push_str(&format!("s.visuals=Some({m}::visuals);\n"));
             } else if name == "native.rs" {

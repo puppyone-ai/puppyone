@@ -102,22 +102,6 @@ impl AgentSidebar {
         element
     }
 
-    fn native_title_color(&self, info: &CardPresentation, lit: bool, t: &Theme) -> Rgba {
-        use po_ui_templates::surface::{Region, TitleColor};
-        let colors = self.card_skin.root(Region::ChatCard).states;
-        if info.draft {
-            t.ink_tertiary()
-        } else if lit || info.unread {
-            t.text
-        } else {
-            match colors.title.unwrap_or(TitleColor::SidebarText) {
-                TitleColor::SidebarText => t.sidebar_text,
-                TitleColor::Text => t.text,
-                TitleColor::Rgba(color) => theme::template_color(color),
-            }
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn render_standard_card_row(
         &self,
@@ -155,6 +139,9 @@ impl AgentSidebar {
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
         use po_ui_templates::surface::Region;
         let card_style = self.card_skin.root(Region::ChatCard);
+        let colors =
+            self.card_skin
+                .resolve_chat_card(t, info.shown || menu_open, info.draft, info.unread);
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
@@ -174,7 +161,8 @@ impl AgentSidebar {
                     })
                     .child(leading_mark),
             )
-            .text_color(self.native_title_color(info, info.shown || menu_open, t))
+            .text_color(colors.title)
+            .when_some(colors.selected_title, |r, c| r.hover_ink(c))
             .when(info.unread, |r| {
                 r.font_weight(FontWeight(visuals::sidebar().unread_weight))
             });
@@ -275,18 +263,8 @@ impl AgentSidebar {
         row = paint
             .apply(row, false)
             .gap(px(card_style.gap_px().into()))
-            .when_some(
-                card_style.states.hover.map(theme::template_color),
-                |r, color| r.hover_tint(color),
-            )
-            .when_some(
-                card_style
-                    .states
-                    .selected
-                    .filter(|_| info.shown || menu_open)
-                    .map(theme::template_color),
-                |r, color| r.bg(color),
-            );
+            .when_some(colors.hover, |r, color| r.hover_tint(color))
+            .when_some(colors.selected_bg, |r, color| r.bg(color));
         if !ghost && let Some(spring) = self.drag.spring_visual_for(&id) {
             if let Some(fill_color) = Self::spring_fill_color(spring, t) {
                 row = row.bg(fill_color);
@@ -324,7 +302,10 @@ impl AgentSidebar {
         let lit = info.shown || menu_open;
         let rest_bg = theme::sidebar_nav_row_bg(lit, false, t);
         let hover_bg = theme::sidebar_nav_row_bg(lit, true, t);
-        let title_color = self.native_title_color(info, lit, t);
+        let colors = self
+            .card_skin
+            .resolve_chat_card(t, lit, info.draft, info.unread);
+        let title_color = colors.title;
 
         let in_rail = self.layout.mode.rail;
         let compact_two_line = self.hide_computer_logo(cx) || in_rail;
@@ -353,11 +334,7 @@ impl AgentSidebar {
         let mut row = if let Some(root) = self.card_template() {
             use crate::features::ui_templates as parts;
             use po_ui_templates::surface::Slot;
-            let selected_ink = root
-                .states
-                .selected_text
-                .filter(|_| lit)
-                .map(theme::template_color);
+            let selected_ink = colors.selected_title;
             let mut title = Some(title_el);
             let children = parts::children(root, |node| {
                 let edge = node.paint.width_px().map(f32::from).unwrap_or(16.);
@@ -418,7 +395,7 @@ impl AgentSidebar {
                 };
                 Some(el)
             });
-            let text_color = t.text;
+            let text_color = colors.selected_title.unwrap_or(t.text);
             let transparent = root.paint.background.is_some_and(|c| c & 255 == 0);
             let rest_bg = if transparent {
                 theme::alpha(
@@ -445,18 +422,9 @@ impl AgentSidebar {
             } else {
                 hover_bg
             };
-            let selected = root
-                .states
-                .selected
-                .filter(|_| lit)
-                .map(theme::template_color);
+            let selected = colors.selected_bg;
             let rest_bg = selected.unwrap_or(rest_bg);
-            let hover_bg = root
-                .states
-                .hover
-                .map(theme::template_color)
-                .or(selected)
-                .unwrap_or(hover_bg);
+            let hover_bg = colors.hover.or(selected).unwrap_or(hover_bg);
             parts::group(root)
                 .id(row_id)
                 .group(row_group.clone())
@@ -489,18 +457,17 @@ impl AgentSidebar {
             let card_style = self
                 .card_skin
                 .root(po_ui_templates::surface::Region::ChatCard);
-            let rest_bg = if lit {
-                card_style.states.selected
-            } else {
-                card_style.paint.background
-            }
-            .map(theme::template_color)
-            .unwrap_or(rest_bg);
-            let hover_bg = card_style
-                .states
-                .hover
-                .map(theme::template_color)
-                .unwrap_or(hover_bg);
+            let rest_bg = colors
+                .selected_bg
+                .or_else(|| {
+                    card_style
+                        .paint
+                        .background
+                        .filter(|_| !lit)
+                        .map(theme::template_color)
+                })
+                .unwrap_or(rest_bg);
+            let hover_bg = colors.hover.unwrap_or(hover_bg);
             let row = h_flex()
                 .id(row_id)
                 .group(row_group.clone())
@@ -511,7 +478,7 @@ impl AgentSidebar {
                 .pl(px(two_line_pl))
                 .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
                 .py(px(visuals::spacing().inline))
-                .gap(px(two_line_gap))
+                .gap(px(card_style.gap.map_or(two_line_gap, f32::from)))
                 .items_start();
             card_style
                 .paint
@@ -521,7 +488,7 @@ impl AgentSidebar {
                 .text_color(title_color)
                 .cursor(theme::clickable_cursor())
                 .hover({
-                    let hover_fg = t.text;
+                    let hover_fg = colors.selected_title.unwrap_or(t.text);
                     move |s| s.bg(hover_bg).text_color(hover_fg)
                 })
                 .child(leading)

@@ -519,9 +519,10 @@ impl Shell {
         let stored = self.panes.read(cx).stored();
         // Collapsing the pane or resizing the drawer must not persist the
         // template's initial width as a user resize shared with other views.
-        let initial =
-            crate::features::ui_templates::path_groups(&self.prefs.store.read(cx).state, cx)
-                && stored.explorer_width == crate::theme::pane::DEFAULT_AGENT_WIDTH;
+        let initial = stored.explorer_width
+            == crate::app::appearance::WindowPreferences::initial_width(
+                &self.prefs.store.read(cx).state,
+            );
         self.prefs.store.update(cx, |store, cx| {
             store.change(
                 |p| {

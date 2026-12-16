@@ -399,7 +399,7 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-customize-sheet".into())
             .radius(12.)
             .w(px(292.))
-            .p(px(visuals::spacing().group))
+            .p(px(visuals::components().sidebar_customization))
             .absorb_mouse_down()
             .track_focus(&sheet.focus)
             .on_action(cx.listener(|s, _: &Escape, _, cx| {

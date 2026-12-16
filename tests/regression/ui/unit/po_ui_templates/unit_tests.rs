@@ -1710,3 +1710,82 @@ fn panel_webview_exports_one_https_view_and_revalidates_untrusted_bundles() {
         assert!(panel().child(webview(page)).export(region).is_err());
     }
 }
+
+#[test]
+fn state_and_geometry_contracts_reject_values_their_native_slots_cannot_render() {
+    use crate::surface::*;
+    use gpui_kit::{Styled, px, rgb};
+    let color = rgb(0x345678);
+    for (region, widget, hint) in [
+        (
+            Region::ComputerTile,
+            computer_tile().child(computer_icon().rounded(px(6.))),
+            "ComputerIcon",
+        ),
+        (
+            Region::ComputerTile,
+            computer_tile().gap(px(5.)).child(computer_icon()),
+            "gap",
+        ),
+        (
+            Region::FileCard,
+            file_card().hover_bg(color).child(file_item_body()),
+            "file_name",
+        ),
+        (
+            Region::FileCard,
+            file_card().selected_bg(color).child(file_item_body()),
+            "file_name",
+        ),
+        (
+            Region::ChatCard,
+            chat_card().child(card_body().selected_text_color(color)),
+            "ChatCard",
+        ),
+        (
+            Region::ChatCard,
+            chat_card().disabled_bg(color).child(card_body()),
+            "ChatCard",
+        ),
+        (
+            Region::ComputerTile,
+            computer_tile()
+                .selected_text_color(color)
+                .child(computer_icon()),
+            "ComputerTile",
+        ),
+        (
+            Region::FileTree,
+            file_tree_row()
+                .child(tree_indent().h(px(16.)))
+                .child(file_name()),
+            "TreeIndent",
+        ),
+    ] {
+        let error = widget.export(region).unwrap_err();
+        assert!(error.contains(hint), "{region:?}: {error}");
+    }
+    assert!(
+        file_card()
+            .selected_bg(color)
+            .hover_bg(color)
+            .child(file_name())
+            .export(Region::FileCard)
+            .is_ok()
+    );
+    for c in [
+        chat_card().child(card_body()),
+        chat_card().child(chat_title()),
+    ] {
+        let layout = c
+            .selected_text_color(color)
+            .selected_bg(color)
+            .hover_bg(color)
+            .export(Region::ChatCard)
+            .unwrap();
+        let states = layout.root.states;
+        assert_eq!(states.selected_text, Some(0x345678ff));
+        assert_eq!(states.selected, states.selected_text);
+        assert_eq!(states.hover, states.selected_text);
+    }
+}

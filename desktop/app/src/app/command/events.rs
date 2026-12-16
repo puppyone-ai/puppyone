@@ -150,7 +150,13 @@ impl Shell {
         } else {
             self.agent.bench_has_header = false;
         }
-        let _ = self.prefs.changed(window, cx);
+        // A direct view command may consume the preference change before
+        // its observer runs. Apply the pane projection on that path too.
+        if let Some(stored) = self.prefs.changed(window, cx).1
+            && !self.file_mode()
+        {
+            self.panes.update(cx, |p, cx| p.restore(stored, cx));
+        }
         self.gate_editors(window, cx);
         self.push_explorer_host(window, cx);
         self.sync_session_view(cx);
@@ -185,8 +191,7 @@ impl Shell {
         // geometry without writing anything to preferences.
         if !self.file_mode() && self.prefs.store.read(cx).loaded {
             let prefs = self.prefs.store.read(cx).state.clone();
-            let grouped = crate::features::ui_templates::path_groups(&prefs, cx);
-            if let Some(stored) = self.prefs.pane_changes(grouped, &prefs) {
+            if let Some(stored) = self.prefs.pane_changes(&prefs) {
                 self.panes.update(cx, |p, cx| p.restore(stored, cx));
             }
         }

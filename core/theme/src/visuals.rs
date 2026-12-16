@@ -121,6 +121,12 @@ impl Visuals {
         }
         self.tints.validate()?;
         self.sidebar.validate()?;
+        if !(28.0..=44.).contains(&self.sidebar.tile_size)
+            || !(14.0..=32.).contains(&self.sidebar.mark_size)
+            || self.sidebar.tile_size > self.sidebar.rail_width
+        {
+            return Err("Invalid sidebar tile or icon dimensions in visuals.rs".into());
+        }
         if self.sidebar.led_core > self.sidebar.led_outer
             || self.sidebar.attention_dot > self.sidebar.attention_outer
             || self.sidebar.swatch_fill > self.sidebar.swatch
@@ -323,4 +329,147 @@ pub struct Lanes {
     pub waiting: u32,
     pub output: u32,
     pub critical: u32,
+}
+
+// Keep Visuals and its nested structs source-compatible with editable v1
+// directories, including copies containing full Rust struct literals.
+mod component_defaults {
+    use crate as po_ui_templates;
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../styles/default/components.rs"
+    ));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Location {
+    Pane,
+    DrawerButton,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Components {
+    pub header_height: f32,
+    pub header_leading: f32,
+    pub header_trailing: f32,
+    pub header_mark: f32,
+    pub header_title_gap: f32,
+    pub location: Location,
+    pub header_secondary: bool,
+    pub compact_account: bool,
+    pub machine_details: bool,
+    pub tile_badges: bool,
+    pub sidebar_width: Option<f32>,
+    pub tile_center: f32,
+    pub sidebar_divider: f32,
+    pub sidebar_customization: f32,
+    pub attachment_padding: f32,
+    pub launcher_inset: f32,
+    pub new_machine_gap: f32,
+    pub dialog_padding: f32,
+    pub prompt_padding: f32,
+    pub history_padding: f32,
+    pub model_menu_gap: f32,
+    pub code_padding: f32,
+}
+
+impl Components {
+    pub fn for_mode(v: &Visuals, dark: bool) -> Self {
+        component_defaults::components(v, dark)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let Self {
+            header_height,
+            header_mark,
+            header_leading,
+            header_trailing,
+            header_title_gap,
+            location: _,
+            header_secondary: _,
+            compact_account: _,
+            machine_details: _,
+            tile_badges: _,
+            sidebar_width,
+            tile_center,
+            sidebar_divider,
+            sidebar_customization,
+            attachment_padding,
+            launcher_inset,
+            new_machine_gap,
+            dialog_padding,
+            prompt_padding,
+            history_padding,
+            model_menu_gap,
+            code_padding,
+        } = *self;
+        if sidebar_width.is_some_and(|w| !(200.0..=520.).contains(&w))
+            || !(32.0..=96.).contains(&header_height)
+            || !(8.0..=22.).contains(&header_mark)
+            || !(22.0..=64.).contains(&tile_center)
+            || ![
+                header_leading,
+                header_trailing,
+                header_title_gap,
+                sidebar_divider,
+                sidebar_customization,
+                attachment_padding,
+                launcher_inset,
+                new_machine_gap,
+                dialog_padding,
+                prompt_padding,
+                history_padding,
+                model_menu_gap,
+                code_padding,
+            ]
+            .into_iter()
+            .all(|v| (0.0..=96.).contains(&v))
+        {
+            return Err("Invalid header, tile centre or inset in components.rs".into());
+        }
+        Ok(())
+    }
+}
+
+/// The validated roles and their source measurements travel together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedVisuals {
+    values: std::sync::Arc<Visuals>,
+    pub components: Components,
+}
+
+impl ResolvedVisuals {
+    pub fn new(values: Visuals, components: Components) -> Self {
+        Self {
+            values: values.into(),
+            components,
+        }
+    }
+    pub fn for_mode(dark: bool) -> Self {
+        let v = Visuals::for_mode(dark);
+        let components = Components::for_mode(&v, dark);
+        Self::new(v, components)
+    }
+}
+impl From<Visuals> for ResolvedVisuals {
+    fn from(v: Visuals) -> Self {
+        let c = Components::for_mode(&v, false);
+        Self::new(v, c)
+    }
+}
+impl Default for ResolvedVisuals {
+    fn default() -> Self {
+        Self::for_mode(false)
+    }
+}
+impl std::ops::Deref for ResolvedVisuals {
+    type Target = Visuals;
+    fn deref(&self) -> &Visuals {
+        &self.values
+    }
+}
+impl AsRef<Visuals> for ResolvedVisuals {
+    fn as_ref(&self) -> &Visuals {
+        self
+    }
 }

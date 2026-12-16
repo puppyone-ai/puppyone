@@ -61,7 +61,12 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
         .opacity(0.95)
         .text_size(px(theme::ty().left.content))
         .text_color(t.text)
-        .child(agent_mark(icon, t.text, &t))
+        .child(agent_mark(
+            icon,
+            t.text,
+            &t,
+            visuals::components().header_mark,
+        ))
         .child(div().min_w_0().truncate().child(title))
 }
 
@@ -80,25 +85,16 @@ const PANE_ACTION_STROKE: f32 = 1.4;
 /// Quiet icon size for secondary pane header controls (`22×22px` button).
 const PANE_ACTION_ICON: f32 = 13.;
 
-pub(super) fn conversation_bar_height(t: &Theme) -> f32 {
-    if t.group_by_path { 52. } else { theme::HEADER }
-}
-
 /// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
 /// reads any other key as the shell), or a chat bubble for none: tinted to the
 /// exact `color` of the chat header title so logo and title share one quiet tone.
-pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement {
+fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme, edge: f32) -> AnyElement {
     match icon_key.map(LauncherIdentity::brand) {
-        Some(LauncherIdentity::Brand(runtime)) => monochrome_mark(
-            runtime,
-            t.dark,
-            if t.group_by_path { 16. } else { 14. },
-            color,
-            t.agent(),
-        )
-        .into_any_element(),
+        Some(LauncherIdentity::Brand(runtime)) => {
+            monochrome_mark(runtime, t.dark, edge, color, t.agent()).into_any_element()
+        }
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
-            .with_size(px(14.))
+            .with_size(px(edge))
             .stroke(1.6)
             .color(color)
             .into_any_element(),
@@ -222,6 +218,7 @@ impl AgentBench {
         group: Id,
         tab: Option<Id>,
         content_size: (f32, f32),
+        metrics: crate::features::ui_templates::PaneHeaderStyle,
         window_top: bool,
         leading: Option<AnyElement>,
         trailing: Option<AnyElement>,
@@ -244,7 +241,7 @@ impl AgentBench {
                 bar.bg(theme::template_color(bg))
             })
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
-            .h(px(conversation_bar_height(&t)))
+            .h(px(metrics.header_height))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
@@ -287,17 +284,13 @@ impl AgentBench {
                 .items_center()
                 .pl(px(if has_leading || compact {
                     0.
-                } else if t.group_by_path {
-                    16.
                 } else {
-                    8.
+                    metrics.header_leading
                 }))
                 .pr(px(if has_trailing {
                     0.
-                } else if t.group_by_path {
-                    14.
                 } else {
-                    8.
+                    metrics.header_trailing
                 }))
                 .gap(px(visuals::spacing().micro))
                 .on_mouse_down(
@@ -309,10 +302,10 @@ impl AgentBench {
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
-                    if t.group_by_path {
-                        t.text
-                    } else {
+                    if metrics.header_secondary {
                         t.sidebar_text
+                    } else {
+                        t.text
                     }
                 } else {
                     t.muted
@@ -320,7 +313,7 @@ impl AgentBench {
                 // Only the 22px grip itself swaps from the Agent's mark into a
                 // drag handle on hover, so hovering the window title drag strip
                 // or the top-right Computer trigger never disturbs the mark.
-                let mark = agent_mark(icon.as_deref(), header_color, &t);
+                let mark = agent_mark(icon.as_deref(), header_color, &t, metrics.header_mark);
                 let drag = PaneDrag {
                     tab,
                     title: title.clone(),
@@ -383,6 +376,7 @@ impl AgentBench {
                 let location = self
                     .host
                     .as_ref()
+                    .filter(|_| metrics.location == po_theme::visuals::Location::Pane)
                     .and_then(|host| host.pane_location(tab, cx));
                 let name = div()
                     .min_w_0()
@@ -401,7 +395,7 @@ impl AgentBench {
                             label.push_str(&segment);
                         }
                     }
-                    let row = h_flex()
+                    h_flex()
                         .id(("pane-location", group))
                         .debug_selector(move || format!("workbench-pane-location-{group}"))
                         .min_w_0()
@@ -418,21 +412,7 @@ impl AgentBench {
                                 .size(14.)
                                 .ink(ink.unwrap_or(t.ink_tertiary()), t.dark),
                         )
-                        .child(div().min_w_0().truncate().child(label));
-                    row.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |s, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            s.open_context_menu(
-                                super::menus::ContextMenu::Tab {
-                                    tab,
-                                    at: event.position,
-                                    previous_focus: window.focused(cx),
-                                },
-                                cx,
-                            );
-                        }),
-                    )
+                        .child(div().min_w_0().truncate().child(label))
                 });
                 pane_bar = pane_bar
                     .child(div().pl(px(visuals::spacing().mark)).child(handle))
@@ -443,9 +423,32 @@ impl AgentBench {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .pl(px(if t.group_by_path { 7. } else { 4. }))
-                            .child(name)
-                            .children(location),
+                            .pl(px(metrics.header_title_gap))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .items_center()
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(
+                                            move |s, event: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                s.open_context_menu(
+                                                    super::menus::ContextMenu::Tab {
+                                                        tab,
+                                                        at: event.position,
+                                                        previous_focus: window.focused(cx),
+                                                    },
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(name)
+                                    .children(location),
+                            ),
                     );
             } else {
                 pane_bar = pane_bar.child(

@@ -349,17 +349,20 @@ pub(in crate::app) fn computer_toggle_button(
         .tooltip(tooltip(badge.location.1.clone()))
         .on_click(on_click)
         .child(glyph)
-        .when(!t.group_by_path, |button| {
-            button.child(
-                div()
-                    .debug_selector(|| "toggle-right-sidebar-location".into())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(t.ink_secondary())
-                    .text_size(px(theme::ty().left.content))
-                    .child(badge.location.0.clone()),
-            )
-        });
+        .when(
+            theme::visuals::components().location == po_theme::visuals::Location::DrawerButton,
+            |button| {
+                button.child(
+                    div()
+                        .debug_selector(|| "toggle-right-sidebar-location".into())
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.ink_secondary())
+                        .text_size(px(theme::ty().left.content))
+                        .child(badge.location.0.clone()),
+                )
+            },
+        );
     let wrapper = div()
         .relative()
         .flex_shrink_0()

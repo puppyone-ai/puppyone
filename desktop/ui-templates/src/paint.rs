@@ -181,6 +181,17 @@ impl Paint {
             ..Self::default()
         }
     }
+    /// A host that already measured a frame owns its final dimensions.
+    pub fn without_size(&self) -> Self {
+        Self {
+            width: None,
+            height: None,
+            ..self.clone()
+        }
+    }
+    pub(crate) fn size_only(&self) -> bool {
+        self.without_size() == Self::default()
+    }
     pub fn has_size(&self) -> bool {
         self.width.is_some() || self.height.is_some()
     }

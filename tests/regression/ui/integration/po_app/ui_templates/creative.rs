@@ -190,6 +190,12 @@ fn editor_test(
     window.simulate_resize(gpui::size(gpui::px(460.), gpui::px(780.)));
     window.run_until_parked();
     assert!(window.debug_bounds("creative-window").is_some());
+    window.update(|_, cx| {
+        assert!(
+            store.read(cx).creative.preview.is_none(),
+            "opening a clean draft must preserve the chosen sub-theme"
+        );
+    });
     let pos = window
         .debug_bounds("creative-color-accent")
         .unwrap()
@@ -210,7 +216,7 @@ fn editor_test(
     window.update(|_, cx| {
         assert_eq!(editor.read(cx).colors(cx)[3], 0xef5193ff);
         let overlay = store.read(cx).creative.preview.as_ref().unwrap();
-        let palette = crate::theme::pack_theme(&overlay.id, editor.read(cx).dark);
+        let palette = crate::theme::pack_theme(&overlay.family.id, editor.read(cx).dark);
         assert_eq!(u32::from(palette.accent), 0xef5193ff);
         assert_eq!(current(&prefs.read(cx).state), "default");
     });
@@ -309,4 +315,26 @@ fn suggestion_places_text_into_the_composer_without_sending_or_replacing_it(
             assert!(!snapshot.submitting && snapshot.is_empty_conversation());
         });
     }
+}
+
+#[gpui::test]
+fn preview_belongs_to_one_editor_style_and_workspace(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let (editor, prefs, store, _) = editor_test(cx, temp.path());
+    cx.update(|cx| {
+        let mut p = prefs.read(cx).state.clone();
+        p.workspace_view = crate::features::settings::WorkspaceView::Agent;
+        let pick = super::super::selected_theme;
+        let overlay = pick(&p, cx).unwrap();
+        assert!(overlay.starts_with("style:preview-"));
+        store.update(cx, |t, cx| t.clear_preview(prefs.entity_id(), cx));
+        assert_eq!(pick(&p, cx).as_ref(), Some(&overlay));
+        p.experimental.workbench_template = Some("soda".into());
+        assert_eq!(pick(&p, cx).as_deref(), Some("style:soda"));
+        p.experimental.workbench_template = None;
+        p.workspace_view = crate::features::settings::WorkspaceView::Files;
+        assert_eq!(pick(&p, cx), None);
+        store.update(cx, |t, cx| t.clear_preview(editor.entity_id(), cx));
+        assert!(store.read(cx).creative.preview.is_none());
+    });
 }

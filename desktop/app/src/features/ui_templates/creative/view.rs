@@ -395,7 +395,7 @@ impl Creative {
 }
 impl Render for Creative {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::appearance::neutral(
+        crate::ui::appearance::neutral(|| {
             v_flex()
                 .id("creative-window")
                 .debug_selector(|| "creative-window".into())
@@ -419,7 +419,7 @@ impl Render for Creative {
                         .overflow_hidden()
                         .child(item.conversation().clone())
                 }))
-                .when(self.panel != Panel::Board, |el| el.child(self.overlay(cx))),
-        )
+                .when(self.panel != Panel::Board, |el| el.child(self.overlay(cx)))
+        })
     }
 }

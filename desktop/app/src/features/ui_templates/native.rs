@@ -77,17 +77,26 @@ fn install(
             }
             .ok_or_else(|| format!("No asset {area}/{file}"))
         })?;
-    if let Some(build) = style.visuals {
-        // Resolve and validate both modes before publishing either.
-        let day = build(false);
-        let night = build(true);
-        day.validate()?;
-        night.validate()?;
-        std::sync::Arc::make_mut(&mut installed.skin).visuals = day.into();
+    if style.visuals.is_some() || style.components.is_some() {
+        use po_ui_templates::visuals::{Components, ResolvedVisuals, Visuals};
+        // Both modes must be valid before either enters the catalog.
+        let resolve = |dark| -> Result<_, String> {
+            let v = style.visuals.unwrap_or(Visuals::for_mode)(dark);
+            v.validate()?;
+            let c = style.components.unwrap_or(Components::for_mode)(&v, dark);
+            c.validate()?;
+            Ok(ResolvedVisuals::new(v, c))
+        };
+        let day = resolve(false)?;
+        let night = resolve(true)?;
+        std::sync::Arc::make_mut(&mut installed.skin).visuals = day;
         if let Some((_, skin)) = &mut installed.dark {
-            std::sync::Arc::make_mut(skin).visuals = night.into();
+            std::sync::Arc::make_mut(skin).visuals = night;
         }
         installed.themed = true;
+    }
+    for dark in [false, true] {
+        installed.appearance(dark).validate_tile()?;
     }
     catalog.bundles.insert(id.into(), installed);
     catalog.packages.insert(id.into(), views);

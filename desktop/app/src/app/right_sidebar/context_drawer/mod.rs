@@ -366,11 +366,7 @@ impl ContextDrawer {
             .as_ref()
             .and_then(|s| s.read(cx).context().workspace());
         let machine = &computer.label;
-        let sep = if cx.palette().group_by_path {
-            "›"
-        } else {
-            "/"
-        };
+        let sep = "›";
         match workspace {
             Some(WorkspaceTarget::Remote {
                 device_id,
@@ -488,9 +484,7 @@ impl ContextDrawer {
                 .map(|(catalog, device)| catalog.device_label(device))
                 .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
             let identity = crate::app::agent_sidebar::peer_identity(
-                remote
-                    .filter(|_| cx.palette().group_by_path)
-                    .map_or("", |(_, device)| device.platform.as_str()),
+                remote.map_or("", |(_, device)| device.platform.as_str()),
                 &label,
             );
             return ResolvedComputer {
@@ -631,7 +625,7 @@ impl Render for ContextDrawer {
                     .child(computer.label)
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(theme::ty().left.content))
                             .text_color(cx.palette().muted)
                             .child(tr("puppytwo.inspector.files").to_owned()),
                     )

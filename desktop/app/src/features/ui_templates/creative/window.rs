@@ -111,14 +111,15 @@ impl Creative {
             }
         })
         .detach();
-        cx.on_release(|s: &mut Self, cx| {
+        let owner = cx.entity_id();
+        cx.on_release(move |s: &mut Self, cx| {
             s._watch.take();
             if let Some(item) = s.chat.take() {
                 drop(item.commit_close());
             }
             s.chats.shutdown();
             s.templates.update(cx, |store, cx| {
-                store.preview_colors("", None, cx);
+                store.clear_preview(owner, cx);
                 if s.owns_preview
                     && store.author.as_deref() == s.draft.as_ref().map(|d| d.id.as_str())
                 {
@@ -323,8 +324,15 @@ impl Creative {
         if let Some(d) = &self.draft {
             match d.swatches() {
                 Ok(colors) => {
+                    let owner = cx.entity_id();
                     self.templates.update(cx, |s, cx| {
-                        s.preview_colors(&d.base, Some(colors.over(d.sample.as_ref())), cx)
+                        s.preview_colors(
+                            owner,
+                            &self.initial,
+                            &d.base,
+                            colors.over(d.sample.as_ref()),
+                            cx,
+                        )
                     });
                 }
                 Err(e) => self.error = Some(e),
@@ -390,9 +398,10 @@ impl Creative {
                                 self.owns_preview = false;
                             }
                         }
+                        let owner = cx.entity_id();
                         self.templates.update(cx, |s, cx| {
                             s.keep_creative(item);
-                            s.preview_colors("", None, cx);
+                            s.clear_preview(owner, cx);
                         });
                         wear(&id, &self.prefs, cx);
                         window.remove_window();

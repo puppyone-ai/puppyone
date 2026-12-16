@@ -49,6 +49,7 @@ pub struct Style {
     pub build: Build,
     pub views: Option<Overrides>,
     pub visuals: Option<fn(bool) -> crate::visuals::Visuals>,
+    pub components: Option<fn(&crate::visuals::Visuals, bool) -> crate::visuals::Components>,
     pub root: Option<Root>,
     pub files: Files,
 }
@@ -60,6 +61,7 @@ impl Style {
             build,
             views: None,
             visuals: None,
+            components: None,
             root: None,
             files: Files::new(),
         }
