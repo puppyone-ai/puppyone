@@ -382,6 +382,10 @@ impl CaptureScenario {
         // or Git snapshot to wait for. Mixed scenarios keep the normal gate.
         let standalone_preset = steps.iter().any(|s| matches!(s, Step::PresetFixture))
             && steps.iter().all(|s| {
+                // Clearing hover outside the window needs no project data.
+                if matches!(s, Step::Move(x, y) if *x < 0. && *y < 0.) {
+                    return true;
+                }
                 matches!(
                     s,
                     Step::PresetFixture
