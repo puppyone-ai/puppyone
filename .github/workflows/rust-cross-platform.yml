@@ -64,7 +64,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
             libssl-dev
       - uses: ./.github/actions/rust-cache
         with:
@@ -252,7 +252,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
             libssl-dev \
             xvfb \
             xauth \

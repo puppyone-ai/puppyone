@@ -86,6 +86,7 @@ pub type HostTunnel =
 /// Binary WebSocket channel for a Cloud Computer screen session (`VncScreenViewer`).
 /// Bridged inside the transport runtime so callers never depend on a specific async reactor.
 pub struct ScreenSocket {
+    personal: bool,
     tx: async_channel::Sender<Vec<u8>>,
     rx: async_channel::Receiver<Vec<u8>>,
 }
@@ -94,11 +95,22 @@ pub struct ScreenSender(async_channel::Sender<Vec<u8>>);
 pub struct ScreenReceiver(async_channel::Receiver<Vec<u8>>);
 
 impl ScreenSocket {
-    pub(super) fn from_channels(
+    pub(crate) fn from_channels(
         tx: async_channel::Sender<Vec<u8>>,
         rx: async_channel::Receiver<Vec<u8>>,
     ) -> Self {
-        Self { tx, rx }
+        Self {
+            tx,
+            rx,
+            personal: false,
+        }
+    }
+    pub(crate) fn personal(mut self) -> Self {
+        self.personal = true;
+        self
+    }
+    pub fn requires_live_signaling(&self) -> bool {
+        self.personal
     }
     #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
     pub fn pair() -> (Self, Self) {

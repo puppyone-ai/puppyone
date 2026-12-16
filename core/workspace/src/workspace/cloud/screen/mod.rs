@@ -27,6 +27,7 @@ pub struct StreamStats {
 /// Transport-agnostic user input and display control commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenCommand {
+    Control(bool),
     Pointer { mask: u8, x: u16, y: u16 },
     Key { down: bool, keysym: u32 },
     Resize { width: u16, height: u16 },

@@ -782,8 +782,8 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
             for p in raw_candidates:
                 add(http_method, p, body_offset + m.start())
 
-        # Pattern 9: WebSocket URLs constructed with /api/v1/hosts/.../connect or .../tunnel
-        for m in re.finditer(r'"((?:/api/v1|\{[^}]*\})/hosts/(?:devices/[^"]+/connect|folders/[^"]+/tunnel))"', body):
+        # Pattern 9: WebSocket URLs constructed with /api/v1/hosts/.../connect, .../screen or .../tunnel
+        for m in re.finditer(r'"((?:/api/v1|\{[^}]*\})/hosts/(?:devices/[^"]+/(?:connect|screen)|folders/[^"]+/tunnel))"', body):
             add("WS", m.group(1), body_offset + m.start(), transport="websocket")
 
     return calls

@@ -35,6 +35,13 @@ pub enum ScreenState {
 impl CloudScreen {
     /// Where the computer stands now.
     pub fn state(&self, cx: &App) -> ScreenState {
+        if self.personal.is_some() {
+            return if self.phase == StreamPhase::Failed {
+                ScreenState::Disconnected
+            } else {
+                ScreenState::Running
+            };
+        }
         if let Some(screen) = self.local_screen(cx) {
             use crate::features::computer_mode::Screen;
             return match screen {
@@ -78,7 +85,7 @@ impl CloudScreen {
                     &[("name", name.to_string().into())],
                 )
                 .into(),
-                None => tr(if self.is_local() {
+                None => tr(if self.is_local() || self.personal.is_some() {
                     "cloud.sandbox.screen.status.running-device"
                 } else {
                     "cloud.sandbox.screen.status.running-cloud"
@@ -147,8 +154,9 @@ impl CloudScreen {
         let shutter_alpha = self.shutter_opacity(now);
         let (veil_alpha, scanline_alpha) = self.display_transition_visual(now);
         let local_screen = self.local_screen(cx);
-        let stream_off =
-            local_screen.is_none() && self.sandbox.availability() == ScreenAvailability::StreamOff;
+        let stream_off = self.personal.is_none()
+            && local_screen.is_none()
+            && self.sandbox.availability() == ScreenAvailability::StreamOff;
         let machine_asleep = matches!(local_screen, Some(computer_mode::Screen::Asleep))
             || (local_screen.is_none() && !stream_off && self.phase == StreamPhase::Asleep);
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
@@ -272,7 +280,20 @@ impl CloudScreen {
             let retry = entity.clone();
             live_viewport = live_viewport.child(monitor_notice(
                 "cloud-screen-failed-surface",
-                tr("cloud.sandbox.screen.disconnected").into(),
+                tr(match self.failure {
+                    Some(crate::workspace::screen::ScreenFailure::Disabled) => {
+                        "hosts.screen.disabled"
+                    }
+                    Some(crate::workspace::screen::ScreenFailure::NoDesktop) => {
+                        "hosts.screen.noDesktop"
+                    }
+                    Some(crate::workspace::screen::ScreenFailure::Busy) => "hosts.screen.busy",
+                    Some(crate::workspace::screen::ScreenFailure::Offline) => {
+                        "hosts.screen.offline"
+                    }
+                    _ => "cloud.sandbox.screen.disconnected",
+                })
+                .into(),
                 Some((
                     "cloud-screen-retry",
                     tr("cloud.sandbox.screen.retry"),

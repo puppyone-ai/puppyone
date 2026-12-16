@@ -57,7 +57,9 @@ pub(super) enum Surface {
 
 impl Surface {
     /// Maps this right-column surface to the core wake-policy surface kind.
-    pub(super) const fn compute_surface(self) -> po_client::features::cloud::wake_policy::ComputeSurface {
+    pub(super) const fn compute_surface(
+        self,
+    ) -> po_client::features::cloud::wake_policy::ComputeSurface {
         use po_client::features::cloud::wake_policy::ComputeSurface;
         match self {
             Self::Agent => ComputeSurface::ChatHistory,
@@ -165,7 +167,11 @@ impl RightSidebar {
                 context.source_control.clone(),
                 context.cloud_history.clone(),
                 context.host_tools.clone(),
-                if is_agent { Surface::Agent } else { initial_surface },
+                if is_agent {
+                    Surface::Agent
+                } else {
+                    initial_surface
+                },
                 cx,
             )
         });
@@ -175,7 +181,11 @@ impl RightSidebar {
                 preferences.clone(),
                 panes.clone(),
                 host.clone(),
-                if is_agent { initial_surface } else { Surface::Files },
+                if is_agent {
+                    initial_surface
+                } else {
+                    Surface::Files
+                },
                 cx,
             )
         });
@@ -194,9 +204,7 @@ impl RightSidebar {
             ContextDrawerEvent::OpenCloudComputerSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::CloudComputer))
             }
-            ContextDrawerEvent::OpenPlanSettings => {
-                cx.emit(SidebarEvent::OpenSettings(Page::Plan))
-            }
+            ContextDrawerEvent::OpenPlanSettings => cx.emit(SidebarEvent::OpenSettings(Page::Plan)),
             ContextDrawerEvent::OpenProjectSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::Project))
             }
@@ -311,8 +319,11 @@ impl RightSidebar {
         cloud_catalog: Entity<crate::features::cloud::CloudCatalog>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(&sessions, |s, _, cx| s.notify_if_badge_changed(cx))
-            .detach();
+        cx.observe(&sessions, |s, _, cx| {
+            s.notify_if_badge_changed(cx);
+            s.sync_screen_visibility(cx);
+        })
+        .detach();
         cx.observe(&cloud_catalog, |s, _, cx| s.notify_if_badge_changed(cx))
             .detach();
         self.context_drawer
@@ -371,20 +382,16 @@ impl RightSidebar {
         });
     }
 
-    /// `Screen` tab appears next to `Files` in the ADE Right Sidebar for Cloud
-    /// Computers whenever the Cloud Computer Screen experiment is enabled —
-    /// never for local computers. Before the sandbox desktop is installed, the
-    /// tab invites the user to activate it on demand.
     fn screen_tab_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+        self.context_drawer.read(cx).remote_device(cx).is_some()
+            || (self.host.read(cx).project.is_some()
+                && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }
-
-    /// True once the active Cloud Computer has an activated desktop screen ready
-    /// to mount and stream inside `Surface::Screen`.
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
+    }
+    pub fn viewing_screen(&self, cx: &App) -> bool {
+        self.shows(Surface::Screen, cx)
     }
 
     /// Falls back from `Surface::Screen` to `Surface::Files` whenever the active
@@ -509,13 +516,19 @@ impl RightSidebar {
         if !self.is_agent_shell() {
             return;
         }
-        let connecting_cloud = !self.home_visible
+        let remote = self.context_drawer.read(cx).remote_device(cx);
+        let personal = remote.is_some();
+        self.context
+            .cloud_screen
+            .update(cx, |s, cx| s.bind_personal(remote, cx));
+        let connecting_cloud = !personal
+            && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
             && !self.context.cloud_screen.read(cx).has_target();
-        self.context
-            .cloud_screen
-            .update(cx, |s, cx| s.set_pending_cloud_project(connecting_cloud, cx));
+        self.context.cloud_screen.update(cx, |s, cx| {
+            s.set_pending_cloud_project(connecting_cloud, cx)
+        });
         let wants_screen = !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
@@ -667,7 +680,7 @@ impl RightSidebar {
     pub fn open_files(&mut self, cx: &mut Context<Self>) {
         self.set_surface(Surface::Files, cx);
         self.set_open(true, cx);
-        if self.is_agent_shell() {
+        if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
             cx.emit(SidebarEvent::ComputeSurfaceOpened);
         }
         cx.notify();
@@ -686,7 +699,7 @@ impl RightSidebar {
     pub fn open_preview(&mut self, cx: &mut Context<Self>) {
         self.set_surface(Surface::Preview, cx);
         self.set_open(true, cx);
-        if self.is_agent_shell() {
+        if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
             cx.emit(SidebarEvent::ComputeSurfaceOpened);
         }
         cx.notify();
@@ -719,7 +732,7 @@ impl RightSidebar {
         self.set_surface(Surface::Screen, cx);
         self.set_open(true, cx);
         self.sync_screen_visibility(cx);
-        if self.is_agent_shell() {
+        if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
             cx.emit(SidebarEvent::ComputeSurfaceOpened);
         }
         cx.notify();
