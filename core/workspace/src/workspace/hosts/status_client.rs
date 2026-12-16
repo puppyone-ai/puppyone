@@ -207,13 +207,16 @@ fn removed_error(code: &'static str) -> AuthError {
     AuthError::Response(403, Some(code), Default::default())
 }
 
-/// Sign-ins (deployment, account, auth epoch) the Cloud has refused as removed.
-static REMOVED: std::sync::Mutex<Vec<(String, String, u64)>> = std::sync::Mutex::new(Vec::new());
+/// Different broker instances can reuse the same epoch. Never transfer a
+/// refusal to another login, even for the same person on the same service.
+type RefusedLogin = (String, String, uuid::Uuid, u64);
+static REMOVED: std::sync::Mutex<Vec<RefusedLogin>> = std::sync::Mutex::new(Vec::new());
 
-fn removal_key(binding: &Binding) -> (String, String, u64) {
+fn removal_key(binding: &Binding) -> RefusedLogin {
     (
         binding.environment.api().to_owned(),
         binding.user.clone(),
+        binding.instance,
         binding.epoch,
     )
 }

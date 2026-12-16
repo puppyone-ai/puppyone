@@ -66,7 +66,7 @@ pub fn isolated_host() -> bool {
 /// Explicit Host roots are for separate installations and disposable fixtures.
 pub fn host_data_dir() -> PathBuf {
     if isolated_host() {
-        return data_dir();
+        return isolated_host_root(data_dir(), &imp::data_dir());
     }
     if let Some(root) = explicit_host_root() {
         return root;
@@ -77,6 +77,21 @@ pub fn host_data_dir() -> PathBuf {
     PERSONAL
         .get_or_init(|| personal_host_root(imp::data_dir()))
         .clone()
+}
+
+// An isolated run without a UI override must never acquire the personal
+// engine lock, read personal grants or announce the user's normal profile.
+fn isolated_host_root(ui: PathBuf, personal: &Path) -> PathBuf {
+    if ui == personal || previous_profile(personal).as_ref() == Some(&ui) {
+        return ui.join("isolated-host");
+    }
+    ui
+}
+
+/// Only the OS user's built-in personal profile announces itself on sign-in.
+/// Explicit second installations and fixtures can still share by user action.
+pub fn automatic_host_presence() -> bool {
+    !isolated_host() && explicit_host_root().is_none()
 }
 
 fn explicit_host_root() -> Option<PathBuf> {
@@ -114,7 +129,9 @@ struct PersonalMachine {
     previous: bool,
 }
 
-fn machine_root(root: &Path) -> PathBuf {
+/// The legacy built-in root and its replacement share a logical profile.
+/// The same owner lock must cover both sides of an explicit recovery.
+pub fn host_identity_root(root: &Path) -> PathBuf {
     let default = imp::data_dir();
     if !isolated_host()
         && explicit_host_root().is_none()
@@ -132,7 +149,11 @@ fn read_machine(root: &Path) -> std::io::Result<PersonalMachine> {
     if !meta.is_file() || meta.len() > 256 || super::fs::is_redirect(&meta) {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    serde_json::from_slice(&std::fs::read(path)?).map_err(Into::into)
+    let machine: PersonalMachine = serde_json::from_slice(&std::fs::read(path)?)?;
+    if machine.id.is_nil() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(machine)
 }
 
 fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::Result<uuid::Uuid> {
@@ -175,7 +196,13 @@ fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::
 
 /// Local IPC identity only. It never signs requests or leaves the computer.
 pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
-    machine_record(&machine_root(host_root), None)
+    machine_record(&host_identity_root(host_root), None)
+}
+
+/// Check the authenticated IPC peer against the selected profile. This
+/// read-only path never creates or repairs an identity on the client's behalf.
+pub fn verify_host_machine(root: &Path, id: uuid::Uuid) -> bool {
+    read_machine(&host_identity_root(root)).is_ok_and(|machine| machine.id == id)
 }
 
 /// A completed, owner-confirmed recovery takes effect on next launch so the

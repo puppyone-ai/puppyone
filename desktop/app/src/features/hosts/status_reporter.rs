@@ -177,7 +177,7 @@ impl StatusTransport for BrokerStatusTransport {
 
 struct ReporterGlobal {
     account: SharedAccount,
-    last_authority: Mutex<Option<(String, String, u64)>>,
+    last_authority: Mutex<Option<Binding>>,
     triggers: mpsc::UnboundedSender<ReporterTrigger>,
     _shutdown: watch::Sender<bool>,
     remote_sessions: RemoteSessionTracker,
@@ -217,9 +217,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     }
 
     let initial_account = crate::features::cloud::account::broker_and_binding(cx);
-    let initial_authority = initial_account
-        .as_ref()
-        .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
+    let initial_authority = initial_account.as_ref().map(|(_, binding)| binding.clone());
     let account: SharedAccount = Arc::new(Mutex::new(initial_account));
     let cancel = Cancellation::default();
     let remote_sessions = RemoteSessionTracker::default();
@@ -486,9 +484,7 @@ pub fn sync_status_reporter_account(cx: &App) {
         return;
     };
     let next = crate::features::cloud::account::broker_and_binding(cx);
-    let authority = next
-        .as_ref()
-        .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
+    let authority = next.as_ref().map(|(_, binding)| binding.clone());
     *reporter.account.lock().unwrap() = next;
     let mut last = reporter.last_authority.lock().unwrap();
     if *last != authority {

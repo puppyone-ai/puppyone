@@ -145,3 +145,94 @@ fn machine_and_session_classification_covers_all_four_ownership_kinds() {
         MachineId::Local
     );
 }
+
+#[test]
+fn discovery_is_local_first_and_scoped_to_the_current_owner() {
+    use crate::workspace::hosts::{protocol::Capability, remote::parse_catalog};
+    let mut registry = MachineRegistry::default();
+    let here = uuid::Uuid::new_v4();
+    let current = uuid::Uuid::new_v4().to_string();
+    let old = uuid::Uuid::new_v4().to_string();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let managed = uuid::Uuid::new_v4().to_string();
+    let path = uuid::Uuid::new_v4().to_string();
+    let row = |id: &str| {
+        serde_json::json!({
+            "id": id, "name": "Steve", "online": true, "state": "active",
+            "folders":[{"id":path, "name":"src", "state":"active", "capabilities":["folder.read"]}]
+        })
+    };
+    let project = CloudEntry {
+        id: "vm-one".into(),
+        ..Default::default()
+    };
+    let projects = [project.clone(), project];
+    registry.observe_local(LocalMachine {
+        machine_id: Some(here),
+        resolving: true,
+        ..Default::default()
+    });
+    registry.replace_devices(
+        parse_catalog(&serde_json::json!({"devices":[
+            row(&current), row(&old), row(&peer), row(&managed), row(&peer.to_uppercase())
+        ]}))
+        .unwrap(),
+    );
+    assert_eq!(registry.routes(&[]).count(), 1);
+    registry.observe_local(LocalMachine {
+        machine_id: Some(here),
+        current: Some(current.clone()),
+        previous: Some(old.clone()),
+        resolving: false,
+    });
+    assert!(registry.relay(&managed).is_some());
+    registry.set_managed([managed.clone()].into());
+    assert_eq!(
+        registry
+            .routes(&projects)
+            .map(MachineRoute::target)
+            .collect::<Vec<_>>(),
+        [
+            MachineId::Local,
+            MachineId::cloud("vm-one"),
+            MachineId::remote(&peer)
+        ]
+    );
+    assert_eq!(
+        registry
+            .device_route(&current.to_uppercase())
+            .unwrap()
+            .target(),
+        MachineId::Local
+    );
+    assert!(!registry.excludes_status(&peer));
+    for id in [&old, &current, &managed] {
+        assert!(registry.excludes_status(id));
+        assert!(
+            registry
+                .resolve_path(id, Some(&path), Capability::Read)
+                .is_none()
+        );
+    }
+    assert!(
+        registry
+            .resolve_path(&peer, Some(&path), Capability::Read)
+            .is_some()
+    );
+    assert!(
+        registry
+            .resolve_path(&peer, Some(&path), Capability::Agent)
+            .is_none()
+    );
+    assert!(
+        registry
+            .resolve_path(&peer, Some("gone"), Capability::Read)
+            .is_none()
+    );
+    registry.clear_account();
+    assert!(registry.device_route(&current).is_none());
+    assert!(registry.relay(&peer).is_none());
+    assert_eq!(registry.routes(&[]).count(), 1);
+    assert_eq!(registry.local().machine_id, Some(here));
+    assert!(!registry.local().contains(&old));
+}

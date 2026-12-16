@@ -10,6 +10,7 @@ fn shared_protocol_and_legacy_versions_are_checked_separately() {
         control::HOST_PROTOCOL,
     };
     let mut hello = LocalWelcome {
+        machine_id: None,
         protocol_version: AGENT_SESSION_PROTOCOL_VERSION,
         host_version: "0.6.0".to_owned(),
         host_protocol: None,
@@ -90,6 +91,20 @@ fn different_builds_share_a_compatible_host() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
+    let runtime = crate::workspace::hosts::remote::runtime();
+    let agent = runtime
+        .block_on(crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir))
+        .unwrap();
+    let status = runtime
+        .block_on(app.call("status", serde_json::json!({})))
+        .unwrap();
+    assert_eq!(
+        agent.machine_id,
+        Some(crate::platform::paths::local_machine_id(&data_dir).unwrap())
+    );
+    assert_eq!(status["machineId"], serde_json::json!(agent.machine_id));
+    assert_ne!(status["machineId"], status["instanceId"]);
+    assert!(status["registered"].is_null());
     let _ = crate::workspace::hosts::remote::runtime()
         .block_on(app.call("shutdown", serde_json::json!({})));
     assert_eq!(running.join().unwrap(), 0);

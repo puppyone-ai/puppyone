@@ -668,6 +668,7 @@ impl HostService {
         });
         let mut status = json!({
             "hostProtocol": super::control::HOST_PROTOCOL,
+            "appVersion": self.app_version,
             "screenMode": screen_mode,
             "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
             "machineId": self.machine_id,

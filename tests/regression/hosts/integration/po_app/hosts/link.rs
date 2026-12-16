@@ -160,21 +160,27 @@ fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppCo
         };
         let api = binding.environment.api();
         l.status = Some(status(api, "another"));
-        assert_eq!(l.local_machine(&binding), Default::default());
+        assert_eq!(l.local_machine(Some(&binding)), Default::default());
         l.status = Some(status("another-environment", &binding.user));
-        assert_eq!(l.local_machine(&binding), Default::default());
+        assert_eq!(l.local_machine(Some(&binding)), Default::default());
         l.status = Some(status(api, &binding.user));
-        let local = l.local_machine(&binding);
+        let local = l.local_machine(Some(&binding));
         assert!(local.contains("HERE") && local.contains("older"));
         assert!(!local.contains("live-transport"));
         let mut next = binding.clone();
         next.epoch += 1;
-        assert_eq!(l.local_machine(&next), Default::default());
+        assert!(l.local_machine(Some(&next)).resolving);
+        let profile = uuid::Uuid::new_v4();
+        l.status.as_mut().unwrap().machine_id = Some(profile);
+        assert_eq!(l.local_machine(None).machine_id, Some(profile));
+        assert!(l.local_machine(None).current.is_none());
         let s = l.status.as_mut().unwrap();
         s.previous_registration.as_mut().unwrap().account_id = "another".into();
-        assert!(!l.local_machine(&binding).contains("older"));
+        assert!(!l.local_machine(Some(&binding)).contains("older"));
         *l.account.lock().unwrap() = None;
-        assert_eq!(l.local_machine(&binding), Default::default());
+        let detached = l.local_machine(Some(&binding));
+        assert_eq!(detached.machine_id, Some(profile));
+        assert!(detached.resolving && detached.current.is_none());
     });
 }
 

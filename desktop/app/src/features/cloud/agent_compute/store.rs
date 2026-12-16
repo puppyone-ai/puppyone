@@ -75,16 +75,6 @@ pub fn global_computer_agents(cx: &mut App) -> Entity<ComputerAgentStore> {
     entity
 }
 
-/// The provider's explicit Host link. Never infer this from a hostname or OS.
-pub(crate) fn linked_host<'a>(cx: &'a App, project_id: &str) -> Option<&'a str> {
-    cx.try_global::<GlobalComputerAgents>()?
-        .0
-        .read(cx)
-        .project(project_id)?
-        .host_device_id
-        .as_deref()
-}
-
 /// The Agent chosen on `project_id`'s cloud computer without mutating
 /// [`App`] (`None` before the global store exists, or for the hosted Agent).
 pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<String> {
@@ -161,6 +151,14 @@ pub fn computer_port(
 }
 
 impl ComputerAgentStore {
+    /// Explicit provider links also cover older owner catalogs lacking managed_by.
+    pub(crate) fn linked_hosts(&self) -> std::collections::HashSet<String> {
+        self.projects()
+            .filter_map(|id| self.project(id)?.host_device_id.as_deref())
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn set_access_factory(&mut self, factory: Option<AccessFactory>) {
         self.access_factory = factory;

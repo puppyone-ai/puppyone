@@ -52,6 +52,33 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
         reconciling: false,
     });
     cx.set_global(FeedService(entity.clone()));
+    let catalog = super::global(cx);
+    entity.update(cx, |_, cx| {
+        cx.observe(&catalog, |feed, catalog, cx| {
+            let catalog = catalog.read(cx);
+            if feed.authority.is_none() {
+                return;
+            }
+            if catalog.reauth || feed.authority != catalog.authority {
+                feed.ensure(false, cx);
+                return;
+            }
+            let hidden: Vec<_> = feed
+                .store
+                .devices()
+                .keys()
+                .filter(|id| catalog.registry().excludes_status(id))
+                .cloned()
+                .collect();
+            if !hidden.is_empty() {
+                for id in hidden {
+                    feed.store.remove_device(&id);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+    });
     entity
 }
 
@@ -92,7 +119,9 @@ impl HostStatusFeed {
     /// account while `enabled` is true. Stops and clears state on sign-out or
     /// when `host_devices_enabled` is turned off.
     pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let local = super::read(cx).map(|c| c.local.clone()).unwrap_or_default();
+        let local = super::read(cx)
+            .map(|c| c.registry().local().clone())
+            .unwrap_or_default();
         let enabled = enabled && !local.resolving && !super::read(cx).is_some_and(|c| c.reauth);
         if local != self.local {
             for id in local.current.iter().chain(&local.previous) {
@@ -263,7 +292,9 @@ impl HostStatusFeed {
             FeedMessage::StreamEvent { epoch, event } if epoch == self.epoch => {
                 let (HostStatusStreamEvent::Device { device_id, .. }
                 | HostStatusStreamEvent::Status { device_id, .. }) = &event;
-                if self.local.contains(device_id) {
+                if self.local.contains(device_id)
+                    || super::read(cx).is_some_and(|c| c.registry().excludes_status(device_id))
+                {
                     return;
                 }
                 let device_changed = matches!(&event, HostStatusStreamEvent::Device { .. });
@@ -280,7 +311,11 @@ impl HostStatusFeed {
 
     fn apply_reconcile(&mut self, devices: Vec<RemoteDeviceStatuses>, cx: &mut Context<Self>) {
         let mut devices = devices;
-        devices.retain(|d| !self.local.contains(&d.id));
+        let catalog = super::read(cx);
+        devices.retain(|d| {
+            !self.local.contains(&d.id)
+                && !catalog.is_some_and(|c| c.registry().excludes_status(&d.id))
+        });
         let notes = self.store.apply_reconcile(None, devices);
         Self::dispatch_notifications(&notes);
         self.refresh_catalog(false, cx);

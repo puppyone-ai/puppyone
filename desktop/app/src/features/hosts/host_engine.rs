@@ -61,8 +61,8 @@ pub fn start(cx: &mut App) {
 pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.";
 
 /// Verifies this window can reach the local Host's Channel 1 socket. When no
-/// Host of this build answers, the App starts (or replaces) it and the window
-/// is told to try again.
+/// compatible Host answers, the App requests a connection and the window
+/// is told to try again. Only an absent service may be started.
 pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
     let mut start = false;
     let connected = connect_at(
@@ -77,7 +77,7 @@ pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
 }
 
 /// [`connect_window`] for the Host serving `data_dir`, expected at
-/// `version`; `start` is called when the App must start (or replace) it.
+/// `version`; `start` is called when the App must find the service.
 fn connect_at(
     data_dir: &Path,
     version: &str,

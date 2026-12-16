@@ -161,3 +161,16 @@ fn concurrent_host_launch_elects_one_owner_until_shutdown() {
     drop(first);
     assert!(claim_host(root.path()).unwrap().is_some());
 }
+
+#[test]
+fn a_profile_switch_cannot_launch_two_engines_for_one_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = root.path().join("previous");
+    let current = root.path().join("current");
+    let first = claim_profile(&legacy, root.path()).unwrap().unwrap();
+    assert!(claim_profile(&current, root.path()).unwrap().is_none());
+    // An older launcher still contends on the actual data root.
+    assert!(claim_host(&legacy).unwrap().is_none());
+    drop(first);
+    assert!(claim_profile(&current, root.path()).unwrap().is_some());
+}

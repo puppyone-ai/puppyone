@@ -215,7 +215,31 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
 /// Signed out it keeps its purpose and offers signing in.
 #[test]
 fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
-    let f = Fixture::mount(false);
+    let mut f = Fixture::mount(false);
     assert!(f.said("Open shared folders across your computers."));
     assert!(f.said("Sign in"));
+    assert!(f.cx.debug_bounds("computer-this-computer").is_some());
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+}
+
+#[test]
+fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
+    let mut f = Fixture::mount(true);
+    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    // Deliver an active IPC snapshot after the remote credential expired.
+    // It must still be possible to stop this share without disclosing its path.
+    f.sharing(Some(HostStatus {
+        state: "online".into(),
+        device_id: Some(THIS.into()),
+        folders: vec![SharedFolder {
+            name: "Private path".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    assert!(f.cx.debug_bounds("sharing-pause").is_some());
+    assert!(f.said("Pause") && f.said("Other computers"));
+    assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+    assert!(!f.said("Private path"));
 }

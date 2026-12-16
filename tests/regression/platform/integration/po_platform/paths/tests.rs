@@ -152,3 +152,19 @@ fn concurrent_starts_choose_one_identity_and_never_overwrite_invalid_state() {
         "bad"
     );
 }
+
+#[test]
+fn isolation_and_ipc_identity_do_not_create_a_second_personal_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let personal = dir.path().join("personal");
+    let isolated = isolated_host_root(personal.clone(), &personal);
+    assert_ne!(isolated, personal);
+    let id = local_machine_id(&personal).unwrap();
+    assert!(verify_host_machine(&personal, id));
+    assert!(!verify_host_machine(&isolated, id));
+    assert!(!isolated.exists());
+    let fixture = local_machine_id(&isolated).unwrap();
+    assert_ne!(fixture, id);
+    assert!(!verify_host_machine(&personal, fixture));
+    assert!(verify_host_machine(&isolated, fixture));
+}

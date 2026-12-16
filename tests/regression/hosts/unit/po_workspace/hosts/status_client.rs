@@ -33,7 +33,10 @@ fn a_removed_sign_in_sends_nothing_more_until_the_person_signs_in_again() {
         Some("device_revoked")
     );
     // Another sign-in (a new auth epoch) or another account is not affected.
-    assert!(!is_removed(&removal_binding(&user, 8)));
+    let mut renewed = signed_in.clone();
+    renewed.epoch += 1;
+    assert!(!is_removed(&renewed));
+    assert!(!is_removed(&removal_binding(&user, 7)));
     assert!(!is_removed(&removal_binding("someone-else", 7)));
     let refused = remote_failure_code(&removed_error("session_revoked"));
     assert_eq!(refused, "computer_removed");
