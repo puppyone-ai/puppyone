@@ -66,3 +66,39 @@ fn kit_overlays_follow_light_dark_and_sub_theme_changes(cx: &mut gpui::TestAppCo
         assert!(KitTheme::global(cx).font_size < large);
     });
 }
+
+#[gpui::test]
+fn visual_overrides_refresh_without_a_palette_change_and_clear_on_exit(
+    cx: &mut gpui::TestAppContext,
+) {
+    use po_theme::visuals::{Visuals, product_type};
+
+    cx.update(|cx| {
+        let agent =
+            Appearance::new(true, theme::DEFAULT_PACK, Scale::Large, false).with_agent_stage(true);
+        agent.clone().apply(None, cx);
+        let standard = Visuals::for_mode(true);
+        let mut edited = standard.clone();
+        edited.typography = product_type();
+        edited.chat.bubble_fraction = 0.58;
+        edited.tools.card_radius = 0.;
+        edited.files.row_height = 111.;
+        edited.indicators.waiting = 0x19ab88fe;
+        let draft = agent.clone().with_visuals(edited.into());
+
+        assert!(draft.clone().apply(None, cx));
+        assert_eq!(theme::visuals::chat().bubble_fraction, 0.58);
+        assert_eq!(theme::visuals::tools().card_radius, 0.);
+        assert_eq!(theme::visuals::files().row_height, 111.);
+        assert_eq!(theme::sidebar_status_waiting(true), gpui::rgba(0x19ab88fe));
+        assert_eq!(theme::ty(), &product_type()[Scale::Large.index()]);
+        assert!(!draft.apply(None, cx));
+
+        assert!(agent.apply(None, cx));
+        assert_eq!(theme::visuals::chat(), standard.chat);
+        assert_eq!(theme::visuals::tools(), standard.tools);
+        assert_eq!(theme::visuals::files(), standard.files);
+        assert_eq!(theme::ty(), &standard.typography[Scale::Large.index()]);
+        Appearance::default().apply(None, cx);
+    });
+}
