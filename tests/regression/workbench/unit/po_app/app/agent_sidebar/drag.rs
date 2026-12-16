@@ -151,7 +151,13 @@ fn both_drag_kinds_use_the_final_saved_heading_height_and_margin() {
         shared: true,
     };
     let mut previous = None;
-    for (height, margin_top) in [(32., 8.), (32., 16.), (56., 0.), (96., 96.)] {
+    for (height, margin_top) in [
+        (32., 8.),
+        (32., 8.03125), // Must invalidate measurements even below one tenth of a pixel.
+        (32., 16.),
+        (56., 0.),
+        (96., 96.),
+    ] {
         let mode = ListMode {
             source: po_ui_templates::sidebar::Source::SelectedMachine,
             group_heading: Some(PathHeading {

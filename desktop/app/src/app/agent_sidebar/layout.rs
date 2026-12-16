@@ -271,7 +271,8 @@ pub(super) struct SidebarLayout {
     pub rail_machines: Vec<MachineDescriptor>,
     pub computer_groups: Vec<ComputerGroup>,
     pub blocks: Vec<MachineBlockSpan>,
-    pub row_keys: Vec<(String, u32)>,
+    // Reuse a measured row only when its logical height is unchanged.
+    pub row_keys: Vec<(String, f32)>,
     pub total_height: f32,
     pub row_stride: f32,
     pub heading_height: f32,
@@ -369,8 +370,8 @@ impl SidebarLayout {
 /// and suffix ranges.
 pub(super) fn sync_list_state(
     list_state: &ListState,
-    prev: &[(String, u32)],
-    next: &[(String, u32)],
+    prev: &[(String, f32)],
+    next: &[(String, f32)],
 ) {
     if prev == next && list_state.item_count() == next.len() {
         return;
@@ -503,7 +504,7 @@ impl LayoutBuilder {
         let row_keys = self
             .rows
             .iter()
-            .map(|row| (row.key.clone(), (row.height * 10.).round().max(0.) as u32))
+            .map(|row| (row.key.clone(), row.height))
             .collect();
         SidebarLayout {
             mode: self.mode,
