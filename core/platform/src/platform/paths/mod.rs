@@ -5,7 +5,7 @@
 //! - Windows: `%LOCALAPPDATA%\PuppyOne GPUI` (Electron user data in `%APPDATA%`)
 //! - Linux: `$XDG_DATA_HOME/puppyone-gpui` / `$XDG_CONFIG_HOME/puppyone-gpui` / `$XDG_CACHE_HOME/puppyone-gpui`
 //!
-//! `PUPPYONE_RUST_DATA_DIR` always overrides [`data_dir`] (isolating tests and captures).
+//! `PUPPYONE_RUST_DATA_DIR` overrides the UI profile. Test runners also isolate the Host.
 use super::build_identity::Channel;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
@@ -48,6 +48,24 @@ mod imp {
 pub fn data_dir() -> PathBuf {
     std::env::var_os("PUPPYONE_RUST_DATA_DIR")
         .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(imp::data_dir)
+}
+
+/// The personal Host keeps the original OS user root across UI channels.
+/// A UI profile can move without moving the engine, its IPC, keys or grants.
+/// Explicit Host roots are for separate installations and disposable fixtures.
+pub fn host_data_dir() -> PathBuf {
+    let isolated = cfg!(any(test, target_os = "android", target_os = "ios"))
+        || std::env::var_os("PUPPYONE_ISOLATED_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
+        || ["PUPPYONE_LAB", "PUPPYONE_SCREENSHOT"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some());
+    if isolated {
+        return data_dir();
+    }
+    std::env::var_os("PUPPYONE_HOST_DATA_DIR")
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(imp::data_dir)
 }

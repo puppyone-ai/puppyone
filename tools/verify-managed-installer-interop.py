@@ -59,7 +59,7 @@ def main():
                 node, str(ROOT / 'tools/fixtures/managed-installer-interop.mjs'), str(reference), str(config)]
             environment = {key: value for key, value in os.environ.items()
                            if key in {'PATH', 'TMPDIR', 'SystemRoot'}}
-            environment.update(HOME=str(home), LANG='C', PUPPYONE_RUST_DATA_DIR=str(home / 'app-data'))
+            environment.update(HOME=str(home), LANG='C', PUPPYONE_ISOLATED_HOST='1', PUPPYONE_RUST_DATA_DIR=str(home / 'app-data'))
             self.log = out / f'{self.name}.log'
             with self.log.open('w') as log:
                 self.process = subprocess.Popen(command, cwd=ROOT, env=environment,

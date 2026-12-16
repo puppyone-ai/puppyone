@@ -124,7 +124,7 @@ fn host_platform() -> &'static str {
 }
 
 fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
-    let dir = state_dir(&crate::platform::paths::data_dir());
+    let dir = state_dir(&crate::platform::paths::host_data_dir());
     DeviceIdentity::new(
         dir.join("host-device-identity.json"),
         Box::new(Keychain),
@@ -266,7 +266,7 @@ pub fn next_status_generation(dir: &Path) -> u64 {
         .unwrap_or(0);
     let next = current.saturating_add(1).max(1);
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(&path, format!("{next}\n"));
+    let _ = super::identity::save_private(&path, format!("{next}\n").as_bytes());
     next
 }
 

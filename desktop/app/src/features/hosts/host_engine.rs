@@ -27,14 +27,11 @@ impl LocalHostEndpoint {
     /// For background discovery after HostLink connected. LocalSocketTransport
     /// verifies this version on the worker when it opens the socket.
     pub(crate) fn expected() -> Self {
-        Self { data_dir: crate::platform::data_dir(), host_version: app_version() }
+        Self {
+            data_dir: crate::platform::paths::host_data_dir(),
+            host_version: app_version(),
+        }
     }
-}
-
-/// Whether a running Host is the build this App ships (an App update
-/// replaces an older Host).
-pub fn same_build(host_version: &str, app_version: &str) -> bool {
-    host_version.trim() == app_version.trim()
 }
 
 /// Whether this process runs the engine itself: tests and development
@@ -68,9 +65,11 @@ pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.
 /// is told to try again.
 pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
     let mut start = false;
-    let connected = connect_at(&crate::platform::data_dir(), &app_version(), || {
-        start = true
-    });
+    let connected = connect_at(
+        &crate::platform::paths::host_data_dir(),
+        &app_version(),
+        || start = true,
+    );
     if start {
         super::host_link(cx).update(cx, |link, cx| link.ensure(true, cx));
     }
@@ -88,7 +87,7 @@ fn connect_at(
         crate::workspace::hosts::agent_session::probe_local_socket_version(data_dir),
     );
     match probe {
-        Ok(welcome) if same_build(&welcome.host_version, version) => Ok(LocalHostEndpoint {
+        Ok(welcome) if welcome.compatible(version) => Ok(LocalHostEndpoint {
             data_dir: data_dir.to_path_buf(),
             host_version: welcome.host_version,
         }),

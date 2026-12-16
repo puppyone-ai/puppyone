@@ -293,6 +293,21 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
         .unwrap();
     host.connect(&owner).unwrap();
     assert!(host.services().unwrap().ssh.lock().unwrap().is_some());
+    let before = host.status();
+    assert!(
+        host.call("rotateDeviceKey", &json!({"deviceId": ACCOUNT}))
+            .is_err()
+    );
+    assert_eq!(
+        host.call("rotateDeviceKey", &json!({"deviceId": DEVICE}))
+            .unwrap()["deviceId"],
+        DEVICE
+    );
+    let after = host.status();
+    assert_eq!(before["instanceId"], after["instanceId"]);
+    assert_eq!(before["active"], after["active"]);
+    assert_eq!(before["folders"], after["folders"]);
+    assert!(host.services().unwrap().ssh.lock().unwrap().is_some());
     host.registry_remove(DEVICE, registered["folderId"].as_str().unwrap())
         .unwrap();
     assert!(host.services().unwrap().connector.is_active());

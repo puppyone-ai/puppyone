@@ -115,7 +115,7 @@ pub(crate) fn run() {
     // Host socket, and its turns outlive the App), and answers other
     // computers from the same engine where this build shares folders.
     if std::env::args().any(|a| a == workspace::hosts::process::HOST_ARGUMENT) {
-        let data_dir = platform::data_dir();
+        let data_dir = platform::paths::host_data_dir();
         let version = platform::build_identity::current().version.clone();
         std::process::exit(features::hosts::run_host_engine(&data_dir, &version));
     }
