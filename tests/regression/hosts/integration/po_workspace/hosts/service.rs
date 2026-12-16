@@ -9,6 +9,15 @@ const API: &str = "https://api.puppyone.ai/api/v1";
 #[derive(Default)]
 struct App(Mutex<Vec<(String, String, Option<Value>)>>);
 impl Person for App {
+    fn verify_recovery(
+        &self,
+        expected: &PersonSession,
+        device: Option<&str>,
+    ) -> Result<bool, String> {
+        assert_eq!(self.session().as_ref(), Some(expected));
+        assert!(device.is_none());
+        Ok(false)
+    }
     fn session(&self) -> Option<PersonSession> {
         Some(PersonSession {
             user_id: ACCOUNT.into(),
@@ -323,9 +332,27 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
     assert!(host.status()["registered"].is_null());
     assert!(!host.services().unwrap().connector.is_active());
     host.call("ensurePresence", &params).unwrap();
+    let machine = host.status()["machineId"].clone();
+    assert!(machine.is_string());
     host.forget_revoked(&owner);
+    let calls = app.0.lock().unwrap().len();
     assert!(host.call("ensurePresence", &params).is_err());
     assert!(host.identity_existing(ACCOUNT).unwrap().is_none());
+    assert_eq!(host.status()["reconnectAccount"], ACCOUNT);
+    assert!(!host.services().unwrap().connector.is_active());
+    let mut stale = params.clone();
+    stale["generation"] = json!("g0");
+    assert!(host.call("reconnect", &stale).is_err());
+    assert_eq!(app.0.lock().unwrap().len(), calls);
+    assert_eq!(host.call("reconnect", &params).unwrap()["restart"], false);
+    let status = host.status();
+    assert_eq!(status["machineId"], machine);
+    assert!(status["reconnectAccount"].is_null());
+    assert!(status["active"].is_null());
+    assert_eq!(status["registered"]["deviceId"], DEVICE);
+    assert_eq!(status["folders"], json!([]));
+    assert!(!host.services().unwrap().identity.allow_initial_home(&owner));
+    assert!(host.call("reconnect", &params).is_err());
     host.dispose();
 }
 

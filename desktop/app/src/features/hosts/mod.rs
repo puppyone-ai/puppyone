@@ -96,7 +96,13 @@ struct AccountHosts {
 impl Global for AccountHosts {}
 
 fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
-    serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string()
+    serde_json::json!([
+        binding.environment.api(),
+        binding.user,
+        binding.instance,
+        binding.epoch
+    ])
+    .to_string()
 }
 
 /// Use this for actions. Catalog refresh is asynchronous, so a previously
@@ -112,6 +118,9 @@ pub fn current(cx: &App) -> Option<&HostCatalog> {
 pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
     let authority = account_key(&binding);
+    if read(cx).is_some_and(|c| c.reauth && c.authority.as_ref() == Some(&authority)) {
+        return None;
+    }
     if let Some(current) = cx.try_global::<AccountHosts>() {
         if current.authority == authority {
             return Some(current.hosts.clone());
@@ -163,6 +172,7 @@ pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
 /// from this desktop is neither a remote target nor an alias for its paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LocalMachine {
+    machine_id: Option<uuid::Uuid>,
     current: Option<String>,
     previous: Option<String>,
     resolving: bool,
@@ -181,7 +191,7 @@ impl LocalMachine {
 pub const REFRESH: Duration = Duration::from_secs(30);
 
 pub struct HostCatalog {
-    /// `[api, user, generation]` of the session read for.
+    /// `[api, user, instance, generation]` of the session read for.
     authority: Option<String>,
     /// The access side for that session.
     hosts: Option<Arc<Hosts>>,
@@ -197,6 +207,8 @@ pub struct HostCatalog {
     /// A change on its way (`pending`), and what failed of the last one
     /// (`actionError`) as its message key.
     pub pending: bool,
+    pub reauth: bool,
+    pub restart_required: bool,
     pub action_error: Option<&'static str>,
 }
 
@@ -219,6 +231,8 @@ pub fn global(cx: &mut App) -> Entity<HostCatalog> {
         local: LocalMachine::default(),
         fixture: false,
         pending: false,
+        reauth: false,
+        restart_required: false,
         action_error: None,
     });
     cx.set_global(Service(catalog.clone()));
@@ -267,7 +281,7 @@ impl HostCatalog {
             cx.notify();
         }
         let stale = self.read_at.is_none_or(|at| at.elapsed() >= REFRESH);
-        if !visible || self.reading || !(retry || stale) {
+        if self.reauth || !visible || self.reading || !(retry || stale) {
             return;
         }
         let Some(hosts) = self.hosts.clone() else {
@@ -305,6 +319,16 @@ impl HostCatalog {
                         s.devices = devices;
                         s.error = false;
                     }
+                    Err(error) if error.code == "computer_removed" => {
+                        // No previous grants or connections survive a refused sign-in.
+                        if let Some(pool) = cx.try_global::<AccountHosts>()
+                            && pool.authority == authority
+                        {
+                            pool.hosts.close_all();
+                        }
+                        s.reset();
+                        s.reauth = true;
+                    }
                     // Keep what this account already answered.
                     Err(_) => s.error = true,
                 }
@@ -320,6 +344,8 @@ impl HostCatalog {
         self.local = LocalMachine::default();
         self.devices.clear();
         self.pending = false;
+        self.reauth = false;
+        self.restart_required = false;
         self.action_error = None;
         self.loaded = false;
         self.error = false;
@@ -359,10 +385,35 @@ impl HostCatalog {
     pub fn reading(&self) -> bool {
         self.reading
     }
+    /// Recheck the route and the sign-in even after a native confirmation.
+    pub fn removable(&self, device: &str, cx: &App) -> bool {
+        self.removal_scope(device, cx).is_some()
+    }
+
+    pub fn removal_scope(&self, device: &str, cx: &App) -> Option<(String, uuid::Uuid, String)> {
+        if !self.loaded() || self.error || self.other_device(device)?.managed_by.is_some() {
+            return None;
+        }
+        let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+        let authority = account_key(&binding);
+        if self.authority.as_ref() != Some(&authority) {
+            return None;
+        }
+        Some((
+            authority,
+            self.local.machine_id?,
+            self.this_device()?.to_owned(),
+        ))
+    }
+
     /// `host:revoke-device` after the owner's confirmation: the computer
     /// leaves the owner's computers and the catalog is read again.
     pub fn remove_device(&mut self, device: String, cx: &mut Context<Self>) {
-        let Some(hosts) = self.hosts.clone().filter(|_| !self.pending) else {
+        let Some(hosts) = self
+            .hosts
+            .clone()
+            .filter(|_| !self.pending && self.removable(&device, cx))
+        else {
             return;
         };
         self.pending = true;
@@ -407,7 +458,10 @@ impl HostCatalog {
     fn set_local(&mut self, local: LocalMachine, cx: &mut Context<Self>) {
         // During a reconnect keep the last answer for this exact login.
         // A sign-out or an authority change already cleared it in reset().
-        if local.resolving && self.local.current.is_some() {
+        if local.resolving
+            && self.local.current.is_some()
+            && (local.machine_id.is_none() || self.local.machine_id == local.machine_id)
+        {
             return;
         }
         if self.local == local {
@@ -437,7 +491,8 @@ impl HostCatalog {
             .find(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_none())
     }
 
-    pub fn previous_registration(&self) -> Option<&Device> {
+    #[cfg(test)]
+    fn previous_registration(&self) -> Option<&Device> {
         let id = self.local.previous.as_deref()?;
         self.devices
             .iter()

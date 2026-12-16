@@ -73,7 +73,9 @@ impl SettingsWorkspaceSurface {
         }
         section
             .child(self.this_computer(t, cx))
-            .child(self.other_computer_list(t, cx))
+            .when(!hosts::read(cx).is_some_and(|c| c.reauth), |page| {
+                page.child(self.other_computer_list(t, cx))
+            })
             .children(
                 hosts::read(cx)
                     .and_then(|c| c.action_error)
@@ -88,13 +90,6 @@ impl SettingsWorkspaceSurface {
         let sharing = link.and_then(HostLink::sharing);
         let this_device = catalog.and_then(|c| c.this_device().map(str::to_owned));
         let mine = catalog.and_then(|c| c.this_registration());
-        let previous = catalog.and_then(|c| c.previous_registration()).map(|old| {
-            let suffix = old
-                .id
-                .get(old.id.len().saturating_sub(6)..)
-                .unwrap_or(&old.id);
-            (old.id.clone(), format!("{} · {suffix}", old.name))
-        });
         let rows = hosts::shared_rows(sharing.as_ref(), mine);
         let home_access =
             mine.is_some_and(|device| device.shared_paths().any(|f| f.is_home && f.agent()));
@@ -105,11 +100,46 @@ impl SettingsWorkspaceSurface {
         let no_folders =
             hosts::no_folders(rows.as_deref(), sharing.as_ref(), this_device.as_deref());
         let pending = catalog.is_some_and(|c| c.pending);
+        let reauth = catalog.is_some_and(|c| c.reauth);
+        let restart = catalog.is_some_and(|c| c.restart_required);
+        if reauth || restart || link.is_some_and(HostLink::needs_reconnect) {
+            let hint = if reauth {
+                "hosts.settings.sessionEnded"
+            } else if restart {
+                "hosts.settings.restart"
+            } else {
+                "hosts.settings.reconnectHint"
+            };
+            let mut row = computer_row(t, "this-computer", local_name, tr(hint).to_owned());
+            if reauth {
+                row = row.child(
+                    Button::new("sharing-sign-in")
+                        .debug_selector(|| "sharing-sign-in".into())
+                        .label(tr("settings.account.signInWithBrowser"))
+                        .on_click(
+                            cx.listener(|_, _, _, cx| crate::features::cloud::account::sign_in(cx)),
+                        ),
+                );
+            } else if !restart {
+                row = row.child(
+                    Button::new("sharing-reconnect")
+                        .debug_selector(|| "sharing-reconnect".into())
+                        .label(tr("hosts.settings.reconnect"))
+                        .disabled(pending)
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            hosts::host_link(cx).update(cx, |l, cx| l.reconnect(cx));
+                        })),
+                );
+            }
+            return SettingsSubsection::new()
+                .title(tr("hosts.settings.localSharing"))
+                .child(row);
+        }
         let outdated = sharing.as_ref().is_some_and(|s| s.state == "outdated");
         let can_pause = this_device.is_some() && !outdated;
         let paused = sharing.as_ref().is_some_and(|s| s.paused);
         let presence = hosts::sharing_status(sharing.as_ref(), rows.as_ref().map(Vec::len));
-        let mut device = computer_row(t, "this-computer", local_name.clone(), presence);
+        let mut device = computer_row(t, "this-computer", local_name, presence);
         if can_pause {
             device = device.child(
                 Button::new("sharing-pause")
@@ -125,18 +155,15 @@ impl SettingsWorkspaceSurface {
                     })),
             );
         }
-        if let Some(id) = this_device.clone() {
-            device = device.child(self.computer_more(id, local_name, true, pending, cx));
-        }
         let mut list = SettingsSubsection::new()
             .title(tr("hosts.settings.localSharing"))
             .child(device);
-        if let Some((id, name)) = previous {
-            let detail = tr("hosts.settings.previousRegistration").to_owned();
-            list = list.child(
-                computer_row(t, &id, name.clone(), detail)
-                    .child(self.computer_more(id, name, false, pending, cx)),
-            );
+        if paused
+            && sharing
+                .as_ref()
+                .is_some_and(|s| s.screen_mode.as_deref() == Some("off"))
+        {
+            list = list.child(MutedRow::new(tr("hosts.settings.resumeHint")));
         }
         if !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
             list = list.child(MutedRow::new(tr("hosts.paths.homePending")));
@@ -319,16 +346,22 @@ impl SettingsWorkspaceSurface {
                 } else {
                     hosts::presence(d.online, d.last_seen_at.as_deref(), now)
                 };
-                (d.id.clone(), catalog.device_label(d), presence)
+                (
+                    d.id.clone(),
+                    catalog.device_label(d),
+                    presence,
+                    catalog.removable(&d.id, cx),
+                )
             })
             .collect();
         if others.is_empty() && !failed {
             return list.child(MutedRow::new(tr("hosts.settings.noOthers")));
         }
-        for (id, name, presence) in others {
+        for (id, name, presence, removable) in others {
             list = list.child(
-                computer_row(t, &id, name.clone(), presence)
-                    .child(self.computer_more(id, name, false, pending, cx)),
+                computer_row(t, &id, name.clone(), presence).when(removable, |row| {
+                    row.child(self.computer_more(id, name, pending, cx))
+                }),
             );
         }
         list
@@ -338,7 +371,6 @@ impl SettingsWorkspaceSurface {
         &self,
         id: String,
         name: String,
-        current: bool,
         pending: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -351,20 +383,19 @@ impl SettingsWorkspaceSurface {
             ))
             .disabled(pending)
             .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                s.computer_menu = Some((id.clone(), name.clone(), current, e.position()));
+                s.computer_menu = Some((id.clone(), name.clone(), e.position()));
                 cx.notify();
             }))
     }
     /// The open computer's one action: remove it, after the system asks.
     fn computer_menu(&self, cx: &mut Context<Self>) -> Option<AnchoredMenu> {
-        let (id, name, current, position) = self.computer_menu.clone()?;
+        let (id, name, position) = self.computer_menu.clone()?;
+        if !hosts::read(cx)?.removable(&id, cx) {
+            return None;
+        }
         let close = cx.weak_entity();
         let label = tf(
-            if current {
-                "hosts.settings.removeThis"
-            } else {
-                "hosts.settings.removeComputer"
-            },
+            "hosts.settings.removeComputer",
             &[("host", bidi_isolate(&name).into())],
         );
         let remove = close.clone();
@@ -401,6 +432,9 @@ impl SettingsWorkspaceSurface {
     }
     /// `host:revoke-device`'s warning, then the removal.
     fn confirm_remove(&mut self, device: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scope) = hosts::read(cx).and_then(|c| c.removal_scope(&device, cx)) else {
+            return;
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
             tr("native.host.revoke.title"),
@@ -410,7 +444,13 @@ impl SettingsWorkspaceSurface {
         );
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(1) {
-                cx.update(|cx| hosts::global(cx).update(cx, |c, cx| c.remove_device(device, cx)));
+                cx.update(|cx| {
+                    hosts::global(cx).update(cx, |c, cx| {
+                        if c.removal_scope(&device, cx).as_ref() == Some(&scope) {
+                            c.remove_device(device, cx);
+                        }
+                    })
+                });
             }
         })
         .detach();

@@ -315,7 +315,12 @@ impl Cloud for BrokerCloud {
         };
         self.broker
             .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| auth_failure(&e))
+            .map_err(|e| {
+                if super::status_client::removal_code(&e) == Some("session_revoked") {
+                    super::status_client::note_caller_refusal(&self.binding, &e);
+                }
+                auth_failure(&e)
+            })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
         if !uuid(device) {

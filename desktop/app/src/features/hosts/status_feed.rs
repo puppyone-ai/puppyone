@@ -93,7 +93,7 @@ impl HostStatusFeed {
     /// when `host_devices_enabled` is turned off.
     pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let local = super::read(cx).map(|c| c.local.clone()).unwrap_or_default();
-        let enabled = enabled && !local.resolving;
+        let enabled = enabled && !local.resolving && !super::read(cx).is_some_and(|c| c.reauth);
         if local != self.local {
             for id in local.current.iter().chain(&local.previous) {
                 if self.store.remove_device(id) {

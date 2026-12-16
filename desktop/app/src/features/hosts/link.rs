@@ -50,6 +50,8 @@ pub struct HostStatus {
     pub registered: Option<crate::workspace::hosts::identity::Owner>,
     pub active: Option<crate::workspace::hosts::identity::Owner>,
     pub previous_registration: Option<crate::workspace::hosts::identity::Owner>,
+    pub machine_id: Option<uuid::Uuid>,
+    pub reconnect_account: Option<String>,
     pub sandbox: Option<String>,
     #[serde(default)]
     pub personal_owner: bool,
@@ -262,7 +264,7 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                     .await
                     .map_err(|e| e.to_string())?
                 }
-                "api" => {
+                "api" | "verifyRegistration" => {
                     if let Some(expected) = params.get("expected")
                         && (expected["user_id"] != binding.user
                             || expected["api_base_url"] != binding.environment.api()
@@ -270,6 +272,25 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                                 != format!("{}:{}", binding.instance, binding.epoch))
                     {
                         return Err("The sign-in changed.".into());
+                    }
+                    if method == "verifyRegistration" {
+                        if params.get("expected").is_none() {
+                            return Err("The sign-in changed.".into());
+                        }
+                        return tokio::task::spawn_blocking(move || {
+                            use crate::workspace::hosts::remote::{BrokerCloud, Cloud};
+                            let cloud = BrokerCloud {
+                                broker,
+                                binding,
+                                cancel: Default::default(),
+                            };
+                            let value = cloud
+                                .catalog()
+                                .map_err(|_| "Sign in again to reconnect this computer.")?;
+                            verified_registration(&value, &params["deviceId"]).map(Value::Bool)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
                     }
                     let route = params["route"].as_str().unwrap_or_default().to_owned();
                     let method = params["init"]["method"]
@@ -302,6 +323,34 @@ fn desktop(account: Account, payments: Payments) -> Handler {
             }
         })
     })
+}
+
+/// Only an authenticated, complete catalog can establish absence. Never
+/// replace a registration when the answer was ambiguous or unavailable.
+fn verified_registration(catalog: &Value, candidate: &Value) -> Result<bool, String> {
+    let invalid = "Unable to verify the registration.";
+    let devices = catalog["devices"].as_array().ok_or(invalid)?;
+    if candidate.is_null() {
+        return Ok(false);
+    }
+    let id = candidate.as_str().ok_or(invalid)?;
+    let mut found = false;
+    for device in devices {
+        if device["id"]
+            .as_str()
+            .ok_or(invalid)?
+            .eq_ignore_ascii_case(id)
+        {
+            if found
+                || !device["managed_by"].is_null()
+                || !matches!(device["state"].as_str(), Some("active" | "paused"))
+            {
+                return Err(invalid.into());
+            }
+            found = true;
+        }
+    }
+    Ok(found)
 }
 
 impl HostLink {
@@ -363,14 +412,16 @@ impl HostLink {
             self.ensure(true, cx);
             return;
         }
-        if self.status.as_ref().is_some_and(|status| {
-            (!status.home_pending || status.paused)
-                && status.deployment.as_deref() == Some(&api)
-                && status
-                    .registered
-                    .as_ref()
-                    .is_some_and(|o| o.account_id == binding.user)
-        }) {
+        if self.needs_reconnect()
+            || self.status.as_ref().is_some_and(|status| {
+                (!status.home_pending || status.paused)
+                    && status.deployment.as_deref() == Some(&api)
+                    && status
+                        .registered
+                        .as_ref()
+                        .is_some_and(|o| o.account_id == binding.user)
+            })
+        {
             return;
         }
         let scope = self.lent.clone();
@@ -419,6 +470,66 @@ impl HostLink {
             }
         });
     }
+    pub fn needs_reconnect(&self) -> bool {
+        self.account
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, binding)| {
+                self.status.as_ref().is_some_and(|s| {
+                    s.deployment.as_deref() == Some(binding.environment.api().trim_end_matches('/'))
+                        && s.reconnect_account.as_ref() == Some(&binding.user)
+                })
+            })
+    }
+
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.sync_account(cx);
+        if self.announcing || !self.needs_reconnect() {
+            return;
+        }
+        let Some((_, binding)) = self.account.lock().unwrap().clone() else {
+            return;
+        };
+        let catalog = super::global(cx);
+        if catalog.read(cx).reauth || catalog.read(cx).restart_required || catalog.read(cx).pending
+        {
+            return;
+        }
+        let scope = self.lent.clone();
+        self.announcing = true;
+        catalog.update(cx, |c, cx| {
+            c.pending = true;
+            c.action_error = None;
+            cx.notify();
+        });
+        self.call(
+            "reconnect",
+            json!({"name": hostname(), "accountId": binding.user,
+            "generation": format!("{}:{}", binding.instance, binding.epoch)}),
+            cx,
+            move |s, result, cx| {
+                s.announcing = false;
+                if s.lent != scope {
+                    return;
+                }
+                catalog.update(cx, |c, cx| {
+                    if c.authority.as_ref() != Some(&super::account_key(&binding)) {
+                        return;
+                    }
+                    c.pending = false;
+                    match result.ok().and_then(|value| value["restart"].as_bool()) {
+                        Some(true) => c.restart_required = true,
+                        Some(false) => c.ensure(true, true, true, cx),
+                        None => c.action_error = Some("hosts.settings.reconnectFailure"),
+                    }
+                    cx.notify();
+                });
+                s.refresh(cx);
+            },
+        );
+    }
+
     /// Tells the Host to read this App's model connections and sign-in
     /// again (it bills PuppyOne compute to the person signed in here).
     fn models_changed(&self) {
@@ -583,6 +694,7 @@ impl HostLink {
                     if status.folders.is_empty()
                         && status.active.is_some()
                         && let Some(old) = &self.status
+                        && status.machine_id == old.machine_id
                         && status.active == old.active
                         && status.deployment == old.deployment
                     {
@@ -679,6 +791,8 @@ impl HostLink {
             .and_then(|s| s.registered.as_ref().or(s.active.as_ref()))
             .filter(|o| o.account_id == binding.user && !o.device_id.is_empty())
             .map(|o| o.device_id.to_ascii_lowercase());
+        let recovering =
+            status.is_some_and(|s| s.reconnect_account.as_ref() == Some(&binding.user));
         let previous = status
             .and_then(|s| s.previous_registration.as_ref())
             .filter(|old| {
@@ -686,11 +800,13 @@ impl HostLink {
                     && !old.device_id.is_empty()
                     && current
                         .as_ref()
-                        .is_some_and(|id| !id.eq_ignore_ascii_case(&old.device_id))
+                        .map_or(recovering, |id| !id.eq_ignore_ascii_case(&old.device_id))
             })
             .map(|old| old.device_id.to_ascii_lowercase());
         super::LocalMachine {
-            resolving: (self.connecting || self.announcing)
+            machine_id: status.and_then(|s| s.machine_id),
+            resolving: !recovering
+                && (self.connecting || self.announcing)
                 && status
                     .and_then(|s| s.registered.as_ref())
                     .is_none_or(|o| o.account_id != binding.user),

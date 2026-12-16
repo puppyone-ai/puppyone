@@ -78,6 +78,9 @@ struct Record {
     /// and the Host must wait for an explicit share before replacing it.
     #[serde(default)]
     removed: bool,
+    /// Rejoining restores connectivity only. A new grant requires a local choice.
+    #[serde(default)]
+    rejoined: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<(String, String)>,
     // Only public metadata. A retry after a crash must use the very same
@@ -102,6 +105,12 @@ pub struct Owner {
 const ENROLLING: &str = "enrolling";
 fn uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok() && value.len() == 36
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Recovery {
+    pub account: String,
+    pub previous: Option<Owner>,
 }
 
 pub struct DeviceIdentity {
@@ -137,33 +146,107 @@ impl DeviceIdentity {
     /// A previous registration is evidence only for excluding a loopback.
     /// It must never supply a route, an active credential or a folder grant.
     pub(super) fn previous_registration(&self, current: &Owner) -> Option<Owner> {
-        let path = self.previous.as_ref()?;
-        let records = Self::records(path).ok()?;
+        let old = self.previous_owner(&current.account_id)?;
+        if old.0 == *current || self.key(current).ok()?.public_key() == old.1.public_key() {
+            return None;
+        }
+        Some(old.0)
+    }
+
+    fn previous_owner(&self, account: &str) -> Option<(Owner, PrivateKey)> {
+        let records = Self::records(self.previous.as_ref()?).ok()?;
         let mut matches = records
             .iter()
-            .filter(|r| r.deployment == self.deployment && r.account_id == current.account_id);
+            .filter(|r| r.deployment == self.deployment && r.account_id == account);
         let old = matches.next()?;
         let device = old.device_id.as_deref()?;
         if matches.next().is_some()
             || old.removed
             || old.pending.is_some()
             || !uuid(device)
-            || device.eq_ignore_ascii_case(&current.device_id)
             || !old
                 .key_item
-                .starts_with(&format!("{}|{}|", self.deployment, current.account_id))
+                .starts_with(&format!("{}|{}|", self.deployment, account))
         {
             return None;
         }
-        let primary_key = self.key(current).ok()?;
-        let previous_key = self.read_key(&old.key_item, &old.public_key).ok()?;
-        if primary_key.public_key() == previous_key.public_key() {
-            return None;
-        }
-        Some(Owner {
-            account_id: current.account_id.clone(),
-            device_id: device.to_ascii_lowercase(),
+        let key = self.read_key(&old.key_item, &old.public_key).ok()?;
+        Some((
+            Owner {
+                account_id: account.to_owned(),
+                device_id: device.to_ascii_lowercase(),
+            },
+            key,
+        ))
+    }
+
+    pub(super) fn allow_initial_home(&self, owner: &Owner) -> bool {
+        self.load().is_ok_and(|records| {
+            records.iter().any(|r| {
+                r.deployment == self.deployment
+                    && r.account_id == owner.account_id
+                    && r.device_id.as_ref() == Some(&owner.device_id)
+                    && !r.removed
+                    && !r.rejoined
+            })
         })
+    }
+
+    /// None means normal operation. A tombstone requires explicit consent,
+    /// even if no older, still usable device can be found.
+    pub(super) fn recovery(&self, account: &str) -> Result<Option<Recovery>, String> {
+        let mine = |r: &Record| r.deployment == self.deployment && r.account_id == account;
+        let records = self.load()?;
+        if let Some(r) = records.iter().find(|r| mine(r)) {
+            if !r.removed && !(r.rejoined && r.device_id.is_none()) {
+                return Ok(None);
+            }
+        } else if self
+            .previous
+            .as_ref()
+            .map(|file| Self::records(file))
+            .transpose()?
+            .is_none_or(|rows| !rows.iter().any(mine))
+        {
+            return Ok(None);
+        }
+        Ok(Some(Recovery {
+            account: account.to_owned(),
+            previous: self.previous_owner(account).map(|(owner, _)| owner),
+        }))
+    }
+
+    pub(super) fn retired(&self, account: &str) -> bool {
+        self.load().is_ok_and(|rows| {
+            rows.iter()
+                .any(|r| r.deployment == self.deployment && r.account_id == account && r.removed)
+        })
+    }
+
+    /// Switch a whole single-owner profile only. Never transplant a private
+    /// key, grant, path or chat, or swap out another user's Host.
+    pub(super) fn recover_previous(
+        &self,
+        owner: &Owner,
+        machine: uuid::Uuid,
+    ) -> Result<(), String> {
+        let failure = "Unable to recover this registration.";
+        let _serial = self.serial.lock().unwrap();
+        let _lock = self.writer()?;
+        let root = self.file.parent().and_then(Path::parent).ok_or(failure)?;
+        let path = self.previous.as_ref().ok_or(failure)?;
+        if self.load()?.iter().any(|r| {
+            !r.removed || r.deployment != self.deployment || r.account_id != owner.account_id
+        }) || Self::records(path)?.len() != 1
+            || self
+                .previous_owner(&owner.account_id)
+                .as_ref()
+                .map(|v| &v.0)
+                != Some(owner)
+        {
+            return Err(failure.into());
+        }
+        crate::platform::paths::select_previous_host(root, machine).map_err(|_| failure.into())
     }
 
     /// App and Host are different processes. Lock a stable sibling because
@@ -257,16 +340,27 @@ impl DeviceIdentity {
         let mine = |r: &Record| r.deployment == self.deployment && r.account_id == account;
         // Two populated profiles can contain different accounts. An absent
         // current record must not silently replace an older grant or tombstone.
+        let has_previous = !records.iter().any(mine)
+            && self
+                .previous
+                .as_ref()
+                .map(|path| Self::records(path))
+                .transpose()?
+                .is_some_and(|rows| rows.iter().any(mine));
         if !explicit
-            && !records.iter().any(mine)
-            && let Some(path) = &self.previous
-            && Self::records(path)?.iter().any(mine)
+            && records
+                .iter()
+                .any(|r| mine(r) && r.rejoined && r.device_id.is_none())
         {
+            return Err("Reconnect this computer first.".into());
+        }
+        if !explicit && has_previous {
             return Err(
                 "Previous Host registration found. Confirm sharing on this computer.".into(),
             );
         }
-        if records.iter().any(|r| mine(r) && r.removed) {
+        let rejoined = has_previous || records.iter().any(|r| mine(r) && r.removed);
+        if rejoined {
             if !explicit {
                 return Err(
                     "This computer was removed. Share a folder here to add it again.".into(),
@@ -293,6 +387,7 @@ impl DeviceIdentity {
                     key_item: item,
                     device_id: None,
                     removed: false,
+                    rejoined,
                     label: None,
                     pending: None,
                 });
@@ -370,6 +465,7 @@ impl DeviceIdentity {
                     key_item: item,
                     device_id: None,
                     removed: false,
+                    rejoined: false,
                     label: None,
                     pending: None,
                 });

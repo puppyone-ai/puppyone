@@ -116,10 +116,39 @@ fn one_host_root_preserves_the_entire_old_profile_until_a_primary_host_exists() 
     assert_eq!(personal_host_root(root.clone()), old);
     std::fs::create_dir_all(root.join("host-service")).unwrap();
     assert_eq!(personal_host_root(root.clone()), root);
+    let id = local_machine_id(&root).unwrap();
+    assert_eq!(local_machine_id(&root).unwrap(), id);
+    assert!(machine_record(&root, Some(uuid::Uuid::new_v4())).is_err());
+    assert_eq!(personal_host_root(root.clone()), root);
+    machine_record(&root, Some(id)).unwrap();
+    assert_eq!(local_machine_id(&root).unwrap(), id);
+    assert_eq!(personal_host_root(root.clone()), old);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "[]");
     #[cfg(unix)]
     {
         std::fs::remove_file(&record).unwrap();
         std::os::unix::fs::symlink("other.json", &record).unwrap();
         assert_eq!(previous_profile(&root), None);
     }
+}
+
+#[test]
+fn concurrent_starts_choose_one_identity_and_never_overwrite_invalid_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..6)
+            .map(|_| s.spawn(|| local_machine_id(root).unwrap()))
+            .collect();
+        let id = local_machine_id(root).unwrap();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), id);
+        }
+    });
+    std::fs::write(root.join("host-machine.json"), "bad").unwrap();
+    assert!(local_machine_id(root).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join("host-machine.json")).unwrap(),
+        "bad"
+    );
 }

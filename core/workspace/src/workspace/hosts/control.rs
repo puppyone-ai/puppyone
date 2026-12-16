@@ -197,6 +197,19 @@ impl Person for AppPerson {
             json!({"route": route, "expected": self.1, "init": {"method": method, "body": body}}),
         ))
     }
+    fn verify_recovery(
+        &self,
+        expected: &PersonSession,
+        device: Option<&str>,
+    ) -> Result<bool, String> {
+        let value = block(self.0.call(
+            "verifyRegistration",
+            json!({"expected": expected, "deviceId": device}),
+        ))?;
+        value
+            .as_bool()
+            .ok_or_else(|| "Invalid registration check.".to_owned())
+    }
     fn register_device(&self, expected: &PersonSession, body: Value) -> Result<Value, String> {
         block(self.0.call(
             "api",

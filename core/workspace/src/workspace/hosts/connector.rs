@@ -59,6 +59,27 @@ pub struct Refused {
     pub code: Option<String>,
     pub server_time: Option<i64>,
 }
+impl Refused {
+    /// FastAPI returns detail, our API wrapper returns data. Only a specific,
+    /// unambiguous revocation may retire a key. Never act on a generic 403.
+    fn from_response(status: u16, body: &Value) -> Self {
+        let mut details = ["detail", "data"]
+            .into_iter()
+            .map(|key| &body[key])
+            .filter(|d| d["code"].is_string());
+        let Some(detail) = details.next().filter(|_| details.next().is_none()) else {
+            return Self {
+                status,
+                ..Default::default()
+            };
+        };
+        Self {
+            status,
+            code: detail["code"].as_str().map(str::to_owned),
+            server_time: detail["server_time"].as_i64(),
+        }
+    }
+}
 /// What the device connection asks of the Cloud; none of it is an account's.
 pub trait Gateway: Send + Sync {
     /// `POST /hosts/devices/{device}/device-challenge`, signed by the device.
@@ -449,7 +470,13 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<Box<dyn Socket>, En
             .identity
             .sign(owner, &challenge_payload(account, device, timestamp))
         else {
-            return Err(lost());
+            // A caller and the listening Host share this key. A refusal on
+            // the caller side may already have durably retired it.
+            return Err(if shared.identity.retired(account) {
+                Ended::Revoked
+            } else {
+                lost()
+            });
         };
         let body = json!({"owner": account, "timestamp": timestamp, "signature": signature});
         match shared.gateway.challenge(device, body).await {
@@ -523,20 +550,26 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<Box<dyn Socket>, En
             match socket.next().await {
                 Some(Ok(Message::Text(text))) => {
                     let frame: Value = serde_json::from_str(&text).unwrap_or_default();
-                    return frame["type"] == "ready" && frame["epoch"] == epoch;
+                    return if frame["type"] == "ready" && frame["epoch"] == epoch {
+                        Ok(())
+                    } else {
+                        Err(lost())
+                    };
                 }
                 Some(Ok(Message::Close(frame))) => {
-                    return frame.is_some_and(|f| u16::from(f.code) == CLOSE_REVOKED) && false;
+                    return Err(match frame.map(|f| u16::from(f.code)) {
+                        Some(CLOSE_REVOKED) => Ended::Revoked,
+                        Some(CLOSE_UNSUPPORTED) => Ended::Outdated,
+                        _ => lost(),
+                    });
                 }
                 Some(Ok(_)) => {}
-                _ => return false,
+                _ => return Err(lost()),
             }
         }
     })
     .await;
-    if ready != Ok(true) {
-        return Err(lost());
-    }
+    ready.map_err(|_| lost())??;
     Ok(socket)
 }
 
@@ -748,12 +781,7 @@ impl Gateway for HttpGateway {
             if (200..300).contains(&status) {
                 return Ok(body);
             }
-            let detail = &body["detail"];
-            Err(Refused {
-                status,
-                code: detail["code"].as_str().map(str::to_owned),
-                server_time: detail["server_time"].as_i64(),
-            })
+            Err(Refused::from_response(status, &body))
         })
     }
     fn connect(&self, url: url::Url) -> BoxFuture<'static, Result<Box<dyn Socket>, String>> {
